@@ -135,12 +135,13 @@ TYPED_RETRY_S = 150.0
 """Longer than the guest's wait for a ready TUI (120 s) plus its acceptance window (10 s)."""
 PRIORITY_OPEN = (
     "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE session_id = %s AND priority IS NOT NULL"
-    " AND accepted_at IS NULL AND created_at > now() - make_interval(secs => %s))"
+    " AND accepted_at IS NULL AND hold_until > now())"
 )
 """A priority-1 platform prompt of the session waits for its agent (`Deliverer._behind_fix`): a person's prompt not
-handed yet waits behind it. Bounded by `TYPED_RETRY_S`, the guest's wait for a ready TUI plus its acceptance window:
-a prompt the guest did not type by then (withdrawn, refused) holds nobody's prompt longer; one the guest holds for a
-working session keeps its place ahead of later prompts in the guest's own queue (`first`)."""
+handed yet waits behind it, until the end of the hold the hub set on its order (`hold_until`, from the order's
+`hold_s`, `github.autofix`; the device sets no time of its own, E-76). A prompt the guest did not type by then
+(withdrawn, refused) holds nobody's prompt longer; one the guest holds for a working session keeps its place ahead of
+later prompts in the guest's own queue (`first`)."""
 HOLD_S = 60.0
 """How long a prompt waits for an earlier prompt of its task that is stored but not routed yet (a lost hint; the next
 reconcile, every 30 s, routes it) before it is delivered anyway."""
@@ -593,11 +594,11 @@ class Deliverer:
 
     async def _behind_fix(self, session_id: str, event_id: str) -> bool:
         """A priority-1 platform prompt of the session (the hub's order "fix merge conflicts", ADR-1088 section 6) was
-        handed to its guest and not accepted yet, for at most `TYPED_RETRY_S` (`PRIORITY_OPEN`): a person's prompt not
+        handed to its guest and not accepted yet, within the hold the hub set (`PRIORITY_OPEN`): a person's prompt not
         handed yet waits, so the fix goes first; the session's next state wakes the delivery again (`observe`). Said
         once per prompt (`_note`)."""
         async with self.env.transaction() as conn:
-            cur = await conn.execute(PRIORITY_OPEN, (session_id, TYPED_RETRY_S))
+            cur = await conn.execute(PRIORITY_OPEN, (session_id,))
             found = await cur.fetchone()
         if not (found and found[0]):
             return False

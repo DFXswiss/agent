@@ -1,73 +1,66 @@
-"""The device's part of the hub's order "fix merge conflicts" as priority 1 (ADR-1088; hub side `agent_hub.autofix`).
+"""The device's part of the hub's order "fix merge conflicts" as priority 1: delivery only (ADR-1088 section 6; hub side
+`agent_hub.autofix`).
 
-The hub decides; the device measures, reports and carries out what the hub orders (ADR-820). Nothing here runs unless
-the hub's assignment of the conflict watch (`agent_runner.github.watch`) carries `auto_fix` for a link, which it does
-only while the feature `auto_fix_conflicts` is on (ADR-1088 section 1): an item without it is read and reported
-exactly as before.
+The hub decides everything from its central pull request state - whether there is a conflict, which task and session
+fix it, the text, when an order is handed again and how long a person's prompt waits behind it (E-76, ADR-820). This
+device reads nothing of GitHub for it and judges nothing: it fetches the hub's orders for its sessions, hands the hub's
+text unchanged as priority 1 and reports what happened.
 
-- **Plan** (`plan_of`): the item's `auto_fix {in_effect, responsible, order}`; `order {id, conflict_key, priority}`
-  the hub's open order of the link (`order_of`). A malformed plan or order is none: nothing is carried out. An order of
-  a link whose auto-fix is no longer in effect (a person switched it off after the hand-over) is carried out no more,
-  only its outcome is reported until the hub ends it.
-- **Facts** (`facts`, section 5): with every `conflict` of a link with auto-fix in effect, `head_key`
-  (`crypto.prnotice.fix_head_key`), `writable` and, when the branch is not writable, `unwritable` and `sealed_step`.
-  `writable` is read as the pre-checks of `github.merge_base` and `github.push` read it: the task's identity
-  (`identity`), the workgroup's repository list (`repo_not_allowed`), a head in a fork other than the task's own
-  (`fork_unwritable`: the step is the platform App's install link for the fork's owner, `reach.install_step` with
-  `PLATFORM_APP`) and the workgroup's protected branches (`branch_protected`). A fact that cannot be read is its
-  failing value, never a pass. Every fact is a flag, a key or a word; the step is sealed for the workgroup
-  (`crypto.prnotice.seal_step`), so no repository, branch or URL reaches the hub in clear.
-- **Carry-out** (`carry_out`, section 6): only on the same conflict key the device read right before; another key, or
-  none, is `outdated`. The text is the instruction v2 with its reason line (`fix_instruction.ordered`), built here
-  where the link is opened, under one prompt ID per order and session (`prompt_id`): a repeated hand-over is the same
-  prompt, which the guest takes once. By the state of the task's newest main session: `working` and the start states
-  after the agent came up (`HELD`), `idle` and `suspended` (resumed) are handed at once with `first` - the guest queues
-  it behind the prompt it delivers now and ahead of every other waiting one (`agent_guest.delivery`); it waits for the
-  deliverer's lock instead of yielding to a person's waiting prompt, and its platform prompt row carries `priority`, so
-  the deliverer hands no person's prompt meanwhile (`prompts.deliver.PRIORITY_OPEN`). An ended session is handed
-  nothing (the hub wakes the task). A credit or model pause holds the hand-over as it holds a person's prompt. With the
-  hand-over the device writes the sealed chat event `pr.fix_instruction` (`EVENT`) through its outbox, once per order
-  and session.
-- **Outcome** (`outcome`, section 5): `handed` (with `session_id`), `taken` (its platform prompt was accepted),
-  `lost` (handed to a session that ended before its agent took it), `outdated` and `refused` (with the guest's code;
-  `guest_unsupported` for a guest without `first`, which refuses the field: the order fails visibly, logged and
-  reported, and is never handed without its priority). Outcomes of the device's own reads (`outdated`, `refused`) are
-  kept in memory (`Memory.outcomes`) and reported until the hub stops naming the order.
+- **Fetch** (`run_once`, on the hint `fix_order_now` and for a lost hint with the branch keeper's tick, `run`):
+  `GET /v1/device/fix-orders` answers `{orders: [...]}`, each `{id, task_id, session_id, priority, prompt_id, text,
+  chat, rehand_after_s, hold_s}` (`order_of`): `chat` is `{repo, number, head_sha, base_ref, base_sha}` for the chat
+  event, `rehand_after_s` the seconds after which an order an idle or suspended session left untaken (the guest
+  withdrew it) is handed again, `hold_s` the seconds a person's prompt not handed yet waits behind a handed order that
+  is not accepted. A malformed order, one of a session this device does not run as the task's main session, or a hub
+  without the route (an older one, or the feature `auto_fix_conflicts` off) hands nothing.
+- **Hand-over** (`deliver`), by the state of the order's session: `working` and the start states after the agent came
+  up (`HELD`), `idle` and `suspended` (resumed) get the text at once with `first` - the guest queues it behind the
+  prompt it delivers now and ahead of every other waiting one (`agent_guest.delivery`). It waits for the deliverer's
+  lock instead of yielding to a person's waiting prompt, and its row in `runner.platform_prompt` (cause `fix_order`,
+  no person: the order is the platform's) carries `priority`, `handed_at` and `hold_until` (now plus the order's
+  `hold_s`), so the deliverer hands no person's prompt meanwhile (`prompts.deliver.PRIORITY_OPEN`). A credit or model
+  pause holds the hand-over as it holds a person's prompt; the start states before the agent came up wait. An order
+  handed before is handed again under the same prompt ID only to an idle or suspended session, once its `handed_at` is
+  `rehand_after_s` old. With the first hand-over to a session the device writes the sealed chat event
+  `pr.fix_instruction` (`EVENT`, `chat`) through its outbox.
+- **Outcome** (`report`, `POST /v1/device/fix-orders/{id}` with `{outcome, session_id, code}`): `handed`, `taken` (its
+  platform prompt was accepted), `lost` (the session ended, `stopping` included, before its agent took it - also when
+  it was never handed: the hub wakes the task) or `refused` with the guest's code (`guest_unsupported` for a guest
+  that does not know `first`: the order fails visibly, logged and reported, and is never handed without its priority).
+  Each outcome is reported once while the hub lists the order (`Memory.reported`); one the hub could not be told is
+  reported again with the next fetch.
 
-Nothing is logged with a repository, branch, path or text.
+Nothing is logged with a repository, branch or text.
 """
 
 from __future__ import annotations
 
-import hashlib
+import asyncio
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any
 
 from agent_runner.billing import pause as credit
-from agent_runner.credentials import acting
-from agent_runner.crypto import prnotice
-from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.github import fix_instruction, reach
+from agent_runner.github import events, fix_instruction, keeper
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.operations.rules import protected
+from agent_runner.operations.rules import branch_valid
 from agent_runner.prompts import speaker
+from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import session_event
-from agent_runner.sessions.records import LocalSession
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
 
+TARGET = "/v1/device/fix-orders"
 ATTRIBUTE = "github_autofix"
-CAUSE = "conflict_fix"
+CAUSE = "fix_order"
 LEVEL = 1
 """The only priority the hub's order has today (`priority: 1`, ADR-1088 section 4); another is no order here."""
 EVENT = "pr.fix_instruction"
-PLATFORM_APP = "dfx-agent"
-"""The platform's GitHub App (`dfx-agent[bot]`, `label_ci.PLATFORM_APPS`): its install link unblocks a fork."""
 LINE = speaker.check(
     speaker.PLATFORM + "a pull request of this task no longer merges into its base branch, and the platform orders"
     " its fix as priority 1."
@@ -75,73 +68,57 @@ LINE = speaker.check(
 HELD = frozenset({"working", "agent_starting", "prompt_delivering"})
 """States whose guest holds the prompt until the agent can take it (`watch.HELD`)."""
 ACTIVE = frozenset({"idle", "suspended"})
-ENDED = records.FINAL
-HANDED, TAKEN, OUTDATED, LOST, REFUSED = "handed", "taken", "outdated", "lost", "refused"
+ENDED = records.FINAL | {"stopping"}
+HANDED, TAKEN, LOST, REFUSED = "handed", "taken", "lost", "refused"
 UNSUPPORTED = "guest_unsupported"
 """The code of `refused` for a guest that does not know `first` (it refuses the field, `400 request_invalid`)."""
-REASON_IDENTITY, REASON_REPO, REASON_FORK, REASON_PROTECTED = (
-    "identity",
-    "repo_not_allowed",
-    "fork_unwritable",
-    "branch_protected",
-)
+REUSED = "prompt_id_reused"
+"""The code of `refused` for an order whose prompt ID another session of this device holds already: the hub derives a
+prompt ID per order and session, so this is a defect of the hub, reported instead of a hand-over that `taken` could
+never see."""
+
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+_UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_REPO_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$")
+
+
+@dataclass(frozen=True)
+class Chat:
+    """The pull request, head and base of the order, for the sealed chat event (`chat`)."""
+
+    repo: str
+    number: int
+    head_sha: str
+    base_ref: str
+    base_sha: str
 
 
 @dataclass(frozen=True)
 class Order:
-    """The hub's open order of a link (`order_of`)."""
+    """One order of `GET /v1/device/fix-orders` (`order_of`)."""
 
     id: str
-    conflict_key: str
+    task_id: str
+    session_id: str
+    prompt_id: str
+    text: str
+    chat: Chat
+    rehand_after_s: int
+    hold_s: int
     priority: int = LEVEL
-
-
-@dataclass(frozen=True)
-class Plan:
-    """The `auto_fix` of an assignment item (`plan_of`)."""
-
-    in_effect: bool
-    order: Order | None = None
-    read_only: bool = False
-    """A closed task's link without an open responsible task (ADR-1088 section 3, decision 2): read and reported only -
-    the device tells nothing, hands nothing and starts nothing for it."""
-
-
-@dataclass(frozen=True)
-class Read:
-    """What the device read of the pull request right before a hand-over: the conflict key of the current base tip and
-    head (None when the pull request ended or does not conflict) and the commits of the reason line."""
-
-    conflict_key: str | None
-    head_sha: str = ""
-    base_ref: str = ""
-    base_sha: str = ""
-
-
-class Target(Protocol):
-    """What a carry-out needs of an opened link (`watch.Link`)."""
-
-    @property
-    def wg_id(self) -> str: ...
-
-    @property
-    def task_id(self) -> str: ...
-
-    @property
-    def session_id(self) -> str: ...
-
-    @property
-    def repo(self) -> str: ...
-
-    @property
-    def number(self) -> int: ...
 
 
 @dataclass
 class Memory:
-    """What the rounds of this daemon keep between ticks: the outcomes of the device's own reads per order."""
+    """What the fetches of this daemon keep between rounds, only for the orders the hub lists."""
 
-    outcomes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    reported: dict[str, tuple[str, str, str | None]] = field(default_factory=dict)
+    """Order -> the outcome the hub took (`report`): the same outcome is not reported twice."""
+    refused: dict[str, str] = field(default_factory=dict)
+    """Order -> the guest's code of a refused hand-over: never handed again while the hub lists the order."""
+    unavailable: bool = False
+    """The hub answered without the route once (logged once per daemon)."""
 
 
 def memory(context: Any) -> Memory:
@@ -156,215 +133,145 @@ def _line(env: Any, text: str) -> None:
     env.log(f"runner.github autofix {text}")
 
 
-# -- the hub's plan --------------------------------------------------------------------------------------------------
+# -- the hub's orders ------------------------------------------------------------------------------------------------
 
 
-_UUID7_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+def _seconds(value: object) -> int | None:
+    """A whole number of seconds the hub set (1 to one day), None otherwise."""
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 86_400:
+        return None
+    return value
+
+
+def _chat_of(value: object) -> Chat | None:
+    if not isinstance(value, Mapping):
+        return None
+    repo, number, head, ref, base = (value.get(key) for key in ("repo", "number", "head_sha", "base_ref", "base_sha"))
+    if not isinstance(repo, str) or not _REPO_RE.fullmatch(repo):
+        return None
+    if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+        return None
+    if not all(isinstance(sha, str) and _SHA_RE.fullmatch(sha) for sha in (head, base)) or not branch_valid(ref):
+        return None
+    return Chat(repo, number, str(head), str(ref), str(base))
 
 
 def order_of(value: object) -> Order | None:
-    """The hub's order (`{id, conflict_key, head_key, priority, state}`, `auto_fix_order` of contracts/api/objects.json;
-    the device needs its ID, conflict key and priority), None when there is none or it is malformed."""
+    """An order as the hub sends it (module docstring, "Fetch"), None when any field is missing or malformed."""
     if not isinstance(value, Mapping):
         return None
-    ident, key, priority = value.get("id"), value.get("conflict_key"), value.get("priority")
+    ident, task, session, prompt = (value.get(key) for key in ("id", "task_id", "session_id", "prompt_id"))
     if not isinstance(ident, str) or not _UUID7_RE.fullmatch(ident):
         return None
-    if not isinstance(key, str) or not _KEY_RE.fullmatch(key) or priority != LEVEL or isinstance(priority, bool):
+    if not all(isinstance(item, str) and _UUID_RE.fullmatch(item) for item in (task, session, prompt)):
         return None
-    return Order(ident, key, LEVEL)
-
-
-def plan_of(item: Mapping[str, Any]) -> Plan | None:
-    """The item's `auto_fix {in_effect, read_only, responsible, order}` (`auto_fix_assignment`), None when the hub sent
-    none (the feature is off, or an older hub). A read-only link carries no order."""
-    value = item.get("auto_fix")
-    if not isinstance(value, Mapping):
+    text, priority = value.get("text"), value.get("priority")
+    if not isinstance(text, str) or not text.strip() or priority != LEVEL or isinstance(priority, bool):
         return None
-    read_only = value.get("read_only") is True
-    order = None if read_only else order_of(value.get("order"))
-    return Plan(value.get("in_effect") is True and not read_only, order, read_only)
+    chat = _chat_of(value.get("chat"))
+    rehand, hold = _seconds(value.get("rehand_after_s")), _seconds(value.get("hold_s"))
+    if chat is None or rehand is None or hold is None:
+        return None
+    return Order(ident, str(task), str(session), str(prompt), text, chat, rehand, hold)
 
 
-# -- facts -----------------------------------------------------------------------------------------------------------
+async def fetch(env: SessionEnv) -> list[Order] | None:
+    """The hub's open orders for the sessions of this device; None while the hub cannot be asked or has no such route
+    (logged once per daemon); malformed orders are logged and left out."""
+    sync = runtime(env.context)
+    if sync is None:
+        return None
+    try:
+        answer = await sync.client.request("GET", TARGET)
+    except HubRefusal as refused:
+        kept = memory(env.context)
+        if not kept.unavailable:
+            kept.unavailable = True
+            _line(env, f"fetch_refused code={refused.code}")
+        return None
+    except HubTransportError as failed:
+        _line(env, f"fetch_failed error={type(failed).__name__}")
+        return None
+    listed = answer.get("orders") if isinstance(answer, dict) else None
+    orders: list[Order] = []
+    for value in listed if isinstance(listed, list) else []:
+        order = order_of(value)
+        if order is None:
+            ident = value.get("id") if isinstance(value, Mapping) else None
+            named = ident if isinstance(ident, str) and _UUID_RE.fullmatch(ident) else ""
+            _line(env, f"order_invalid order_id={named}")
+            continue
+        orders.append(order)
+    return orders
 
 
-@dataclass(frozen=True)
-class Keys:
-    """`k_fix_head` and `k_fix_step` of the link's workgroup epoch."""
+# -- the hand-over ---------------------------------------------------------------------------------------------------
 
-    head: bytes
-    step: bytes
-
-
-def keys_of(workgroup_key: bytes) -> Keys:
-    return Keys(prnotice.fix_head_mac_key(workgroup_key), prnotice.fix_step_key(workgroup_key))
-
-
-def unwritable(
-    *, identity: bool, allowed: bool, fork: str, own_fork: str, head_ref: str, protected_branches: Any
-) -> str | None:
-    """Why `github.merge_base` and `github.push` of the task's identity could not write the head branch, in the order
-    of their pre-checks; None when they could (module docstring, "Facts")."""
-    if not identity:
-        return REASON_IDENTITY
-    if not allowed:
-        return REASON_REPO
-    if fork and fork.lower() != own_fork.lower():
-        return REASON_FORK
-    if protected(head_ref, protected_branches):
-        return REASON_PROTECTED
-    return None
+PROMPT = (
+    "SELECT accepted_at IS NOT NULL, priority IS NOT NULL, COALESCE(now() - handed_at >= make_interval(secs => %s),"
+    " true), handed_at IS NOT NULL FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
+)
+"""The order's platform prompt for the session: accepted, handed (a row whose hand-over failed or was refused has no
+priority), whether its last hand-over is `rehand_after_s` old, and whether the guest ever took a hand-over of it (a
+first hand-over that failed leaves no `handed_at`: the chat event follows the first one that reached the guest)."""
+HAND = (
+    "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed, priority, handed_at,"
+    " hold_until) VALUES (%s, %s, NULL, %s, false, %s, now(), now() + make_interval(secs => %s))"
+    " ON CONFLICT (prompt_id) DO UPDATE SET priority = EXCLUDED.priority, handed_at = EXCLUDED.handed_at,"
+    " hold_until = EXCLUDED.hold_until"
+    " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL"
+    " RETURNING 1"
+)
+"""Write ahead of the guest call, so the acceptance that may follow at once finds the row (`acting.prompt_accepted`)."""
+RELEASE = (
+    "UPDATE runner.platform_prompt SET priority = NULL, handed_at = CASE WHEN %s THEN NULL ELSE handed_at END"
+    " WHERE prompt_id = %s AND session_id = %s"
+)
+"""A hand-over that failed or was refused holds no person's prompt and counts as not handed; a first one leaves no
+`handed_at` (`PROMPT`)."""
 
 
-def step_of(reason: str, *, web_url: str, repo: str, fork: str) -> dict[str, str]:
-    """The step that unblocks `reason`: for a fork the platform App's install link for the fork's owner; for every
-    other reason the owner of the repository and no link (a person acts in the workgroup's settings or connections)."""
-    if reason == REASON_FORK and fork:
-        step = reach.install_step(web_url, PLATFORM_APP, fork)
-        return {"reason": reason, "url": step["url"], "owner": step["owner"]}
-    return {"reason": reason, "url": "", "owner": repo.split("/", 1)[0]}
-
-
-def facts(
-    keys: Keys,
-    target: Target,
-    *,
-    epoch: int,
-    tag: str,
-    head_sha: str,
-    reason: str | None,
-    web_url: str,
-    fork: str,
-) -> dict[str, Any]:
-    """`auto_fix.facts` of a conflict (module docstring; `auto_fix_facts`: `unwritable` and `sealed_step` null when the
-    branch is writable)."""
-    found: dict[str, Any] = {
-        "head_key": prnotice.fix_head_key(keys.head, head_sha=head_sha, tag=tag),
-        "writable": reason is None,
-        "unwritable": None,
-        "sealed_step": None,
-    }
-    if reason is not None:
-        step = step_of(reason, web_url=web_url, repo=target.repo, fork=fork)
-        found["unwritable"] = reason
-        found["sealed_step"] = prnotice.seal_step(
-            keys.step,
-            wg_id=target.wg_id,
-            epoch=epoch,
-            tag=tag,
-            task_id=target.task_id,
-            reason=step["reason"],
-            url=step["url"],
-            owner=step["owner"],
-        )
-    return found
-
-
-# -- carry-out -------------------------------------------------------------------------------------------------------
-
-
-def prompt_id(order_id: str, session_id: str) -> str:
-    """The stable prompt ID of an order handed to one session: the order's time with a seed of both IDs."""
-    seed = hashlib.sha256(f"conflict-fix:{order_id}:{session_id}".encode()).digest()
-    millis = int(order_id.replace("-", "")[:12], 16)
-    return uuid7(millis, seed[:10])
-
-
-PROMPT = "SELECT accepted_at IS NOT NULL FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
-
-
-async def _prompt(env: SessionEnv, order_id: str, session_id: str) -> bool | None:
-    """Whether the order's prompt for the session was accepted; None when it was never handed to it."""
+async def deliver(deliverer: Any, order: Order) -> tuple[str, str | None] | None:  # noqa: PLR0911 - one per state
+    """The order's outcome on this device after it was handed if it is due (module docstring, "Hand-over"):
+    `(outcome, code)`, None while it waits (a pause, a start, a guest that cannot be reached) or for a session this
+    device does not run as the order's task's main session."""
+    env: SessionEnv = deliverer.env
+    kept = memory(env.context)
     async with env.transaction() as conn:
-        cur = await conn.execute(PROMPT, (prompt_id(order_id, session_id), session_id))
+        session = await records.get(conn, order.session_id)
+        cur = await conn.execute(PROMPT, (order.rehand_after_s, order.prompt_id, order.session_id))
         row = await cur.fetchone()
-    return None if row is None else bool(row[0])
-
-
-async def outcome(
-    env: SessionEnv, order: Order, session: LocalSession | None, session_id: str
-) -> dict[str, Any] | None:
-    """`auto_fix.outcome` of the order for the link's session (module docstring), None while there is none."""
-    kept = memory(env.context).outcomes.get(order.id)
-    if kept is not None:
-        return kept
-    accepted = await _prompt(env, order.id, session_id)
-    if accepted is None:
+    if session is None or session.task_id != order.task_id or session.depth != 0:
+        _line(env, f"order_elsewhere order_id={order.id}")
         return None
+    if order.id in kept.refused:
+        return REFUSED, kept.refused[order.id]
+    accepted, handed, due, reached = (False, False, True, False)
+    if row is not None:
+        accepted, handed, due, reached = bool(row[0]), bool(row[1]), bool(row[2]), bool(row[3])
     if accepted:
-        return _outcome(order, TAKEN, session_id=session_id)
-    if session is None or session.state in ENDED:
-        return _outcome(order, LOST)
-    return _outcome(order, HANDED, session_id=session_id)
-
-
-def _outcome(order: Order, event: str, *, session_id: str | None = None, code: str | None = None) -> dict[str, Any]:
-    """`{id, outcome, session_id, code}` (`auto_fix_outcome`): the session only with `handed` and `taken`, the code
-    only with `refused`."""
-    return {"id": order.id, "outcome": event, "session_id": session_id, "code": code}
-
-
-def _keep(env: SessionEnv, order: Order, event: str, code: str | None = None) -> None:
-    memory(env.context).outcomes[order.id] = _outcome(order, event, code=code)
-
-
-def forget(context: Any, open_orders: set[str]) -> None:
-    """The outcomes of orders the hub no longer names are reported no more (it took them)."""
-    kept = memory(context).outcomes
-    for gone in [ident for ident in kept if ident not in open_orders]:
-        del kept[gone]
-
-
-async def carry_out(
-    deliverer: Any, target: Target, order: Order, read: Read, *, actor: str | None, rehand_s: float
-) -> None:
-    """Section 6: hand the order to the link's session on the same conflict key (`outdated` otherwise). A prompt the
-    session holds is not handed again; one an idle or suspended session left untaken for `rehand_s` (the guest withdrew
-    it) is handed again under the same prompt ID."""
-    env: SessionEnv = deliverer.env
-    if read.conflict_key != order.conflict_key:
-        _keep(env, order, OUTDATED)
-        _line(env, f"outdated session_id={target.session_id}")
-        return
-    if order.id in memory(env.context).outcomes:
-        return  # refused or outdated before: reported until the hub ends the order
+        return TAKEN, None
+    if session.state in ENDED:
+        return LOST, None
+    if handed and not (session.state in ACTIVE and due):
+        return HANDED, None  # held by the guest for the session's next step
+    if session.state not in HELD | ACTIVE or credit.deferred(env, session):
+        return (HANDED, None) if handed else None  # a start before the agent came up, or a pause: it waits
+    code = await _hand(deliverer, order, first_time=not reached)
+    if code is not None:
+        kept.refused[order.id] = code
+        return REFUSED, code
     async with env.transaction() as conn:
-        session = await records.get(conn, target.session_id)
-        cur = await conn.execute(
-            "SELECT accepted_at IS NOT NULL, created_at FROM runner.platform_prompt WHERE prompt_id = %s"
-            " AND session_id = %s",
-            (prompt_id(order.id, target.session_id), target.session_id),
-        )
-        handed = await cur.fetchone()
-    if session is None or session.state not in HELD | ACTIVE or credit.deferred(env, session):
-        return  # ended (the hub wakes the task), not started yet, or held by a pause like a person's prompt
-    if handed is not None and (
-        handed[0] or session.state not in ACTIVE or (datetime.now(UTC) - handed[1]).total_seconds() <= rehand_s
-    ):
-        return  # taken, or held by the guest for the session's next step
-    text = fix_instruction.ordered(
-        target.repo,
-        target.number,
-        base_ref=read.base_ref,
-        base_sha=read.base_sha,
-        head_sha=read.head_sha,
-        order_id=order.id,
-    )
-    refused = await _hand(deliverer, target, order, text, actor=actor, first_time=handed is None, read=read)
-    if refused is not None:
-        _keep(env, order, REFUSED, refused)
+        cur = await conn.execute(PROMPT, (order.rehand_after_s, order.prompt_id, order.session_id))
+        after = await cur.fetchone()
+    return (HANDED, None) if after is not None and after[1] else None
 
 
-async def _hand(
-    deliverer: Any, target: Target, order: Order, text: str, *, actor: str | None, first_time: bool, read: Read
-) -> str | None:
+async def _hand(deliverer: Any, order: Order, *, first_time: bool) -> str | None:  # noqa: PLR0911 - one per step
     """Hand the order under the deliverer's lock (waited for: a person's waiting prompt does not come first), resumed
-    when suspended; the guest's refusal code, None when it was handed or must wait for a later round."""
+    when suspended; the refusal's code, None when it was handed or must wait for a later round."""
     env: SessionEnv = deliverer.env
-    session_id = target.session_id
-    ident = prompt_id(order.id, session_id)
+    session_id = order.session_id
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:
             current = await records.get(conn, session_id)
@@ -374,51 +281,134 @@ async def _hand(
             return None
         async with env.transaction() as conn:
             current = await records.get(conn, session_id)
-        row = None if current is None else await vm_running(env, current)
-        if current is None or row is None:
+        vm = None if current is None else await vm_running(env, current)
+        if current is None or vm is None:
             return None
         async with env.transaction() as conn:
-            acts = await acting.still_acting(env.context, conn, session_id, actor)
-            await acting.continuation(
-                conn, session_id=session_id, prompt_id=ident, actor_id=acts, cause=CAUSE, priority=order.priority
-            )
+            cur = await conn.execute(HAND, (order.prompt_id, session_id, CAUSE, order.priority, order.hold_s))
+            written = await cur.fetchone()
+        if written is None:
+            _line(env, f"refused session_id={session_id} order_id={order.id} code={REUSED}")
+            return REUSED
         try:
-            async with await env.client(row) as guest:
-                await guest.register_prompt(session_id, ident, text, speaker.platform_line(LINE, text), first=True)
+            async with await env.client(vm) as guest:
+                line = speaker.platform_line(LINE, order.text)
+                await guest.register_prompt(session_id, order.prompt_id, order.text, line, first=True)
         except GuestRefused as refused:
             code = UNSUPPORTED if speaker.refused_by_older_guest(refused) else str(refused.error)
-            await _release(env, ident, session_id)
-            _line(env, f"refused session_id={session_id} vm_id={row.id} code={code}")
+            await _release(env, order, first_time)
+            _line(env, f"refused session_id={session_id} vm_id={vm.id} code={code}")
             return code
         except (GuestError, RunnerError) as exc:
+            await _release(env, order, first_time)
             _line(env, f"hand_failed session_id={session_id} code={exc.code}")
             return None
         if first_time:
             async with env.transaction() as conn:
-                await session_event(conn, env.outbox, current, kind=EVENT, body=chat(target, order, read), ts=env.at())
-    _line(env, f"handed session_id={session_id} state={current.state}")
+                await session_event(conn, env.outbox, current, kind=EVENT, body=chat(order), ts=env.at())
+    _line(env, f"handed session_id={session_id} order_id={order.id} state={current.state}")
     return None
 
 
-async def _release(env: SessionEnv, ident: str, session_id: str) -> None:
-    """A prompt the guest refused holds no person's prompt (`prompts.deliver.PRIORITY_OPEN`)."""
+async def _release(env: SessionEnv, order: Order, first_time: bool) -> None:
     async with env.transaction() as conn:
-        await conn.execute(
-            "UPDATE runner.platform_prompt SET priority = NULL WHERE prompt_id = %s AND session_id = %s",
-            (ident, session_id),
-        )
+        await conn.execute(RELEASE, (first_time, order.prompt_id, order.session_id))
 
 
-def chat(target: Target, order: Order, read: Read) -> dict[str, Any]:
-    """The body of the sealed chat event `pr.fix_instruction` (ADR-1088 section 10)."""
+def chat(order: Order) -> dict[str, Any]:
+    """The body of the sealed chat event `pr.fix_instruction` (ADR-1088 section 10), from the order the hub handed."""
     return {
         "order_id": order.id,
-        "repo": target.repo,
-        "number": target.number,
-        "head_sha": read.head_sha,
-        "base_ref": read.base_ref,
-        "base_sha": read.base_sha,
+        "repo": order.chat.repo,
+        "number": order.chat.number,
+        "head_sha": order.chat.head_sha,
+        "base_ref": order.chat.base_ref,
+        "base_sha": order.chat.base_sha,
         "instruction_version": fix_instruction.INSTRUCTION_VERSION,
         "priority": order.priority,
-        "session_id": target.session_id,
+        "session_id": order.session_id,
     }
+
+
+# -- the outcome -----------------------------------------------------------------------------------------------------
+
+
+async def report(env: SessionEnv, order: Order, outcome: str, code: str | None) -> None:
+    """`POST /v1/device/fix-orders/{id}` `{outcome, session_id, code}` once per outcome (`Memory.reported`); a refusal
+    of the hub (the order is no longer open) counts as told, a hub that cannot be reached is told with the next
+    fetch."""
+    sync = runtime(env.context)
+    kept = memory(env.context)
+    told = (outcome, order.session_id, code)
+    if sync is None or kept.reported.get(order.id) == told:
+        return
+    body = {"outcome": outcome, "session_id": order.session_id, "code": code}
+    try:
+        await sync.client.request("POST", f"{TARGET}/{order.id}", body)
+    except HubRefusal as refused:
+        _line(env, f"report_refused order_id={order.id} code={refused.code}")
+    except HubTransportError as failed:
+        _line(env, f"report_failed order_id={order.id} error={type(failed).__name__}")
+        return
+    kept.reported[order.id] = told
+
+
+def forget(context: Any, listed: set[str]) -> None:
+    """What is kept of orders the hub no longer lists goes (it ended them)."""
+    kept = memory(context)
+    for kept_map in (kept.reported, kept.refused):
+        for gone in [ident for ident in kept_map if ident not in listed]:
+            del kept_map[gone]
+
+
+async def run_once(deliverer: Any) -> int:
+    """One fetch: every order handed if due and its outcome reported; the number of orders the hub listed. A failure
+    of one order is logged and ends only that order's round."""
+    env: SessionEnv = deliverer.env
+    orders = await fetch(env)
+    if orders is None:
+        return 0
+    forget(env.context, {order.id for order in orders})
+    for order in orders:
+        try:
+            found = await deliver(deliverer, order)
+            if found is not None:
+                await report(env, order, *found)
+        except Exception as exc:  # this order only: the next fetch carries it again
+            _line(env, f"order_failed order_id={order.id} error={type(exc).__name__}")
+    return len(orders)
+
+
+# -- the task --------------------------------------------------------------------------------------------------------
+
+WAKE_ATTRIBUTE = "github_autofix_wake"
+
+
+def _wake(context: Any) -> asyncio.Event:
+    found = getattr(context, WAKE_ATTRIBUTE, None)
+    if not isinstance(found, asyncio.Event):
+        found = asyncio.Event()
+        setattr(context, WAKE_ATTRIBUTE, found)
+    return found
+
+
+async def hint(context: Any, _hint: Mapping[str, object]) -> None:
+    """The hint `fix_order_now {}`: the orders are fetched at once (`run`). It carries nothing and is never trusted."""
+    _wake(context).set()
+
+
+async def run(context: Any) -> None:
+    """The daemon task `github_fix_orders`: a fetch with every hint `fix_order_now`, and for a lost hint with the branch
+    keeper's tick (`keeper.TICK_S`); nothing while the device is not enrolled (no deliverer). A failing fetch is logged
+    and the loop goes on."""
+    wake = _wake(context)
+    while not context.stopping.is_set():
+        await events.until(context, wake, keeper.TICK_S)
+        wake.clear()
+        try:
+            deliverer = deliverer_for(context)
+            if deliverer is not None:
+                await run_once(deliverer)
+        except Exception as exc:
+            context.log.write(f"runner.github autofix_tick_failed error={type(exc).__name__}\n")
+            context.log.flush()

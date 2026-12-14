@@ -129,19 +129,11 @@ differently on the same tip was never told.
    longer awaits - it took their outcomes although the report's answer was lost, or no link waits for them any more,
    so no report would ever carry them again - are marked reported (`automerge.settle`), and the wipe of a closed task
    is held by them no more (`taskwipe.wipe`, gate `auto_merge`).
-
-9. **Auto-fix** (ADR-1088, `autofix`): an assignment item that carries `auto_fix` names whether the hub's auto-fix is
-   in effect for the link and its open order "fix merge conflicts" (`Link.fix`, `Link.ordered`); an item without it is
-   read and reported exactly as before. A confirmed conflict of a link in effect is reported with its facts (head key,
-   whether the task's identity could write the head branch, and else why and the sealed step that unblocks it,
-   `_facts`). An open order is carried out on the conflict key the round read (`autofix.carry_out`, as priority 1:
-   `first` at the guest, the deliverer's lock waited for, no person's prompt handed meanwhile); a pull request read
-   clean, merged or closed makes it `outdated`; its outcome (`handed`, `taken`, `lost`, `outdated`, `refused`) goes
-   with the link's item, and a taken order counts as told. While an order is open the link's conflict gets no notice of
-   the watch, the keeper or a relay (`extra` takes it out of the keeper's candidates): one prompt per conflict. An
-   order the hub makes in its answer is carried out right after the report on a fresh read (`ordered_now`); `again_s`
-   of an answer item is carried out as one more read of the link that many seconds later (`again`); the hint
-   `pr_watch_now` runs the round early (`hint`).
+9. **Auto-fix** (ADR-1088 section 6): an assignment item whose `auto_fix {open}` is true has an open order "fix merge
+   conflicts" of the hub, which the device hands by itself (`github.autofix`, no GitHub read). While it is open the
+   link's conflict is read and reported as before, with `handed`, but neither the watch, a relayed notice nor the
+   keeper hands a notice of it, and nothing is sealed for a start (`Link.fixing`; `extra` takes the link out of the
+   keeper's candidates): one prompt per conflict. An item without `auto_fix` is read and told exactly as before.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -153,8 +145,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -165,7 +156,7 @@ from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
-from agent_runner.github import autofix, automerge, events, keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
+from agent_runner.github import automerge, keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
@@ -238,21 +229,9 @@ class Link:
     tell: bool = False
     """The hub orders this link's conflict told by the watch itself (`tell` of the assignment item, ADR-608 amendment
     2026-12-12): also an idle or suspended session gets the round's notice, not only the keeper's (step 4)."""
-    fix: autofix.Plan | None = None
-    """The item's `auto_fix` (step 9, ADR-1088), None when the hub sent none."""
-    fix_keys: autofix.Keys | None = None
-    """`k_fix_head` and `k_fix_step` of the link's workgroup epoch, for a link that carries `auto_fix`."""
-
-    @property
-    def ordered(self) -> autofix.Order | None:
-        """The hub's open order "fix merge conflicts" of the link (step 9), None when there is none."""
-        return None if self.fix is None else self.fix.order
-
-    @property
-    def silent(self) -> bool:
-        """The hub orders the fix of this link's conflict (`ordered`) or assigns the link for reading only (`read_only`,
-        ADR-1088 decision 2): the watch, a relay and the keeper hand no notice of its conflict, nothing is sealed."""
-        return self.fix is not None and (self.fix.order is not None or self.fix.read_only)
+    fixing: bool = False
+    """The item's `auto_fix.open`: the hub's order "fix merge conflicts" of the link is open, so its conflict gets no
+    notice of the watch, a relay or the keeper (step 9)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -285,12 +264,6 @@ class Found:
     reason: str | None = None
     """Why the round did not read the link (`checking`) or did not tell its conflict (`conflict`), reported with it
     (step 5; the hub's `DEVICE_REASONS`): what happened, never a choice of the device."""
-    head_sha: str = ""
-    head_ref: str = ""
-    base_ref: str = ""
-    """The head and the base branch of a conflict (step 9: the facts and the reason line of the hub's order)."""
-    facts: dict[str, Any] | None = None
-    """`auto_fix.facts` of a confirmed conflict of a link with auto-fix in effect (step 9, `_facts`)."""
 
 
 @dataclass
@@ -310,9 +283,6 @@ class Memory:
     """Candidate key -> when a round last read the pull request `clean` (`_clean_since`): a keeper row of a conflict
     made before that is one the session fixed, so a conflict now is new, also on a base tip and with files the session
     was told before (`_conflict_row`, `_knows`); a row made after it is the current conflict, whoever handed it."""
-    awaited: dict[tuple[str, str, int], str] = field(default_factory=dict)
-    """Candidate key -> the conflict key of a link with auto-fix in effect whose first report waited for the hub's
-    answer before the watch tells it (`_awaits_order`, step 9)."""
 
 
 def memory(context: Any) -> Memory:
@@ -331,14 +301,14 @@ def extra(context: Any, local: list[keeper.Candidate]) -> list[keeper.Candidate]
     """The assigned links the keeper's own query does not name, as its candidates (step 1); never a pull request a task
     only continues (step 1a), whose branch the keeper must not merge into. A link with an open order of the hub (step
     9) is no candidate of the keeper at all: it is also taken out of `local`, the keeper's own candidates, so the keeper
-    hands no conflict notice beside the order (one prompt per conflict)."""
+    hands no conflict notice beside the order."""
     kept = memory(context)
-    ordered = {link.candidate_key for link in kept.links if link.silent and not link.local_only}
-    local[:] = [item for item in local if item.key() not in ordered]
-    known = {item.key() for item in local}
+    fixing = {link.candidate_key for link in kept.links if link.fixing and not link.local_only}
+    local[:] = [item for item in local if item.key() not in fixing]
+    known = {item.key() for item in local} | fixing
     found: list[keeper.Candidate] = []
     for link in kept.links:
-        if link.local_only or link.candidate_key in known or link.candidate_key in ordered:
+        if link.local_only or link.candidate_key in known:
             continue
         known.add(link.candidate_key)
         found.append(
@@ -383,7 +353,6 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         return None
     told, kept_state = item.get("told_key"), item.get("state")
     merging = "auto_merge" in item
-    plan = autofix.plan_of(item)
     return Link(
         wg_id,
         epoch,
@@ -401,8 +370,7 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         auto_merge=item.get("auto_merge"),
         merge_keys=automerge.keys_of(workgroup_key) if merging else None,
         tell=item.get("tell") is True,
-        fix=plan,
-        fix_keys=None if plan is None else autofix.keys_of(workgroup_key),
+        fixing=_field(item.get("auto_fix"), "open") is True,
     )
 
 
@@ -941,33 +909,15 @@ def _lost(session: LocalSession, notified_at: datetime) -> bool:
     return session.state in keeper.ACTIVE and (datetime.now(UTC) - notified_at).total_seconds() > REHAND_S
 
 
-async def _commits(
-    client: GitHubClient, link: Link, pull: dict[str, Any], found: Found
-) -> tuple[dict[str, str], str, str, str]:
-    """The head, the base branch, its current tip and the conflict key of that tip and head, kept in `found` as well
-    (step 3)."""
-    head, base_ref = pulls.ref_of(pull.get("head")), ops.obj(pull.get("base")).get("ref")
-    if not branch_valid(base_ref):
-        raise ops.invalid()  # as the keeper's `read`: a base ref GitHub should never answer
-    base_ref = str(base_ref)
-    base_sha = await merge_base._tip(client, link.repo, base_ref)
-    found.base_sha, found.head_sha, found.head_ref, found.base_ref = base_sha, head["sha"], head["ref"], base_ref
-    key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
-    found.conflict_key = key
-    return head, base_ref, base_sha, key
-
-
-def _unsaid(link: Link, found: Found, confirmed: bool) -> bool:
-    """The round tells nothing of this conflict (step 3 and 9): not confirmed yet (`checking` with `pending`, reported
-    once it is), the hub's open order is its one prompt (no notice of the watch or a relay), or the link is read for the
-    hub only (`read_only`: told to nobody, sealed for nobody)."""
-    if not confirmed:
-        found.state, found.conflict_key, found.reason = CHECKING, None, REASON_PENDING
-    elif link.ordered is not None:
+def _untold(link: Link, found: Found) -> None:
+    """A conflict the round tells nothing of: the hub's open order is its prompt (step 9, reported `handed`), or there
+    is nothing to tell yet (`_conflict_row`: `checking` with `pending`, reported once there is)."""
+    if link.fixing:
         found.handed, found.reason = True, REASON_HANDED
-    elif link.silent:
-        found.handed = True
-    return not confirmed or link.silent
+        return
+    found.state = CHECKING
+    found.conflict_key = None
+    found.reason = REASON_PENDING
 
 
 async def _deliver(
@@ -991,15 +941,25 @@ async def _deliver(
     protected in the workgroup), so the watch tells an idle or suspended session itself; `clean_since`: when the pull
     request was last read `clean` (`_conflict_row`, `_knows`)."""
     env: SessionEnv = deliverer.env
-    head, base_ref, base_sha, conflict = await _commits(client, link, pull, found)
+    head, base_ref = pulls.ref_of(pull.get("head")), ops.obj(pull.get("base")).get("ref")
+    if not branch_valid(base_ref):
+        raise ops.invalid()  # as the keeper's `read`: a base ref GitHub should never answer
+    base_ref = str(base_ref)
+    base_sha = await merge_base._tip(client, item.repo, base_ref)
+    found.base_sha = base_sha
+    found.conflict_key = prnotice.conflict_key(link.mac, base_sha=base_sha, head_sha=head["sha"], tag=link.tag)
     acts = await _acting(env, session.id, relay_actor)
     tells = _watch_tells(link, session) or (keeper_skips and session.state in keeper.ACTIVE)
-    # with an open order of the hub, or read only (step 9), the keeper holds no candidate of the link (`extra`)
-    keeper_tells = not tells and not link.silent
-    row = await _conflict_row(
-        env, client, item, base_sha, head["sha"], keeper_tells=keeper_tells, clean_since=clean_since
+    # the hub's open order is the one prompt of the conflict (step 9): no row to tell, no notice, no relay, no seal
+    row = (
+        None
+        if link.fixing
+        else await _conflict_row(
+            env, client, item, base_sha, head["sha"], keeper_tells=not tells, clean_since=clean_since
+        )
     )
-    if _unsaid(link, found, row is not None) or row is None:
+    if row is None:
+        _untold(link, found)
         return
     _outcome, _head, paths, created, notified = row  # `_conflict_row` answers the row of this head
     notice = keeper.prompt_id(item, base_sha, created)
@@ -1033,17 +993,15 @@ async def _deliver(
             )
         keeper.seen(env.context).pop(item.key(), None)
         keeper.quiet_heads(env.context).pop(item.key(), None)
-    # the hub's answer to this report may order the fix (step 9): one prompt per conflict, no notice or relay before it
-    waits = _awaits_order(env.context, link, conflict)
-    if relaying and not waits and session.state not in ENDED:
+    if relaying and session.state not in ENDED:
         # the text a relayed notice of this row is handed with (`relayed`): the row's own, one text per prompt ID
         found.text, found.untold = await _notice(
             env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
         )
-    if waits or not tells:
+    if not tells:
         # an idle or suspended session of an assigned link with an acting person is told by the keeper's round that
         # follows (step 4), or by a notice the hub relays for it (step 6)
-        found.reason = REASON_WAITING if waits else REASON_KEEPER
+        found.reason = REASON_KEEPER
         return
     if session.state in ENDED:
         if not link.local_only:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
@@ -1053,7 +1011,7 @@ async def _deliver(
                 link,
                 item,
                 actor=acts,
-                conflict=conflict,
+                conflict=found.conflict_key,
                 branch=head["ref"],
                 base_ref=base_ref,
                 base_sha=base_sha,
@@ -1189,9 +1147,6 @@ async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None
                     relaying=relaying,
                     clean_since=_clean_since(kept, link),
                 )
-            if link.fix is not None and link.fix.in_effect and found.state == CONFLICT and found.conflict_key:
-                own_fork = kept.own_forks.get(link.candidate_key, "")
-                found.facts = _facts(link, found, client, identity=bool(data), settings=settings, own_fork=own_fork)
             return found
     except ops.NotConnected:
         return Found(CHECKING, reason=REASON_NOT_CONNECTED)
@@ -1267,7 +1222,6 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
     row of the conflict counts as handed; the round that finds its agent took it reports it as told)."""
     env: SessionEnv = deliverer.env
     stale = found.state != CONFLICT or found.told or found.handed or found.conflict_key != notice.get("conflict_key")
-    stale = stale or found.reason == REASON_WAITING  # something comes first (a person, a pause, the hub's answer)
     if stale or notice.get("session_id") != link.session_id or notice.get("task_id") != link.task_id:
         return False  # resolved, a newer conflict, told or handed meanwhile, or not this link's session
     opened = _opened(env, link, notice, found)
@@ -1334,187 +1288,10 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
         _line(env, f"failed session_id={link.session_id} error={type(exc).__name__}")
     if link.local_only:
         return None
-    found = found or Found(CHECKING, reason=reason)
-    fixed = None if link.fix is None else await _auto_fix(deliverer, link, found)
-    item = _item(link, found, link.session_id)
-    if fixed is not None:
-        item["auto_fix"] = fixed
+    item = _item(link, found or Found(CHECKING, reason=reason), link.session_id)
     if link.merging:
         item["auto_merge"] = await _auto_merge(env, link)
     return item
-
-
-# -- step 9: the hub's order "fix merge conflicts" (ADR-1088) --------------------------------------------------------
-
-
-def _facts(
-    link: Link, found: Found, client: GitHubClient, *, identity: bool, settings: Any, own_fork: str
-) -> dict[str, Any] | None:
-    """`auto_fix.facts` of the round's confirmed conflict (`autofix.facts`), None when the link has no keys.
-    `own_fork`: the fork the task opened the pull request from with its identity (`Memory.own_forks`), "" when none:
-    `github.merge_base` writes a fork's head only in the task's own fork (`merge_base._own_fork`)."""
-    if link.fix_keys is None:
-        return None
-    reason = autofix.unwritable(
-        identity=identity,
-        allowed=settings.allows(link.repo),
-        fork=found.fork,
-        own_fork=own_fork,
-        head_ref=found.head_ref,
-        protected_branches=settings.protected_branches,
-    )
-    return autofix.facts(
-        link.fix_keys,
-        link,
-        epoch=link.epoch,
-        tag=link.tag,
-        head_sha=found.head_sha,
-        reason=reason,
-        web_url=client.web_url,
-        fork=found.fork,
-    )
-
-
-def _awaits_order(context: Any, link: Link, conflict: str) -> bool:
-    """A conflict of a link with auto-fix in effect is told by the watch only after the hub answered its first report
-    (step 9): the answer may order the fix, which is then the one prompt of the conflict (`ordered_now`); without an
-    order the next round tells it as before (ADR-608). True the first time the round reads this conflict key."""
-    if link.fix is None or not link.fix.in_effect:
-        return False
-    awaited = memory(context).awaited
-    if awaited.get(link.candidate_key) == conflict:
-        return False
-    awaited[link.candidate_key] = conflict
-    return True
-
-
-async def _auto_fix(deliverer: Any, link: Link, found: Found) -> dict[str, Any] | None:
-    """The `auto_fix {facts, outcome}` of a link's report item (step 9): the hub's open order carried out on the
-    conflict key the round read (`autofix.carry_out`; a pull request read clean, merged or closed is `outdated`), then
-    its outcome; a taken order counts as told (`told_session_id`). None for a plan without effect and without order."""
-    env: SessionEnv = deliverer.env
-    plan, order = link.fix, link.ordered
-    if plan is None or (not plan.in_effect and order is None):
-        return None
-    outcome = None
-    if order is not None:
-        try:
-            if plan.in_effect and found.state == CONFLICT and found.conflict_key is not None:
-                read = autofix.Read(found.conflict_key, found.head_sha, found.base_ref, found.base_sha)
-                await autofix.carry_out(
-                    deliverer, link, order, read, actor=await _actor(env, link.session_id), rehand_s=REHAND_S
-                )
-            elif plan.in_effect and found.state in (CLEAN, MERGED, CLOSED):
-                await autofix.carry_out(deliverer, link, order, autofix.Read(None), actor=None, rehand_s=REHAND_S)
-            async with env.transaction() as conn:
-                session = await records.get(conn, link.session_id)
-            outcome = await autofix.outcome(env, order, session, link.session_id)
-        except Exception as exc:  # this link's order only: the next round carries it out again
-            _line(env, f"auto_fix_failed session_id={link.session_id} error={type(exc).__name__}")
-        taken = outcome is not None and outcome["outcome"] == autofix.TAKEN
-        if taken and found.state == CONFLICT and found.conflict_key == order.conflict_key:
-            found.told, found.reason = True, None  # a taken order counts as told (ADR-608, `told_session_id`)
-    return {"facts": found.facts, "outcome": outcome}
-
-
-async def ordered_now(deliverer: Any, links: list[Link], answers: list[dict[str, Any]]) -> None:
-    """Step 9 after the report: an order the hub makes in its answer (`auto_fix.order` of an answer item) is carried
-    out at once, on the conflict key read again right before (`_fresh`); its outcome goes with the next report."""
-    env: SessionEnv = deliverer.env
-    known = {link.report_key: link for link in links if not link.local_only}
-    for answer in answers:
-        key = _notice_key(answer)
-        link = None if key is None else known.get(key)
-        order = autofix.order_of(_field(answer.get("auto_fix"), "order"))
-        if link is None or order is None or link.fix is None or not link.fix.in_effect:
-            continue
-        # the keeper's round of this tick holds no candidate of the link any more (`extra`): one prompt per conflict
-        kept = memory(env.context)
-        ordered = replace(link, fix=autofix.Plan(True, order))
-        kept.links = [ordered if known_link is link else known_link for known_link in kept.links]
-        try:
-            read = await _fresh(deliverer, link)
-            if read is None:
-                continue
-            await autofix.carry_out(
-                deliverer, link, order, read, actor=await _actor(env, link.session_id), rehand_s=REHAND_S
-            )
-        except Exception as exc:  # this order only: the next assignment carries it again
-            _line(env, f"auto_fix_failed session_id={link.session_id} error={type(exc).__name__}")
-
-
-async def _fresh(deliverer: Any, link: Link) -> autofix.Read | None:
-    """The conflict key of the pull request as it is now (head, current base tip); `Read(None)` when it ended or merges;
-    None when it cannot be read now (no session here, no identity, GitHub has not computed it)."""
-    env: SessionEnv = deliverer.env
-    scope = await _scope(env, link)
-    if scope is None:
-        return None
-    _session, scoped, data, _settings = scope
-    async with ops.identity_client(env.context, scoped, data) as client:
-        pull = await pulls.read_pull(client, link.repo, link.number)
-        if _ended(pull) is not None or _mergeable(pull) == CLEAN:
-            return autofix.Read(None)
-        if _mergeable(pull) == CHECKING:
-            return None
-        found = Found(CONFLICT)
-        await _commits(client, link, pull, found)
-    return autofix.Read(found.conflict_key, found.head_sha, found.base_ref, found.base_sha)
-
-
-def _again_s(answer: dict[str, Any]) -> int | None:
-    """`again_s` of an answer item: the hub's order to read the link once more that many seconds later (ADR-1088
-    section 2 point 2); None when there is none or it is no positive whole number."""
-    value = answer.get("again_s")
-    if value is None:
-        value = _field(answer.get("auto_fix"), "again_s")
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        return None
-    return value
-
-
-AGAIN_ATTRIBUTE = "_watch_again"
-
-
-def again(deliverer: Any, links: list[Link], answers: list[dict[str, Any]]) -> None:
-    """Carry out the hub's `again_s` (`_again_s`): one more read of the link that many seconds later, outside the tick
-    (`_reread`); one waiting read per link, a newer order replaces it. The device decides no time of its own."""
-    env: SessionEnv = deliverer.env
-    known = {link.report_key: link for link in links if not link.local_only}
-    waiting: dict[tuple[str, int, str], asyncio.Task[None]] = getattr(env.context, AGAIN_ATTRIBUTE, None) or {}
-    setattr(env.context, AGAIN_ATTRIBUTE, waiting)
-    for answer in answers:
-        key = _notice_key(answer)
-        seconds = _again_s(answer)
-        if key is None or seconds is None or key not in known:
-            continue
-        running = waiting.get(key)
-        if running is not None and not running.done():
-            running.cancel()
-        waiting[key] = asyncio.get_running_loop().create_task(_reread(deliverer, known[key], seconds))
-
-
-async def _reread(deliverer: Any, link: Link, seconds: int) -> None:
-    """One read of the link `seconds` later (`again`), reported alone, with what its answer orders carried out."""
-    env: SessionEnv = deliverer.env
-    await env.context.host.sleep(seconds)
-    try:
-        item = await _one(deliverer, link)
-        if item is None:
-            return
-        answers = await report(deliverer, [item])
-        await answered(env, [link], [item], answers)
-        await ordered_now(deliverer, [link], answers)
-        again(deliverer, [link], answers)
-    except Exception as exc:  # this read only: the tick reads the link again
-        _line(env, f"again_failed session_id={link.session_id} error={type(exc).__name__}")
-
-
-async def hint(context: Any, _hint: Mapping[str, object]) -> None:
-    """The hint `pr_watch_now` (ADR-1088 section 2 point 3): a base of a link with auto-fix in effect may have moved;
-    the watch's round runs as if a `push` event asked for it (`events.keeper_pause`). It carries nothing and is never
-    trusted."""
-    events.feed_for(context).keeper.set()
 
 
 # -- step 7: auto-merge ----------------------------------------------------------------------------------------------
@@ -1662,7 +1439,7 @@ async def run_once(deliverer: Any) -> int:
     # what the rounds keep per pull request is kept only for this tick's links, so it never grows with the sessions
     # the daemon ever held
     current = {link.candidate_key for link in links}
-    for kept_map in (kept.forks, kept.clean_at, kept.sealed, kept.awaited, _unconfirmed(env.context)):
+    for kept_map in (kept.forks, kept.clean_at, kept.sealed, _unconfirmed(env.context)):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
     kept.links = links
@@ -1681,12 +1458,7 @@ async def run_once(deliverer: Any) -> int:
     with pullbatch.running(batch):
         items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
     items += [entry for item in unopened if (entry := await _unopened(env, item)) is not None]
-    # the outcomes of the device's own reads are reported while the hub names their order (step 9)
-    autofix.forget(env.context, {order.id for link in links if (order := link.ordered) is not None})
     if items:
-        answers = await report(deliverer, items)
-        await answered(env, links, items, answers)
-        await ordered_now(deliverer, links, answers)
-        again(deliverer, links, answers)
+        await answered(env, links, items, await report(deliverer, items))
     await settled(deliverer)
     return len(items)

@@ -210,14 +210,15 @@ No device measures facts, seals a step or builds a text any more.
 
 The hub hands an order to the device of the responsible task's newest main session:
 
-- `GET /v1/device/fix-orders` answers the device the open orders of the sessions it runs: `{id, task_id, session_id, priority, text, prompt_id}`; the hub sends the content-free hint `fix_order_now` to that device when it makes or re-opens an order.
-- The prompt ID is derived from the order's ID (`autofix.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it once.
+- `GET /v1/device/fix-orders` answers the device the open orders of the sessions it runs: `{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}` (section 13); the hub sends the content-free hint `fix_order_now` to that device when it makes or re-opens an order.
+- The prompt ID is derived by the hub from the order's ID and the session's ID (`autofix.prompt_id`), so a repeated hand-over to the same session is the same prompt and the guest takes it once, and a new session of the same order gets a prompt ID of its own.
+- The hub sets both times of the hand-over on the order, the device sets none (E-76): `rehand_after_s`, after which an order an idle or suspended session left untaken (the guest withdrew it) is handed again, and `hold_s`, how long a person's prompt not handed yet waits behind a handed order that is not accepted.
 - The device (`agent_runner.github.autofix.deliver`) hands the text, unchanged, by the state of the session:
   - `working`, `agent_starting`, `prompt_delivering`: to the guest at once with `first: true`.
     The guest's queue (`agent_guest.delivery.Delivery.submit`) puts a `first` prompt behind the prompt it is typing now and ahead of every other waiting one.
     The guest tells the agent with its next tool answer to end its turn (#498, `agent_guest.waiting`): the session finishes the step it is in, never in the middle of a tool call.
   - `idle`, `suspended`: at once with `first: true`, resumed when suspended (`watch._hand`).
-    Unlike a notice it does not yield to a person's waiting prompt: it waits for the deliverer's lock instead of skipping the round, and the deliverer (`agent_runner.prompts.deliver`) registers no person's prompt for a session while a priority-1 platform prompt of it is handed and not accepted (`runner.platform_prompt.priority`).
+    Unlike a notice it does not yield to a person's waiting prompt: it waits for the deliverer's lock instead of skipping the round, and the deliverer (`agent_runner.prompts.deliver`) registers no person's prompt for a session while a priority-1 platform prompt of it is handed and not accepted, until the end of the order's `hold_s` (`runner.platform_prompt.priority` and `hold_until`).
     The person's prompt follows right after the fix's turn, in its own order.
   - `failed`, `stopped`, `stopping`: nothing is handed; the device reports `lost`, and the hub wakes the task (section 6a).
 - `POST /v1/device/fix-orders/{id}` takes the outcome `handed` (with `session_id`), `taken` (its platform prompt was accepted, `watch._accepted`), `lost` (the session ended before its agent took it) or `refused` (with the guest's code).
@@ -318,7 +319,7 @@ It takes its rows `FOR UPDATE SKIP LOCKED` in the lock order of ADR-608 (the tas
   - `hub.pr_fix_state (pull_id, version, decided_at)`: the newest `version` of `hub.pull` decided, the lock row of section 4;
   - the kind `pr.conflict_unfixable` in `notification_kind_check`, built on the newest migration that changes that constraint (task `01a273cf`'s notices add kinds too: the second to merge requires the first).
   The first version's columns `pr_link_watch.pending_reads` and `recheck_at` and the table `pr_link_watch_hint` are not created.
-- Runner migration (series `runner`, an ID): the column `runner.platform_prompt.priority`.
+- Runner migration (series `runner`, an ID): the cause `fix_order` and the columns `priority`, `handed_at` and `hold_until` of `runner.platform_prompt`.
 - The hub deletes nothing of it (E-66): an order ends by its state, a setting changes in place.
 - Contracts: `contracts/api/objects.json` (`fix_order`, `fix_order_outcome`, `auto_fix`, `notification_kind`), `enums/auto-fix-states.json`, `enums/auto-fix-reasons.json` and the change note `contracts/changes/PR-AUTO-FIX.md`.
 - Specifications: 03-api.md section 6.1 (the device routes), 04-crypto.md section 7 (the order's text and keys in the clear, and I-3 if the owner decides D-1 so), 05-runner.md section 11.5.
@@ -329,8 +330,15 @@ It takes its rows `FOR UPDATE SKIP LOCKED` in the lock order of ADR-608 (the tas
 Parts build against these shapes; `contracts/changes/PR-AUTO-FIX.md` and `contracts/api/objects.json` hold them exactly.
 Every field below exists only while the switch is on.
 
-- `GET /v1/device/fix-orders` answers `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat}]}`, `chat` being `{repo, number, head_sha, base_ref, base_sha}` for the sealed chat event; the device hint `fix_order_now` `{type}` has no content.
-- `POST /v1/device/fix-orders/{id}` takes `{outcome, session_id, code}`, `outcome` one of `handed`, `taken`, `lost`, `refused`, and answers `{state}`.
+- `GET /v1/device/fix-orders` answers `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`; an order with any field missing or malformed is not handed:
+  - `id` a UUIDv7; `task_id`, `session_id` and `prompt_id` UUIDs; `priority` 1; `text` the hub-built instruction (not empty);
+  - `chat` `{repo, number, head_sha, base_ref, base_sha}` for the sealed chat event: `repo` `<owner>/<name>`, `number` at least 1, both commits 40 lower-case hex characters, `base_ref` a valid branch name;
+  - `rehand_after_s` and `hold_s` whole seconds from 1 to 86400.
+- The device hint `fix_order_now` `{type}` has no content.
+- `POST /v1/device/fix-orders/{id}` takes `{outcome, session_id, code}` and answers `{state}`:
+  - `outcome` one of `handed`, `taken`, `lost`, `refused`, and `session_id` the order's session with every outcome;
+  - `code` the guest's refusal code with `refused` (`guest_unsupported` for an older guest without `first`, `prompt_id_reused` when another session of the device holds the prompt ID), null otherwise;
+  - the device sends each outcome once per order and takes a refusal (`4xx`) as told.
 - ADR-608's assignment item of `GET /v1/device/pr-watch` carries `auto_fix {open}` and nothing else.
 - Reads and the frame `pr_watch`: `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{reason, url}` or null.
 - `PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix` takes `{setting}` and answers the pull request's `auto_fix`.

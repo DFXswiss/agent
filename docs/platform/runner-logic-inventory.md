@@ -5193,7 +5193,7 @@ covers that.
 - Module: `src/agent_runner/github/artefacts.py`
   - Items: GA-07
 - Module: `src/agent_runner/github/autofix.py`
-  - Items: none - measures the facts of a conflict and carries out the fix the hub ordered (ADR-1088; the hub decides)
+  - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
   - Items: none - measures the facts of a pull request and carries out the merge the hub ordered (ADR-695 section 10; the hub decides)
 - Module: `src/agent_runner/github/branches.py`
@@ -5221,7 +5221,7 @@ covers that.
 - Module: `src/agent_runner/github/executors.py`
   - Items: none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - Module: `src/agent_runner/github/fix_instruction.py`
-  - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 (ADR-1088 section 9; no choice)
+  - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
 - Module: `src/agent_runner/github/fork.py`
   - Items: GA-29
 - Module: `src/agent_runner/github/gitobj.py`
