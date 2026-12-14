@@ -88,7 +88,7 @@ They are not among the calls of section 5, and no exemption applies to them.
 Four kinds of calls cannot answer within 100 ms by their nature: a live channel that stays open, a held request or long poll that waits on purpose, a transfer that is large in bytes (a body or answer declared large by a limit, or a whole file in one answer), and a call to another system inside the request.
 Only the owner decides an exemption for such a call; for a call to another system the way of section 4 (accept and return, or a job) is the proposal, and nothing here implies an exemption.
 No exemption is granted by this decision.
-Until the owner decides, each such call is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-87.
+Until the owner decides, each call listed below is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-87.
 The list of each kind is derived from the code with the searches named in the pull request that wrote it.
 The live channels come from the streaming and WebSocket routes, the held requests from the waits inside requests, the large transfers from every route with a body limit above the default of 1 MiB, the chunk routes, every route that answers a file and the answers bounded in bytes, and the calls to another system from the outbound clients.
 The calls of these kinds:
@@ -128,7 +128,9 @@ The calls of these kinds:
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
-A call found later that belongs to one of these kinds is added to the same place, as open, in the pull request that finds it.
+This section lists the calls of these kinds that exist on `develop` when this rule is anchored.
+A call of one of these kinds that existed then and is found later is added to the same place, as open, by the pull request that finds it.
+A pull request that adds a call of one of these kinds does not list it here: the new call has the full duty of section 6, and only the owner decides an exemption for it, asked before the call is built.
 
 ### 6. A violation is a bug
 
@@ -138,6 +140,7 @@ It is never repaired behind a feature switch, and the repair never waits for ano
 This section alone states which calls are open and what a pull request that touches a call must show; every other document refers to it.
 
 Open calls are exactly the calls section 5 lists by name.
+A call that did not exist on `develop` when this rule was anchored is never an open call, also when a pull request lists it in section 5; it has the full duty below unless the owner decided an exemption for it.
 Nothing else is an open call, also not a call that a place of section 9 names or that passes through such a place.
 
 A pull request that touches an open call shows the call's figures before and after, must not make it slower, and repairs it, so that it holds the bound, where the pull request's topic is that call.
@@ -149,6 +152,7 @@ That includes a call that a place of section 9 names or that passes through one 
 
 A place of section 9 (a bound, a lock, a timeout, a test) is open as a place: it contradicts the rule until its repair is merged or the owner decides on it.
 It gives no call any room.
+A wait, bound, lock, timeout or test that a pull request adds is no place of section 9, also when a text names it, and the pull request does not list it there.
 
 ### 7. What the rule requires of its enforcement
 

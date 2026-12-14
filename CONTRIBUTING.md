@@ -269,7 +269,7 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 - The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request; receiving the body and every wait inside the hub count (ADR-1191 section 2).
   It is taken per route and for every single request; a percentile is a reporting aid, never the bound.
 - Work that needs longer is rebuilt so that the call answers within the bound (ADR-1191 section 4); the bound is never raised.
-- Only the owner exempts a call; until the owner decides, a call that cannot end with one answer within the bound by its nature (a live channel, a long poll or held request, a transfer large in bytes, a call to another system inside the request) is listed as open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
+- Only the owner exempts a call; the calls ADR-1191 section 5 lists by name are open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) until the owner decides.
   Being listed there is no exemption.
 - A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
 - Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
