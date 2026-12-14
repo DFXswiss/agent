@@ -23,11 +23,11 @@ def test_the_organization_and_the_aliases_are_read() -> None:
     loaded = load_config(
         hub_environ(
             AGENT_HUB_CORE_REPOS_ORG=ORG,
-            AGENT_HUB_CORE_REPO_ALIASES="api=DFXswiss/Backend, internal=DFXswiss/notes",
+            AGENT_HUB_CORE_REPO_ALIASES="api=DFXswiss/Invented, internal=DFXswiss/notes",
         )
     )
     assert loaded.core_repos_org == ORG
-    assert dict(loaded.core_repo_aliases) == {"api": "dfxswiss/backend", "internal": "dfxswiss/notes"}
+    assert dict(loaded.core_repo_aliases) == {"api": "dfxswiss/invented", "internal": "dfxswiss/notes"}
     assert {config.CORE_REPOS_ORG, config.CORE_REPO_ALIASES} <= config.KNOWN_VARIABLES
 
 

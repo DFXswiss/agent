@@ -103,6 +103,30 @@ def test_a_key_marked_dirty_during_its_read_is_read_once_more_after_it(clock: Cl
     assert dirty.take() == [Item(key, frozenset({"check", "push"}))]
 
 
+def test_a_retry_enqueued_during_its_read_keeps_its_delay(clock: Clock, dirty: DirtyQueue) -> None:
+    key = Key.pull(REPO, 5)
+    dirty.enqueue(key, "pull_request")
+    [_] = dirty.take()
+    dirty.enqueue(key, "mergeable", delay=8.0)  # the merge state's next try, before done()
+    assert dirty.done(key) is True
+    clock.now += 3.0
+    assert dirty.take() == []  # not after the interval: after the delay
+    assert dirty.next_due() == 5.0
+    clock.now += 5.0
+    assert dirty.take() == [Item(key, frozenset({"mergeable"}))]
+
+
+def test_an_immediate_enqueue_during_a_read_wins_over_a_delayed_one(clock: Clock, dirty: DirtyQueue) -> None:
+    key = Key.pull(REPO, 6)
+    dirty.enqueue(key, "pull_request")
+    [_] = dirty.take()
+    dirty.enqueue(key, "mergeable", delay=8.0)
+    dirty.enqueue(key, "check")
+    dirty.done(key)
+    clock.now += 3.0
+    assert dirty.take() == [Item(key, frozenset({"mergeable", "check"}))]
+
+
 def test_a_delay_makes_a_key_due_later_and_an_earlier_enqueue_wins(clock: Clock, dirty: DirtyQueue) -> None:
     key = Key.pull(REPO, 3)
     dirty.enqueue(key, "mergeable", delay=8.0)

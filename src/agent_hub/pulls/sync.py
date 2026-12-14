@@ -10,9 +10,9 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 1. computes the pair of every entry first. An alias mapped to a repository the file names itself, or to one an earlier
    alias already takes, counts as unmapped and is logged: one repository has one listed row (`agent_hub.config`
    refuses both at the start, so this only guards the sync's own input);
-2. unlists every listed row whose pair is no pair of the file any more (`unlisted_at`; E-66: nothing is deleted) -
-   before it lists anything, so no new or returning row meets a listed row with its name or alias (the unique indexes
-   `core_repo_listed_name` and `core_repo_listed_alias`);
+2. unlists every listed row whose pair is no pair of the file any more (`unlisted_at`; E-66: nothing is deleted),
+   with its listed branches, in the same transaction - before it lists anything, so no new or returning row meets a
+   listed row with its name or alias (the unique indexes `core_repo_listed_name` and `core_repo_listed_alias`);
 3. lists every pair: a listed row with the pair stays; else the newest unlisted row with the pair is listed again
    (`listed_at` new, `unlisted_at` cleared), so its pull requests stay with it; else a new row is inserted. An alias
    mapped to another repository, mapped for the first time or no longer mapped is therefore a new pair: the old row is
@@ -149,6 +149,9 @@ def write_list(
             listed[pair] = str(row_id)
         else:
             connection.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", (now, row_id))
+            connection.execute(
+                "UPDATE hub.core_branch SET unlisted_at = %s WHERE repo_id = %s AND unlisted_at IS NULL", (now, row_id)
+            )
             unlisted.append(_row_key(pair))
     added: list[str] = []
     relisted: list[str] = []

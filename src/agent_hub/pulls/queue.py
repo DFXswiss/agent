@@ -14,7 +14,10 @@ Rules:
 - **At most one read per `min_interval` seconds per key** (3 s): a key read at `t` is due again at `t + min_interval` at
   the earliest.
 - **Dirty during a read**: a key enqueued while it is being read (between `take` and `done`) is not read twice at once;
-  it is marked dirty and enqueued again with those reasons when `done` is called.
+  it is marked dirty and enqueued again with those reasons when `done` is called, due at the earliest time those
+  enqueues asked for (their delays are kept, counted from each enqueue), and never before `min_interval` after the
+  read began. So the reader may enqueue a retry of the key it reads (the merge state's next try) before or after its
+  `done`: both keep the delay.
 - **Delay**: `enqueue(..., delay=s)` makes the key due after `s` seconds (the merge state's retries after 2, 4, 8, 16
   and 30 seconds); an earlier enqueue of the same key wins.
 - **Bounded**: at most `bound` waiting keys; a new key beyond it is refused (`enqueue` answers False) and counted in
@@ -26,6 +29,7 @@ Rules:
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -101,6 +105,14 @@ class _Entry:
     reasons: set[str] = field(default_factory=set)
 
 
+@dataclass
+class _Dirty:
+    """What arrived for a key while it was read: the reasons and the earliest due time they asked for."""
+
+    reasons: set[str] = field(default_factory=set)
+    due: float = math.inf
+
+
 class DirtyQueue:
     """The dirty queue (module docstring)."""
 
@@ -119,7 +131,7 @@ class DirtyQueue:
         self._lock = threading.Lock()
         self._ready = threading.Condition(self._lock)
         self._waiting: dict[Key, _Entry] = {}
-        self._reading: dict[Key, set[str]] = {}
+        self._reading: dict[Key, _Dirty] = {}
         self._last_read: dict[Key, float] = {}
         self._seq = 0
         self._dropped = 0
@@ -143,17 +155,22 @@ class DirtyQueue:
         return True
 
     def enqueue(self, key: Key, reason: str, *, delay: float = 0.0) -> bool:
-        """Mark `key` to be read for `reason` (after `delay` seconds); False when the queue is full."""
+        """Mark `key` to be read for `reason` (after `delay` seconds); False when the queue is full.
+
+        While `key` is being read, the reason and the delay are kept with its dirty mark and applied by `done`
+        (module docstring): a retry the reader enqueues for its own key before `done` keeps its delay."""
         if reason not in REASONS:
             raise ValueError(f"unknown reason {reason!r}")
         if delay < 0:
             raise ValueError("the delay is not negative")
         with self._lock:
+            due = self._clock() + delay
             reading = self._reading.get(key)
             if reading is not None:
-                reading.add(reason)
+                reading.reasons.add(reason)
+                reading.due = min(reading.due, due)
                 return True
-            return self._add(key, {reason}, self._clock() + delay)
+            return self._add(key, {reason}, due)
 
     def take(self, limit: int = 100) -> list[Item]:
         """Up to `limit` due keys, earliest first; each is being read until `done` is called for it."""
@@ -167,7 +184,7 @@ class DirtyQueue:
             items: list[Item] = []
             for _, _, key in due[:limit]:
                 entry = self._waiting.pop(key)
-                self._reading[key] = set()
+                self._reading[key] = _Dirty()
                 self._last_read[key] = now
                 items.append(Item(key, frozenset(entry.reasons)))
             return items
@@ -178,9 +195,9 @@ class DirtyQueue:
             arrived = self._reading.pop(key, None)
             if arrived is None:
                 raise KeyError("the key is not being read")
-            if not arrived:
+            if not arrived.reasons:
                 return False
-            return self._add(key, arrived, self._clock())
+            return self._add(key, arrived.reasons, arrived.due)
 
     def next_due(self) -> float | None:
         """Seconds until the earliest waiting key is due (0 when one is due now); None when nothing waits."""

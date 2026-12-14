@@ -197,7 +197,8 @@ CREATE TABLE hub.core_pull_task (
                                             'reviewed', 'updated', 'merged', 'read', 'asked')),
   source        text        NOT NULL CHECK (source IN ('operation', 'title')),
   at            timestamptz NOT NULL,
-  CHECK ((source = 'operation') = (role IS NOT NULL AND operation_id IS NOT NULL))
+  CHECK ((source = 'operation') = (role IS NOT NULL)),
+  CHECK ((source = 'operation') = (operation_id IS NOT NULL))
 );
 
 -- the responsible task of a pull request: its newest link
