@@ -4896,7 +4896,7 @@
       "description": "a path below /workspace of the session's work VM, relative: no leading /, no control character or backslash; the runner also refuses an empty, . or .. segment and a .git segment (params_invalid)",
       "minLength": 1,
       "maxLength": 1024,
-      "pattern": "^[^/\u0000-\u001f\\\\][^\u0000-\u001f\\\\]{0,1023}$"
+      "pattern": "^[^/\u0000-\u001f\u007f\\\\][^\u0000-\u001f\u007f\\\\]{0,1023}$"
     },
     "params_cloudflare_pages_deploy": {
       "type": "object",
@@ -6362,7 +6362,7 @@
       "type": "string",
       "description": "the subject: one line of at most 998 characters (RFC 5322) without a character that ends a line - C0 controls, DEL, NEL (U+0085), LINE and PARAGRAPH SEPARATOR (U+2028, U+2029), which a mail header refuses",
       "maxLength": 998,
-      "pattern": "^[^\u0000-\u001f  ]*$"
+      "pattern": "^[^\u0000-\u001f\u007f\u0085\u2028\u2029]*$"
     },
     "mail_body": {
       "type": "string",
