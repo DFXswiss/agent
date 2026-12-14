@@ -116,10 +116,10 @@ message with no tool call after it (``codex_facts``). The rollout holds its pict
 ``input_image`` of a message or of a tool's ``function_call_output`` -, so its lines are written without them by
 ``rollout_without_pictures``: each such item becomes an ``input_text`` item with the order's ``image_placeholder``, and
 each data URL of a picture left in a text the placeholder. ``context.json`` names ``agent_kind``
-``codex-app-server`` and lists the rollout relative to the state directory; the staging admits only that one rollout of ``claude_session_id``
-below ``transcript/sessions/`` (``_check_rollout``), and the restore moves it into the same place of the new state
-directory, hands only ``sessions/`` to the session user (the root-owned configuration stays root's) and the program
-continues the thread with ``thread/resume`` (``codex_stdio.ThreadConfig.resume_thread_id``)."""
+``codex-app-server`` and lists the rollout relative to the state directory; the staging admits only that one rollout
+of ``claude_session_id`` below ``transcript/sessions/`` (``_check_rollout``), and the restore moves it into the same
+place of the new state directory, hands only ``sessions/`` to the session user (the root-owned configuration stays
+root's) and the program continues the thread with ``thread/resume`` (``codex_stdio.ThreadConfig.resume_thread_id``)."""
 
 from __future__ import annotations
 
