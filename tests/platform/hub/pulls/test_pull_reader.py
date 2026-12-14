@@ -481,6 +481,20 @@ def test_a_hostile_review_comment_does_not_stop_the_reader(scene: Scene, pattern
     ) == ("invalid",)
 
 
+def test_a_title_postgresql_cannot_store_does_not_stop_the_reader(scene: Scene) -> None:
+    """Review 1 of #1166 on a1d4a606: a NUL character in a title (anyone who opens a pull request sets it) made the
+    write fail with `DataError` on every pass. The read of that pull request is an invalid answer now, logged, and the
+    reader stores every other pull request (a lone surrogate takes the same path, `test_pull_graphql.py`; the double
+    sends UTF-8 and cannot carry one)."""
+    scene.github.repos[NAME].pulls[11].title = "a\x00b"
+    scene.run()
+    assert scene.reader.queue.stats()["waiting"] == 0
+    stored = scene.one(
+        "SELECT count(*) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.full_name = %s", NAME
+    )
+    assert stored == (len(scene.github.repos[NAME].pulls) - 1,)
+
+
 def test_a_failed_write_leaves_the_queue_whole(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     scene.run()
     scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")

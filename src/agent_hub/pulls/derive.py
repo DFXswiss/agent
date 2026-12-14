@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, TypeGuard
 
 FAILURE = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"})
 SUCCESS = frozenset({"success", "neutral", "skipped"})
@@ -174,6 +174,18 @@ def counts(base: str, head: str, counting_base: str | None) -> bool:
 def counting_base(branches: Iterable[str], default_branch: str | None) -> str | None:
     """`develop` where the repository lists it, else its default branch (ADR-1035 section 6, the counting rule)."""
     return "develop" if "develop" in set(branches) else default_branch
+
+
+def storable(value: object) -> TypeGuard[str]:
+    """A text PostgreSQL stores: valid UTF-8 (no lone surrogate, which JSON allows) and no NUL character - the same
+    rule for every writer of GitHub's text (webhook hand-off and reader)."""
+    if not isinstance(value, str) or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def change_value(value: object) -> str | None:

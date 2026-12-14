@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from agent_hub.pulls.derive import storable
 from agent_hub.pulls.github_app import GraphQLAnswer
 
 PAGE = 100
@@ -129,17 +130,20 @@ def _get(value: Any, *path: str | int) -> Any:
 
 
 def _text(value: Any, *path: str | int) -> str:
+    """A required text; one PostgreSQL cannot store (a NUL character, a lone surrogate) makes the answer invalid, so
+    the read is logged and the reader goes on (`derive.storable`, the hand-off's rule)."""
     found = _get(value, *path)
-    if not isinstance(found, str):
+    if not isinstance(found, str) or not storable(found):
         raise AnswerInvalid("text")
     return found
 
 
 def _optional_text(value: Any, *path: str | int) -> str | None:
+    """An optional text; one PostgreSQL cannot store counts as missing, as the hand-off treats it."""
     found = _get(value, *path)
     if found is not None and not isinstance(found, str):
         raise AnswerInvalid("text")
-    return found
+    return found if found is None or storable(found) else None
 
 
 def _int(value: Any, *path: str | int) -> int:
@@ -368,12 +372,12 @@ def one_review_authors(text: str | None) -> tuple[str, ...]:
         return ()
     try:
         document = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return ()
     authors = document.get("one_review_authors") if isinstance(document, dict) else None
     if not isinstance(authors, list):
         return ()
-    return tuple(name for name in authors if isinstance(name, str) and name)
+    return tuple(name for name in authors if isinstance(name, str) and name and storable(name))
 
 
 def _guard(repository: Any) -> tuple[str, ...]:

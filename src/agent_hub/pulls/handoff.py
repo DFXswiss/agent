@@ -66,7 +66,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, TypeGuard
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -200,15 +200,8 @@ def _int(value: object, top: int) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= top else None
 
 
-def _storable(value: object) -> TypeGuard[str]:
-    """A text PostgreSQL stores: valid UTF-8 (no lone surrogate, which JSON allows) and no NUL character."""
-    if not isinstance(value, str) or "\x00" in value:
-        return False
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
+_storable = derive.storable
+"""A text PostgreSQL stores (`derive.storable`, the rule the reader applies as well)."""
 
 
 def _text(value: object, top: int) -> str | None:

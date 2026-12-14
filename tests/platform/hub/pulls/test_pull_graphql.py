@@ -124,6 +124,9 @@ def test_an_apps_login_carries_the_bot_suffix_of_the_webhook_payloads() -> None:
     [
         {"number": "5"},
         {"title": 7},
+        {"title": "a\x00b"},
+        {"title": "\ud800"},
+        {"headRefName": "a\x00b"},
         {"isDraft": "false"},
         {"updatedAt": "yesterday"},
         {"updatedAt": "2026-11-21T11:00:00"},
@@ -151,6 +154,13 @@ def test_an_apps_login_carries_the_bot_suffix_of_the_webhook_payloads() -> None:
 def test_an_answer_out_of_form_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(AnswerInvalid):
         graphql.parse_pull(full_node(**change))
+
+
+def test_an_optional_text_postgresql_cannot_store_counts_as_missing() -> None:
+    """Review 1 of #1166 on a1d4a606: the hand-off's rule (`derive.storable`) for the reader's texts too."""
+    assert graphql._optional_text({"body": "a\x00b"}, "body") is None
+    assert graphql._optional_text({"body": "\ud800"}, "body") is None
+    assert graphql._optional_text({"body": "fine"}, "body") == "fine"
 
 
 def test_checks_runs_suites_and_statuses() -> None:
@@ -241,6 +251,9 @@ def test_a_page_of_the_reconciliation() -> None:
         ('{"one_review_authors": "dev-one"}', ()),
         ("{}", ()),
         ('{"one_review_authors": ["a", "b"]}', ("a", "b")),
+        # Review 1 of #1166 on a1d4a606: a nesting beyond the decoder's depth and a name PostgreSQL cannot store
+        ("[" * 20000 + "]" * 20000, ()),
+        ('{"one_review_authors": ["a", "b\\u0000c", "\\ud800", "d"]}', ("a", "d")),
     ],
 )
 def test_the_one_review_authors_of_the_guard_file(text: str | None, authors: tuple[str, ...]) -> None:
