@@ -549,7 +549,16 @@ New audit actions: `auth.method_add`,
     every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields;
     while the feature `auto_fix_conflicts` is on, the list, one tag and the `link` of `pr-involvement` and of `GET /v1/me/pr-involvement` carry `pull_id` and `auto_fix` beside `auto_merge`: the UUIDv7 of the pull request of the hub's central state the link maps to and its auto-fix (ADR-1088 §10, §13, I-3), both null for a link that maps to none (a client offers the switch only with a `pull_id`);
     `{setting, effective, state, reason, last_ordered_at, order, step}`: the setting, whether it is in effect, `idle` or the state of the newest order - `ordered`, `handed`, `taken`, `blocked` - with the reason of a blocked one,
-    when the hub last ordered a fix, the newest order `{id, state, at}` and the step that unblocks a blocked one `{reason, url}` (`url` the install link of the platform's App on a fork's owner for `fork_unwritable`, else null)
+    when the hub last ordered a fix, the newest order `{id, state, at}` and the step that unblocks a blocked one `{reason, url}` (`url` the install link of the platform's App on a fork's owner for `fork_unwritable`, else null);
+    every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
+    `stale` says whether the link is still open, as the open list, and older than 24 hours by the hub's clock (`created_at`; the hub decides the age, KONZEPT E-58);
+    both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
+    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows
+- Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
+  - Right: task:write
+  - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
+    The person is an active user member of the organization, as for a task (`400 request_invalid` at `/assignee_id` otherwise); the same value changes nothing.
+    Audit `pr.assignee {epoch, assignee_id}` with the tag as target; an unknown or malformed link `404`
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`

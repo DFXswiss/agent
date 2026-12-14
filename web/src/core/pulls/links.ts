@@ -33,6 +33,11 @@
 //   linked meanwhile, `200 {created:false, link}`.
 // - `unlinkPull`: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` of a person's link (`404` counts as done; the
 //   hub keeps a device's link, `409 id_conflict`).
+// - The workgroup's list (contracts/changes/PR-AGE-RESPONSIBLE.md): each row may carry `assignee_id` (the person a
+//   member set for the link by hand) and `stale` (the hub's decision that it is older than 24 hours), and the first
+//   page `counts`, the hub's figures over every open link of the workgroup, kept with the list. A malformed one refuses
+//   the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
+//   answer's person enters the link.
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -41,8 +46,25 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
-import { addLink, listFailed, listKey, listLoading, listPage, type PullLink, removeLink } from './state';
-import { parseAutoFix, parseUntold, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
+import {
+  addLink,
+  listFailed,
+  listKey,
+  listLoading,
+  listPage,
+  type PullLink,
+  removeLink,
+  setLinkAssignee,
+  setListCounts,
+} from './state';
+import {
+  parseAutoFix,
+  parseUntold,
+  type PullCounts,
+  type PullOutcome,
+  type PullUntold,
+  type PullWatch,
+} from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -90,6 +112,10 @@ interface LinkRow {
   readonly pull_id?: unknown;
   /** In a task's list: the task, when it watches this link of a closed task (ADR-608, adopted links). */
   readonly watching_task_id?: string;
+  /** In a workgroup's list: the person set for the link by hand, or null (PR-AGE-RESPONSIBLE). */
+  readonly assignee_id?: string | null;
+  /** In a workgroup's list: older than 24 hours by the hub's clock (PR-AGE-RESPONSIBLE). */
+  readonly stale?: boolean;
 }
 
 const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
@@ -140,8 +166,26 @@ export function isLinkRow(value: unknown): value is LinkRow {
     isAutoMergeField(value.auto_merge) &&
     isWatchField(value.watch) &&
     isUntoldField(value.untold) &&
-    (value.watching_task_id === undefined || isUuid7(value.watching_task_id))
+    (value.watching_task_id === undefined || isUuid7(value.watching_task_id)) &&
+    nullableUuid(value.assignee_id) &&
+    (value.stale === undefined || typeof value.stale === 'boolean')
   );
+}
+
+const COUNT_KEYS = ['open', 'conflict', 'untold', 'waiting', 'stale'] as const;
+
+/** `counts` of a list answer: absent (an older hub, a later page, a task's list), or every figure a count that the
+ *  open ones bound; undefined for another form (the answer is refused). */
+export function parseCounts(value: unknown): PullCounts | null | undefined {
+  if (value === undefined) return null;
+  if (!isRecord(value) || !COUNT_KEYS.every((key) => Number.isSafeInteger(value[key]) && (value[key] as number) >= 0)) {
+    return undefined;
+  }
+  const counts = Object.fromEntries(COUNT_KEYS.map((key) => [key, value[key] as number])) as Record<
+    (typeof COUNT_KEYS)[number],
+    number
+  >;
+  return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
 }
 
 /** The workgroup key of `epoch`, or null when the browser holds none. */
@@ -186,6 +230,8 @@ export async function openLink(
     ...(untold === null ? {} : { untold }),
     ...(autoFix === null ? {} : { autoFix }),
     ...(pullId === null ? {} : { pullId }),
+    ...(typeof row.assignee_id === 'string' && { assigneeId: row.assignee_id }),
+    ...(row.stale !== undefined && { stale: row.stale }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };
@@ -226,6 +272,7 @@ function listQuery(task: string | null, cursor: string | null, limit: number): s
 interface Page {
   readonly items: readonly PullLink[];
   readonly nextCursor: string | null;
+  readonly counts: PullCounts | null;
 }
 
 async function readPage(
@@ -238,11 +285,13 @@ async function readPage(
 ): Promise<Page> {
   const query = listQuery(task, cursor, limit);
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
+  const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
   if (
     !isRecord(body) ||
     !Array.isArray(body.items) ||
     !body.items.every((item) => isLinkRow(item) && item.epoch !== undefined && item.tag !== undefined) ||
-    !(body.next_cursor === null || typeof body.next_cursor === 'string')
+    !(body.next_cursor === null || typeof body.next_cursor === 'string') ||
+    counts === undefined
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -251,7 +300,7 @@ async function readPage(
     (row) => task === null || row.task_id === task || row.watching_task_id === task,
   );
   const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
-  return { items, nextCursor: body.next_cursor as string | null };
+  return { items, nextCursor: body.next_cursor as string | null, counts };
 }
 
 /**
@@ -273,7 +322,7 @@ export async function loadLinks(
   listLoading(store, key);
   try {
     const page = await readPage(context, org, wg, task, more ? known!.nextCursor : null, LIST_LIMIT);
-    if (store.generation === generation) listPage(store, key, page.items, page.nextCursor, !more);
+    if (store.generation === generation) listPage(store, key, page.items, page.nextCursor, !more, page.counts);
   } catch (error) {
     if (store.generation === generation) listFailed(store, key, sendErrorCode(error));
   }
@@ -360,8 +409,26 @@ export async function linkPull(
     throw new HubError('unavailable', 200);
   }
   const link = await openLink(store, org, wg, epoch, tag, answer.link);
-  if (answer.created) addLink(store, link);
+  if (answer.created) {
+    addLink(store, link);
+    await refreshCounts(context, org, wg);
+  }
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
+}
+
+/** The hub's figures of the workgroup's open list read anew after a link or an unlink on the page: its first page of
+ *  one row, of which only `counts` is taken (the client computes no figure, CONTRIBUTING "The frontend shows what the
+ *  database holds"). Nothing is read for a list that is not loaded or has no figures (an older hub); a failed read
+ *  keeps the figures it had. */
+export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
+  const key = listKey(wg, null);
+  if (context.store.getState().pulls.lists[key]?.counts === undefined) return;
+  try {
+    const page = await readPage(context, org, wg, null, null, 1);
+    if (page.counts !== null) setListCounts(context.store, key, page.counts);
+  } catch {
+    // the figures stay as the last read gave them
+  }
 }
 
 /** Removes a person's link (module comment). */
@@ -376,6 +443,19 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }
   removeLink(context.store, link);
+}
+
+/** Sets the responsible person of a link (null: the one of its task again; module comment). */
+export async function setAssignee(context: TasksContext, link: PullLink, assignee: string | null): Promise<void> {
+  const answer = await context.client.request(
+    'PUT',
+    `/v1/workgroups/${encodeURIComponent(link.wg)}/pr-links/${link.epoch}/${encodeURIComponent(link.tag)}/assignee`,
+    { body: { assignee_id: assignee } },
+  );
+  if (!isRecord(answer) || !(answer.assignee_id === null || isUuid7(answer.assignee_id))) {
+    throw new HubError('unavailable', 200);
+  }
+  setLinkAssignee(context.store, link, answer.assignee_id as string | null);
 }
 
 /** The catalog code of a failed link step. */

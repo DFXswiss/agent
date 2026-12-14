@@ -565,6 +565,8 @@ ADR1012_AUDIT = "task.handling org.task_handling"
 """ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
+PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
+"""contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

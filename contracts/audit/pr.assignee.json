@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.assignee.json",
+  "title": "audit detail pr.assignee",
+  "description": "detail of audit rows with action pr.assignee (contracts/changes/PR-AGE-RESPONSIBLE.md): a member with task:write set the responsible person of a pull-request link by hand; the workgroup epoch of the tag key and the new person (null: the link follows the responsible person of its task again); the opaque tag is the row's target. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "assignee_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "epoch",
+    "assignee_id"
+  ],
+  "additionalProperties": false
+}
