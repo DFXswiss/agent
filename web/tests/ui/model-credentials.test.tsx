@@ -1,7 +1,9 @@
-// The parts of the families `openai` and `google` on the page "Model access" (ADR-1027): what the hub holds is shown
-// (never a key), a key is saved, replaced and removed, and the check runs on the central executor; the subscription
-// logins await the owner's decision (no login offered) - the core of `core/credentials/central.ts` is replaced by
-// doubles here; it has its own tests.
+// The parts of the family `google` on the page "Model access" (ADR-1027): what the hub holds is shown (never a key), a
+// key is saved, replaced and removed, and the check runs on the central executor; the subscription login awaits the
+// owner's decision (no login offered). The family `openai` has no part here any more (the owner decision of
+// 2026-12-14: its records live under `CK`, `credentials-program.test.tsx`); a record of it the hub still holds from
+// before is only shown and removable. The core of `core/credentials/central.ts` is replaced by doubles here; it has
+// its own tests.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -111,16 +113,17 @@ beforeEach(() => {
   hub.workgroup = () => ({ devices: [], agent_combinations: FIXTURE.agent_combinations });
 });
 
-describe('model access of the families openai and google', () => {
-  it('shows four parts with what the hub holds and saves a key without showing it again', async () => {
-    core.listed = [stored('openai_api_key'), stored('google_subscription', false)];
+describe('model access of the family google', () => {
+  it('shows the two parts with what the hub holds and saves a key without showing it again', async () => {
+    core.listed = [stored('google_subscription', false)];
     page();
     expect(screen.getByTestId('model.loading')).toBeInTheDocument();
     await screen.findByTestId('model');
-    expect(screen.getByTestId('model.openai_api_key.stored')).toHaveAttribute('data-usable', 'true');
     expect(screen.getByTestId('model.google_subscription.stored')).toHaveAttribute('data-usable', 'false');
     expect(screen.getByTestId('model.google_api_key.none')).toBeInTheDocument();
-    expect(screen.getByTestId('model.openai_subscription.none')).toBeInTheDocument();
+    // the second program's family has no part here: its records are under `CK` in the credentials section
+    for (const kind of ['openai_api_key', 'openai_subscription'])
+      expect(screen.queryByTestId(`model.${kind}`)).toBeNull();
     const save = screen.getByTestId('model.google_api_key.save');
     expect(save).toBeDisabled();
     fireEvent.change(screen.getByTestId('model.google_api_key.input'), { target: { value: ` ${SECRET} ` } });
@@ -139,16 +142,34 @@ describe('model access of the families openai and google', () => {
   });
 
   it('names why a save failed and removes a record', async () => {
-    core.listed = [stored('openai_api_key')];
+    core.listed = [stored('google_api_key')];
     core.put.mockRejectedValueOnce(new HubError('conflict', 409));
     page();
     await screen.findByTestId('model');
-    fireEvent.change(screen.getByTestId('model.openai_api_key.input'), { target: { value: SECRET } });
-    fireEvent.click(screen.getByTestId('model.openai_api_key.save'));
-    expect(await screen.findByTestId('model.openai_api_key.failed')).toHaveAttribute('data-code', 'conflict');
-    fireEvent.click(screen.getByTestId('model.openai_api_key.remove'));
-    await screen.findByTestId('model.openai_api_key.removed');
-    expect(core.remove).toHaveBeenCalledWith(expect.objectContaining({ client: expect.anything() }), 'openai_api_key');
+    fireEvent.change(screen.getByTestId('model.google_api_key.input'), { target: { value: SECRET } });
+    fireEvent.click(screen.getByTestId('model.google_api_key.save'));
+    expect(await screen.findByTestId('model.google_api_key.failed')).toHaveAttribute('data-code', 'conflict');
+    fireEvent.click(screen.getByTestId('model.google_api_key.remove'));
+    await screen.findByTestId('model.google_api_key.removed');
+    expect(core.remove).toHaveBeenCalledWith(expect.objectContaining({ client: expect.anything() }), 'google_api_key');
+  });
+
+  it('shows a record of the second program stored here before only as removable', async () => {
+    core.listed = [stored('openai_api_key'), stored('openai_subscription')];
+    page();
+    await screen.findByTestId('model');
+    for (const kind of ['openai_api_key', 'openai_subscription']) {
+      expect(screen.getByTestId(`model.${kind}.legacy`)).toHaveTextContent('version 2');
+      for (const control of ['input', 'save', 'check', 'held'])
+        expect(screen.queryByTestId(`model.${kind}.${control}`)).toBeNull();
+    }
+    await act(async () => fireEvent.click(screen.getByTestId('model.openai_subscription.remove')));
+    await screen.findByTestId('model.openai_subscription.removed');
+    expect(core.remove).toHaveBeenCalledWith(
+      expect.objectContaining({ client: expect.anything() }),
+      'openai_subscription',
+    );
+    expect(core.put).not.toHaveBeenCalled();
   });
 
   it('reports a list that cannot be read', async () => {
@@ -158,16 +179,16 @@ describe('model access of the families openai and google', () => {
   });
 
   it('checks a key on the central executor', async () => {
-    core.listed = [stored('openai_api_key')];
+    core.listed = [stored('google_api_key')];
     const shown = page();
     await screen.findByTestId('model');
-    fireEvent.click(screen.getByTestId('model.openai_api_key.check'));
-    await screen.findByTestId('model.openai_api_key.waiting');
-    expect(core.check).toHaveBeenCalledWith(expect.objectContaining({ client: expect.anything() }), 'openai_api_key');
+    fireEvent.click(screen.getByTestId('model.google_api_key.check'));
+    await screen.findByTestId('model.google_api_key.waiting');
+    expect(core.check).toHaveBeenCalledWith(expect.objectContaining({ client: expect.anything() }), 'google_api_key');
     for (const [body, id] of [
-      [{ step: 'done', valid: true }, 'model.openai_api_key.result'],
-      [{ step: 'done', valid: false }, 'model.openai_api_key.result'],
-      [{ step: 'failed', code: 'credential_missing' }, 'model.openai_api_key.check-failed'],
+      [{ step: 'done', valid: true }, 'model.google_api_key.result'],
+      [{ step: 'done', valid: false }, 'model.google_api_key.result'],
+      [{ step: 'failed', code: 'credential_missing' }, 'model.google_api_key.check-failed'],
     ] as const) {
       views.view = view(body);
       shown.again();
@@ -185,23 +206,20 @@ describe('model access of the families openai and google', () => {
   });
 
   it('says why the hub holds a subscription back, from its held, and removes a record stored before', async () => {
-    core.listed = [stored('openai_subscription')];
+    core.listed = [stored('google_subscription')];
     page();
     await screen.findByTestId('model');
-    // the contract's fixture holds back the subscription of openai (owner_decision_open) and lists none of google
-    const note = await screen.findByTestId('model.openai_subscription.held');
+    // the contract's fixture holds back the subscription of google (owner_decision_open)
+    const note = await screen.findByTestId('model.google_subscription.held');
     expect(note).toHaveAttribute('data-held', 'owner_decision_open');
     expect(note).toHaveTextContent('Awaiting owner decision');
     expect(hub.reads).toContain(`GET /v1/workgroups/${WG}`);
-    expect(screen.queryByTestId('model.google_subscription.held')).toBeNull();
-    for (const kind of ['openai_subscription', 'google_subscription'])
-      expect(screen.queryByTestId(`model.${kind}.login`)).toBeNull();
-    expect(screen.queryByTestId('model.google_subscription.remove')).toBeNull();
-    await act(async () => fireEvent.click(screen.getByTestId('model.openai_subscription.remove')));
-    await screen.findByTestId('model.openai_subscription.removed');
+    expect(screen.queryByTestId('model.google_subscription.login')).toBeNull();
+    await act(async () => fireEvent.click(screen.getByTestId('model.google_subscription.remove')));
+    await screen.findByTestId('model.google_subscription.removed');
     expect(core.remove).toHaveBeenCalledWith(
       expect.objectContaining({ client: expect.anything() }),
-      'openai_subscription',
+      'google_subscription',
     );
     expect(core.login).not.toHaveBeenCalled();
   });
@@ -211,18 +229,16 @@ describe('model access of the families openai and google', () => {
       devices: [],
       agent_combinations: [
         { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription', held: 'paused' },
-        { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'subscription', held: null },
       ],
     });
     page();
     await screen.findByTestId('model');
     expect(await screen.findByTestId('model.google_subscription.held')).toHaveTextContent('not offered at the moment');
-    expect(screen.queryByTestId('model.openai_subscription.held')).toBeNull();
     cleanup();
     hub.reads = [];
     page(false);
     await screen.findByTestId('model');
-    expect(screen.queryByTestId('model.openai_subscription.held')).toBeNull();
+    expect(screen.queryByTestId('model.google_subscription.held')).toBeNull();
     expect(hub.reads).toEqual([]);
     cleanup();
     // an active organization whose log is not verified yet names no workgroup either

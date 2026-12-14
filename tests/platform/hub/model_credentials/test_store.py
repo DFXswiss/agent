@@ -1,7 +1,12 @@
 """U-HUB-model-credentials (ADR-1027; ADR-538 sections 1 to 4, rule E-62, owner decision 1 of 2026-12-12): the
-model-access records of the families `openai` and `google` are sealed only to the central executors' device keys,
-stored, replaced and hidden through the API, read only by a central executor, never by a runner device, never noticed
-to one, and their check and subscription login go to a central executor only."""
+model-access records of the family `google` are sealed only to the central executors' device keys, stored, replaced
+and hidden through the API, read only by a central executor, never by a runner device, never noticed to one, and their
+check and subscription login go to a central executor only.
+
+The family `openai` left this store with the owner decision of 2026-12-14 (the second agent program's credentials are
+handled exactly like the first program's: records under the owner's `CK`): a new write of its kinds is `404
+not_found`, a row written before is kept, listed and removable and counts for no access
+(`test_the_second_program_kinds_are_no_longer_written_here`)."""
 
 from __future__ import annotations
 
@@ -24,7 +29,7 @@ from tests.platform.hub.credentials.support import CANARY, Desk
 from tests.platform.hub.orgs.support import Actor
 
 Json = dict[str, Any]
-KIND = sealed.OPENAI_API_KEY
+KIND = sealed.GOOGLE_API_KEY
 BODY = {"key": f"{CANARY}-model-key"}
 
 
@@ -165,7 +170,7 @@ def test_a_write_out_of_form_is_refused(desk: Desk) -> None:
     owner, other, central = desk.scene.writer, desk.scene.reader, executor(desk)
     # another owner, another kind, another author, a foreign signature, an unknown kind, a used ID
     assert error(put(owner, record(desk, other, [central], author=owner), 0))[1] == "header_invalid"
-    assert error(put(owner, record(desk, owner, [central], kind=sealed.GOOGLE_API_KEY), 0))[1] == "header_invalid"
+    assert error(put(owner, record(desk, owner, [central], kind=sealed.GOOGLE_SUBSCRIPTION), 0))[1] == "header_invalid"
     assert error(put(owner, record(desk, owner, [central], author=other), 0))[1] == "signature_invalid"
     # signed by the caller but naming another author
     assert error(put(owner, record(desk, owner, [central], author=other, signer=owner), 0))[1] == "header_invalid"
@@ -246,7 +251,7 @@ def test_usable_needs_a_valid_recipient(desk: Desk) -> None:
     owner, central = desk.scene.writer, executor(desk)
     assert put(owner, record(desk, owner, [central]), 0).json() == {"version": 1}
     assert usable(desk, owner)
-    assert not usable(desk, owner, sealed.GOOGLE_API_KEY)
+    assert not usable(desk, owner, sealed.GOOGLE_SUBSCRIPTION)
     assert not usable(desk, owner, "github")
     desk.fleet.platform.post({"type": "device_decertify", "device": central.id})
     assert not usable(desk, owner)
@@ -315,9 +320,9 @@ def test_the_check_goes_to_a_central_executor_only(desk: Desk, monkeypatch: Any)
 OWNER_DECISION_OPEN = (409, "combination_unavailable", {"reason": "owner_decision_open"})
 
 
-@pytest.mark.parametrize("kind", [sealed.OPENAI_SUBSCRIPTION, sealed.GOOGLE_SUBSCRIPTION])
+@pytest.mark.parametrize("kind", [sealed.GOOGLE_SUBSCRIPTION])
 def test_no_subscription_login_or_record_is_taken_until_the_owner_decides(desk: Desk, kind: str) -> None:
-    """ADR-1027 section 12 b and c: a `model.login` and a record of a subscription kind of the relayed families are
+    """ADR-1027 section 12 b and c: a `model.login` and a record of the subscription kind of the relayed family are
     `409 combination_unavailable` with the reason `owner_decision_open`; nothing is stored, nothing is sent."""
     user, central, device = desk.scene.writer, executor(desk), runner(desk)
     assert error(send(desk, user, central, "model.login", {"kind": kind})) == OWNER_DECISION_OPEN
@@ -361,11 +366,64 @@ def test_the_model_access_purpose_names_central_executors_only() -> None:
     assert purposes.choose(rows_in, purposes.MODEL_ACCESS, org=None, wg=None, first=None) == ([], None)
 
 
-def test_the_relay_serves_the_api_keys_only() -> None:
-    """A subscription login of these families cannot pass the relay without its token entering the VM (an open owner
-    point of ADR-1027): only the API keys are relay kinds."""
-    assert [kind for kind in sorted(sealed.KINDS) if store.relay_serves(kind)] == [
-        sealed.GOOGLE_API_KEY,
-        sealed.OPENAI_API_KEY,
-    ]
+def test_the_relay_serves_the_api_key_of_the_relayed_family_only() -> None:
+    """A subscription login of the relayed family cannot pass the relay without its token entering the VM (an open
+    owner point of ADR-1027): only its API key is a relay kind; the second program's kinds are no relay kinds."""
+    assert [kind for kind in sorted(sealed.KINDS) if store.relay_serves(kind)] == [sealed.GOOGLE_API_KEY]
     assert not store.relay_serves("anthropic_api_key")
+    assert store.MOVED_KINDS == {sealed.OPENAI_API_KEY, sealed.OPENAI_SUBSCRIPTION}
+    assert store.WRITE_KINDS == {sealed.GOOGLE_API_KEY, sealed.GOOGLE_SUBSCRIPTION}
+    assert store.OPEN_KINDS == {sealed.GOOGLE_SUBSCRIPTION}
+
+
+def _legacy_row(desk: Desk, owner: Actor, central: Actor, kind: str) -> str:
+    """A row of a second-program kind as the store kept it before the owner decision of 2026-12-14."""
+    sealed_record = record(desk, owner, [central], kind=kind)
+    header = sealed_record["header"]
+    with desk.hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.central_credential (id, owner_id, kind, version, header_text, ct, sig, recipients,"
+            " created_at, updated_at) VALUES (%s, %s, %s, 1, %s, %s, %s, %s, now(), now())",
+            (
+                header["id"],
+                owner.id,
+                kind,
+                json.dumps(header, separators=(",", ":"), sort_keys=True),
+                b"ct",
+                bytes(64),
+                [central.id],
+            ),
+        )
+    return str(header["id"])
+
+
+@pytest.mark.parametrize("kind", [sealed.OPENAI_API_KEY, sealed.OPENAI_SUBSCRIPTION])
+def test_the_second_program_kinds_are_no_longer_written_here(desk: Desk, kind: str) -> None:
+    """The owner decision of 2026-12-14: the second agent program's records live under the owner's `CK`
+    (`PUT /v1/me/credentials/{kind}`). Here a new write is `404 not_found` - with or without a central executor, never
+    `owner_decision_open` -, and a row written before is kept (E-66): listed, removable, never usable for an access."""
+    owner, central = desk.scene.writer, executor(desk)
+    assert error(put(owner, record(desk, owner, [central], kind=kind), 0, kind))[:2] == (404, "not_found")
+    assert rows(desk, owner) == []
+    record_id = _legacy_row(desk, owner, central, kind)
+    assert [(item["id"], item["kind"]) for item in listing(owner)["credentials"]] == [(record_id, kind)]
+    assert not usable(desk, owner, kind)
+    # a new version of the kept row is not taken either
+    assert error(put(owner, record(desk, owner, [central], kind=kind, version=2, record_id=record_id), 1, kind))[
+        :2
+    ] == (404, "not_found")
+    assert owner.browser.delete(f"/v1/me/model-credentials/{kind}").json() == {}
+    assert [(row[1], row[3] is not None) for row in rows(desk, owner)] == [(kind, True)]
+    assert listing(owner)["credentials"] == []
+    with desk.hub.pool.connection() as connection, pytest.raises(HubError) as caught:
+        store.put(
+            connection,
+            owner=UUID(owner.id),
+            kind=kind,
+            record={},
+            expected_version=0,
+            author=None,  # type: ignore[arg-type]
+            now=desk.hub.clock(),
+            root_key=root_public(),
+        )
+    assert caught.value.code == "not_found"

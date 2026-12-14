@@ -9,11 +9,18 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
 
 - `RUNTIME_FEATURES`: the device feature a runner announces when its device can run the program (ADR-060 decision 6,
   `agent_hub.device.features`); the first program needs none - every runner runs it.
+- `PROGRAM_FAMILIES`: the families of the further programs (`openai`, `google`): a task pinned to one is bound to it
+  (its pin is the session's binding, never a Claude family) and takes a model of the family's table
+  (`agent_hub.agents.programs.FAMILY_MODELS`).
 - `RELAYED_FAMILIES`: the families whose keys and logins never reach a runner device (KONZEPT E-62, the owner's
   decision of 2026-12-12 on ADR-538): their sessions reach the model only through the central model relay of ADR-538
-  section 3 (`agent_hub.agents.relay`).
+  section 3 (`agent_hub.agents.relay`). Since the owner decision of 2026-12-14 (recorded in ADR-1027 and ADR-538) only
+  `google`: the second program (family `openai`) runs exactly like the first - its records are the owner's records
+  under `CK` (`agent_hub.credentials.records`), its access order walks `own` over them like the first program's
+  (`agent_hub.models.access`), and the relay serves its sessions only while a central executor serves it online, like
+  the first program's.
 - `model_allowed`: the model of a combination. A family of the first program takes a model the catalog allows for the
-  combination's access kind (`ModelCatalog.allowed`); a relayed family a model of its table
+  combination's access kind (`ModelCatalog.allowed`); a family of `PROGRAM_FAMILIES` a model of its table
   (`agent_hub.agents.programs.FAMILY_MODELS`); none always - the family's named default model
   (`agent_hub.agents.programs.session_model`), else the program's own.
 - `UNAVAILABLE` with the details of `DETAILS`: the failure of a session whose combination cannot run - no device with
@@ -21,7 +28,7 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
   further programs cannot run yet (a subagent, a rights profile, a re-placement that would restore a checkpoint,
   ADR-1027 section 13). Nothing falls back to another combination (the owner's decision 6 of 2026-12-12): the session
   fails visibly.
-- `OPEN`: the subscription combinations of the relayed families, refused until the owner decides (`refuse_open`,
+- `OPEN`: the subscription combination of the relayed family, refused until the owner decides (`refuse_open`,
   `409 combination_unavailable` with the reason `owner_decision_open`, ADR-1027 section 12).
 """
 
@@ -43,8 +50,11 @@ SUBSCRIPTION, API_KEY, PLATFORM = "subscription", "api_key", "platform"
 ACCESS_KINDS = (SUBSCRIPTION, API_KEY, PLATFORM)
 RUNTIME_FEATURES = {CODEX: AGENT_CODEX, ANTIGRAVITY: AGENT_ANTIGRAVITY}
 """The device feature of each program that not every runner runs (`agent_hub.scheduler.load.runtime_of`)."""
-RELAYED_FAMILIES = frozenset({OPENAI, GOOGLE})
-"""The families served only through the central model relay (module docstring): never a credential on a runner."""
+PROGRAM_FAMILIES = frozenset({OPENAI, GOOGLE})
+"""The families of the further programs (module docstring): bound by the task's pin, with a model of their table."""
+RELAYED_FAMILIES = frozenset({GOOGLE})
+"""The families served only through the central model relay (module docstring): never a credential on a runner. The
+family `openai` left it with the owner decision of 2026-12-14: its credentials are handled like the first program's."""
 
 UNAVAILABLE = "combination_unavailable"
 """The session failure reason and the scheduling reason of a combination that cannot run (module docstring)."""
@@ -103,6 +113,19 @@ class Combination:
         """The family reaches its model only through the central relay (`RELAYED_FAMILIES`)."""
         return self.family in RELAYED_FAMILIES
 
+    @property
+    def further(self) -> bool:
+        """The family is one of a further program (`PROGRAM_FAMILIES`): the pin binds the session, and the task's
+        model is one of the family's table."""
+        return self.family in PROGRAM_FAMILIES
+
+    @property
+    def credential_kind(self) -> str:
+        """The kind of the owner's own record of a further program's combination: `<family>_<kind>`
+        (`openai_api_key`, `openai_subscription`, `google_api_key`, `google_subscription`)."""
+        assert self.further  # the first program's records are the kinds of `agent_hub.models.access.CREDENTIAL`
+        return f"{self.family}_{self.kind}"
+
 
 ALLOWED = (
     Combination(CLAUDE_CODE, CLAUDE, SUBSCRIPTION),
@@ -117,7 +140,9 @@ ALLOWED = (
 OPEN = frozenset(item for item in ALLOWED if item.relayed and item.kind == SUBSCRIPTION)
 """The combinations whose use waits for the owner (ADR-1027 section 12 b and c: a subscription login of a relayed
 family cannot reach its model through the relay without its token reaching the VM): a task pin, a workgroup default,
-a record and a login of them are refused with `UNAVAILABLE` and the reason `OWNER_DECISION_OPEN` (`refuse_open`)."""
+a record and a login of them are refused with `UNAVAILABLE` and the reason `OWNER_DECISION_OPEN` (`refuse_open`).
+Only the subscription of `google`: the owner decision of 2026-12-14 lifted the hold of `openai`'s, whose login is the
+owner's record under `CK` like the first program's subscription."""
 OWNER_DECISION_OPEN = "owner_decision_open"
 REASON = "reason"
 """The one key of the detail of an error `409 combination_unavailable` of the hub's API (03-api.md section 4.6.8):
@@ -158,10 +183,11 @@ def pointers(program: object, family: object, kind: object, prefix: str = "") ->
 
 def model_allowed(catalog: ModelCatalog, combination: Combination, model: str | None) -> bool:
     """`model` may be the model of `combination` (module docstring): none always; a family of the first program a
-    model its catalog allows for the access kind; a relayed family a model of its table (`programs.allows`)."""
+    model its catalog allows for the access kind; a family of a further program a model of its table
+    (`programs.allows`)."""
     if model is None:
         return True
-    if combination.relayed:
+    if combination.further:
         return programs.allows(combination.family, model)
     return model in catalog.allowed.get(combination.kind, ())
 

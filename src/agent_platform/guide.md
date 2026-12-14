@@ -1001,6 +1001,8 @@ scores.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox

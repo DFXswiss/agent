@@ -1,0 +1,89 @@
+// The subscription login of the second agent program (`openai_subscription`, 06-web.md section 8.2): handled exactly
+// like the first program's credentials (the owner decision of 2026-12-14, ADR-1027) - a record under the user's `CK`
+// in the same list (`CredentialList.tsx`), sealed and stored by the browser (`PUT /v1/me/credentials/openai_subscription`
+// with `expected_version`), opened by the devices that hold the user's `CK`. A password field for the login's token and
+// an optional expiry; the field is cleared after saving and the token is never shown again.
+import { type FormEvent, useState } from 'react';
+import { programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
+import { requestErrorCode } from '../../../../core/requests/client';
+import { useI18n } from '../../../i18n';
+import { useAppEnv } from '../../../shell/context';
+import { useReason } from '../github/reason';
+import { PRIMARY } from './DevicePicker';
+
+type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
+const TEST_ID = 'openai-subscription';
+
+export function ProgramSubscription({ stored, onSaved }: { readonly stored: boolean; readonly onSaved: () => void }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const [token, setToken] = useState('');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [status, setStatus] = useState<Status>('idle');
+  const body = programSubscriptionBody(token, expiresAt);
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (body === null) return;
+    setStatus('saving');
+    try {
+      await putCredential(app.tasks, 'openai_subscription', body);
+      setToken('');
+      setExpiresAt('');
+      setStatus('saved');
+      onSaved();
+    } catch (error) {
+      setStatus({ code: requestErrorCode(error) });
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2" data-testid={TEST_ID}>
+      <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
+      <p className="text-sm text-gray-600">{t('credentials.program-subscription.intro')}</p>
+      <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
+        <label htmlFor={`${TEST_ID}-input`}>
+          {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}
+        </label>
+        <input
+          id={`${TEST_ID}-input`}
+          type="password"
+          className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+          autoComplete="off"
+          spellCheck={false}
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+          data-testid={`${TEST_ID}.input`}
+        />
+        <label htmlFor={`${TEST_ID}-expires`}>{t('credentials.program-subscription.expires-label')}</label>
+        <input
+          id={`${TEST_ID}-expires`}
+          type="text"
+          className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+          autoComplete="off"
+          spellCheck={false}
+          value={expiresAt}
+          onChange={(event) => setExpiresAt(event.target.value)}
+          data-testid={`${TEST_ID}.expires`}
+        />
+        <button
+          type="submit"
+          className={PRIMARY}
+          disabled={body === null || status === 'saving'}
+          data-testid={`${TEST_ID}.save`}
+        >
+          {t('credentials.program-subscription.save')}
+        </button>
+      </form>
+      {status === 'saved' && (
+        <p role="status" data-testid={`${TEST_ID}.saved`}>
+          {t('credentials.program-subscription.saved')}
+        </p>
+      )}
+      {typeof status === 'object' && (
+        <p role="alert" data-testid={`${TEST_ID}.failed`} data-code={status.code}>
+          {t('credentials.save-failed', { reason: reason(status.code) })}
+        </p>
+      )}
+    </div>
+  );
+}

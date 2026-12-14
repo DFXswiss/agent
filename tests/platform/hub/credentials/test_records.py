@@ -216,6 +216,64 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     assert writer.browser.delete("/v1/me/credentials/github").status_code == 404
 
 
+PARITY = (
+    (("anthropic_api_key", {"key": "k"}), ("openai_api_key", {"key": "k"})),
+    (
+        ("claude_subscription", {"token": "t", "email": None, "kind": "setup_token"}),
+        ("openai_subscription", {"token": "t"}),
+    ),
+)
+"""The first program's record kinds and the second program's of the same access kind (owner decision of 2026-12-14)."""
+
+
+def _readers(desk: Desk, published: MemoryPublisher, kind: str, body: dict[str, Any], outsider: Any) -> tuple[Any, ...]:
+    """Store the writer's record of `kind` and answer who learns of it and who reads it: the devices with a change
+    notice and a `credentials` hint, each device's answer to `GET /v1/device/credentials` (the scene's two devices,
+    eligible for the writer's `CK`, and `outsider`, a device of another organization) and whether the list names it."""
+    writer = desk.scene.writer
+    with desk.hub.pool.connection() as connection:
+        connection.execute("DELETE FROM hub.credential_notice")
+    published.clear()
+    record = desk.record(writer, kind, body=body)
+    assert desk.put(writer, record, 0).json() == {"version": 1}
+    noticed = [
+        str(row[0])
+        for row in desk.world.rows(
+            "SELECT device_id::text FROM hub.credential_notice WHERE owner_id = %s AND kind = %s ORDER BY device_id",
+            writer.id,
+            kind,
+        )
+    ]
+    hinted = sorted(device for device, _data in _hints(published))
+    devices = (desk.scene.device, desk.scene.other_device, outsider)
+    reads = [desk.client(device).get(f"/v1/device/credentials/{writer.id}/{kind}").status_code for device in devices]
+    listed = [item["kind"] for item in writer.browser.get("/v1/me/credentials").json()["credentials"]]
+    return noticed, hinted, reads, kind in listed
+
+
+def test_the_second_programs_records_have_exactly_the_first_programs_readers(
+    desk: Desk, published: MemoryPublisher
+) -> None:
+    """The owner decision of 2026-12-14: the second agent program's API key and subscription login are records under
+    the owner's `CK` like the first program's. The same devices get the change notice and the hint and read the record;
+    every other device reads nothing - the reader set neither narrows nor widens."""
+    outsider = desk.stranger_device()
+    eligible = sorted([desk.scene.device.id, desk.scene.other_device.id])
+    for first, second in PARITY:
+        found = _readers(desk, published, *first, outsider)
+        assert _readers(desk, published, *second, outsider) == found
+        noticed, hinted, reads, listed = found
+        assert noticed == hinted == eligible
+        assert reads == [200, 200, 404]
+        assert listed
+    # a delete of the second program's record notices the same devices, as for every record
+    published.clear()
+    assert desk.scene.writer.browser.delete("/v1/me/credentials/openai_api_key").json() == {}
+    assert sorted(device for device, _data in _hints(published)) == sorted(
+        [desk.scene.device.id, desk.scene.other_device.id]
+    )
+
+
 def test_writes_of_a_user_without_eligible_devices_notify_nobody(desk: Desk, published: MemoryPublisher) -> None:
     stranger = desk.scene.stranger
     assert desk.put(stranger, desk.record(stranger), 0).status_code == 200

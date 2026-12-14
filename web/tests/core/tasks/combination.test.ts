@@ -136,17 +136,14 @@ describe('the agents of a workgroup', () => {
     const fixture = contract('fixtures/api/workgroup-agent-default-put.response/valid/basic.json');
     const setup = parseAgentSetup(fixture);
     expect(setup.default).toEqual({ ...CODEX, model_id: null });
-    expect(setup.combinations.map((row) => row.held)).toEqual([null, 'owner_decision_open']);
-    expect(heldFor(setup, 'openai', 'subscription')).toBe('owner_decision_open');
+    // the owner decision of 2026-12-14: the second program's subscription is no longer held, the third's still is
+    expect(setup.combinations.map((row) => row.held)).toEqual([null, null, 'owner_decision_open']);
+    expect(heldFor(setup, 'google', 'subscription')).toBe('owner_decision_open');
     expect(heldFor(setup, 'claude', 'subscription')).toBeNull();
-    expect(heldFor(setup, 'google', 'subscription')).toBeNull();
+    expect(heldFor(setup, 'openai', 'subscription')).toBeNull();
     // one row of a family and kind that can be chosen: not held
     expect(
-      heldFor(
-        { ...setup, combinations: [...setup.combinations, { ...CODEX, access_kind: 'subscription', held: null }] },
-        'openai',
-        'subscription',
-      ),
+      heldFor({ ...setup, combinations: [...setup.combinations, { ...AGY, held: null }] }, 'google', 'subscription'),
     ).toBeNull();
   });
 

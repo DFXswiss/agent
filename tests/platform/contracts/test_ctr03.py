@@ -51,6 +51,7 @@ SPEC_CREDENTIAL_KINDS = (
     "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
     " cloudflare_pages"  # ADR-524 (contracts/changes/CFP-01.md)
     " telegram_bot"  # ADR-706
+    " openai_api_key openai_subscription"  # the second agent program's records under CK (owner decision 2026-12-14)
 )
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"

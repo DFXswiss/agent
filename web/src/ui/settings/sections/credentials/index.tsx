@@ -20,13 +20,14 @@ import { BUTTON, PRIMARY } from './DevicePicker';
 import { LoginFlow } from './LoginFlow';
 import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
+import { ProgramSubscription } from './ProgramSubscription';
 
 export function CredentialsSection() {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
   const entries = useStore((state) => state.credentials.entries, app.store);
-  // ADR-1027: the parts of the families `openai` and `google` only while the hub has `multi_agent` on
+  // ADR-1027: the parts of the further programs' families (`openai`, `google`) only while the hub has `multi_agent` on
   const multiAgent = useStore((state) => featureOn(state.config.config, MULTI_AGENT), app.store);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [logging, setLogging] = useState(false);
@@ -113,6 +114,14 @@ export function CredentialsSection() {
         {logging && <LoginFlow automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />}
       </div>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
+      {multiAgent && (
+        // the second agent program's API key and subscription login: records under `CK` in the same list and flow as
+        // the first program's (the owner decision of 2026-12-14, ADR-1027)
+        <>
+          <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
+          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} />
+        </>
+      )}
       {multiAgent && <ModelAccess />}
     </div>
   );

@@ -100,10 +100,44 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("claude_subscription", {**SUBSCRIPTION, "kind": "other"}, False),
         ("claude_subscription", {**SUBSCRIPTION, "email": "x"}, False),
         ("claude_subscription", {"token": "t", "kind": "setup_token"}, False),
+        # the second agent program's records under `CK` (the owner decision of 2026-12-14)
+        ("openai_api_key", API_KEY, True),
+        ("openai_api_key", {"key": "has space"}, False),
+        ("openai_subscription", {"token": "t"}, True),
+        ("openai_subscription", {"token": "t", "expires_at": "2026-01-01T00:00:00.000Z"}, True),
+        ("openai_subscription", {"token": "t", "expires_at": "x"}, False),
+        ("openai_subscription", SUBSCRIPTION, False),  # never the first program's form
+        ("openai_subscription", {"token": "has space"}, False),
+        ("openai_subscription", {}, False),
     ],
 )
 def test_bodies(kind: str, body: object, valid: bool) -> None:
     assert credentials.valid_body(kind, body) is valid
+
+
+def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: HubFake, account: User) -> None:
+    """`credentials set-api-key --family openai` and `credentials set-subscription --family openai` store the second
+    agent program's records sealed under the owner's `CK`, exactly like the first program's API key (the owner
+    decision of 2026-12-14); a token out of form stores nothing."""
+    key = "test-program-key-" + "q" * 20
+    assert tool.run("credentials", "set-api-key", "--family", "openai", stdin=key)[1]["kind"] == "openai_api_key"
+    row = hub.credentials[(account.id, "openai_api_key")]
+    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == {
+        "key": key
+    }
+    assert (account.id, "anthropic_api_key") not in hub.credentials
+    code, answer = tool.run(
+        "credentials", "set-subscription", "--family", "openai", "--expires-at", "2026-12-31T12:00:00.000Z", stdin="tok"
+    )
+    assert (code, answer["kind"]) == (0, "openai_subscription")
+    row = hub.credentials[(account.id, "openai_subscription")]
+    assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == {
+        "token": "tok",
+        "expires_at": "2026-12-31T12:00:00.000Z",
+    }
+    assert tool.run("credentials", "set-subscription", "--family", "openai", "--expires-at", "x", stdin="t2")[0] != 0
+    assert tool.run("credentials", "set-api-key", "--family", "openai", stdin="has space")[0] != 0
+    assert json.dumps(hub.credentials[(account.id, "openai_subscription")]).count("t2") == 0
 
 
 def test_rotation_owed() -> None:

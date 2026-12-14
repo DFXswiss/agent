@@ -42,6 +42,8 @@ KINDS = (
     "kas",
     "cloudflare_pages",
     BOT_KIND,
+    "openai_api_key",
+    "openai_subscription",
 )
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
@@ -357,8 +359,21 @@ def _personal_rules(body: dict[str, Any]) -> bool:
     return set(body) == {"text"} and valid_rules(body["text"])
 
 
+def valid_program_subscription(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/openai_subscription.json`: the token of the second agent program's login, with
+    its expiry when the login names one."""
+    keys = {"token", *(("expires_at",) if "expires_at" in body else ())}
+    return (
+        set(body) == keys
+        and _text(body["token"], PRINTABLE_RE)
+        and ("expires_at" not in body or _time(body["expires_at"]))
+    )
+
+
 BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "anthropic_api_key": _api_key,
+    "openai_api_key": _api_key,
+    "openai_subscription": valid_program_subscription,
     "github": valid_github,
     "mailbox": valid_mailbox,
     "dfx_debug": valid_dfx_debug,
