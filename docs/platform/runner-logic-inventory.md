@@ -2373,7 +2373,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: estimate, fallback
-  - Where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (195-246)
+  - Where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (198-256)
   - Decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
   - Package: WP-21
 - ID: MQ-47

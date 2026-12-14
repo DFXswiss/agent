@@ -648,7 +648,7 @@
 - risk: low
 
 ### MQ-46  Which subscription and origin a request is booked to
-- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (195-246)
+- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (198-256)
 - names: `agent_runner.model.served:subscription`, `agent_runner.model.served:_own_access`, `agent_runner.model.served:_pooled`, `agent_runner.model.usage:handle`
 - kind: estimate, fallback
 - decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
