@@ -127,6 +127,18 @@ def test_the_wip_count_is_the_hub_s_and_no_card_of_an_unreadable_task_appears(de
     assert (one["columns"][0]["count"], one["columns"][0]["wip_count"], one["columns"][0]["over_limit"]) == (0, 2, True)
 
 
+def test_a_column_at_its_limit_is_not_over_it(desk: Desk) -> None:
+    """ADR-906 section 3: the mark warns of a column above its WIP limit; a count equal to the limit is no mark."""
+    topic_id = topic(desk)
+    in_topic(desk, topic_id, 2)
+    board, _found = board_of(desk, topic_id, column(new_id(), "todo", "inProgress", "completed", wip_max=2))
+    answer = ok(get(desk, f"/boards/{board}/view"))
+    assert (answer["columns"][0]["wip_count"], answer["columns"][0]["over_limit"]) == (2, False)
+    in_topic(desk, topic_id, 1)
+    answer = ok(get(desk, f"/boards/{board}/view"))
+    assert (answer["columns"][0]["wip_count"], answer["columns"][0]["over_limit"]) == (3, True)
+
+
 @pytest.mark.parametrize("swimlane", ["assignee", "urgency", "epic"])
 def test_swimlanes(desk: Desk, swimlane: str) -> None:
     topic_id = topic(desk)
