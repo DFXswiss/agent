@@ -3369,6 +3369,11 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   The program authenticates with its session
   token alone (`codex_runtime.config_text`): the key and the login's token never enter its sandbox (the security
   exception of the first program's OAuth token, kept).
+  Each direct request holds one of the VM's model-request slots of the first program's gateway until its answer
+  ended (`529 overloaded` when none is free), a request that can make the agent act is forwarded only in a confirmed
+  turn (`403 turn_unconfirmed`, journaled), and the provisioning's budget applies (`429 budget_exceeded`).
+  The relay form keeps its checks at the relay (§10.2a), and a start in it on an access of the second program's family
+  makes the check of production logs as on the direct path (`model.ordered._relay`).
 - **Usage.**
   As the first program's gateway journals one `usage` record per forwarded request (§10.4,
   `gateway.Gateway._usage`), the direct path journals one per request from the Responses answer
@@ -3382,10 +3387,19 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   `model.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
   (`login.program_login`): the program's device-code login (`OPENAI_LOGIN_ARGV`) answers `authorize {url,
   user_code}`, the result is stored as the owner's record under `CK`; any other kind stays the central executor's.
+  On a central executor (`central_models.records.central`) every `model.login`, the second program's too, is the
+  central executor's own (its login VM and the central record, `central_models.handlers.model_login`).
+  Elsewhere the program's command runs like the first program's login command, as a process of the device in a
+  directory of its own; a login VM (`LOGIN_SANDBOX=vm`) serves only the first program's mailbox automation, which a
+  device-code login does not have.
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login
-  `renewal.RENEW_BEFORE_S` before it expires at `OPENAI_TOKEN_URL` with the program's grant; the provider rotates the
-  refresh token, and the next record version is written with `renewal: true` (`quota.program_renewal`).
+  `renewal.RENEW_BEFORE_S` before it expires at `OPENAI_TOKEN_URL` with the program's grant, and only towards a hub
+  with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
+  The provider rotates the refresh token, so the sealed next version is kept in `runner.credential_renewal` before it
+  is written with `renewal: true` (`PUT /v1/device/credentials/{owner}/openai_subscription`); after a
+  `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
+  token, else a newer login won and the row goes (`quota.program_renewal`, the steps of `quota.renewal`).
 
 ### 10.3 Session environment (allow-list; nothing inherited)
 

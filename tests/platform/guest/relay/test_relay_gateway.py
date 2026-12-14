@@ -152,16 +152,62 @@ def provisioning(port: int, wire: str, *, relay: bool = True) -> Credential:
     return parse_credential(body)
 
 
-class Provisioned:
-    """The API process's gateway as ``through_relay`` uses it: the session's current provisioning."""
+class Slots:
+    """The VM's model-request slots of the fake gateway: how many are free and how often one was taken and given back."""
 
-    def __init__(self, credential: Credential | None) -> None:
+    def __init__(self, free: int = 4) -> None:
+        self.free = free
+        self.taken = 0
+        self.given = 0
+
+    def slot(self) -> Any:
+        slots = self
+
+        class Slot:
+            held = False
+
+            def take(self) -> bool:
+                if slots.free <= 0:
+                    return False
+                slots.free -= 1
+                slots.taken += 1
+                self.held = True
+                return True
+
+            def give_back(self) -> None:
+                if self.held:
+                    slots.free += 1
+                    slots.given += 1
+                    self.held = False
+
+        return Slot()
+
+
+class Provisioned:
+    """The API process's gateway as ``through_relay`` uses it: the session's current provisioning, its model-request
+    slots, its turn check and its journal."""
+
+    def __init__(self, credential: Credential | None, observed: float = 0.0) -> None:
         self.credential = credential
+        self.observed = observed
         self.asked: list[str] = []
+        self.slots = Slots()
+        self.confirmed = True
+        self.journaled: list[tuple[str, dict[str, Any], str]] = []
 
     def provisioned(self, session_id: str) -> tuple[Credential, float] | None:
         self.asked.append(session_id)
-        return None if self.credential is None else (self.credential, 0.0)
+        return None if self.credential is None else (self.credential, self.observed)
+
+    def model_slot(self) -> Any:
+        return self.slots.slot()
+
+    def turn(self, session_id: str) -> tuple[bool, bool]:
+        return self.confirmed, False
+
+    def journal(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
+        self.journaled.append((kind, body, session_id))
+        return len(self.journaled)
 
 
 def gateway(monkeypatch: pytest.MonkeyPatch, credential: Credential | None) -> Provisioned:
@@ -514,6 +560,65 @@ def test_the_meter_of_a_responses_answer() -> None:
     nothing = ResponsesMeter(streaming=True, status=200)
     nothing.finish()
     assert nothing.tokens()["input_tokens"] == 0
+
+
+ACTING = {**RESPONSES, "tools": [{"type": "function", "name": "exec_command"}]}
+"""A request that can make the agent act (it offers a tool)."""
+
+
+def test_the_direct_form_forwards_an_acting_request_only_in_a_confirmed_turn(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parity with the first program's gateway (step 4, ADR-064 section 1): outside a confirmed turn a request that can
+    make the agent act is refused and journaled ``turn_unconfirmed``; one without tools passes."""
+    found = gateway(monkeypatch, direct(relayed.port, "api_key"))
+    found.confirmed = False
+    status, raw = post(api_port, OPENAI, ACTING, SENT)
+    assert (status, error(raw)["code"]) == (403, "turn_unconfirmed")
+    assert relayed.seen == []
+    assert found.journaled[0][:1] == ("guest.error",)
+    assert found.journaled[0][1] == {"code": "turn_unconfirmed"}
+    assert found.journaled[1][0] == "usage"
+    assert found.journaled[1][1]["status"] == 403
+    assert post(api_port, OPENAI, {**ACTING, "tool_choice": "none", "tools": []}, SENT)[0] == 200  # cannot act
+    found.confirmed = True
+    assert post(api_port, OPENAI, ACTING, SENT)[0] == 200
+    assert len(relayed.seen) == 2
+    deadline = time.monotonic() + 5  # the handler closes a streamed answer just after the client read it
+    while found.slots.given < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (found.slots.taken, found.slots.given, found.slots.free) == (3, 3, 4)  # every slot came back
+
+
+def test_the_direct_form_refuses_a_spent_budget(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {
+        "upstream_base_url": f"http://127.0.0.1:{relayed.port}/provider",
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {PROGRAM_KEY}",
+        "extra_headers": [],
+        "wire": "openai-responses",
+        "access": "api_key",
+        "models_allowed": [{"model_id": "gpt-6-codex", "context_window": 400000}],
+        "budget": {"usd_per_day": 1.0, "spent_usd": 0.5},
+    }
+    found = gateway(monkeypatch, parse_credential(body))
+    found.observed = 0.5  # spent plus observed reaches the daily limit
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (429, "budget_exceeded")
+    assert relayed.seen == []
+    assert found.slots.free == 4
+
+
+def test_the_direct_form_shares_the_vms_model_request_slots(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = gateway(monkeypatch, direct(relayed.port, "api_key"))
+    found.slots.free = 0
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (529, "overloaded")
+    assert relayed.seen == []
 
 
 def test_a_direct_form_of_the_family_is_never_forwarded_on_another_wire(

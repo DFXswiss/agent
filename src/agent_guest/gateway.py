@@ -654,6 +654,19 @@ class Gateway:
         found = self._credential(session_id)
         return found if found is not None else self._await_credential(session_id)
 
+    def model_slot(self) -> _Slot:
+        """One of the VM's model-request slots (step 2), not taken yet: the direct path of a further program's family
+        shares them with this gateway (``relay_gateway``), so no program's requests starve the handlers of the other."""
+        return _Slot(self._slots)
+
+    def turn(self, session_id: str) -> tuple[bool, bool]:
+        """``(confirmed, compaction window open)`` of the session's turn (step 4, op ``turn.check``)."""
+        return self._turn(session_id)
+
+    def journal(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
+        """Journal a record of the session (``usage``, ``guest.error``); its ``seq``, None when it failed."""
+        return self._append(kind, body, session_id)
+
     def unknown(self, request: Request) -> Response:
         try:
             session_id = authenticate(self.control, request, api_key=True, table=self.peer_table)

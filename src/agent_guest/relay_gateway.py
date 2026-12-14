@@ -34,6 +34,7 @@ The control process unreachable is ``503 unavailable`` (``api_routes/model.py``)
 from __future__ import annotations
 
 import http.client
+import json
 import ssl
 import sys
 import uuid
@@ -45,7 +46,7 @@ from urllib.parse import urlencode
 
 from agent_guest import peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
-from agent_guest.gateway import RESPONSE_DROPPED, gateway_for
+from agent_guest.gateway import RESPONSE_DROPPED, Gateway, gateway_for
 from agent_guest.gateway_credentials import Credential
 from agent_guest.relay import DETAIL_RELAY, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter
@@ -138,10 +139,13 @@ class _Metered(_Body):
         upstream: http.client.HTTPResponse,
         meter: ResponsesMeter,
         journal: Callable[[ResponsesMeter], None],
+        slot: Any = None,
     ) -> None:
         super().__init__(connection, upstream)
         self._meter = meter
         self._journal: Callable[[ResponsesMeter], None] | None = journal
+        self._slot = slot
+        """The request's model-request slot (``gateway._Slot``), given back once the answer ended."""
 
     def __iter__(self) -> Iterator[bytes]:
         try:
@@ -155,8 +159,12 @@ class _Metered(_Body):
         super().close()
         journal, self._journal = self._journal, None
         if journal is not None:
-            self._meter.finish()
-            journal(self._meter)
+            try:
+                self._meter.finish()
+                journal(self._meter)
+            finally:
+                if self._slot is not None:
+                    self._slot.give_back()
 
 
 def usage_body(call: RelayCall, credential: Credential, status: int, meter: ResponsesMeter) -> dict[str, Any]:
@@ -225,15 +233,68 @@ def _headers(credential: Credential, call: RelayCall) -> list[tuple[str, str]]:
     return credential.upstream_headers(call.request.headers.items())
 
 
+def _acts(raw: bytes) -> bool:
+    """The Responses request can make the agent act: it offers tools or names a tool choice other than ``none`` (the
+    first program's ``gateway.can_act`` for the Messages wire)."""
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return True  # fail closed: the wire let only a JSON object through, anything else is treated as acting
+    if not isinstance(data, dict):
+        return True
+    choice = data.get("tool_choice")
+    return bool(data.get("tools")) or (choice is not None and choice != "none")
+
+
+def _direct_refusal(gateway: Gateway, call: RelayCall, credential: Credential, observed: float) -> Response | None:
+    """The checks of the first program's gateway before it forwards (``gateway`` module docstring, steps 4 and 5) for
+    the direct path: a request that can make the agent act only while the session's turn is confirmed (op
+    ``turn.check``; else ``403 turn_unconfirmed`` and ``guest.error turn_unconfirmed``) - this program has no
+    compaction window of its own, so nothing is forwarded outside a turn -, and the provisioning's budget (``429
+    budget_exceeded``). A refusal is journaled as ``usage`` like the first program's refusals."""
+    refused: Response | None = None
+    if _acts(call.raw) and not gateway.turn(call.session_id)[0]:
+        gateway.journal("guest.error", {"code": "turn_unconfirmed"}, call.session_id)
+        refused = relay_error(403, "turn_unconfirmed", "The platform did not confirm a prompt for this turn.")
+    elif not credential.policy.within_budget(observed):
+        refused = relay_error(429, "budget_exceeded", "The daily model budget of the organization is used up.")
+    if refused is not None:
+        meter = ResponsesMeter(streaming=False, status=refused.status)
+        assert isinstance(refused.body, bytes)
+        meter.size = len(refused.body)
+        gateway.journal("usage", usage_body(call, credential, refused.status, meter), call.session_id)
+    return refused
+
+
 def through_relay(call: RelayCall) -> Response:
     """``FORWARD``: the request to the central model relay or, in the direct form, to the provider (module
-    docstring, step 3)."""
-    found = gateway_for(call.control, call.peer_table).provisioned(call.session_id)
+    docstring, step 3). The direct form holds one of the VM's model-request slots of the first program's gateway from
+    its checks until its answer ended (``gateway.Gateway.model_slot``; none free: ``529 overloaded``) and passes the
+    turn and budget checks (``_direct_refusal``), as the first program's requests do."""
+    gateway = gateway_for(call.control, call.peer_table)
+    found = gateway.provisioned(call.session_id)
     if found is None or not (found[0].relay or _direct(found[0], call)):
         return not_connected(call)
-    credential = found[0]
+    credential, observed = found
     if credential.policy.context_window(call.checked.model) is None:
         return relay_error(400, "model_not_allowed", "The model is not allowed for this session.")
+    if credential.relay:
+        return _forward(call, credential, None)
+    slot = gateway.model_slot()
+    if not slot.take():
+        return relay_error(529, "overloaded", "Too many model requests in this VM; retry shortly.")
+    answer: Response | None = None
+    try:
+        answer = _direct_refusal(gateway, call, credential, observed) or _forward(call, credential, slot)
+        return answer
+    finally:
+        if answer is None or not isinstance(answer.body, _Metered):
+            slot.give_back()  # a metered answer gives it back when it ended
+
+
+def _forward(call: RelayCall, credential: Credential, slot: Any) -> Response:
+    """The checked request to its upstream and the answer streamed back (module docstring, step 3); `slot`: the
+    model-request slot of a direct request, given back when its answer ended."""
     query = {name: value for name, value in call.request.query.items() if name in call.checked.forwarded_query}
     path = UPSTREAM_PATHS.get((str(credential.wire), credential.policy.access, call.path), call.path)
     target = credential.base_path + path + (f"?{urlencode(query)}" if query else "")
@@ -263,7 +324,7 @@ def through_relay(call: RelayCall) -> Response:
     else:
         streaming = content_type.lower().startswith("text/event-stream")
         meter = ResponsesMeter(streaming=streaming, status=upstream.status)
-        body = _Metered(connection, upstream, meter, _journal(call, credential, upstream))
+        body = _Metered(connection, upstream, meter, _journal(call, credential, upstream), slot)
     return Response(status=upstream.status, body=body, content_type=content_type, headers=headers)
 
 

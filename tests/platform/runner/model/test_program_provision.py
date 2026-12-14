@@ -258,6 +258,37 @@ def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind:
     assert schemas().errors(SCHEMA, found.credential) == []
 
 
+@pytest.mark.parametrize(
+    ("program", "kind", "checked"),
+    [
+        ("codex-app-server", "api_key", True),  # the second program's own key: not Anthropic's
+        ("codex-app-server", "subscription", True),
+        ("antigravity-cli", "api_key", True),  # an unknown family fails closed
+        (None, "api_key", False),  # the first program's own access is Anthropic's
+        (None, "subscription", False),
+    ],
+)
+def test_a_start_in_the_relay_form_checks_production_logs_outside_anthropic(
+    monkeypatch: pytest.MonkeyPatch, program: str | None, kind: str, checked: bool
+) -> None:
+    """Parity with the direct path: the relay form of an own access of the second program's family makes the check of
+    production logs at a start (ADR-775 section 3), as DFX access does; the first program's own access does not."""
+    seen: list[str] = []
+
+    async def outside(_env: Any, found: Desired) -> None:
+        seen.append(found.session_id)
+
+    monkeypatch.setattr(ordered, "outside", outside)
+    env = Env(access.Opened(KEY, 1))
+    choice = selection.Choice(access=kind, model_id="m")
+    wanted = desired(program, with_program=program is not None)
+    found = asyncio.run(ordered._relay(env, wanted, order(kind), choice, start=True))
+    assert seen == ([wanted.session_id] if checked else [])
+    assert found.stamp.grant == ""
+    asyncio.run(ordered._relay(env, wanted, order(kind), choice, start=False))  # a renewal: no check
+    assert len(seen) == (1 if checked else 0)
+
+
 def test_a_renewal_makes_no_check_of_production_logs(provide: Any) -> None:
     env = Env(access.Opened(KEY, 3))
     provide(env, desired(), order("api_key"), start=False)

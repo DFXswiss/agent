@@ -149,7 +149,7 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
     if family is None or order.kind not in provision.ACCESS_KINDS or order.source != orders.OWN:
         raise Refused(orders.ORDER_INVALID)
     kind = str(order.kind)
-    if start:
+    if start and not access.anthropic(kind, family):
         await outside(env, desired)
     found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(family, kind))
     if isinstance(found, str):
@@ -244,13 +244,16 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
     """The ordered access in the relay form: nothing is opened and no secret is built - the check of the order (the
     sealed use, the record, the token) is the central executor's, which reports `access_refused` itself. The
     provisioning carries the policy of the access (`relay.placeholder`); the start or renewal puts the hub's grant in
-    (`relay.ready`). A start on DFX access still makes the check of production logs and of the budget, which need no
-    credential (ADR-775 section 3)."""
+    (`relay.ready`). A start on an access outside Anthropic (`access.anthropic`: DFX access, and every access of a
+    further program's family, also its own API key or login) still makes the check of production logs, and a start
+    on DFX access the check of the budget, which need no credential (ADR-775 section 3)."""
     kind = str(order.kind)
     policy: dict[str, Any] = {"models_allowed": models_allowed(env, desired, kind)}
+    if start and not access.anthropic(kind, provision.family_of(getattr(desired, "agent_program", None))):
+        # outside Anthropic: DFX access, and every access of a further program's family (an own API key or login of
+        # the second program has the first program's kind names) - the check of production logs, ADR-775 section 3
+        await outside(env, desired)
     if kind == "platform":
-        if start:
-            await outside(env, desired)
         found, budget = await access.platform_body(env, desired.org_id, None)
         if start and provision.budget_exhausted(budget):
             raise AccessRefused(access.BUDGET)

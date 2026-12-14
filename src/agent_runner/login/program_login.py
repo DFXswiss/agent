@@ -3,7 +3,12 @@
 program's, `claude.login`).
 
 The hub sends the request to the device that runs logins - the central executor where one exists, else a runner
-device, as for `claude.login`. `model_login` answers it:
+device, as for `claude.login`. On a central executor (`central_models.records.central`) `model_login` hands it to the
+central executor's own login (`central_models.handlers.model_login`: its login VM and the central record). Elsewhere
+the login follows the sandbox rule of `claude.login`: the first program's login command runs as a process of the
+device in a directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`,
+`login.requests._sandbox`) only drives the browser of its mailbox automation - a device-code login has no browser
+part, so the program's command runs the same way, never with the device's own home or settings. `model_login`:
 
 1. **Start.** `OPENAI_LOGIN_ARGV` (default `codex -c cli_auth_credentials_store="file" login --device-auth`, the
    program's device-code login: openai/codex tag `rust-v0.166.0`, `codex-rs/cli/src/main.rs` line 544,
@@ -252,12 +257,15 @@ async def program_login(flow: Flow) -> None:
 
 
 async def model_login(flow: Flow) -> None:
-    """`model.login`: the second program's subscription login here (`program_login`), every other kind the central
-    executor's (`central_models.handlers.model_login`, which refuses on a runner device before it reads anything)."""
+    """`model.login`: on a central executor (`central_models.records.central`: the relay's settings and a central
+    certificate naming this device) every login - the second program's too - is the central executor's
+    (`central_models.handlers.model_login`: the login VM of step P2 and the central record). On any other device the
+    second program's subscription login runs here (`program_login`), like `claude.login`; every other kind goes to the
+    central handler, which refuses on a runner device before it reads anything."""
+    from agent_runner.central_models import handlers, records  # noqa: PLC0415 - the central part, only for its cases
+
     kind = flow.body.get("kind")
-    if set(flow.body) == {"kind"} and kind == KIND:
+    if not records.central(flow.context) and set(flow.body) == {"kind"} and kind == KIND:
         await program_login(flow)
         return
-    from agent_runner.central_models import handlers  # noqa: PLC0415 - the central part, only for its kinds
-
     await handlers.model_login(flow)

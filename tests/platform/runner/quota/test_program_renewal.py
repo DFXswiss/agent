@@ -1,9 +1,11 @@
 """U-RUN-quota: the renewal of the second agent program's subscription login (`quota.program_renewal`; owner decision of
-2026-12-14: renewed like the first program's logins - one renewing party, the refresh token rotates).
+2026-12-14: renewed exactly like the first program's logins, `quota.renewal` - one renewing party, store first, a write
+pinned to the replaced refresh token, never a rotation without the write path).
 
-The owner's record (`credentials.cache`) is a fake in memory; the token endpoint is an `httpx.MockTransport` that
-answers what the pinned program's token endpoint answers (openai/codex tag `rust-v0.166.0`,
-`codex-rs/login/src/auth/manager.rs` lines 1705-1792).
+The owner's record (`credentials.cache`: fetch, open, seal, the renewal write) and the pending row
+(`runner.credential_renewal`) are fakes in memory; the token endpoint is an `httpx.MockTransport` that answers what the
+pinned program's token endpoint answers (openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs`
+lines 1705-1792).
 """
 
 from __future__ import annotations
@@ -11,8 +13,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -30,6 +30,7 @@ OWNER = "01930001-0000-7000-8000-0000000000aa"
 OTHER = "01930001-0000-7000-8000-0000000000bb"
 NOW = 1_000_000.0
 EXP = 4_102_444_800
+API = {"subscriptions": {"api": program_renewal.RENEWAL_API}}
 
 
 def jwt(payload: dict[str, Any]) -> str:
@@ -48,6 +49,11 @@ def login(expires: float = NOW + 60, **changes: Any) -> dict[str, Any]:
     }
 
 
+def record(version: int, body: dict[str, Any]) -> dict[str, Any]:
+    """A fake sealed record: its header and, in place of the ciphertext, the body."""
+    return {"header": {"id": "record-1", "version": version}, "body": dict(body)}
+
+
 class Log:
     def __init__(self) -> None:
         self.lines: list[str] = []
@@ -59,42 +65,62 @@ class Log:
         return None
 
 
-class Records:
-    """The owner's `openai_subscription` records as `credentials.cache` serves and stores them."""
+class Hub:
+    """The owner's records at the hub, the device's pending rows and every step, in order."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, bodies: dict[str, dict[str, Any]]) -> None:
-        self.bodies = bodies
-        self.versions = dict.fromkeys(bodies, 1)
-        self.writes: list[tuple[str, dict[str, Any], str | None]] = []
+        self.records = {owner: record(1, body) for owner, body in bodies.items()}
+        self.rows: dict[str, program_renewal.Pending] = {}
+        self.steps: list[str] = []
         self.fail: Exception | None = None
-        records = self
+        self.conflict_with: dict[str, Any] | None = None
+        hub = self
 
-        @asynccontextmanager
-        async def opened(_context: Any, owner: str, kind: str) -> AsyncIterator[dict[str, Any]]:
+        async def fetch(_context: Any, owner: str, kind: str) -> dict[str, Any] | None:
             assert kind == "openai_subscription"
-            if owner not in records.bodies:
-                raise cache.CredentialUnavailable("missing")
-            yield dict(records.bodies[owner])
+            return hub.records.get(owner)
 
-        async def current_slot(_context: Any, owner: str, kind: str) -> tuple[int, str]:
-            return records.versions[owner], "record-1"
+        async def open_record(_context: Any, owner: str, kind: str, found: Any) -> dict[str, Any]:
+            return dict(found["body"])
 
-        async def put(
-            context: Any, owner: str, kind: str, body: dict[str, Any], request_id: str | None, *, slot: Any = None
-        ) -> int:
-            assert kind == "openai_subscription"
-            if records.fail is not None:
-                raise records.fail
-            if slot is not None:
-                _version, _id, body = await slot()
-            records.writes.append((owner, dict(body), request_id))
-            records.bodies[owner] = dict(body)
-            records.versions[owner] += 1
-            return records.versions[owner]
+        async def seal(_context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Any) -> Any:
+            hub.steps.append(f"seal {version + 1}")
+            return {"header": {"id": record_id, "version": version + 1}, "body": dict(body)}
 
-        monkeypatch.setattr(cache, "opened", opened)
-        monkeypatch.setattr(cache, "current_slot", current_slot)
-        monkeypatch.setattr(cache, "put", put)
+        async def put_renewal(_context: Any, owner: str, kind: str, sealed: Any, expected: int) -> int | None:
+            hub.steps.append(f"put {expected}")
+            if hub.fail is not None:
+                raise hub.fail
+            if hub.conflict_with is not None:  # another write reached the hub first
+                hub.records[owner] = record(hub.records[owner]["header"]["version"] + 1, hub.conflict_with)
+                hub.conflict_with = None
+            current = hub.records[owner]["header"]["version"]
+            if current != expected:
+                return None
+            hub.records[owner] = {"header": dict(sealed["header"]), "body": dict(sealed["body"])}
+            return expected + 1
+
+        async def pending(_context: Any, owner: str) -> program_renewal.Pending | None:
+            return hub.rows.get(owner)
+
+        async def keep(_context: Any, item: program_renewal.Pending) -> None:
+            hub.steps.append("keep")
+            hub.rows[item.owner] = item
+
+        async def drop(_context: Any, owner: str, reason: str) -> None:
+            hub.steps.append(f"drop {reason}")
+            hub.rows.pop(owner, None)
+
+        monkeypatch.setattr(cache, "fetch", fetch)
+        monkeypatch.setattr(cache, "open_record", open_record)
+        monkeypatch.setattr(cache, "seal", seal)
+        monkeypatch.setattr(cache, "put_renewal", put_renewal)
+        monkeypatch.setattr(program_renewal, "pending", pending)
+        monkeypatch.setattr(program_renewal, "_keep", keep)
+        monkeypatch.setattr(program_renewal, "_drop", drop)
+
+    def body(self, owner: str = OWNER) -> dict[str, Any]:
+        return dict(self.records[owner]["body"])
 
 
 def renewer(answers: list[httpx.Response], seen: list[httpx.Request]) -> program_renewal.ProgramRenewer:
@@ -108,14 +134,23 @@ def renewer(answers: list[httpx.Response], seen: list[httpx.Request]) -> program
     )
 
 
-def desired(*owners: str) -> dict[str, Any]:
-    return {"quota_poll_owners": list(owners)}
+def desired(*owners: str, api: int = program_renewal.RENEWAL_API) -> dict[str, Any]:
+    return {"quota_poll_owners": list(owners), "subscriptions": {"api": api}}
 
 
-def test_a_due_login_is_renewed_with_the_programs_grant_and_the_rotated_token_is_written(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    records = Records(monkeypatch, {OWNER: login()})
+def test_without_the_write_path_the_provider_is_never_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(monkeypatch, {OWNER: login()})
+    seen: list[httpx.Request] = []
+    found = renewer([], seen)
+    for state in (desired(OWNER, api=6), {"quota_poll_owners": [OWNER]}, None):
+        asyncio.run(found.tick(state, NOW))
+    assert seen == []
+    assert hub.steps == []
+    assert not program_renewal.accepted({"subscriptions": {"api": True}})
+
+
+def test_a_due_login_is_stored_before_it_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(monkeypatch, {OWNER: login()})
     seen: list[httpx.Request] = []
     new = jwt({"exp": EXP})
     found = renewer([httpx.Response(200, json={"access_token": new, "refresh_token": "new-refresh"})], seen)
@@ -127,28 +162,70 @@ def test_a_due_login_is_renewed_with_the_programs_grant_and_the_rotated_token_is
         "client_id": DEFAULT_OPENAI_OAUTH_CLIENT_ID,
         "refresh_token": "old-refresh",
     }
-    [(owner, body, request_id)] = records.writes
-    assert (owner, request_id) == (OWNER, None)  # a renewal: no request (`renewal: true`)
-    assert body == {
+    assert hub.steps == ["seal 2", "keep", "put 1", "drop written"]  # the rotated token is durable before the write
+    assert hub.body() == {
         "token": new,
         "refresh_token": "new-refresh",
         "account_id": "acct-1",
         "expires_at": time_text(EXP),
         "kind": "oauth_login",
     }
+    assert hub.rows == {}
     text = "".join(found.context.log.lines)
     for secret in ("old-refresh", "new-refresh", new):
         assert secret not in text
 
 
+def test_a_failed_write_keeps_the_row_and_the_next_tick_writes_it_without_asking_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = Hub(monkeypatch, {OWNER: login()})
+    hub.fail = HubTransportError("hub_unreachable")
+    seen: list[httpx.Request] = []
+    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
+    asyncio.run(found.tick(desired(OWNER), NOW))
+    assert OWNER in hub.rows
+    assert hub.body()["refresh_token"] == "old-refresh"
+    hub.fail = None
+    asyncio.run(found.tick(desired(OWNER), NOW + renewal.RETRY_S))
+    assert len(seen) == 1  # the revoked old refresh token is never sent again
+    assert (hub.body()["token"], hub.body()["refresh_token"]) == ("a2", "r2")
+    assert hub.rows == {}
+
+
+def test_a_conflict_that_kept_the_refresh_token_is_merged_into_the_current_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The current record changed another field (still the replaced refresh token): its fields win, the new tokens
+    are merged in and written for its version."""
+    hub = Hub(monkeypatch, {OWNER: login()})
+    hub.conflict_with = login(note="kept")
+    seen: list[httpx.Request] = []
+    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
+    asyncio.run(found.tick(desired(OWNER), NOW))
+    assert hub.steps == ["seal 2", "keep", "put 1", "seal 3", "keep", "put 2", "drop written"]
+    body = hub.body()
+    assert (body["token"], body["refresh_token"], body["note"]) == ("a2", "r2", "kept")
+
+
+def test_a_newer_login_wins_over_a_pending_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current record holds another refresh token: a newer login won, the row goes, nothing overwrites it."""
+    hub = Hub(monkeypatch, {OWNER: login()})
+    hub.conflict_with = login(refresh_token="newer-login", token="newer-access")
+    seen: list[httpx.Request] = []
+    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
+    asyncio.run(found.tick(desired(OWNER), NOW))
+    assert hub.steps == ["seal 2", "keep", "put 1", "drop newer_login"]
+    assert hub.body()["refresh_token"] == "newer-login"
+    assert hub.rows == {}
+
+
 def test_only_the_owners_this_device_measures_are_renewed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """One renewing party: an owner the hub does not name for this device is never renewed here."""
-    Records(monkeypatch, {OWNER: login(), OTHER: login()})
+    Hub(monkeypatch, {OWNER: login(), OTHER: login()})
     seen: list[httpx.Request] = []
     found = renewer([httpx.Response(200, json={"access_token": "a"})], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
     assert len(seen) == 1
-    assert json.loads(seen[0].content)["refresh_token"] == "old-refresh"
     asyncio.run(found.tick(desired(), NOW))
     assert len(seen) == 1
 
@@ -164,15 +241,15 @@ def test_only_the_owners_this_device_measures_are_renewed(monkeypatch: pytest.Mo
 def test_a_login_that_is_not_due_or_not_renewable_is_left_alone(
     monkeypatch: pytest.MonkeyPatch, body: dict[str, Any]
 ) -> None:
-    records = Records(monkeypatch, {OWNER: body})
+    hub = Hub(monkeypatch, {OWNER: body})
     seen: list[httpx.Request] = []
     asyncio.run(renewer([], seen).tick(desired(OWNER), NOW))
     assert seen == []
-    assert records.writes == []
+    assert hub.steps == []
 
 
 def test_a_missing_record_is_no_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    Records(monkeypatch, {})
+    Hub(monkeypatch, {})
     seen: list[httpx.Request] = []
     found = renewer([], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
@@ -180,30 +257,20 @@ def test_a_missing_record_is_no_failure(monkeypatch: pytest.MonkeyPatch) -> None
     assert found.retry_at == {}
 
 
-def test_a_dead_login_is_marked_for_a_new_login(monkeypatch: pytest.MonkeyPatch) -> None:
-    records = Records(monkeypatch, {OWNER: login()})
+def test_a_dead_login_is_marked_for_a_new_login_only_while_it_holds_the_refused_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hub = Hub(monkeypatch, {OWNER: login()})
     seen: list[httpx.Request] = []
     found = renewer([httpx.Response(400, json={"error": "invalid_grant"})], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
-    [(_owner, body, request_id)] = records.writes
-    assert request_id is None
+    body = hub.body()
     assert "token" not in body
     assert "refresh_token" not in body
-    assert body["relogin"] == "renewal_refused"
-    assert body["account_id"] == "acct-1"
-
-
-def test_a_refused_token_that_another_renewal_replaced_is_not_marked(monkeypatch: pytest.MonkeyPatch) -> None:
-    records = Records(monkeypatch, {OWNER: login()})
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(401, json={"error": "invalid_grant"})], seen)
-
-    async def run() -> bool:
-        records.bodies[OWNER]["refresh_token"] = "newer"  # a newer login meanwhile
-        return await found._refused(OWNER, login(), NOW)
-
-    assert asyncio.run(run()) is False
-    assert records.writes == []
+    assert (body["relogin"], body["account_id"]) == ("renewal_refused", "acct-1")
+    hub2 = Hub(monkeypatch, {OWNER: login(refresh_token="newer")})
+    assert asyncio.run(found._refused(OWNER, "old-refresh", NOW)) is False
+    assert hub2.steps == []
 
 
 @pytest.mark.parametrize(
@@ -216,34 +283,14 @@ def test_a_refused_token_that_another_renewal_replaced_is_not_marked(monkeypatch
     ],
 )
 def test_any_other_answer_is_tried_again_later(monkeypatch: pytest.MonkeyPatch, answer: httpx.Response) -> None:
-    records = Records(monkeypatch, {OWNER: login()})
+    hub = Hub(monkeypatch, {OWNER: login()})
     seen: list[httpx.Request] = []
     found = renewer([answer], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
-    assert records.writes == []
+    assert hub.steps == []
     assert found.retry_at[OWNER] == NOW + renewal.RETRY_S
     asyncio.run(found.tick(desired(OWNER), NOW + 1))
     assert len(seen) == 1  # not before the retry time
-
-
-def test_a_failed_write_keeps_the_rotated_token_and_writes_it_before_asking_again(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The provider rotated the refresh token: the new body exists nowhere else, so the next tick writes it and never
-    calls the token endpoint with the old, revoked refresh token."""
-    records = Records(monkeypatch, {OWNER: login()})
-    records.fail = HubTransportError("hub_unreachable")
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert records.writes == []
-    assert OWNER in found.unwritten
-    records.fail = None
-    asyncio.run(found.tick(desired(OWNER), NOW + renewal.RETRY_S))
-    assert len(seen) == 1
-    [(_owner, body, _request)] = records.writes
-    assert (body["token"], body["refresh_token"]) == ("a2", "r2")
-    assert found.unwritten == {}
 
 
 def test_the_renewed_body_of_an_answer() -> None:
@@ -259,3 +306,4 @@ def test_the_renewed_body_of_an_answer() -> None:
 def test_the_renewer_is_one_per_daemon() -> None:
     context = SimpleNamespace()
     assert program_renewal.renewer(context) is program_renewal.renewer(context)
+    assert API["subscriptions"]["api"] == 7

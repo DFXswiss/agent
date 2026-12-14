@@ -3318,8 +3318,9 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device eligible for owner's CK
   - Request → Response: → record
 - Endpoint: `PUT /v1/device/credentials/{owner}/{kind}`
-  - Right: same, only while answering a device request of `owner`
-  - Request → Response: `{record,expected_version,request_id,bot_id?}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
+  - Right: same, only while answering a device request of `owner`; or, with `renewal`, the device the hub names for `owner` in `quota_poll_owners` for kind `openai_subscription` (owner decision of 2026-12-14)
+  - Request → Response: `{record,expected_version,request_id|renewal,bot_id?}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`).
+    `renewal: true` instead of `request_id` (`subscriptions.api` 7): the renewal of the owner's subscription login of the second agent program by the one renewing device (`05-runner.md` §10.2b)
 - Endpoint: `PUT /v1/device/telegram/{owner}` **(ADR-706)**
   - Right: device: only the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:
     the route tells no device whether a user has a hosted orchestrator; the code `telegram.link` gives a device that does not serve)

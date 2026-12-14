@@ -24,10 +24,14 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   (`platform_budget` of `GET /v1/device/state`, plus what the hub has not counted yet);
 - `serves(env, desired, step)`: the catalog of an access kind allows the session's required model
   (`Desired.model_required`, ADR-641 section 2) - a required model is never replaced by another one;
-- `logs_read(env, desired)` and `anthropic(kind)`: **production logs stay with Anthropic** (ADR-775 section 3). The
-  hub leaves an access outside Anthropic (DFX access) out of its decision once the task has read production logs
-  (`agent_hub.models.access`); the runner's check of a start or resume on an ordered DFX access refuses it as well
-  when the task read them - by the hub's mark or a query on this device - or when the hub refuses its claim
+- `logs_read(env, desired)` and `anthropic(kind, family)`: **production logs stay with Anthropic** (ADR-775 section
+  3). An access is Anthropic's only when it is an access kind of the first program's family `claude` - the second
+  program's family `openai` has access kinds of the same names (owner decision of 2026-12-14), and an unknown family
+  is never Anthropic's. The hub leaves an access outside Anthropic out of its decision once the task has read
+  production logs (`agent_hub.models.access`); the runner's check of a start or resume on an ordered access outside
+  Anthropic (`model.ordered.outside`: DFX access, and every own access of the second program's family, on the direct
+  path and in the relay form) refuses it as well when the task read them - by the hub's mark or a query on this
+  device - or when the hub refuses its claim
   (`model.ordered`, `loki.claims`), and an unanswered claim ends the try with `ClaimUnanswered`: the start or resume
   is tried again (`CLAIM_UNANSWERED`), never moved outside on a guess.
 

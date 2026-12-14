@@ -223,6 +223,7 @@ CREDENTIAL_TABLES = (
     "github_minted",
     "subscription_cache",
     "subscription_renewal",
+    "credential_renewal",
     "operator_binding",
     "operator_origin",
     "operator_github_user",

@@ -39,16 +39,31 @@ kept): the guest gateway injects it.
   `requests/model.login.request.json` or its responses.
   `model.login {kind: "google_subscription"}` stays the central
   executor's (`agent_runner.central_models.handlers`).
+  On a central executor every `model.login`, also `openai_subscription`, is the central executor's own login (its
+  login VM and the central record).
 
-## Renewal of the subscription login (no contract change on this side)
+## Renewal of the subscription login (`api/device-credential-put.request.json`, `api/device-state.response.json`)
 
 - One renewing party, as for the first program's further subscriptions (ADR-092 section 2): the device the hub names
   for the owner in `quota_poll_owners` renews the owner's `openai_subscription` before its access token expires at the
-  program's token endpoint (`OPENAI_TOKEN_URL`) with the program's client ID; the provider rotates the refresh token, so
-  the new body is written as the next record version (`PUT /v1/device/credentials/{owner}/openai_subscription` with
-  `renewal: true` instead of a `request_id`).
-  That write needs the hub's acceptance of a renewal by the measuring device
-  (PR-A/B); until the hub takes it, the renewal is refused and logged, and the login expires as before.
+  program's token endpoint (`OPENAI_TOKEN_URL`) with the program's client ID.
+- The provider rotates the refresh token, so the runner seals the next record version and keeps it in
+  `runner.credential_renewal` (migration `20261214101500_credential_renewal`, built like
+  `runner.subscription_renewal`) before it writes it; after a `version_conflict` it merges the new tokens into the
+  current record only while that record still holds the refresh token the renewal replaced, else a newer login won and
+  the row goes (`quota.program_renewal`, the steps of `quota.renewal`).
+- `PUT /v1/device/credentials/{owner}/{kind}` gains the optional `renewal` (`const true`); the body carries exactly one
+  of `request_id` and `renewal` (`oneOf`), so every body that was valid stays valid and a body without either stays
+  invalid (fixture `invalid/without-request.json`).
+  It is the first program's renewal write on `/v1/device/subscriptions/{id}` (a body without `request_id`) with the one
+  field this endpoint needs.
+  Fixtures: `valid/renewal.json`, `invalid/renewal-and-request.json`, `invalid/renewal-false.json`.
+- What the hub must accept (PR-A/B): `renewal: true` only for kind `openai_subscription`, only from the device it
+  names for the owner in `quota_poll_owners` (else `403 forbidden`), with the usual checks of the record (author this
+  device, eligible for the owner's `CK`, header kind and owner) and of `expected_version` (`409 version_conflict`);
+  and it announces it with `subscriptions.api` 7 in the device state.
+- The runner asks the provider to rotate only towards a hub with `subscriptions.api >= 7`: without the write path no
+  token is ever rotated.
 
 ## Compatibility
 

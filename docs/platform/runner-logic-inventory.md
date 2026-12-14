@@ -1006,8 +1006,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406)
-  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406); `src/agent_runner/quota/program_renewal.py` `ProgramRenewer.tick`, `ProgramRenewer.renew`, `ProgramRenewer._exchange`, `ProgramRenewer._flush`, `ProgramRenewer._rebase`, `ProgramRenewer._refused`, `renewed`, `accepted` (the second agent program's owner login, owner decision of 2026-12-14)
+  - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (for the second program's login `runner.credential_renewal`) until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
   - Package: WP-24
 - ID: RV-02
   - Risk: high
@@ -3196,7 +3196,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: threshold
-  - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202)
+  - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/program_login.py` `ProgramLogin.start`, `ProgramLogin.finish`, `login_body` (the second agent program's device-code login, which takes `url_wait` and `code_margin` of `LoginOptions` and maps its outcome to `timeout`, `login_cli_failed`, `token_invalid`)
   - Decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
   - Package: WP-25
 - ID: CR-22
@@ -4793,7 +4793,7 @@ covers that.
 - Module: `src/agent_guest/relay.py`
   - Items: none - fixed rules of ADR-1027 and E-62 (program to family, no plaintext provider key, relay only); chooses nothing
 - Module: `src/agent_guest/relay_gateway.py`
-  - Items: none - checks a request against its wire and hands it to the relay upstream
+  - Items: none - checks a request against its wire and hands it to the relay upstream, or in the direct form to the provider under the first program's gateway rules (its model-request slots, turn check and the provisioning's budget)
 - Module: `src/agent_guest/relay_grant.py`
   - Items: none - opens the session grant with the boot key (a cryptographic format)
 - Module: `src/agent_guest/responses_usage.py`

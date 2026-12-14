@@ -196,6 +196,32 @@ def test_a_failed_write_is_answered_with_its_code(
     assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
 
 
+def test_on_a_central_executor_the_login_is_the_central_executors(
+    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relay-configured central executor (`central_models.records.central`) runs every `model.login` - the second
+    program's too - in its login VM and stores the central record (`central_models.handlers.model_login`): no host
+    process of the program starts there and no owner record is written."""
+    from agent_runner.central_models import handlers, records  # noqa: PLC0415
+
+    routed: list[dict[str, Any]] = []
+
+    async def central_login(flow: Any) -> None:
+        routed.append(dict(flow.body))
+
+    monkeypatch.setattr(records, "central", lambda _context: True)
+    monkeypatch.setattr(handlers, "model_login", central_login)
+    script = program(tmp_path, tokens=tokens())
+    flow = Flow(tmp_path, script)
+    flow.context.config.relay_url = "https://relay.example/relay/v1"
+    flow.context.config.relay_listen = ("127.0.0.1", 9)
+    run(flow)
+    assert routed == [{"kind": "openai_subscription"}]
+    assert stored == []
+    assert flow.answers == []
+    assert not (tmp_path / "tmp").exists()  # the program never started on the host
+
+
 def test_the_prompt_is_read_below_its_labels() -> None:
     lines = PROMPT.splitlines()
     assert program_login.prompt(lines) == (URL, CODE)
