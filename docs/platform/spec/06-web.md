@@ -4584,8 +4584,8 @@ The budget has three parts; a page held to it that exceeds a bound fails its che
    The page reads everything it shows again at every visit (CONTRIBUTING.md, "The frontend shows what the database holds"), so the 100 ms bind the hub's time and the browser's work together.
    Every request a page waits for answers within **50 ms** at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
    On production one network round trip comes on top: 28-41 ms from the platform browser to agent.dfx.swiss on 2026-12-14.
-2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer to a signed-in caller (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
-   An anonymous answer (the configuration, the sign-in and recovery ceremonies, an error before the authentication) names none, so its time stays in the noise of the network (ADR-563: an unknown handle answers in the timing class of a real one).
+2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer to a signed-in caller of a route that needs a signed caller (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
+   An anonymous answer, an error before the authentication and every answer of a route open to anonymous callers (the configuration, the sign-in and recovery ceremonies, the invite lookup), also to a signed caller, names none, so its time stays in the noise of the network (ADR-563: an unknown handle answers in the timing class of a real one).
 3. **Cold load.**
    A new tab loads the document, the scripts and the fonts and needs the passkey and the verified logs before it shows a page with data.
    That cannot happen in 100 ms: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).

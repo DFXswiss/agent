@@ -13,10 +13,11 @@ import pytest
 from fastapi.responses import JSONResponse
 from psycopg_pool import ConnectionPool
 
-from agent_hub.auth.keys import KeyContext, ResolvedKey
+from agent_hub.auth.keys import ANONYMOUS, KeyContext, Principal, ResolvedKey
 from agent_hub.config import HubConfig, load_config
 from agent_hub.errors import HubError
-from agent_hub.http.headers import CSP, server_timing
+from agent_hub.http.context import PRINCIPAL_KEY, ROUTE_AUTH_KEY
+from agent_hub.http.headers import CSP, server_timing, signed_in
 from agent_hub.http.routing import HubRouter
 from agent_hub.static_routes import SPA_ROUTES, asset_path
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
@@ -148,6 +149,33 @@ def test_signed_in_answers_name_the_hub_time_once(signed_web: HubHarness) -> Non
         values = response.headers.get_list("server-timing")
         assert len(values) == 1, (response.status_code, response.text, values)
         assert SERVER_TIMING_RE.fullmatch(values[0]), values
+
+
+def test_routes_open_to_anonymous_callers_name_no_hub_time_to_a_signed_caller(signed_web: HubHarness) -> None:
+    """A signed caller of a route open to anonymous callers - the configuration, a route of its own, the sign-in
+    ceremony, an unrouted path - gets no hub time either: the time of an anonymous-class route stays in the noise of the
+    network for everyone (ADR-563)."""
+    session = signed_web.client(signed_web.keys.session())
+    answers = [
+        session.get("/v1/config"),
+        session.get("/v1/test/own-timing"),
+        session.post("/v1/passkeys/login/begin", json={}),
+        session.get("/v1/nothing"),
+    ]
+    for response in answers:
+        assert "server-timing" not in response.headers, (response.request.url, response.status_code)
+
+
+def test_signed_in_needs_a_signed_caller_of_a_signed_route() -> None:
+    """`signed_in` from the scope the pipeline leaves: both the caller and the route's class count."""
+    session = Principal(kind="session", key_id="s", principal_id=None, actor_kind="user")
+    assert signed_in({PRINCIPAL_KEY: session, ROUTE_AUTH_KEY: "browser"})
+    assert not signed_in({PRINCIPAL_KEY: session, ROUTE_AUTH_KEY: "anon"})
+    assert not signed_in({PRINCIPAL_KEY: session, ROUTE_AUTH_KEY: "anon_or_browser"})
+    assert not signed_in({PRINCIPAL_KEY: session, ROUTE_AUTH_KEY: "device_enroll"})
+    assert not signed_in({PRINCIPAL_KEY: session})
+    assert not signed_in({PRINCIPAL_KEY: ANONYMOUS, ROUTE_AUTH_KEY: "browser"})
+    assert not signed_in({ROUTE_AUTH_KEY: "browser"})
 
 
 def test_anonymous_answers_and_the_build_name_no_hub_time(web: HubHarness) -> None:
