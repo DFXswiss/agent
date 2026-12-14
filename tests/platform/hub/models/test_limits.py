@@ -740,6 +740,33 @@ def test_a_stale_token_of_an_older_order_does_not_confirm_a_block(keys: Keys) ->
     assert _state(keys, record) is None
 
 
+def test_an_order_made_at_the_end_of_a_block_confirms_the_next_one(keys: Keys) -> None:
+    """Review 1 of #1206: a reading the hub receives at the moment it was taken ends the block then and places the
+    session on the record by an order of the same moment. That order is made since the end: the session's refusal
+    under it makes a confirmed block that the next reading does not end."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session, _order = _placed(keys, device)
+    at = _wait(keys, 120)
+    assert _observe(keys, session, "401", device=device, at=format_time(at)) == ("ok", None)
+    assert _current(keys, session)[1:4] == (None, None, None)
+    # the push takes 0.3 s (`Outbox.push`): the reading taken then ends the block at the time of the new order
+    ended = _wait(keys, 60) + timedelta(seconds=0.3)
+    _record_reading(keys, record, ended)
+    assert _held(keys, record) == [("blocked", None, ended)]
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    [(decided,)] = keys.rows("SELECT max(decided_at) FROM hub.access_decision WHERE session_id = %s", session)
+    assert decided == ended
+    at = _wait(keys, 600)
+    seq = _current(keys, session)[0]
+    assert _observe(keys, session, "401", seq=seq, device=device, at=format_time(at)) == ("ok", None)
+    _record_reading(keys, record, _wait(keys, 60))
+    assert _ended_by(keys, record) == ["reading", None]
+    assert _state(keys, record) is not None
+
+
 def test_a_later_block_of_an_older_version_does_not_end_a_probation(keys: Keys) -> None:
     """Review 1 of #1206: the probation of the record's current version is about that version alone. A block of an
     older version that a late report makes after the end does not end it; a later block of the current version holds
