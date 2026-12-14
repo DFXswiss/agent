@@ -886,7 +886,7 @@ commands and options as `agent-platform <group> --help` lists them):
     only for a conflict (`mergeable: false`, the head in the same repository) unless `--anyway` (the same text as `web/src/core/pulls/instruction.ts`, a test compares both);
     while the hub has `auto_fix_conflicts` on (`features` of `GET /v1/config`, `agent_platform/autofix.py`), every link carries `pull_id`, the pull request of the hub's central state it maps to (ADR-1088 I-3, null when the hub keeps none);
     it carries that pull request's `auto_fix` (`setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`), `auto_fix_line` and `auto_fix_step`, all null from a hub that sends none;
-    a row whose `pull_id` or `auto_fix` has another form is left out and counted;
+    a row whose `pull_id` or `auto_fix` has another form is kept with these four fields null and `auto_fix_dropped: true`, counted as `auto_fix_unverified` of `list` and `show`, as the web client keeps it;
     `auto_fix_step` is the step that unblocks a blocked state, `{reason, text, url}`: the reason of the hub's `step {reason, url}` (else of the state), the tool's fixed text of that reason and the hub's link in the clear as it is (for a fork the GitHub App's install link);
     no read names anything to the hub, because the hub reads GitHub itself;
     `auto-fix` without a setting shows the `auto_fix` of each pull request the links name (`pulls`, with the found `links`), and with `on` or `off` sets it once per `pull_id` (`PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix {setting}`, a person with `wg:write` on the pull request's workgroup, a session `forbidden`);

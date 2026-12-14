@@ -388,7 +388,12 @@ def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account:
     path = f"/v1/workgroups/{wg}/pr-links"
     only = {k: v for k, v in foreign.items() if k != "wg"}
     hub.hooks[("GET", path)] = lambda body, request: (200, {"items": [only], "next_cursor": None})
-    assert tool.run("pr", "list", "--task", task, "--no-status")[1] == {"ok": True, "links": [], "unverified": 1}
+    assert tool.run("pr", "list", "--task", task, "--no-status")[1] == {
+        "ok": True,
+        "links": [],
+        "unverified": 1,
+        "auto_fix_unverified": 0,
+    }
     # nothing to read when no link names a pull request
     old = {k: v for k, v in rows[1].items() if k != "wg"}
     hub.hooks[("GET", path)] = lambda body, request: (200, {"items": [old], "next_cursor": None})
@@ -990,7 +995,12 @@ def test_an_outcome_of_another_form_is_left_out(
     _org, wg, _device, task = setup(tool, hub, account)
     device_link(hub, account, task, "Octo/Repo", 5)
     index(hub).rows[0].update(changes)
-    assert tool.run("pr", "list", "--wg", wg, "--no-status", "--all")[1] == {"ok": True, "links": [], "unverified": 1}
+    assert tool.run("pr", "list", "--wg", wg, "--no-status", "--all")[1] == {
+        "ok": True,
+        "links": [],
+        "unverified": 1,
+        "auto_fix_unverified": 0,
+    }
 
 
 def test_task_show_prints_the_counts_of_the_task_row(tool: Tool, hub: HubFake, account: User) -> None:

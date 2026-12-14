@@ -62,9 +62,11 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   `--task` names one; a pull request linked to several tasks needs `--task`.
 - The auto-fix of ADR-1088 (`agent_platform.autofix`, while the hub has `auto_fix_conflicts` on): every link carries
   the pull request of the hub's central state it maps to (`pull_id`, null when the hub keeps none) and that pull
-  request's `auto_fix`, `auto_fix_line` and `auto_fix_step` (null from a hub that sends none; a row whose `pull_id` or
-  `auto_fix` has another form is left out and counted). `pr auto-fix <pull> [on|off] [--wg]` shows or sets the
-  setting of the pull request, once per `pull_id` its links name (`PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix`).
+  request's `auto_fix`, `auto_fix_line` and `auto_fix_step` (null from a hub that sends none). A row whose `pull_id` or
+  `auto_fix` has another form keeps the row with these four fields null and `auto_fix_dropped` true, counted as
+  `auto_fix_unverified` of `pr list` and `pr show`, as the web client keeps it. `pr auto-fix <pull> [on|off] [--wg]`
+  shows or sets the setting of the pull request, once per `pull_id` its links name (`PUT /v1/orgs/{org}/pulls/{pull_id}/
+  auto-fix`).
 """
 
 from __future__ import annotations
@@ -280,11 +282,13 @@ def open_row(
     task, origin, sealed = row.get("task_id"), _origin(row), row.get("sealed")
     outcome, outcome_at = row.get("outcome"), row.get("outcome_at")
     merge = row.get("auto_merge")
-    fix, pull_id = autofix.fields(row.get("auto_fix")), row.get("pull_id")
+    shaped, pull_id = autofix.fields(row.get("auto_fix")), row.get("pull_id")
+    # a malformed `pull_id` or `auto_fix` drops only the auto-fix fields of the row, counted (as the web client does)
+    dropped = shaped is None or not autofix.valid_pull_id(pull_id)
+    fix: dict[str, Any] = dict.fromkeys(FIX_FIELDS) if shaped is None or dropped else shaped
+    pull_id = None if dropped else pull_id
     if (
         (merge is not None and not valid_auto_merge(merge))
-        or fix is None
-        or not autofix.valid_pull_id(pull_id)
         or not isinstance(epoch, int)
         or isinstance(epoch, bool)
         or epoch < 1
@@ -320,6 +324,7 @@ def open_row(
         "auto_merge_line": auto_merge_line(merge),
         "pull_id": pull_id,
         **fix,
+        "auto_fix_dropped": dropped,
     }
     key = ring.get((WG, wg, epoch))
     if key is None:
@@ -603,6 +608,11 @@ def _with_states(
             item.update(pull=pull, merge_state=merge_state(pull), state_source="device", state_current=True)
 
 
+def auto_fix_dropped(links: list[dict[str, Any]]) -> int:
+    """The links whose malformed `pull_id` or `auto_fix` the tool dropped (`auto_fix_dropped`, `open_row`)."""
+    return sum(1 for link in links if link.get("auto_fix_dropped") is True)
+
+
 def _task_row(account: Account, task: str) -> dict[str, Any]:
     """The task row."""
     return cast(dict[str, Any], tasks.task_answer(account, uuid_argument(task))["task"])
@@ -642,7 +652,7 @@ def pr_list(
             _with_states(account, (place_org, place_wg, task), items, seconds, fresh=fresh, read_stale=False)
         links.extend(items)
         skipped += left_out
-    return {"links": links, "unverified": skipped}
+    return {"links": links, "unverified": skipped, "auto_fix_unverified": auto_fix_dropped(links)}
 
 
 def pr_show(
@@ -660,6 +670,7 @@ def pr_show(
         "links": links,
         "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated", "unread")},
         "unverified": found["unverified"],
+        "auto_fix_unverified": auto_fix_dropped(links),
     }
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
     # a pull request the hub knows as merged or closed (the outcome of its link) is not read through a device

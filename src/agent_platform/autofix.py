@@ -194,7 +194,7 @@ def auto_fix_line(value: dict[str, Any] | None) -> str | None:
 
 def fields(value: object) -> dict[str, Any] | None:
     """`auto_fix`, `auto_fix_line` and `auto_fix_step` of an `auto_fix` (absent: all null), None when it has not the
-    contract's shape (a link row is then left out and counted, as for `auto_merge`)."""
+    contract's shape (a link row then keeps no auto-fix field and is counted, `pulls.open_row`)."""
     if value is None:
         return {"auto_fix": None, "auto_fix_line": None, "auto_fix_step": None}
     if not valid_auto_fix(value):

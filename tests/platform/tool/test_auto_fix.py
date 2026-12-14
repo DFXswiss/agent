@@ -271,14 +271,41 @@ def test_pr_show_and_list_carry_the_pull_requests_auto_fix(tool: Tool, hub: HubF
         (pull["id"], "Auto-fix: on - blocked: fork_unwritable"),
     ]
     assert listed[1]["auto_fix_step"] == STEP
-    # a link whose auto_fix or pull_id is of another form is left out and counted
-    first["auto_fix"] = {**FIX, "state": "fixing"}
+    assert [i["auto_fix_dropped"] for i in listed] == [False, False]
     listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
-    assert ([i["number"] for i in listed["links"]], listed["unverified"]) == ([6], 1)
-    del first["auto_fix"]
-    pull["id"] = "not-an-id"
-    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
-    assert ([i["number"] for i in listed["links"]], listed["unverified"]) == ([6], 1)
+    assert (listed["unverified"], listed["auto_fix_unverified"]) == (0, 0)
+    assert tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["auto_fix_unverified"] == 0
+    # a link whose auto_fix or pull_id is of another form stays, without any auto-fix field, and is counted (as the
+    # web client keeps it)
+    dropped = {
+        "pull_id": None,
+        "auto_fix": None,
+        "auto_fix_line": None,
+        "auto_fix_step": None,
+        "auto_fix_dropped": True,
+    }
+    switch(hub, True)
+    for broken in ("auto_fix", "pull_id"):
+        if broken == "auto_fix":
+            first["auto_fix"] = {**FIX, "state": "fixing"}
+        else:
+            del first["auto_fix"]
+            pull["id"] = "not-an-id"
+        listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
+        assert ([i["number"] for i in listed["links"]], listed["unverified"], listed["auto_fix_unverified"]) == (
+            [6, 5],
+            0,
+            1,
+        ), broken
+        kept = listed["links"][1]
+        assert ({key: kept[key] for key in dropped}, kept["task_id"], kept["repo"]) == (dropped, task, "Octo/Repo")
+        assert listed["links"][0]["auto_fix_dropped"] is False
+        shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
+        assert (shown["unverified"], shown["auto_fix_unverified"]) == (0, 1), broken
+        assert {key: shown["links"][0][key] for key in dropped} == dropped
+        # a dropped pull_id offers no setting
+        assert tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]["reason"] == autofix.NOT_KEPT
+    assert puts(hub) == []
 
 
 def test_no_read_sends_a_recheck(tool: Tool, hub: HubFake, account: User) -> None:

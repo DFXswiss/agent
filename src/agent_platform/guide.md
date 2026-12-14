@@ -1203,6 +1203,7 @@ The instruction then comes ahead of every waiting prompt, after the step the ses
 `pr show` and `pr list` carry on each link the pull request the platform keeps for it (`pull_id`, null when it keeps none) and that pull request's `auto_fix` as the hub decided it.
 `auto_fix` has `setting` (`on` unless a person switched it off), `effective`, `state` (`idle`, `ordered`, `handed`, `taken`, `blocked`), `reason` of a blocked one, `last_ordered_at`, the newest `order` and the hub's `step`.
 `auto_fix_line` says it in one line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`).
+A link whose `pull_id` or `auto_fix` the hub sent in another form is still listed, with these fields null and `auto_fix_dropped: true`, and `auto_fix_unverified` counts such links.
 `auto_fix_step` names the step that unblocks a blocked state: its `reason`, the `text` for it and the hub's `url` (for a fork the GitHub App's install link), shown as the hub sends it.
 The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`, `no_task` (no open task to send it to), `wake_failed` and `undelivered`.
 Your user is told once per head and reason.
