@@ -123,7 +123,9 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   `before` of `GET /v1/scopes/{scope_id}/events` pages back through history (the web's newest page always names the
   same `before`) and stays part of the key: reading many history pages is many rows, as decision 8 of KOR-40 asks.
   The remaining trade-off, accepted by decision d for these three feeds: a forward catch-up through many pages with
-  `after` in one window is now one row plus a count, not a row per page.
+  `after` or `cursor` in one window is now one row plus a count, not a row per page.
+  This covers the runner's first sync through `GET /v1/device/pull` and its re-fetch of a wiped task's range
+  (`agent_runner.queries.refetch`: up to 1000 pages with a moving `cursor` and the same `kinds` and `limit`).
   Before, every poll with a moved position was a key of its own and a row of its own (about 65 000
   `read.scope.events` rows of one workgroup on 13 and 14 December 2026, most of the hub's roughly one million audit
   rows a day).
