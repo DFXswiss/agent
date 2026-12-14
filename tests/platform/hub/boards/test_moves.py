@@ -141,6 +141,19 @@ def test_many_tasks_are_moved_in_the_order_named(desk: Desk) -> None:
     assert len(audited(desk, "task.rank")) == 4
 
 
+def test_a_moved_task_that_keeps_its_rank_is_not_audited(desk: Desk) -> None:
+    anchor, nxt, kept, mover = _tasks(desk, 4)
+    # `kept` already stands where the plan of the move puts the second task named: inside the gap after the anchor
+    planned = rank.spread(rank_of(desk, anchor), rank_of(desk, nxt), 2)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", planned[1], kept)
+    response = rank_many(desk, [mover, kept], after=anchor)
+    assert response.status_code == 200, response.text
+    assert [entry["rank"] for entry in response.json()["ranks"]] == planned
+    assert order(desk, [anchor, nxt, kept, mover]) == [anchor, mover, kept, nxt]
+    rows = audited(desk, "task.rank")
+    assert [(entry[2], entry[3]["rank"]) for entry in rows] == [(mover, planned[0])]
+
+
 def test_the_route_of_many_checks_every_task_and_the_anchor(desk: Desk) -> None:
     first, second, third = _tasks(desk, 3)
     hidden_wg = second_wg(desk)

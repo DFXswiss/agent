@@ -325,6 +325,10 @@ def move_many(
         )
     store_neighbours(connection, planned, actor=actor, now=now, effects=effects)
     for task_id, old, new in zip(tasks, current, planned.ranks, strict=True):
+        if old == new:
+            # a moved task that already stood where the plan puts it (inside the gap, beside another moved task that
+            # comes in) keeps its rank: no stored change, so no audit row and no frame
+            continue
         task = by_id[task_id]
         audit(connection, actor, "task.rank", task, now, detail={"rank": new, "from_rank": old, "cause": MOVED})
         effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
