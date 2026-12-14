@@ -461,6 +461,8 @@ UserPromptSubmit hook).
 Task state is derived: any session `working` ⇒ task `working`; main session `idle`
 ⇒ `idle`; main session before `working` ⇒ `starting` (`scheduling` while no device chosen); `failed` if the
 main session failed and no retry is pending; `closed` only by user action.
+A main session that failed `agent_exited` after its turn had ended (it was `idle`, or `suspended` with `device_restart` or `vm_lost`) with nothing of it open leaves the task `idle`, not `failed` (`agent_hub.sessions.recovery.rests`, ADR-076 addendum of 2026-12-14).
+Open means a cut-off turn, a person's stop, an undelivered prompt or a continuation of a model error that is due; the session row keeps `failed` and its reason.
 
 #### 2.4.2 Context checkpoints and pull-request links (KOR-33, ADR-072)
 

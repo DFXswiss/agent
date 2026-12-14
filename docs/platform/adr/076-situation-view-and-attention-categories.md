@@ -217,6 +217,23 @@ reason, and the next step from the reason, and the tool printed a group of four 
 Contract note:
 `contracts/changes/ATTENTION-STATE.md`.
 
+### Addendum 2026-12-14: a main session that only rests leaves the task waiting
+
+Case: task `01a27503-b883-7c71-9a7f-93cae1718a58`, 2026-12-14 UTC.
+Its idle main session was paused `device_restart` at 15:21:48 when its VM stopped and failed `agent_exited` at 15:24:15, its idle subagent one second later.
+When the VM ran again, the guest's restart hook found the panes gone; after a restart the guest refuses every resume of a session it ended.
+The task showed `failed` (`blocked/session_failed`, notification `task.failed`) although nothing was wrong with the work: the session only needed its next prompt.
+ADR-371's recovery made no attempt, as it says: the turn had ended and nothing waited.
+
+Decision, taken on 2026-12-14 by the orchestrating session on the owner's standing order, for the owner to correct: an idle main session that ends with `agent_exited` leaves the task waiting, not failed; the restored session starts with the next prompt or wake-up.
+The rule is the task state's, so every reader follows it: the newest main session failed `agent_exited` while its turn had ended, and nothing of it is open (`agent_hub.sessions.recovery.rests`).
+Its turn had ended when the transition before the failure is `idle`, or `suspended` with `device_restart` or `vm_lost`, in either order of the guest's report and the runner's pause, which the hub cannot tell apart.
+Nothing of it is open when its newest turn was not cut off, no person stopped it, no prompt of it is undelivered and the runner owes it no continuation of a turn a model error ended.
+Then the task is `idle` like after any ended turn (`agent_hub.sessions.derive.task_state`): rule 2 does not apply, the record is the one rule 3 or rule 6 gives (`done/idle`, the state word `result`, or an open question, a pull request waiting for its merge), and `task.failed` is not sent.
+The session row keeps `failed` and its reason: the hub does not rewrite what a device reported (E-66), and the runner passes the guest's report on unchanged (E-76, ADR-820).
+A prompt to such a task starts a new main session restored from the newest context checkpoint, as after every ended main session (ADR-072).
+Unchanged: ADR-371 (a session cut off mid-turn gets the hub's attempt, and an idle session with nothing to take gets none - "a session without an instruction would only wait"), a subagent's failure (a child has no checkpoint and fails at once, which tells its parent), every other failure reason and a session a person stopped.
+
 ## Consequences
 - The organization's home is the situation view; a compact prompt field with the workgroup selector stays at its top
   (reachable, no longer the main content) and the task overview (KOR-32) stays; both use the same row building blocks.

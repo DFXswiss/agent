@@ -350,8 +350,8 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
    `not_mounted` or `fstab_missing`: run `workvm install` again as root
    ([work-vms.md](work-vms.md) §3); it mounts the volume back and writes the `/etc/fstab` entry.
 4. Sessions that worked when the power went are `suspended` (reason `device_restart`, daemon log
-   `runner.session vm_stopped session_id=… state=suspended reason=device_restart`); their next prompt, or one that
-   already waits, resumes them.
+   `runner.session vm_stopped session_id=… state=suspended reason=device_restart`).
+   Once their VM runs again the guest reports them `failed` with `agent_exited`; the hub starts a turn the stop cut off again by itself, and the next prompt or wake-up of a task whose turn had ended starts a new main session restored from the task's newest checkpoint, while the task waits like an idle task.
    Nothing to do by hand.
 5. `agent-runner status`: the outbox backlog falls to 0 within a minute of the hub connection.
 
@@ -450,8 +450,9 @@ lose model access.
    Then, as the runner account, update the checkout to the release of precondition 3 and install it
    again in `<venv>` (`pip install -e ".[platform]"`, §1).
    Then install the service again with the kept settings only
-   (§3 step 3; the plist is rewritten and the daemon is bootstrapped again; the suspended sessions resume on the
-   central relay with their next prompt; their guests have a boot key by precondition 5).
+   (§3 step 3; the plist is rewritten and the daemon is bootstrapped again).
+   The suspended sessions continue on the central relay with their next prompt or wake-up, as step 4 of "After a power cut" in section 5 says: a new main session restored from the task's newest checkpoint where the guest reported the old one `agent_exited`.
+   Their guests have a boot key by precondition 5.
 3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token
    files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file,
    on a Mac controller the MDM connector with the credential it reads, and on a pool device with the CI controller the
