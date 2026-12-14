@@ -159,8 +159,13 @@ How it runs:
   A batch waits for the lock at most
   `--lock-timeout-ms` (default 2000); a busy table is skipped and reported as `{"class", "table", "skipped":
   "lock_timeout"}`, the command exits 1 - run it again for that class.
-  The measured batch times are in the pull request
-  of task 01a2699c (production-sized synthetic copy).
+  Measured on a production-sized synthetic copy (task 01a2699c: 51,500 archived chunks of 1-1.5 MiB, 62 GB; 1 M
+  nonces, 0.5 M receipts, 1 M samples, 0.58 M history versions), with a writer into the table every 50 ms:
+  `checkpoint-superseded` removed 45,000 chunks (59 GB) in 247 s, a batch of 20 held the lock 48 ms on average (p99
+  170 ms, at most 1.3 s), the writer waited 18 ms on average (p99 104 ms, at most 1.3 s); every other class held it
+  at most 12 ms on average a batch (p99 at most 36 ms).
+- Before a class removes anything it reads all of its keys once (one scan, about as long as its dry run: 11 s for
+  the chunks above, 19 s for the queue versions); then only the deletes hold the lock.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's
   `{"class", "table", "rows", "bytes", "reason"}` or the apply's `{"class", "table", "removed", "bytes", "seconds"}`,
   and after an apply `{"after": …}`.
