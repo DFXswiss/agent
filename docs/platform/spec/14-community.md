@@ -257,6 +257,7 @@ Frame (`03-api.md` §5):
   all users of agent.dfx.swiss.
   Community messages are readable by every user – do not share confidential
   information here. agent.dfx.swiss never asks for codes or passkeys in the community."
+- Every visit of the screen while the client runs reads `GET /v1/community` and the messages after the newest one again; what the client holds shows meanwhile, the screen carries `data-read` once that read is back (`06-web.md` §12.2a), and a failed read shows its catalog error with "Try again".
 - States: loading; waiting for the key ("Community is being unlocked …", after two minutes "… as soon as another user
   is online"); empty ("No messages yet – write the first one"); muted ("You have been muted in the community");
   errors through the error catalog; offline like the rest.

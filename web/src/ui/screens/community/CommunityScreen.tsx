@@ -1,7 +1,8 @@
 // The community screen (14-community.md sections 4.2 and 6), route `/community`: one group chat of every user of the
 // platform, independent of the org in view. The screen starts the community client of this sign-in if the background
 // job has not (`Community.start` runs once) and keeps a live channel open (the landing org's, if no org is active), so
-// new messages, removals and mutes arrive without a reload.
+// new messages, removals and mutes arrive without a reload. Every visit of a running client reads the state and the
+// new messages again (`useVisitRead`); `data-read` marks the screen once that read is back (06-web.md section 12.2a).
 //
 // States: loading; a hub without the community; errors through the error catalog with "Try again"; waiting for the
 // key ("Community is being unlocked …", after two minutes "… as soon as another user is online"); a failed key; empty;
@@ -143,6 +144,41 @@ function Ready({ engine }: { readonly engine: Community }) {
   );
 }
 
+/** The read of one visit: running, back (`read`), or failed with its catalog code. */
+type VisitRead = 'reading' | 'read' | { readonly code: string };
+
+/**
+ * The read of this visit (06-web.md section 12.2a, CONTRIBUTING.md "The frontend shows what the database holds"): a
+ * client that already runs reads `GET /v1/community` and the messages after the newest one again, a new one starts
+ * (which reads both); what the store holds shows meanwhile. A failed read is shown with "Try again".
+ */
+function useVisitRead(engine: Community, unlocked: boolean): { readonly read: VisitRead; readonly retry: () => void } {
+  const { app } = useAppEnv();
+  const [read, setRead] = useState<VisitRead>('reading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!unlocked) return;
+    let live = true;
+    const done = (next: VisitRead) => {
+      if (live) setRead(next);
+    };
+    const running = app.store.getState().community.phase === 'ready';
+    const reading = running ? Promise.all([engine.refresh(), engine.pullNew()]) : engine.start();
+    reading.then(
+      () => done('read'),
+      (caught: unknown) => done({ code: codeOf(caught) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, engine, unlocked, attempt]);
+  const retry = () => {
+    setRead('reading');
+    setAttempt((count) => count + 1);
+  };
+  return { read, retry };
+}
+
 export function CommunityScreen() {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -151,20 +187,22 @@ export function CommunityScreen() {
   const phase = useStore((state) => state.community.phase, app.store);
   const code = useStore((state) => state.community.code, app.store);
   const engine = useCommunity();
+  const visit = useVisitRead(engine, unlocked);
   useEffect(() => {
     if (!unlocked) return;
-    void engine.start();
     // the live channel follows the active org; without one, the landing org's channel carries the community frames
     if (app.store.getState().session.activeOrg !== null) return;
     const org = app.landingOrg();
     if (org !== null) app.activate(org);
-  }, [app, engine, unlocked]);
+  }, [app, unlocked]);
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
+  const failed = typeof visit.read === 'object' ? visit.read.code : null;
   return (
     <main
       className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4"
       data-testid="community.screen"
       data-phase={phase}
+      data-read={visit.read === 'read'}
     >
       <header className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold">{t('community.title')}</h1>
@@ -190,6 +228,24 @@ export function CommunityScreen() {
             className="min-h-11 self-start rounded border border-red-300 bg-white px-4"
             onClick={() => void engine.start()}
             data-testid="community.retry"
+          >
+            {t('community.retry')}
+          </button>
+        </div>
+      )}
+      {phase === 'ready' && failed !== null && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded border border-red-200 bg-red-50 p-3 text-red-900"
+          data-testid="community.read-error"
+          data-code={failed}
+        >
+          <p className="font-semibold">{error(failed).title}</p>
+          <button
+            type="button"
+            className="min-h-11 self-start rounded border border-red-300 bg-white px-4"
+            onClick={visit.retry}
+            data-testid="community.read-retry"
           >
             {t('community.retry')}
           </button>

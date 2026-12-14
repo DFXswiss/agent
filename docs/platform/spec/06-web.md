@@ -4599,7 +4599,7 @@ A held page fails when the visit took longer than its bound or a request took lo
 Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
 A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
-No page is held yet.
+`/community` is held: a visit of its running client reads `GET /v1/community` and the messages after the newest one again, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
 
 **Measuring production.**
 A signed-in member measures a page in any environment with the developer tools of the browser, reading only:

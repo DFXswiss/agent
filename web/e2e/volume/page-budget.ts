@@ -17,8 +17,14 @@ export const PHONE_FACTOR = 4;
 
 /** The pages held to the bound, by their measured id, each with the CSS selector of its content: a page enters with the
  *  pull request that brings it under the bound (CONTRIBUTING.md, "Every page within 100 ms"), with its numbers before
- *  and after, and reads what it shows from the hub at the visit; none ever leaves. No page is held yet. */
-export const HELD: ReadonlyMap<string, string> = new Map<string, string>([]);
+ *  and after, and reads what it shows from the hub at the visit; none ever leaves. /community counts until the read of
+ *  the visit is back (`data-read`). */
+export const HELD: ReadonlyMap<string, string> = new Map([
+  [
+    'route:/community',
+    '[data-testid="community.screen"][data-read="true"] [data-testid="community.message"][data-status="verified"]',
+  ],
+]);
 
 /** The light page of the shell an in-app visit starts from (never the measured page itself). */
 export const awayOf = (path: string): string => (path.startsWith('/settings') ? '/notifications' : '/settings');
