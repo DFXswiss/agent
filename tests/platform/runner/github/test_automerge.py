@@ -27,7 +27,7 @@ from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, approval_policy, automerge, merge, migration_numbers, ops
+from agent_runner.github import app, approval_policy, automerge, merge, migration_numbers, ops, review_rule
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -231,8 +231,15 @@ ORDER = automerge.Order(IDENTITY, (".github/workflows/**",), frozenset({"main", 
 @pytest.fixture(autouse=True)
 def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
     """The guard's own readers (`guard_sync`) are proved on their own below; here they answer a pull request without a
-    hold and a clean Review 2, and the base declares migration series."""
+    hold and a clean Review 2, and the base declares migration series. The review rule of every merge
+    (`review_rule.refusal`) is proved in `test_review_rule.py` and `test_merge_reviews.py`; here it lets the head
+    merge, and `test_the_review_rule_refuses_the_attempt_before_the_merge_call` puts it back."""
     monkeypatch.setattr(automerge, "guard_sync", lambda api, repo, number, head, config: GUARDED)
+
+    async def reviewed(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(review_rule, "refusal", reviewed)
 
     async def declared(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
         return ("runner",)
@@ -1654,6 +1661,13 @@ REVIEWER_ID = 21
 PEOPLE = frozenset({3, REVIEWER_ID})
 
 
+FABLE_LANES = [
+    {"id": "conformity-b", "result": "pass", "model_number": "claude-fable-5-2"},
+    {"id": "logic-b", "result": "pass", "model_number": "claude-fable-5-2"},
+]
+"""The pass lanes of a second run with the model the shipped policy names for `develop` (ADR-1153)."""
+
+
 def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     """The guard's readers answering a head with a first and a clean second run and no hold; `answers` replaces one."""
     seen: list[Any] = []
@@ -1679,7 +1693,7 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     monkeypatch.setattr(a38_review, "select_review_comment", answer("select", (first, [])))
     monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", second)))
     monkeypatch.setattr(a38_review, "_declared_sha", lambda body: HEAD)
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0})
+    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": FABLE_LANES})
     monkeypatch.setattr(a38_guard, "load_draft_hold", answer("hold", ("ok", HOLD)))
     return seen
 
@@ -1696,6 +1710,20 @@ def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.Monke
     assert (second["head"], second["guard_user_id"], second["author_id"]) == (HEAD, 11, 3)
     hold = next(kwargs for name, kwargs in seen if name == "hold")
     assert hold == {"guard_user_id": 11}
+
+
+def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1153 (#1087): the shipped policy names the model of Review 2 for `develop`; a clean second run of another
+    model does not count - `missing`, `waived` for a one-review opener. A base it names none for takes any."""
+    guard_world(monkeypatch)
+    other = [{**lane, "model_number": "claude-opus-5-5"} for lane in FABLE_LANES]
+    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": other})
+    api: Any = StubApi()
+    assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "waived"
+    guard_world(monkeypatch, fetch_pull=replace(SNAP, base_ref="feature-base"))
+    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": other})
+    assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "clean"
 
 
 def test_the_one_review_opener_is_read_from_the_trusted_file(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2598,6 +2626,31 @@ def test_a_pull_request_text_that_breaks_the_rule_is_criteria_false() -> None:
     assert facts_read(failing).facts["criteria"] is False
     # a repository that states no rule is not judged at the merge
     assert facts_read(FakeClient(routes(pull=pull_data(title="Feature")))).facts["criteria"] is True
+
+
+def test_the_review_rule_refuses_the_attempt_before_the_merge_call(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1153: the A38 review rule of every merge (`review_rule.refusal`) refuses the attempt as `github.merge` does,
+    on exactly the head and the base of the lock, before the merge call."""
+    merger = Merger()
+    merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/reviews")] = []
+    merger.install(monkeypatch)
+    asked: list[tuple[Any, ...]] = []
+
+    async def refuses(client: Any, repo: str, number: int, *, head: str, base_ref: str, failure: Any) -> None:
+        asked.append((repo, number, head, base_ref))
+        raise failure("rights_denied", message="review_rule=review2_missing: missing")
+
+    monkeypatch.setattr(review_rule, "refusal", refuses)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.REFUSED
+        assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+        assert merger.puts() == []
+        assert asked == [(REPO, 5, HEAD, "develop")]
+
+    with_env(store_dsn, body)
 
 
 def test_a_pull_request_text_that_breaks_the_rule_refuses_the_attempt(

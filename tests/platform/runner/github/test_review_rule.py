@@ -1,0 +1,344 @@
+"""ADR-1153: the A38 review rule of every merge (`agent_runner.github.review_rule`) on its own - the words of the facts,
+the refusal codes in their order, where the rule applies, and every read that fails closed. The rule through
+`github.merge` against the GitHub double, with the guard's real readers, is `test_merge_reviews.py`."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_cli import a38_guard, a38_review, readme_only
+from agent_cli.a38_errors import GuardError
+from agent_runner.github import approval_policy, review_rule
+from agent_runner.github.a38 import Transient
+from agent_runner.github.client import GitHubError
+
+REPO = "octo-org/hello"
+HEAD = "a" * 40
+OLD = "b" * 40
+FABLE = "claude-fable-5-2"
+SHIPPED = json.loads(approval_policy.PATH.read_text("utf-8"))
+
+
+def second(defects: int = 0, model: str = FABLE, schema: str = "a38-review/v2") -> dict[str, Any]:
+    """A second-run comment whose machine block carries `defects` and the pass lanes of `model`."""
+    lanes = [{"id": lane, "result": "pass", "model_number": model} for lane in ("conformity-b", "logic-b")]
+    block = json.dumps({"schema": schema, "defects": defects, "lanes": lanes})
+    return {"body": f"<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"}
+
+
+STALE = f"review head {OLD[:12]} is not the current head {HEAD[:12]}"
+WRONG = a38_review.wrong_head_reason(OLD, HEAD)
+
+
+@pytest.mark.parametrize(
+    ("first", "reasons", "expected"),
+    [
+        ({"body": "first"}, [], "ok"),
+        (None, ["review completion comment missing"], "missing"),
+        (None, [STALE], "stale"),
+        (None, [WRONG], "stale"),
+        (None, [], "missing"),
+    ],
+)
+def test_review_1_is_the_guards_choice_of_the_first_run(first: Any, reasons: list[str], expected: str) -> None:
+    assert review_rule.review1_of(first, reasons) == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "comment", "one_review", "model", "expected"),
+    [
+        ("clear", second(), False, FABLE, "clean"),
+        ("clear", second(), False, None, "clean"),
+        ("clear", second(2), False, FABLE, "defects"),  # defects that do not block the merge still count
+        ("blocking", None, False, FABLE, "defects"),
+        ("blocking", None, True, FABLE, "defects"),
+        ("clear", second(model="claude-opus-5-5"), False, FABLE, "model"),
+        ("clear", second(model="claude-opus-5-5"), True, FABLE, "waived"),
+        ("clear", second(schema="a38-review/v1"), False, FABLE, "clean"),  # v1 lanes may name a model number too
+        ("clear", {"body": "no block"}, False, FABLE, "missing"),
+        ("clear", None, False, FABLE, "missing"),
+        ("absent", None, False, FABLE, "missing"),
+        ("absent", None, True, FABLE, "waived"),
+        (STALE, None, False, FABLE, "stale"),
+        (STALE, None, True, FABLE, "waived"),
+        ("review ancestry unavailable", None, True, FABLE, "missing"),
+    ],
+)
+def test_review_2_is_the_guards_newest_second_run_judged_strictly(
+    status: str, comment: Any, one_review: bool, model: str | None, expected: str
+) -> None:
+    assert review_rule.review2_of(status, comment, one_review, model) == expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"lanes": [{"result": "pass", "model_number": FABLE}, {"result": "n_a"}]}, True),
+        ({"lanes": [{"result": "pass", "model_number": FABLE}, {"result": "pass", "model_number": "x"}]}, False),
+        ({"lanes": [{"result": "n_a"}]}, False),  # no pass lane names any model
+        ({"lanes": ["not a lane"]}, False),
+        ({"lanes": "none"}, False),
+        ({}, False),
+    ],
+)
+def test_the_model_must_be_named_on_every_pass_lane(payload: dict[str, Any], expected: bool) -> None:
+    assert review_rule.model_named(payload, FABLE) is expected
+
+
+@pytest.mark.parametrize(
+    ("review1", "review2", "expected"),
+    [
+        ("ok", "clean", None),
+        ("ok", "waived", None),
+        ("unread", "clean", "review_unreadable"),
+        ("ok", "unread", "review_unreadable"),
+        ("missing", "missing", "review1_missing"),
+        ("stale", "clean", "review_head_mismatch"),
+        ("ok", "missing", "review2_missing"),
+        ("ok", "stale", "review_head_mismatch"),
+        ("ok", "defects", "review2_defects"),
+        ("ok", "model", "review2_model"),
+    ],
+)
+def test_the_first_code_that_holds_is_the_refusal(review1: str, review2: str, expected: str | None) -> None:
+    assert review_rule.code(review_rule.Reviews(review1, review2)) == expected
+
+
+def test_every_code_has_its_sentence_and_the_model_is_named() -> None:
+    for found in review_rule.CODES:
+        assert review_rule.refusal_text(found).startswith(f"review_rule={found}: ")
+    assert FABLE in review_rule.refusal_text("review2_model", FABLE)
+    assert review_rule.report(review_rule.Reviews("ok", "defects", {"body": "x"})) == {
+        "review1": "ok",
+        "review2": "defects",
+    }
+
+
+# --- the guard's readers ---------------------------------------------------------------------------------------------
+
+SNAP = a38_guard.PullSnapshot(
+    repo=REPO,
+    number=1,
+    state="closed",
+    head_sha=HEAD,
+    base_sha=OLD,
+    base_ref="main",
+    private=False,
+    author_id=3,
+    author_login="solo",
+)
+FIRST = {"body": "first", "user": {"id": 3}}
+
+
+def readers(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[tuple[str, Any]]:
+    """The guard's readers answering a head with a first and a clean second run; `answers` replaces one."""
+    seen: list[tuple[str, Any]] = []
+
+    def answer(name: str, default: Any) -> Any:
+        def reader(*args: Any, **kwargs: Any) -> Any:
+            seen.append((name, kwargs))
+            found = answers.get(name, default)
+            if isinstance(found, BaseException):
+                raise found
+            return found
+
+        return reader
+
+    monkeypatch.setattr(a38_guard, "fetch_pull", answer("fetch_pull", SNAP))
+    monkeypatch.setattr(a38_guard, "collect_comments", answer("collect_comments", [FIRST]))
+    monkeypatch.setattr(readme_only, "pull_markdown_and_guard_docs", answer("markdown", (False, False)))
+    monkeypatch.setattr(a38_review, "review_rules_bound", answer("rules_bound", True))
+    monkeypatch.setattr(a38_review, "_head_committed_at", answer("committed_at", "2026-12-11T09:00:00Z"))
+    monkeypatch.setattr(a38_review, "_covering_review_heads", answer("covering", ({}, set(), set())))
+    monkeypatch.setattr(a38_review, "select_review_comment", answer("select", (FIRST, [])))
+    monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", second())))
+    return seen
+
+
+def test_the_readers_give_both_reviews_and_skip_no_comment_as_a_guards(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = readers(monkeypatch)
+    found = review_rule.read_sync(object(), REPO, 1, HEAD, config={}, model=FABLE)
+    assert (found.review1, found.review2, found.first) == ("ok", "clean", FIRST)
+    covering = next(kwargs for name, kwargs in seen if name == "covering")
+    assert covering == {"base_sha": OLD, "author_id": 3, "guard_user_id": review_rule.NO_GUARD}
+    chosen = next(kwargs for name, kwargs in seen if name == "second")
+    assert chosen["covered_at"] == {HEAD: "2026-12-11T09:00:00Z"}
+    assert (chosen["guard_user_id"], chosen["head"]) == (0, HEAD)
+
+
+def test_the_one_review_opener_comes_from_the_trusted_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    readers(monkeypatch, second=("absent", None))
+    assert review_rule.read_sync(object(), REPO, 1, HEAD, config={}).review2 == "missing"
+    trusted = {"one_review_authors": ["Solo"]}
+    assert review_rule.read_sync(object(), REPO, 1, HEAD, config=trusted).review2 == "waived"
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"fetch_pull": GuardError("gone")},
+        {"collect_comments": RuntimeError("unexpected")},
+        {"rules_bound": None},
+        {"committed_at": None},
+        {"fetch_pull": a38_guard.PullSnapshot(REPO, 1, "open", OLD, OLD, "main", False, 3, "solo")},
+        {"select": ValueError("odd")},
+    ],
+)
+def test_facts_that_do_not_read_are_unread(monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any]) -> None:
+    readers(monkeypatch, **answers)
+    assert review_rule.read_sync(object(), REPO, 1, HEAD, config={}) == review_rule.UNREAD_FACTS
+
+
+def test_a_transient_failure_is_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    readers(monkeypatch, collect_comments=Transient(GitHubError("rate_limited", retryable=True)))
+    with pytest.raises(Transient):
+        review_rule.read_sync(object(), REPO, 1, HEAD, config={})
+
+
+# --- where it applies ------------------------------------------------------------------------------------------------
+
+
+class Answer:
+    def __init__(self, data: Any) -> None:
+        self.data = data
+        self.status = 200
+        self.headers: dict[str, str] = {}
+
+
+class FakeGitHub:
+    """GitHub as the rule reads it: the repository and its trusted files by path; anything else is GitHub's 404."""
+
+    api_url = "https://api.github.com"
+
+    def __init__(self, files: dict[str, Any] | None = None, repo: Any = None) -> None:
+        self.files = files or {}
+        self.repo = repo if repo is not None else {"default_branch": "main"}
+        self.calls: list[str] = []
+
+    async def request(self, method: str, path: str, **_: Any) -> Answer:
+        self.calls.append(path)
+        if isinstance(self.repo, BaseException) and path == f"/repos/{REPO}":
+            raise self.repo
+        if path == f"/repos/{REPO}":
+            return Answer(self.repo)
+        name = path.removeprefix(f"/repos/{REPO}/contents/")
+        if name in self.files:
+            found = self.files[name]
+            if isinstance(found, BaseException):
+                raise found
+            return Answer(found)
+        raise GitHubError("not_found", status=404)
+
+
+def github(files: dict[str, Any] | None = None, repo: Any = None) -> Any:
+    """`FakeGitHub` as the client the rule takes."""
+    return FakeGitHub(files, repo)
+
+
+def serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bases: dict[str, Any]) -> None:
+    data = {**SHIPPED, "repositories": ["octo-org/*"], "bases": bases}
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setattr(approval_policy, "PATH", path)
+
+
+class Refused(Exception):
+    """The `failure` of a merge's check (`CheckFailed`, `OperationFailed`): its code and message."""
+
+    def __init__(self, code: str, *, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+A38 = {"heads": "feature", "reviews": "a38", "merge": "agent", "review2_model": FABLE}
+NONE = {"heads": ["develop"], "reviews": "none", "merge": "human"}
+
+
+def test_the_rule_applies_to_a_base_with_a38_reviews_of_a_repository_the_policy_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(tmp_path, monkeypatch, {"main": A38, "staging": NONE})
+
+    async def body() -> None:
+        assert await review_rule.requirement(github(), REPO, "main") == review_rule.Requirement(FABLE)
+        assert await review_rule.requirement(github(), REPO, "staging") is None  # a release pull request
+        assert await review_rule.requirement(github(), REPO, "topic") is None  # no base of the policy
+        unserved = github()
+        assert await review_rule.requirement(unserved, "other-org/x", "main") is None
+        assert unserved.calls == []  # nothing is read for a repository the policy does not serve
+
+    asyncio.run(body())
+    assert review_rule.central_model(REPO, "main") == FABLE
+    assert review_rule.central_model(REPO, "staging") is None
+    assert review_rule.central_model("other-org/x", "main") is None
+
+
+def test_a_policy_that_does_not_load_names_no_model_and_refuses_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = tmp_path / "broken.json"
+    broken.write_text("[]", "utf-8")
+    monkeypatch.setattr(approval_policy, "PATH", broken)
+    assert review_rule.central_model(REPO, "main") is None
+
+    async def body() -> None:
+        with pytest.raises(Refused, match="review_rule=review_unreadable"):
+            await review_rule.refusal(github(), REPO, 1, head=HEAD, base_ref="main", failure=Refused)
+
+    asyncio.run(body())
+
+
+def test_the_refusal_reads_the_facts_of_the_head_with_the_trusted_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(tmp_path, monkeypatch, {"main": A38})
+    trusted = {
+        "schema": "pr-guard/v1",
+        "a38": {"enforce": ["main"], "exclude": [], "default": "enforce"},
+        "one_review_authors": ["solo"],
+    }
+    content = {"content": base64.b64encode(json.dumps(trusted).encode()).decode()}
+    client = github({".github/pr-guard.json": content})
+    asked: list[tuple[Any, ...]] = []
+
+    def read(api: Any, repo: str, number: int, head: str, *, config: Any, model: Any) -> review_rule.Reviews:
+        asked.append((repo, number, head, config.get("one_review_authors"), model))
+        return review_rule.Reviews("ok", "defects")
+
+    monkeypatch.setattr(review_rule, "read_sync", read)
+
+    async def body() -> None:
+        with pytest.raises(Refused, match="review_rule=review2_defects: ") as found:
+            await review_rule.refusal(client, REPO, 1, head=HEAD, base_ref="main", failure=Refused)
+        assert found.value.code == "rights_denied"
+        monkeypatch.setattr(review_rule, "read_sync", lambda *args, **kwargs: review_rule.Reviews("ok", "clean"))
+        await review_rule.refusal(client, REPO, 1, head=HEAD, base_ref="main", failure=Refused)
+        await review_rule.refusal(client, REPO, 1, head=HEAD, base_ref="topic", failure=Refused)  # no rule
+
+    asyncio.run(body())
+    assert asked == [(REPO, 1, HEAD, ["solo"], FABLE)]
+
+
+def test_a_trusted_file_out_of_form_is_unread_and_a_transient_failure_is_githubs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(tmp_path, monkeypatch, {"main": A38})
+    need = review_rule.Requirement(FABLE)
+
+    def transient(*args: Any, **kwargs: Any) -> review_rule.Reviews:
+        raise Transient(GitHubError("rate_limited", retryable=True))
+
+    async def body() -> None:
+        broken = github({".github/pr-guard.json": {"type": "dir"}})
+        assert await review_rule.facts(broken, REPO, 1, HEAD, need) == review_rule.UNREAD_FACTS
+        monkeypatch.setattr(review_rule, "read_sync", transient)
+        with pytest.raises(GitHubError, match="rate_limited"):
+            await review_rule.facts(github(), REPO, 1, HEAD, need)
+
+    asyncio.run(body())
