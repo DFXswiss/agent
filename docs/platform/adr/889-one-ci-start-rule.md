@@ -270,8 +270,7 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    After a restart of the controller a new command runs a heavy check again whatever its end
    (the escape hatch of #889: its red status otherwise keeps blocking the merge), under its next key (the ledger keeps
    the key and end of such a run, `ended`, so the runner never joins the old end).
-   A handled command starts nothing
-   again, and nothing runs again by itself except below.
+   A handled command starts nothing again, and nothing runs again by itself except below.
    A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
    the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
    schedule says; a heavy check never does (ADR-902: heavy suites start only by hand), only by a new command.
