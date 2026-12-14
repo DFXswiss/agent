@@ -71,7 +71,8 @@ production the operator decides the next attempt, and every attempt needs the tw
 - #: 5
   - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction
     Then, after its commit, each pending file whose header holds `-- transaction: none` outside a transaction, statement by statement (an index built concurrently, which blocks no writer of its table; under the advisory lock `OUTSIDE_LOCK`, `objid = 742180105`, each statement with the 60 s lock timeout).
-    Migration `20261214160731_audit_prompt_refused` builds an index of hub.audit this way: on 12 million rows (10 GB) it took 7.6 s in the measurement of its pull request, about two reads of the table.
+    Migration `20261214164819_routing_indexes` builds four indexes this way, two of hub.audit and two of hub.session_transition.
+    In the measurement of its pull request (12 million audit rows, 10 GB; 5.4 million transitions, 402 MB; cold) they took 6.4 s, 6.4 s, 1.7 s and 0.8 s, and the whole file 10.5 s; each build of hub.audit reads the table about twice.
   - Red means: `failed <step>`; the commit is marked.
     Step 2 had nothing pending: the schema is the old one (at most the one-time widening of `hub.schema_version.version`, which the previous image accepts), start the previous image, no restore.
     Step 2 had a pending migration: start no image yet.
