@@ -61,6 +61,7 @@ live session `stopping` (the device gets `session.control {action:"stop"}`), a s
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -513,7 +514,11 @@ def create_task(
     named = handling_task.requested(
         handling, captured=captured, special=orchestrator or analysis is not None, switches=switches
     )
-    with context.pool.connection() as connection, connection.transaction():
+    with (
+        _concurrent(fields_given.topic_id),
+        context.pool.connection() as connection,
+        connection.transaction(),
+    ):
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
             check_event(event, f"/events/{position}", kind, task_id, wg_id)
@@ -548,8 +553,7 @@ def create_task(
             analysis_request.require_features(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
-        fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
-        fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
+        _lock_and_check_fields(connection, org_id, fields_given)
         # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4)
         pin, decision = _placed(
             context,
@@ -658,6 +662,25 @@ def create_task(
     return outcome
 
 
+def _concurrent(topic_id: UUID | None) -> AbstractContextManager[None]:
+    """The answer of a create with a topic that a concurrent writer of the hierarchy or the keys made impossible
+    (`agent_hub.workitems.store.concurrent`); a task without a topic takes no lock and needs none."""
+    from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
+
+    return trees.concurrent() if topic_id is not None else nullcontext()
+
+
+def _lock_and_check_fields(connection: Connection, org_id: UUID, fields_given: Ticket) -> None:
+    """Step 2 of `agent_hub.workitems.store.LOCK_ORDER` before `append_events` takes the audit lock (the insert's
+    trigger `task_key_assign` takes `KEY_LOCK` for a task with a topic, which this transaction then holds), then the
+    checks of the new task's assignee and topic."""
+    from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
+
+    trees.lock_create(connection, org_id, fields_given.topic_id)
+    fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
+    fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
+
+
 def _pin_for_new_task(
     context: HubContext,
     connection: Connection,
@@ -720,11 +743,18 @@ def _main(connection: Connection, task_id: UUID) -> SessionRow | None:
 
 def task_for_write(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
     """The task if the user may write it (`404 not_found` unknown, `403 forbidden` without `task:write`)."""
+    writable(connection, user, task_id)
+    return cast(TaskRow, lock_task(connection, task_id))
+
+
+def writable(connection: Connection, user: UUID, task_id: UUID) -> None:
+    """The check of `task_for_write` without the row lock (`404 not_found` unknown, `403 forbidden` without
+    `task:write`): a path that takes locks before the task's row checks the right first (the fields route,
+    `agent_hub.workitems.store.LOCK_ORDER`)."""
     found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if found is None:
         raise HubError("not_found")
     rights.require(connection, user, rights.TASK_WRITE, wg_id=found[0], write=True)
-    return cast(TaskRow, lock_task(connection, task_id))
 
 
 def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> datetime:

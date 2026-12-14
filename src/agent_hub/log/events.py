@@ -131,7 +131,7 @@ KIND_RULES: tuple[KindRule, ...] = (
     # (ADR-906 section 1)
     *(
         KindRule(kind, "org", (USER,), ORG_ADMIN, {"wg": "empty", "task": "empty", "ref": "set"})
-        for kind in ("workflow.profile", "resolution.profile")
+        for kind in ("workflow.profile", "resolution.profile", "type.profile", "topic.key")
     ),
     *(
         rule
