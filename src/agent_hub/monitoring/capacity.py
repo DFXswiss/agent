@@ -403,8 +403,11 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
         " WHERE org_id = %(org)s AND wg_id = ANY(%(wgs)s::uuid[])),"
         " e AS (SELECT 'session'::text AS entity_kind, g.id::text AS entity_id, g.owner_id, g.ended_at"
         " FROM wg_sessions g WHERE g.created_at < %(end)s AND (g.ended_at IS NULL OR g.ended_at >= %(start)s)"
+        # the work VM's session by its key, not by a join with `wg_sessions`: a plan that took that list for a single
+        # row (statistics behind a burst of new sessions) ran the whole lookup of the work VMs once per session (1 s
+        # instead of 5 ms, measured)
         f" UNION ALL SELECT o.entity_kind, o.entity_id, g.owner_id, NULL::timestamptz FROM ({owners(candidates)}) o"
-        " JOIN wg_sessions g ON g.id = o.session_id)"
+        " JOIN hub.session g ON g.id = o.session_id AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[]))"
         " SELECT e.owner_id, e.entity_kind, f.core, f.measured FROM e CROSS JOIN LATERAL"
         f" (SELECT sum(u.core) AS core, sum(u.secs) AS measured FROM ({units}) u) f WHERE f.core IS NOT NULL",
         {"org": org, "wgs": list(wgs), "start": window.start, "end": window.end, **bounds},
