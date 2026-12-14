@@ -998,8 +998,9 @@ class _Figures:
     once per row and stretch between two `thresholds` of its sample, for both variants at once: the course of 400
     steps needs a figure again only where a window reset, a release passed or a token file's entry changed."""
 
-    def __init__(self, rows: Sequence[Row]) -> None:
+    def __init__(self, rows: Sequence[Row], variants: tuple[bool, ...] = (False, True)) -> None:
         self.rows = rows
+        self.variants = variants
         self.kept: dict[tuple[int, bool], tuple[int, int, float | None]] = {}
         self.marks: dict[int, list[int]] = {}
 
@@ -1014,28 +1015,35 @@ class _Figures:
         if kept is not None and kept[0] == id(sample) and kept[1] == passed:
             return kept[2]
         # the row as the sample measured it is the same for both variants of the switch "Fable": built once, both
-        # figures kept (the course asks for both at every step)
+        # figures kept (the course asks for both at every step), or only the one the answer computes (`variants`)
         made = measured(self.rows[index], sample, at)
-        for variant in (False, True):
+        for variant in self.variants:
             self.kept[(index, variant)] = (id(sample), passed, variant_free(made, at, variant))
         return self.kept[(index, fable)][2]
 
 
 def course_charts(
-    course: Course, rows: Sequence[Row], lines: Sequence[tuple[str, str]], span: history.Query, now: int
+    course: Course,
+    rows: Sequence[Row],
+    lines: Sequence[tuple[str, str]],
+    span: history.Query,
+    now: int,
+    *,
+    variants: tuple[bool, ...] = (False, True),
 ) -> dict[bool, dict[str, Any]]:
     """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
-    (`True`); `rows` without the ones that do not verify. Every row's measurement of a step is looked up once (by
-    bisection) and serves both; a line's total is the mean of its rows' figures in the order of the rows, as `totals`
-    sums it (`_Figures`). A step that starts after now has no value."""
+    (`True`), or only the `variants` the answer computes (SUB-VARIANT); `rows` without the ones that do not verify.
+    Every row's measurement of a step is looked up once (by bisection) and serves both; a line's total is the mean of
+    its rows' figures in the order of the rows, as `totals` sums it (`_Figures`). A step that starts after now has no
+    value."""
     found = sources(course, rows)
-    figures = _Figures(rows)
+    figures = _Figures(rows, variants)
     members: dict[str, list[int]] = {}
     for index, row in enumerate(rows):
         members.setdefault(row.category, []).append(index)
     until, step = ms_of(span.until), span.step * 1000
     x: list[str | None] = []
-    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in (False, True)}
+    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
     start = ms_of(span.since)
     while start < until:
         at = min(start + step, now)
@@ -1413,7 +1421,10 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     course = None if query.span is None else course_of(inputs, query.span)
     if course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
-        charts = {**course_charts(course, countable, lines_of(rows, at), query.span, at)}
+        charts = {
+            **charts,
+            **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
+        }
     return {
         "at": when(at),
         "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,

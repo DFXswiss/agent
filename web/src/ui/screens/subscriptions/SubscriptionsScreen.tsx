@@ -112,6 +112,9 @@ function useSubscriptionsPage(rangeId: string | null) {
     () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant) }),
     [rows, variant],
   );
+  // the page lists subscriptions: also while the variant just switched to is read (its figures follow), so the switch,
+  // the search and the order stay where they are
+  const listed = page !== null ? page.entries.size > 0 : read.summary !== null && rows !== null && rows.length > 0;
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -156,6 +159,7 @@ function useSubscriptionsPage(rangeId: string | null) {
   return {
     locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash),
     rows,
+    listed,
     now,
     fable,
     setFable,
@@ -448,7 +452,7 @@ export function SubscriptionsScreen() {
           <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
             {t('subscriptions.usage.link')}
           </Link>
-          {page !== null && page.entries.size > 0 && <FableSwitch state={state} />}
+          {state.listed && <FableSwitch state={state} />}
         </div>
       </header>
       <SubscriptionsLoadState {...state.load} />
@@ -525,14 +529,14 @@ export function SubscriptionsAllScreen() {
   const { t } = useTexts();
   // the full list shows no chart: its figures are read without a course
   const state = useSubscriptionsPage(null);
-  const { page, fable } = state;
+  const { fable } = state;
   const sorts = useMemo<readonly SortChoice[]>(
     () => SORT_ORDERS.map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
     [t],
   );
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   // the search, the order and the switch "Fable" only once there is something to search, order and switch
-  const listed = page !== null && page.entries.size > 0;
+  const { listed } = state;
   return (
     // the shell of every full list (ADR-796: way back, heading, marker, search and order in the address) around a
     // body of its own – the three levels are no flat list of rows

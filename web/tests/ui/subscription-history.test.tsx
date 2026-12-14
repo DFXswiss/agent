@@ -231,13 +231,16 @@ describe('the course of "net free"', () => {
     expect(rows[1]).toHaveTextContent(/30%$/);
     expect(rows[2]).toHaveTextContent('–');
     expect(within(section_).getByTestId('uplot')).toHaveAttribute('data-first', String(DAY.from / 1000));
-    // the switch "Fable" of the page: the course of what is left for Fable, from the same read
+    // the switch "Fable" of the page: the course of what is left for Fable, read behind the shown variant (SUB-VARIANT)
+    // and read again with the switch
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
       'Net free for Fable over time: DFX Workspace · Claude',
     );
     expect(within(section_).getAllByTestId('monitoring.chart.table.row')[0]).toHaveTextContent(/15%$/);
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    const asked = t.client.of(SUMMARY).map((call) => new URLSearchParams(call.target.split('?')[1]).get('variant'));
+    expect(asked[0]).toBe('general');
+    expect(asked.slice(1)).toContain('fable');
   });
 
   it('previews as far as the range: the recovery without further use, its milestones, and the switch', async () => {

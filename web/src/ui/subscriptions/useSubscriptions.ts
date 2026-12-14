@@ -98,6 +98,13 @@ export interface SummaryState {
   readonly reload: () => void;
 }
 
+/** A read of one variant over the page's last summary: the new answer's variants, the other one kept. */
+const merged = (known: Summary, next: Summary): Summary => ({
+  at: next.at,
+  general: next.general ?? known.general,
+  fable: next.fable ?? known.fable,
+});
+
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the
  *  home page's "Needs a decision"). Read at once, side by side with the list: only the holder of the role `operator`
  *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
@@ -125,17 +132,31 @@ export function useSummary(
   useEffect(() => {
     if (basis === undefined) return;
     let live = true;
-    const read = () => {
-      const range = rangeId === null ? null : historyRange(rangeId);
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
+    const range = rangeId === null ? null : historyRange(rangeId);
+    // a read of one variant (SUB-VARIANT) keeps the other one of this page's last read of the same range, so the
+    // switch shows it at once and reads it again when it changes; another range starts afresh
+    const keep = (summary: Summary) =>
+      setFound((known) => ({
+        range: rangeId,
+        summary: only === null || known === null || known.range !== rangeId ? summary : merged(known.summary, summary),
+      }));
+    let other = false;
+    const read = () =>
+      loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
         (summary) => {
           if (!live) return;
-          setFound({ summary, range: rangeId });
+          keep(summary);
           setError(null);
+          // the other variant once, behind the shown one: the switch then has both without waiting
+          if (only === null || other) return;
+          other = true;
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only === 'fable' ? 'general' : 'fable').then(
+            (second) => live && keep(second),
+            () => undefined,
+          );
         },
         (failure: unknown) => live && setError(requestErrorCode(failure)),
       );
-    };
     void read();
     const timer = basis === null ? setInterval(() => void read(), REFRESH_MS) : null;
     return () => {

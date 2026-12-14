@@ -273,8 +273,10 @@ describe('My subscriptions: the landing page', () => {
     expect(fable).not.toBeChecked();
     fireEvent.click(fable);
     expect(address(router)).toBe('/subscriptions?list=1&fable=1');
-    // the same read: the switch only chooses the variant
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    // the variant read behind the shown one (SUB-VARIANT): shown at once, and read again for the switch
+    expect(t.client.of(SUMMARY).map((call) => new URLSearchParams(call.target.split('?')[1]).get('variant'))).toContain(
+      'fable',
+    );
     expect(figureOf('usable')).toHaveTextContent('13 of 13');
     expect(figureOf('free')).toHaveTextContent('12.5%');
     expect(figureOf('release')).toHaveTextContent(/^Next release–$/);

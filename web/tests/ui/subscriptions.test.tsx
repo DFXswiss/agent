@@ -126,6 +126,11 @@ async function operator(t: CredWorld) {
 /** Serves `body` as the summary. */
 const summary = (t: CredWorld, body: unknown) => t.client.on(SUMMARY, () => body);
 
+/** The reads of the summary of the variant the page shows (SUB-VARIANT): the other variant is read once behind the
+ *  first answer, so the switch shows it at once. */
+const shownReads = (t: CredWorld, shown = 'general') =>
+  t.client.of(SUMMARY).filter((call) => new URLSearchParams(call.target.split('?')[1]).get('variant') === shown);
+
 /** The query of the newest read of the summary. */
 const lastQuery = (t: CredWorld) => new URLSearchParams(t.client.of(SUMMARY).at(-1)!.target.split('?')[1] ?? '');
 
@@ -515,11 +520,11 @@ describe('the refresh', () => {
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
     // a new list reads the figures again
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
+    await waitFor(() => expect(shownReads(t)).toHaveLength(2));
     cleanup();
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     expect(t.client.of(LIST)).toHaveLength(2);
-    expect(t.client.of(SUMMARY)).toHaveLength(2);
+    expect(shownReads(t)).toHaveLength(2);
   });
 
   it('drops an answer or a failure that arrives after the page is gone', async () => {
@@ -751,7 +756,7 @@ describe('the page', () => {
     expect(screen.queryByTestId('subscriptions.login')).toBeNull();
     // every record was asked for already, side by side with the logs
     expect(t.client.of(`GET /v1/subscriptions/${id(7)}`)).toHaveLength(1);
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(shownReads(t)).toHaveLength(1);
     await act(async () => {
       logs.resolve(true);
       record.resolve({ owner_id: t.me.id, primary: false, record: team });
@@ -760,7 +765,7 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
     expect((await screen.findAllByText('Team')).length).toBeGreaterThan(0);
     // the figures were not read again for the names: only the operator sends them
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(shownReads(t)).toHaveLength(1);
   });
 
   it('reports a failed opening of the records with its code and opens them again on "Reload"', async () => {
@@ -799,7 +804,7 @@ describe('the page', () => {
     });
     await waitFor(() => expect(t.client.of(`GET /v1/subscriptions/${id(1)}`)).toHaveLength(1));
     await opened();
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(shownReads(t)).toHaveLength(1);
   });
 
   it('reports a failed load of the list and loads again on "Reload"', async () => {
@@ -835,7 +840,7 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
     expect(t.client.of(LIST)).toHaveLength(1);
-    expect(t.client.of(SUMMARY)).toHaveLength(2);
+    expect(shownReads(t)).toHaveLength(2);
   });
 
   it('sends a locked user to the sign-in and back', async () => {
@@ -1057,9 +1062,12 @@ describe('the page', () => {
     fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'least-free' } });
     expect(shownKeys()[0]).toBe(id(1));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
+    // the other variant was read behind the shown one (SUB-VARIANT): the switch shows it at once, and the switch, the
+    // search and the order stay while it reads it again
+    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    // the same read: the switch only chooses the variant
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
     expect(within(category('workspace')).getByTestId('subscriptions.section.free')).toHaveTextContent('net 44.8% free');
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
     expect(shownKeys()[0]).toBe(id(2));
@@ -1071,6 +1079,28 @@ describe('the page', () => {
     ).toEqual(['five_hour', 'seven_day', 'weekly:Fable']);
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
+  });
+
+  it('keeps the switch, the search and the order while the variant switched to is still read (SUB-VARIANT)', async () => {
+    const t = await fullWorld();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const body = answer(NOW, GENERAL, FABLE);
+    // the shown variant at once, the other one only once released
+    t.client.on(SUMMARY, async (_body: unknown, target: string) => {
+      if (target.includes('variant=fable')) await held;
+      return body;
+    });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    await act(async () => release());
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
@@ -1737,7 +1767,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       }),
     );
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
+    await waitFor(() => expect(shownReads(t)).toHaveLength(2));
   });
 });
 
