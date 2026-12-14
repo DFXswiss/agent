@@ -369,6 +369,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_tree",
             ),
+            # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
+            # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("estimate_seconds", "remaining_seconds"),
+                events="UPDATE",
+                suffix="history_time",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -550,6 +559,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a repeated mention changes nothing (ON CONFLICT DO"
             " NOTHING; 20261211180947_work_watchers, watchers/mentions.py)",
+        ),
+        "work_log": (
+            "kept",
+            "never deleted or changed: a void sets voided_at and voided_by once, an edit adds the log that replaces it,"
+            " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
+            " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
         ),
         "telegram_bot_use": (
             "kept",

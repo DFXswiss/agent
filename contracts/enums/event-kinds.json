@@ -400,6 +400,20 @@
       }
     },
     {
+      "kind": "task.worklog",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "prompt",
       "scope": "wg",
       "authors": [

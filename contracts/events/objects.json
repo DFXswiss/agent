@@ -4747,6 +4747,22 @@
         "former_keys"
       ],
       "additionalProperties": false
+    },
+    "body_task_worklog": {
+      "type": "object",
+      "description": "The note of a work log (ADR-906 section 9); header task = the task, ref = the work log's ID (hub.work_log), sealed under the key of the task's workgroup. The newest verified event of a ref wins; a log without a readable event has no note. The hub holds the log itself - person, start, seconds - and never the note.",
+      "properties": {
+        "note": {
+          "type": "string",
+          "description": "the note, 1 to 500 characters",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "note"
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -25,6 +25,8 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
   'type.profile': WORK_MANAGEMENT,
   'topic.key': WORK_MANAGEMENT,
+  // the note of a work log (ADR-906 section 9)
+  'task.worklog': WORK_MANAGEMENT,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

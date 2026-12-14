@@ -282,6 +282,8 @@ RULES: tuple[TableRule, ...] = (
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
+    # the work logs of the org's tasks, live, voided and replaced (ADR-906 section 9)
+    TableRule("work_log", ORG_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)

@@ -254,6 +254,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
         ),
         "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
+        "work_log": (
+            "entity",
+            "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
+        ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
