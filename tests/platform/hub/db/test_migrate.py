@@ -145,6 +145,47 @@ def test_pending_takes_the_applied_versions_as_a_set() -> None:
         pending(files, [(1, "hub", "a" * 64), (ID + 5, "other", "c" * 64)])
 
 
+# --- compose ---------------------------------------------------------------------------------------------------------
+
+
+def _composed(text: str) -> str:
+    return migrate.compose(Migration(ID, "braces", text, "a" * 64), "hub", "hub_writer").as_string()
+
+
+def test_compose_passes_regex_quantifiers_with_single_braces_through() -> None:
+    text = "ALTER TABLE hub.device ADD CHECK (vm_class ~ '^[A-Z][A-Z0-9]{0,15}$' AND id ~ '^x{2}$' AND a ~ 'b{3,}');\n"
+    assert _composed(text) == text
+    loose = "SELECT '{}', '{0}', '}', '{', '{ x }', '{1x}';"
+    assert _composed(loose) == loose
+
+
+def test_compose_binds_the_known_placeholders_and_unescapes_doubled_braces() -> None:
+    text = "GRANT CONNECT ON DATABASE {database} TO {writer}; SELECT '^[0-9a-f]{{64}}$', '{{}}', '{{writer}}';"
+    assert _composed(text) == (
+        "GRANT CONNECT ON DATABASE \"hub\" TO \"hub_writer\"; SELECT '^[0-9a-f]{64}$', '{}', '{writer}';"
+    )
+
+
+def test_compose_refuses_an_unknown_placeholder() -> None:
+    with pytest.raises(KeyError, match="schema"):
+        _composed("CREATE SCHEMA {schema};")
+
+
+def test_compose_matches_str_format_for_every_package_migration_it_could_read() -> None:
+    # The migrations with single-brace quantifiers (#1085) broke `sql.SQL(text).format(...)`; every other one composes
+    # exactly as before.
+    unreadable = []
+    for item in PACKAGE:
+        try:
+            before = sql.SQL(item.text).format(database=sql.Identifier("hub"), writer=sql.Identifier("hub_writer"))
+        except KeyError:
+            unreadable.append(item.stem)
+            assert "{0,15}" in _composed(item.text)
+            continue
+        assert _composed(item.text) == before.as_string(), item.stem
+    assert {"20261214092727_device_vm_class", "20261214122510_unheld_cost_hour"} <= set(unreadable)
+
+
 # --- MIG-01 ----------------------------------------------------------------------------------------------------------
 
 

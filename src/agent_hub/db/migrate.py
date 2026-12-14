@@ -16,6 +16,7 @@ its text while the migration that undoes it is loaded too (ADR-111 addendum 2026
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from importlib import resources
 from importlib.resources.abc import Traversable
@@ -130,9 +131,29 @@ def load_migrations(directory: Traversable | None = None) -> list[Migration]:
     return load(default_directory() if directory is None else directory)
 
 
+_BRACES = re.compile(r"\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}")
+"""What `compose` replaces: an escaped brace `{{` or `}}`, or a placeholder `{name}` (group 1)."""
+
+
 def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
-    """The text of a migration with `{database}` and `{writer}` bound as identifiers (`{{`/`}}` are braces)."""
-    return sql.SQL(migration.text).format(database=identifier(database), writer=identifier(writer))
+    """The text of a migration with `{database}` and `{writer}` bound as identifiers (`{{`/`}}` are braces).
+
+    Only `{name}` with a name of letters, digits and `_` (not first a digit) is a placeholder, and a name other than
+    these two is a KeyError, as with `str.format`. Every other brace stays as it is, so a regex quantifier such as
+    `{0,15}` or `{2}` reaches PostgreSQL unchanged: `20261214092727_device_vm_class` and
+    `20261214122510_unheld_cost_hour` spell it with single braces, and their bytes are fixed by their checksums.
+    """
+    bound: dict[str, sql.Composable] = {"database": identifier(database), "writer": identifier(writer)}
+    text = migration.text
+    parts: list[sql.Composable] = []
+    start = 0
+    for match in _BRACES.finditer(text):
+        parts.append(sql.SQL(text[start : match.start()]))
+        name = match.group(1)
+        parts.append(sql.SQL(match.group(0)[0]) if name is None else bound[name])
+        start = match.end()
+    parts.append(sql.SQL(text[start:]))
+    return sql.Composed(parts)
 
 
 def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]) -> list[Migration]:
