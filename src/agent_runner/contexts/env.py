@@ -69,8 +69,9 @@ class ContextEnv:
 
     @property
     def blobs(self) -> Blobs:
-        """The encrypted copies of the git blobs checkpoints leave out (`<cache>/blobs`, HOT-37), bounded like the
-        cache."""
+        """The encrypted copies of the git blobs checkpoints sealed before 2026-12-12 left out (`<cache>/blobs`,
+        HOT-37), bounded like the cache: since the ADR-072 addendum of 2026-12-12 no checkpoint writes one, and only the
+        restore of such a checkpoint reads them (`gitpart.expand`); the store ages out."""
         if self._blobs is None:
             self._blobs = Blobs(self.cache.root / "blobs", blob_key(self.sessions.storage_key), self.cache_bytes)
         return self._blobs
