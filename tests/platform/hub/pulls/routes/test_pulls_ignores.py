@@ -105,7 +105,10 @@ def test_a_member_ignores_and_lists_and_ends_their_own_rows(desk: Desk, seed: Se
     merged = ignore(desk, "dfxswiss/agent", 5)
     listed = get(desk, "/ignores")
     assert listed["max"] == ignores.IGNORE_MAX
-    assert listed["ignores"] == [
+    # oldest first by time, then ID: the test's clock stands still, so both rows have one time and the order of their
+    # IDs is the hub's answer
+    assert [item["id"] for item in listed["ignores"]] == sorted([first["id"], merged["id"]])
+    assert sorted(listed["ignores"], key=lambda item: item["number"]) == [
         {
             "id": first["id"],
             "pull_id": ids["draft"],
