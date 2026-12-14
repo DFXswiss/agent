@@ -194,6 +194,10 @@
         "mac_booking": {
           "type": "boolean",
           "description": "ADR-1106 (contracts/changes/ADR-1106.md): a dedicated Mac is booked by a workgroup for at least 24 hours, the routes /v1/workgroups/{wg}/mac-booking... exist; absent from a hub older than the feature, which a client reads as off"
+        },
+        "referral": {
+          "type": "boolean",
+          "description": "ADR-1104 (contracts/changes/ADR-1104.md): the settle books referral credit for the VM charges of referred customers; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

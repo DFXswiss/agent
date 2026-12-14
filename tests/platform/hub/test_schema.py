@@ -1858,6 +1858,46 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("triggered_by", U),
     ],
     "charge_pending": [("charge_id", U), ("org_id", U), ("amount_micro_usd", BI)],
+    # referral credit (ADR-1104, migration 20261214090514_referral_credit)
+    "referral": [
+        ("org_id", U),
+        ("referrer_org_id", U),
+        ("invite_id", T),
+        ("since", TS),
+        ("created_at", TS),
+    ],
+    "credit_origin": [
+        ("org_id", U),
+        ("purchased_micro_usd", BI),
+        ("other_micro_usd", BI),
+        ("deficit_micro_usd", BI),
+        ("deficit_runtime_micro_usd", BI),
+        ("entry_n", INT),
+        ("referral_earned_micro_usd", BI),
+        ("referral_credited_micro_usd", BI),
+        ("referral_day", "date"),
+        ("updated_at", TS),
+    ],
+    "charge_cover": [
+        ("charge_id", U),
+        ("org_id", U),
+        ("at", TS),
+        ("amount_micro_usd", BI),
+        ("purchased_micro_usd", BI),
+        ("other_micro_usd", BI),
+        ("uncovered_micro_usd", BI),
+    ],
+    "referral_paid": [("org_id", U), ("entry_n", INT), ("earning_micro_usd", BI), ("at", TS)],
+    "referral_earning": [
+        ("org_id", U),
+        ("invite_id", T),
+        ("day", "date"),
+        ("earning_micro_usd", BI),
+        ("sources", INT),
+        ("booked_entry_n", INT),
+        ("booked_at", TS),
+        ("updated_at", TS),
+    ],
     "charge_daily": [
         ("org_id", U),
         ("day", "date"),
@@ -2084,6 +2124,10 @@ APPEND_ONLY = (
     "fx_rate",
     "credit_entry",
     "charge",
+    # referral credit (ADR-1104, migration 20261214090514_referral_credit)
+    "referral",
+    "charge_cover",
+    "referral_paid",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
     # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
     # 20261211141501_monitor)
@@ -2153,6 +2197,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),
+    "referral_paid": ("org_id", "entry_n"),  # ADR-1104: a purchase earns once
+    "referral_earning": ("org_id", "invite_id", "day"),  # ADR-1104: one row per referrer, invitation and day
     "charge_daily": ("org_id", "day", "wg_id", "device_id", "kind"),
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
@@ -2336,6 +2382,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("audit", "hash"),
         ("invite", "registered_user"),
         ("charge", "device_id, origin_seq, part"),
+        ("referral", "invite_id"),  # ADR-1104: one referred org per invitation
         ("dfx_key", "key_ref"),
         ("dfx_key", "org_id, device_id) WHERE (revoked_at IS NULL"),
         ("task", "org_id, number"),  # KOR-52
@@ -2815,6 +2862,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "direct_message",
             "mac_booking",
             "mac_booking_holder",
+            "credit_origin",
+            "referral_earning",
         ):
             # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
@@ -2827,9 +2876,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # adds to (ADR-1010 section 4), the combination of a task (its trigger refuses a change), the default of a
             # workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch, releases and requests (ADR-904
             # stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
-            # only added up (ADR-1051, 20261212160512_github_budgets), and the direct messages, whose read time is set
-            # once (ADR-1050), and the bookings of a dedicated Mac with their holders, ended once (ADR-1106): never
-            # removed
+            # only added up (ADR-1051, 20261212160512_github_budgets), the direct messages, whose read time is set
+            # once (ADR-1050), the purchased and other credit of an org, which every settle updates, a referrer's
+            # day rows, which only add until they are booked (ADR-1104), and the bookings of a dedicated Mac with
+            # their holders, ended once (ADR-1106): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

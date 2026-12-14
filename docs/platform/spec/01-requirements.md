@@ -1760,6 +1760,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
   - Status: offen
   - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
+- ID: E-85
+  - Ref: [E-85](../KONZEPT.md#e-85)
+  - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
+  - Status: gebaut
+  - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
 - ID: E-86
   - Ref: [E-86](../KONZEPT.md#e-86)
   - Rule (short): A whole Mac mini is booked by a workgroup for at least 24 hours (Apple's macOS licence, section 3A(ii)) and charged for at least 24 hours to its organization; inside the booking one session of the workgroup holds it and any other session of the workgroup takes it at any time, without a new minimum and without an erase; it never goes to another workgroup during the booking.
