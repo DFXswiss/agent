@@ -26,6 +26,7 @@
   "measured-at.none": "noch keine Messung",
   "glance": "USD-Gegenwert {equivalent} · Token: {tokens} · Vergleichswert {value} · CPU {cpu} · Speicherspitze {memory} · Laufzeit {runtime}",
   "glance.core": "{core} Kernzeit",
+  "glance.rest": "USD-Gegenwert {equivalent} · Token: {tokens} · CPU {cpu} · Speicherspitze {memory}",
   "equivalent": "USD-Gegenwert zu Marktpreisen",
   "equivalent.value": "{amount} – ein Vergleichswert zu Marktpreisen, kein ausgegebenes Geld (davon {tokens} KI-Token)",
   "equivalent.resource": "{resource} in {unit}: {quantity}, {amount}",

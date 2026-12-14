@@ -26,6 +26,7 @@
   "measured-at.none": "no measurement yet",
   "glance": "USD equivalent {equivalent} · tokens: {tokens} · comparison value {value} · CPU {cpu} · memory peak {memory} · runtime {runtime}",
   "glance.core": "{core} core time",
+  "glance.rest": "USD equivalent {equivalent} · tokens: {tokens} · CPU {cpu} · memory peak {memory}",
   "equivalent": "USD equivalent at market prices",
   "equivalent.value": "{amount} – a comparison value at market prices, not money spent ({tokens} of it AI tokens)",
   "equivalent.resource": "{resource} in {unit}: {quantity}, {amount}",

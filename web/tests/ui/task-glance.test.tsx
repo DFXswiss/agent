@@ -738,6 +738,14 @@ describe('one presentation', () => {
     expect(within(summary).queryByTestId('task.details.title')).toBeNull();
     expect(within(summary).queryByTestId('task.details.created-by')).toBeNull();
     expect(within(summary).getByTestId('task.details.changed')).toBeInTheDocument();
+    // runtime and cost so far stand once, in the head: the consumption line keeps its other figures only
+    const consumption = await within(summary).findByTestId('task.details.consumption.link');
+    expect(consumption).toHaveTextContent(
+      'USD equivalent $2.62 · tokens: 6,500 · CPU 1 min 30 s core time · memory peak 4.0 KiB',
+    );
+    expect(consumption.textContent).not.toMatch(/runtime|comparison value/);
+    expect(screen.getAllByText(/^Runtime$/)).toHaveLength(1);
+    expect(screen.getAllByText(/^Cost so far$/)).toHaveLength(1);
     expect(within(summary).queryByTestId('task.details.number')).toBeNull();
     expect(within(summary).queryByTestId('task.details.agent')).toBeNull();
   });

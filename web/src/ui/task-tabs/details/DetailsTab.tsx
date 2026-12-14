@@ -13,7 +13,9 @@
 // the task is handled, changed by a writer of an open task (`TaskHandling`, ADR-1012); last the milestones the task
 // belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on). While the head of the page
 // shows the task at a glance (`screens/task/glance/`), the summary leaves out what the head shows (number, title,
-// workgroup, the agent's state, creator and creation; 06-web.md section 12.3b).
+// workgroup, the agent's state, creator and creation; 06-web.md section 12.3b), and the consumption line leaves out the
+// runtime and the comparison value, which the head shows as "Runtime" and "Cost so far". Creation and last change are
+// relative times with the exact local time on demand (calm pages C7: never milliseconds).
 // Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
 // as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
@@ -22,7 +24,8 @@ import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatRuntime, formatUsd, loadTaskChargesPage } from '../../../core/billing/billing';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
+import { TimeLabel } from '../../calm/TimeLabel';
 import '../../../core/i18n/lazy/consumption';
 import { formatBytes, formatDuration } from '../../../core/monitoring/units';
 import { useConsumption } from '../consumption/ConsumptionTab';
@@ -162,6 +165,8 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
   const reason = useReason();
   const [read, again] = useConsumption(row.task_id, row.state_at, row.state === 'working');
+  // the head with the task at a glance shows the runtime and the cost so far (the comparison value): not again here
+  const glance = useGlanceShown();
   if (read.status === 'error' && HIDDEN.has(read.code)) return null;
   return (
     <Item label={t('consumption.glance.label')} testId="task.details.consumption" state={read.status}>
@@ -187,7 +192,7 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
           to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
           data-testid="task.details.consumption.link"
         >
-          {t('consumption.glance', {
+          {t(glance ? 'consumption.glance.rest' : 'consumption.glance', {
             equivalent: formatUsd(read.found.total.equivalent.totalMicroUsd, locale),
             tokens: formatNumber(read.found.total.tokens, locale),
             value: formatUsd(read.found.total.valueMicroUsd, locale),
@@ -211,7 +216,7 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
  * (`ConsumptionGlance`; module comment). */
 function Summary({ row, directory }: { readonly row: TaskRow; readonly directory: Directory }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const id = useId();
   const title = useTitle(row);
   const owner = useOwner(row);
@@ -219,7 +224,6 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
   const agent = record?.agent_state;
   const changed = lastChange(row);
-  const time = (value: string) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
   // the head of the page shows the task at a glance: its fields are not repeated here (06-web.md section 12.3b)
   const glance = useGlanceShown();
   return (
@@ -253,13 +257,17 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
               {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
             </Item>
             <Item label={t('task.details.created')} testId="task.details.created">
-              <time dateTime={row.created_at}>{time(row.created_at)}</time>
+              <TimeLabel at={parseTime(row.created_at)} testId="task.details.created.time" />
             </Item>
           </>
         )}
         <Item label={t('task.details.changed')} testId="task.details.changed">
           {/* the hub's `last_change_at`; an older hub sends none */}
-          {changed === null ? t('tickets.panel.none') : <time dateTime={changed}>{time(changed)}</time>}
+          {changed === null ? (
+            t('tickets.panel.none')
+          ) : (
+            <TimeLabel at={parseTime(changed)} testId="task.details.changed.time" />
+          )}
         </Item>
         <ChargesTotal row={row} />
         <ConsumptionGlance row={row} />
