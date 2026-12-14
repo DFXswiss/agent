@@ -124,8 +124,9 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(page.getByTestId('glance.pulls.count')).toHaveText('1 pull request');
   await expect(page.getByTestId('glance.pulls.none')).toHaveCount(0);
 
-  // one open pull request: Review 1 done on its head, CI running; no stages. Its state and its conflict are the row's
-  // on the tab "Pull requests", not the card's (one place, Review 2 of #1175)
+  // one open pull request: Review 1 done on its head, CI running, a conflict; no stages. The tab "Pull requests" does
+  // not list it (the director links it in the hub's tables only, no pull-request link), so the card is the one place of
+  // its state, conflict state and author (Review 1 of #1245)
   await openTask(page, user.org, task.open);
   const open = page.getByTestId('glance.pull');
   await expect(open).toHaveCount(1);
@@ -135,11 +136,25 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(open.getByTestId('glance.pull.review1')).toHaveText('Review 1 passed');
   await expect(open.getByTestId('glance.pull.review2')).toHaveText('Review 2 not yet');
   await expect(open.getByTestId('glance.pull.ci')).toHaveText('CI running');
-  await expect(open.getByTestId('glance.pull.mergeable')).toHaveCount(0);
-  await expect(open.getByTestId('glance.pull.state')).toHaveCount(0);
+  await expect(open).toHaveAttribute('data-tab', 'no');
+  await expect(open.getByTestId('glance.pull.mergeable')).toHaveText('Conflict');
+  await expect(open.getByTestId('glance.pull.state')).toHaveText('Open');
+  await expect(open.getByTestId('glance.pull.author')).toHaveText('by glance-e2e');
   await expect(open.getByTestId('glance.stages')).toHaveCount(0);
   // no model among the figures: its one place is the head of the conversation
   await expect(page.getByTestId('glance.model')).toHaveCount(0);
+  // a person links it on the tab "Pull requests": its row there now holds the state, so the card shows it no more
+  const number = await open.getAttribute('data-number');
+  await navigateInApp(page, `/o/${user.org}/t/${task.open}?tab=pulls`);
+  await page.getByTestId('pulls.link.input').fill(`https://github.com/dfxswiss/agent/pull/${number}`);
+  await page.getByTestId('pulls.link.submit').click();
+  await expect(page.getByTestId('pulls.link.created')).toBeVisible();
+  await expect(open).toHaveAttribute('data-tab', 'yes', { timeout: 20_000 });
+  await expect(open.getByTestId('glance.pull.state')).toHaveCount(0);
+  await expect(open.getByTestId('glance.pull.mergeable')).toHaveCount(0);
+  await expect(open.getByTestId('glance.pull.author')).toHaveCount(0);
+  await expect(page.getByTestId('pulls.item')).toHaveCount(1);
+  expect(await layoutProblems(page)).toEqual([]);
   expect(await layoutProblems(page)).toEqual([]);
 
   // several: a draft, one ready to merge, a closed one

@@ -378,7 +378,7 @@ export function TaskGlance(props: TaskGlanceProps) {
       </header>
       {glance.waiting !== null && <Waiting {...props} />}
       <State row={row} glance={glance} attention={attention} failed={failed} again={again} />
-      <GlancePulls org={row.org_id} task={row.task_id} pulls={glance.pulls} total={glance.pulls_total} />
+      <GlancePulls org={row.org_id} wg={row.wg_id} task={row.task_id} pulls={glance.pulls} total={glance.pulls_total} />
       {rest}
     </div>
   );

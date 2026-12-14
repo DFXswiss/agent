@@ -110,9 +110,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   // TASK-GLANCE: the task at a glance, only in the head of the task page; its pull requests (`GlancePulls`, each a
   // `PullCard`, `SHARED` with their full list) are the hub's facts of the core pull requests that no other view shows
   // (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches, revert), around
-  // the identity of the pull request that its row on the tab "Pull requests" renders (`PullName`, `KEPT`); that tab
-  // stays the one place of the state, the conflict state, who opened it, the task's review verdict and the actions
-  // (fix conflicts, check again, unlink), the migration check, the responsible person and the auto-merge
+  // the identity of the pull request that its row on the tab "Pull requests" renders (`PullName`, `KEPT`); for a pull
+  // request that tab lists, it stays the one place of the state, the conflict state, who opened it, the task's review
+  // verdict and the actions (fix conflicts, check again, unlink), the migration check, the responsible person and the
+  // auto-merge; a pull request linked by its title only has no row there, and its card is the one place of its state,
+  // conflict state and author (`TabPulls`: the task's links the reader opened, the tab's own data)
   TaskGlance: 'src/ui/screens/task/TaskScreen.tsx',
   GlancePulls: 'src/ui/screens/task/glance/TaskGlance.tsx',
 };
@@ -329,8 +331,9 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the identity of a pull request rendered by one component: in its row on the tab "Pull requests" (the list ' +
       'with its state, conflict state, opener, verdict and actions) and in its card of the task at a glance, which ' +
-      "shows none of these and adds only the hub's facts no other view shows (branches, the A38 review comments on " +
-      'the head, CI, ready to merge, stages, revert)',
+      "adds the hub's facts no other view shows (branches, the A38 review comments on the head, CI, ready to merge, " +
+      'stages, revert) and shows the state, conflict state and author only for a pull request the tab does not list ' +
+      '(linked by its title only), never beside its row',
   },
   // TASK-GLANCE: the text of a waiting question or approval for a reader of the task, beside the answer form
   Question: {

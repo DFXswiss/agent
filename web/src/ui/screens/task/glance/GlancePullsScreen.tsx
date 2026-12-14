@@ -22,7 +22,7 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { LoadError } from '../../errors/pages';
-import { PullCard } from './GlancePulls';
+import { PullCard, TabPulls, useTabPulls } from './GlancePulls';
 import { useGlance } from './useGlance';
 
 const keyOf = (pull: GlancePull): string => `${pull.repo}#${pull.number}`;
@@ -48,54 +48,58 @@ function PullsPage({ row, attention }: { readonly row: TaskRow; readonly attenti
     ],
     [t],
   );
+  // which of them the task's tab "Pull requests" lists: their cards leave its facts to it (`GlancePulls.tsx`)
+  const tab = useTabPulls(row.org_id, row.wg_id, row.task_id);
   const glance = read.status === 'ready' ? read.glance : null;
   const pulls = glance?.pulls ?? [];
   return (
-    <FullListPage<GlancePull>
-      title={t('glance.pulls.all.title')}
-      back={{
-        to: `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`,
-        label: t('glance.pulls.all.back'),
-      }}
-      searchLabel={t('glance.pulls.all.search')}
-      searchPlaceholder={t('glance.pulls.all.search')}
-      listId="task.glance.pulls"
-      items={pulls}
-      getKey={keyOf}
-      Row={Row}
-      text={textOf}
-      sorts={sorts}
-      ready={glance !== null}
-      testId="glance.pulls.page"
-      intro={
-        glance !== null && (
-          <>
-            {glance.pulls_total > pulls.length && (
-              <p className="text-sm text-gray-600" data-testid="glance.pulls.cut">
-                {t('glance.pulls.cut', { shown: pulls.length, total: glance.pulls_total })}
-              </p>
-            )}
-            {pulls.some((pull) => pull.stages.length > 0) && (
-              <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>
-            )}
-            {read.status === 'ready' && read.failed !== null && (
-              <p className="text-sm text-red-800" role="alert" data-testid="glance.failed" data-code={read.failed}>
-                {t('glance.refresh.failed', { reason: error(read.failed).title })}
-              </p>
-            )}
-          </>
-        )
-      }
-      empty={
-        <p className="text-sm text-gray-600" data-testid="glance.pulls.page.empty" data-state={read.status}>
-          {read.status === 'loading'
-            ? t('glance.pulls.all.loading')
-            : read.status === 'off'
-              ? t('glance.pulls.all.off')
-              : t('glance.pulls.none')}
-        </p>
-      }
-    />
+    <TabPulls.Provider value={tab}>
+      <FullListPage<GlancePull>
+        title={t('glance.pulls.all.title')}
+        back={{
+          to: `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`,
+          label: t('glance.pulls.all.back'),
+        }}
+        searchLabel={t('glance.pulls.all.search')}
+        searchPlaceholder={t('glance.pulls.all.search')}
+        listId="task.glance.pulls"
+        items={pulls}
+        getKey={keyOf}
+        Row={Row}
+        text={textOf}
+        sorts={sorts}
+        ready={glance !== null}
+        testId="glance.pulls.page"
+        intro={
+          glance !== null && (
+            <>
+              {glance.pulls_total > pulls.length && (
+                <p className="text-sm text-gray-600" data-testid="glance.pulls.cut">
+                  {t('glance.pulls.cut', { shown: pulls.length, total: glance.pulls_total })}
+                </p>
+              )}
+              {pulls.some((pull) => pull.stages.length > 0) && (
+                <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>
+              )}
+              {read.status === 'ready' && read.failed !== null && (
+                <p className="text-sm text-red-800" role="alert" data-testid="glance.failed" data-code={read.failed}>
+                  {t('glance.refresh.failed', { reason: error(read.failed).title })}
+                </p>
+              )}
+            </>
+          )
+        }
+        empty={
+          <p className="text-sm text-gray-600" data-testid="glance.pulls.page.empty" data-state={read.status}>
+            {read.status === 'loading'
+              ? t('glance.pulls.all.loading')
+              : read.status === 'off'
+                ? t('glance.pulls.all.off')
+                : t('glance.pulls.none')}
+          </p>
+        }
+      />
+    </TabPulls.Provider>
   );
 }
 

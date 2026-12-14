@@ -5,14 +5,20 @@
 // change, since when and how the hub knows it, an outstanding one with the open release pull request into it, an
 // unknown one with the hub's reason in plain words; a reverted one names the pull request that took it back.
 // What the row of a pull request on the tab "Pull requests" shows – its state, its conflict state, who opened it, the
-// task's review verdict and the actions – is not repeated here: that tab is their one place on the task page (rule
-// E-61, ADR-642; Review 2 of #1175, defect 2), and both stand on one page while it is open. The card adds only the
-// hub's facts no other view shows, around the identity of the pull request that both render through `PullName`.
+// task's review verdict and the actions – is not repeated for a pull request that tab lists: the tab is their one place
+// on the task page (rule E-61, ADR-642; Review 2 of #1175, defect 2), and both stand on one page while it is open. The
+// card then adds only the hub's facts no other view shows, around the identity both render through `PullName`. A pull
+// request the tab does not list (linked to the task by its title only, ADR-1137 section 6) has no row there, so its
+// card is the one place of its state, its conflict state and its author. Which ones the tab lists only a reader with
+// the workgroup key knows: a link's tag and body are sealed (04-crypto.md sections 4.11, 4.11a), so the hub cannot
+// say it. The card reads the tab's own data (`useLinks`: the task's links the reader opened) through `TabPulls`; while
+// they are not read, or for a link that does not open, a pull request counts as not listed, so no fact is lost.
 // Everything is shown as the hub answered it: the client derives no state of its own (CONTRIBUTING.md "The frontend
 // shows what the database holds"). At most `SHOWN` pull requests stand on the page (calm pages, C3); with more, "Show
 // all {n}" leads to the full list on the sub-page `/o/:org/t/:task/pulls` (C4, `GlancePullsScreen.tsx`).
-import { useId } from 'react';
+import { createContext, useContext, useId, useMemo } from 'react';
 import { LINK_REL } from '../../../../core/chat/links';
+import { useLinks } from '../../../pulls/LinkList';
 import { parseTime } from '../../../../core/encoding/time';
 import type { GlancePull, GlanceReview, GlanceStage } from '../../../../core/tasks/glance';
 import { Overview, OverviewList } from '../../../calm/Overview';
@@ -29,6 +35,34 @@ export const SHOWN = 10;
 /** The address of the full list of a task's pull requests at a glance (C4). */
 export const glancePullsPath = (org: string, task: string): string =>
   `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/pulls`;
+
+/** `owner/name#n` in lower case: GitHub's names ignore case, a link's body keeps GitHub's spelling. */
+const pullKey = (repo: string, number: number): string => `${repo.toLowerCase()}#${number}`;
+
+/** The pull requests the tab "Pull requests" of the task lists (module comment); empty: none known to be listed. */
+export const TabPulls = createContext<ReadonlySet<string>>(new Set());
+
+/** The pull requests of the task's links the reader opened: the data of the tab "Pull requests" (`useLinks`). */
+export function useTabPulls(org: string, wg: string, task: string): ReadonlySet<string> {
+  const { items } = useLinks(org, wg, task);
+  return useMemo(
+    () => new Set(items.flatMap((link) => (link.pull === null ? [] : [pullKey(link.pull.repo, link.pull.number)]))),
+    [items],
+  );
+}
+
+const PULL_MARK: Readonly<Record<GlancePull['state'], readonly [Tone, IconName]>> = {
+  draft: ['neutral', 'draft'],
+  open: ['busy', 'pull'],
+  merged: ['good', 'merge'],
+  closed: ['bad', 'closed'],
+};
+
+const MERGE_MARK: Readonly<Record<GlancePull['mergeable'], readonly [Tone, IconName]>> = {
+  clean: ['good', 'check'],
+  conflict: ['bad', 'alert'],
+  unknown: ['neutral', 'question'],
+};
 
 const CI_MARK: Readonly<Record<GlancePull['ci'], readonly [Tone, IconName]>> = {
   success: ['good', 'check'],
@@ -187,7 +221,11 @@ function Stages({ pull }: { readonly pull: GlancePull }) {
 export function PullCard({ pull }: { readonly pull: GlancePull }) {
   const { t } = useI18n();
   const [ciTone, ciIcon] = CI_MARK[pull.ci];
+  const [tone, icon] = PULL_MARK[pull.state];
+  const [mergeTone, mergeIcon] = MERGE_MARK[pull.mergeable];
   const open = pull.state === 'open' || pull.state === 'draft';
+  // the facts of its row on the tab "Pull requests" only where the tab does not list it (module comment)
+  const own = !useContext(TabPulls).has(pullKey(pull.repo, pull.number));
   const headingId = useId();
   return (
     <article
@@ -197,19 +235,30 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
       data-repo={pull.repo}
       data-number={pull.number}
       data-state={pull.state}
+      data-tab={own ? 'no' : 'yes'}
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        {/* the identity of the pull request as its row on the tab "Pull requests" shows it (one rendering) */}
-        <PullName
-          pull={{ repo: pull.repo, number: pull.number }}
-          url={pull.url}
-          title={pull.title === '' ? t('glance.pull.untitled') : pull.title}
-          testId="glance.pull"
-          titleId={headingId}
-        />
-        <p className="text-sm text-gray-600" data-testid="glance.pull.branches">
-          <span className="font-mono">{pull.head}</span> → <span className="font-mono">{pull.base}</span>
-        </p>
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-col gap-1">
+          {/* the identity of the pull request as its row on the tab "Pull requests" shows it (one rendering) */}
+          <PullName
+            pull={{ repo: pull.repo, number: pull.number }}
+            url={pull.url}
+            title={pull.title === '' ? t('glance.pull.untitled') : pull.title}
+            testId="glance.pull"
+            titleId={headingId}
+          />
+          <p className="flex flex-wrap items-center gap-x-2 text-sm text-gray-600">
+            <span data-testid="glance.pull.branches">
+              <span className="font-mono">{pull.head}</span> → <span className="font-mono">{pull.base}</span>
+            </span>
+            {own && <span data-testid="glance.pull.author">{t('glance.pull.by', { author: pull.author })}</span>}
+          </p>
+        </div>
+        {own && (
+          <Pill tone={tone} icon={icon} testId="glance.pull.state" code={pull.state}>
+            {t(`glance.pull.state.${pull.state}`)}
+          </Pill>
+        )}
       </div>
       <ul className="flex flex-wrap gap-2" aria-label={t('glance.pull.checks')} data-testid="glance.pull.checks">
         <Review review={pull.review1} run={1} testId="glance.pull.review1" />
@@ -219,6 +268,13 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
             {t(`glance.ci.${pull.ci}`)}
           </Pill>
         </li>
+        {own && open && (
+          <li>
+            <Pill tone={mergeTone} icon={mergeIcon} testId="glance.pull.mergeable" code={pull.mergeable}>
+              {t(`glance.merge.${pull.mergeable}`)}
+            </Pill>
+          </li>
+        )}
         {open && pull.merge_ready && (
           <li>
             <Pill tone="good" icon="merge" testId="glance.pull.ready">
@@ -262,16 +318,19 @@ function CardRow({ item }: RowProps<GlancePull>) {
 /** The section "Pull requests" (module comment): the first `SHOWN`, and "Show all {n}" to the full list. */
 export function GlancePulls({
   org,
+  wg,
   task,
   pulls,
   total,
 }: {
   readonly org: string;
+  readonly wg: string;
   readonly task: string;
   readonly pulls: readonly GlancePull[];
   readonly total: number;
 }) {
   const { t } = useI18n();
+  const tab = useTabPulls(org, wg, task);
   const count =
     total === 0
       ? t('glance.pulls.count.none')
@@ -304,14 +363,16 @@ export function GlancePulls({
         <>
           {/* the calm overview (ADR-796): the first `SHOWN` and "Show all {n}" to the sub-page */}
           <Overview total={total} limit={SHOWN} allTo={glancePullsPath(org, task)} testId="glance.pulls.overview">
-            <OverviewList
-              items={pulls}
-              getKey={keyOf}
-              Row={CardRow}
-              label={t('glance.pulls.heading')}
-              limit={SHOWN}
-              testId="glance.pulls.list"
-            />
+            <TabPulls.Provider value={tab}>
+              <OverviewList
+                items={pulls}
+                getKey={keyOf}
+                Row={CardRow}
+                label={t('glance.pulls.heading')}
+                limit={SHOWN}
+                testId="glance.pulls.list"
+              />
+            </TabPulls.Provider>
           </Overview>
           {merged && <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>}
         </>

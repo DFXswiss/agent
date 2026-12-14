@@ -2128,7 +2128,9 @@ A card shows the identity of the pull request as its row on the tab "Pull reques
 Below it the card shows the branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether the hub counts it ready to merge.
 A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
 A reverted pull request names the pull request that took it back.
-The state of a pull request, its conflict state, who opened it, the task's review verdict and the actions are not on the card: the tab "Pull requests" (§5.6) is their one place on the task page (rule E-61, §12.3b).
+For a pull request the tab "Pull requests" (§5.6) lists, its state, its conflict state, who opened it, the task's review verdict and the actions are not on the card: that tab is their one place on the task page (rule E-61, §12.3b).
+A pull request the tab does not list (linked to the task by its title only, ADR-1137 §6) has no row there, so its card shows its state, its conflict state while it is open, and its author.
+Which pull requests the tab lists only a reader with the workgroup key knows, since a link's tag and body are sealed (04-crypto.md §4.11, §4.11a): the card reads the task's links the reader opened, the tab's own data, and counts a pull request as not listed while they are not read or its link does not open.
 The task's model is not among the figures: the model the main session runs on has its one place in the head of the conversation, the model chosen for the task is on the tab "Details" (§5.2b).
 The task's agent, the analysis badge, its placement, the agent combination, the GitHub identity, the profile, the working modes and the task menu stay in the head.
 Every value is the hub's answer; the client derives no state of its own.

@@ -22,6 +22,7 @@ import { GlancePullsScreen } from '../../src/ui/screens/task/glance/GlancePullsS
 import { GLANCE_SETTLE_MS } from '../../src/ui/screens/task/glance/useGlance';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { consumptionBody } from '../core/consumption/world';
+import { sealedRow } from '../core/pulls/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
 import { names } from './org-world';
@@ -98,6 +99,8 @@ interface Options {
   readonly before?: (t: TaskWorld) => void;
   /** The full list of the pull requests (`/o/:org/t/:task/pulls`) instead of the task page. */
   readonly all?: boolean;
+  /** The pull requests the task's tab "Pull requests" lists (its links, sealed as a device seals them). */
+  readonly linked?: readonly { readonly repo: string; readonly number: number }[];
 }
 
 /** The glance of `row`: the no-pull fixture without its question, with `overrides`. */
@@ -134,7 +137,8 @@ async function glancePage(options: Options = {}) {
   t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   t.client.on(`GET /v1/tasks/${TASK}/charges`, () => ({ sessions: [], total_micro_usd: 1_234_567, next_before: null }));
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
-  t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+  const links = await Promise.all((options.linked ?? []).map((ref) => sealedRow(t, { task: TASK, ref })));
+  t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: links, next_cursor: null }));
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
   t.client.on('GET /v1/me/github-identities', () => ({ identities: [], defaults: [] }));
   // the operation the task waits on, with its sealed question opened (`Actions`)
@@ -391,9 +395,14 @@ describe('the pull requests', () => {
     expect(pulls).toHaveAttribute('data-total', '0');
   });
 
-  it('shows one open pull request with its reviews and CI, and not what its row on the tab shows', async () => {
-    await glancePage({ glance: (w, row) => base(w, row, { pulls: [DRAFT], pulls_total: 1 }) });
+  it('shows one open pull request the tab lists with its reviews and CI, and not what its row on the tab shows', async () => {
+    // the tab's link names the repository as GitHub spells it; the glance names it in lower case
+    await glancePage({
+      glance: (w, row) => base(w, row, { pulls: [DRAFT], pulls_total: 1 }),
+      linked: [{ repo: 'DFXswiss/agent', number: 12 }],
+    });
     await shown();
+    await waitFor(() => expect(screen.getByTestId('glance.pull')).toHaveAttribute('data-tab', 'yes'));
     expect(screen.getByTestId('glance.pulls.count')).toHaveTextContent('1 pull request');
     const pull = screen.getByTestId('glance.pull');
     expect(pull).toHaveAccessibleName('01930003 - Draft of the change');
@@ -418,6 +427,37 @@ describe('the pull requests', () => {
     // an open pull request has no stages
     expect(within(pull).queryByTestId('glance.stages')).toBeNull();
     expect(within(pull).queryByTestId('glance.pull.ready')).toBeNull();
+  });
+
+  it('shows the state, the conflict state and the author of a pull request the tab does not list', async () => {
+    // linked to the task by its title only: no row on the tab, so the card is the one place of these facts; another
+    // pull request of the tab changes nothing for it
+    await glancePage({
+      glance: (w, row) => base(w, row, { pulls: [DRAFT, { ...MERGED, number: 30 }], pulls_total: 2 }),
+      linked: [{ repo: 'dfxswiss/agent', number: 99 }],
+    });
+    await shown();
+    const [draft, done] = screen.getAllByTestId('glance.pull');
+    expect(draft).toHaveAttribute('data-tab', 'no');
+    expect(within(draft!).getByTestId('glance.pull.state')).toHaveTextContent('Draft');
+    expect(within(draft!).getByTestId('glance.pull.mergeable')).toHaveTextContent('Conflict');
+    expect(within(draft!).getByTestId('glance.pull.mergeable')).toHaveAttribute('data-tone', 'bad');
+    expect(within(draft!).getByTestId('glance.pull.author')).toHaveTextContent(/^by /);
+    // a merged one: its state, no conflict state
+    expect(within(done!).getByTestId('glance.pull.state')).toHaveTextContent('Merged');
+    expect(within(done!).queryByTestId('glance.pull.mergeable')).toBeNull();
+  });
+
+  it.each([
+    ['clean', 'No conflict'],
+    ['unknown', 'Merge state not known'],
+  ])('says the merge state %s of an open pull request the tab does not list', async (mergeable, text) => {
+    await glancePage({
+      glance: (w, row) => base(w, row, { pulls: [{ ...DRAFT, state: 'open', mergeable }], pulls_total: 1 }),
+    });
+    await shown();
+    expect(screen.getByTestId('glance.pull.state')).toHaveTextContent('Open');
+    expect(screen.getByTestId('glance.pull.mergeable')).toHaveTextContent(text);
   });
 
   it('tells every review state and a pull request ready to merge', async () => {
@@ -655,6 +695,7 @@ describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
     const { t, router } = await glancePage({
       all: true,
       glance: (w, row) => base(w, row, { pulls: [merged(30, [DEVELOP]), ...many(11)], pulls_total: 130 }),
+      linked: [{ repo: 'dfxswiss/agent', number: 111 }],
     });
     const page = await screen.findByTestId('glance.pulls.page');
     expect(page).toHaveAttribute('data-calm-page', 'full-list');
@@ -670,8 +711,13 @@ describe('the full list of the pull requests (/o/:org/t/:task/pulls)', () => {
       ...Array.from({ length: 11 }, (_, index) => String(111 - index)),
       '30',
     ]);
-    // the cards are the head's: stages for the merged one
+    // the cards are the head's: stages for the merged one, the facts of the tab's row only for one the tab does not list
     expect(screen.getAllByTestId('glance.stage')).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId('glance.pull')[0]).toHaveAttribute('data-tab', 'yes'));
+    expect(within(screen.getAllByTestId('glance.pull')[0]!).queryByTestId('glance.pull.state')).toBeNull();
+    expect(within(screen.getAllByTestId('glance.pull')[1]!).getByTestId('glance.pull.state')).toHaveTextContent(
+      'Draft',
+    );
     const back = screen.getByTestId('glance.pulls.page.back');
     expect(back).toHaveTextContent('Back to the task');
     expect(back).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
