@@ -30,7 +30,8 @@ reading shows, for the own subscription those of the newest measuring device wit
   highest use, a window whose reset has passed counting 0 (it is free again), the week on a tie.
 - `subscription_state(windows, now, ...)`: None while it is usable, else its release: it is exhausted while a window
   of the whole subscription reads at least 100 % with a reset in the future (released when the last of them resets)
-  or its latest limit has no release time or one in the future. A token file brings its state from its device.
+  or its latest limit has no release time or one in the future. A token file brings from its device only whether
+  it can be read; the hub decides by the same rule over its windows whether it is used up (`used_up_file`).
 
 The same rule with `fable=True` is the state for using Fable only (the switch "Fable" of "My subscriptions", ADR-091
 section 3a): the counted windows are the 5 hours, the week and the week of Fable (`weekly:<model>` whose model names
@@ -282,16 +283,36 @@ def operator_files(connection: Connection, org: UUID, now: datetime) -> list[dic
     return limited_files(connection, found, now)
 
 
+def used_up_file(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A token file its device calls usable whose reading shows it used up is `exhausted` - decided by the hub from
+    the windows, not by the device's state, which knows no exhaustion (`agent_runner.model.operator.STATES`): until
+    the release of `subscription_state` (a window of the whole subscription at 100 % or more with a reset in the
+    future), or with an unknown release (`until` null) while such a window has no known reset - as a used-up week of
+    a model blocks for an unknown time. Every other entry is returned as it is."""
+    if entry["state"] != "usable":
+        return entry
+    windows = entry["windows"]
+    open_ended = any(
+        window["window"] in WHOLE and window["used_percent"] >= FULL and window["resets_at"] is None
+        for window in windows
+    )
+    release = subscription_state(windows, now)
+    if release is None and not open_ended:
+        return entry
+    return {**entry, "state": limits.EXHAUSTED, "until": None if open_ended else _when(release)}
+
+
 def limited_files(connection: Connection, entries: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
-    """Token files as their devices reported them, with the limit the hub keeps centrally for each label
-    (`agent_hub.models.limits.state`, ADR-818 section 6), so every reader sees one state: a blocked label is
-    `blocked`; a used-up one `exhausted` until the later of the device's and the hub's release (a release the device
-    does not know stays unknown); a deferred one `deferred` until the end of the hub's deferral while its device
-    calls it usable (a start with nothing else waits for that end, `agent_hub.models.access.pool`). A file its device
-    cannot read stays `ignored`."""
+    """Token files as their devices reported them, with the state their windows give them (`used_up_file`) and the
+    limit the hub keeps centrally for each label (`agent_hub.models.limits.state`, ADR-818 section 6), so every
+    reader sees one state: a blocked label is `blocked`; a used-up one `exhausted` until the later of the windows'
+    and the hub's release (a release nobody knows stays unknown); a deferred one `deferred` until the end of the hub's
+    deferral while it is usable otherwise (a start with nothing else waits for that end,
+    `agent_hub.models.access.pool`). A file its device cannot read stays `ignored`."""
     held = limits.states(connection, [limits.operator_key(entry["name"]) for entry in entries], now)
     found = []
-    for entry in entries:
+    for reported in entries:
+        entry = used_up_file(reported, now)
         limit = held.get(limits.operator_key(entry["name"]))
         if limit is None or entry["state"] == "ignored":
             found.append(entry)

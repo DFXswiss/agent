@@ -117,6 +117,28 @@ def test_the_state_for_using_fable_only() -> None:
     }
 
 
+def test_the_hub_reads_a_used_up_token_file_from_its_windows() -> None:
+    """A token file the device calls usable at 100 % of a window of the whole subscription is exhausted until that
+    window's reset, with an unknown release while the used-up window has no known reset; a week per model, a passed
+    reset and a state other than usable change nothing (2026-12-14: a file at 100 % read `usable`)."""
+    now = parse_time("2026-12-14T20:34:00.000Z")
+    reset, passed = format_time(now + timedelta(minutes=66)), format_time(now - timedelta(minutes=1))
+
+    def state(entry_state: str, *windows: Json) -> tuple[str, str | None]:
+        found = quotas.used_up_file(_subscription("herni", entry_state, windows=list(windows)), now)
+        return found["state"], found["until"]
+
+    assert state("usable", window("five_hour", 100.0, reset), window("seven_day", 40, None)) == ("exhausted", reset)
+    assert state("usable", window("seven_day", 100, None)) == ("exhausted", None)
+    assert state("usable", window("five_hour", 100, reset), window("seven_day", 100, None)) == ("exhausted", None)
+    assert state("usable", window("five_hour", 99.9, reset)) == ("usable", None)
+    assert state("usable", window("five_hour", 100, passed)) == ("usable", None)
+    assert state("usable", window("weekly:opus", 100, None), window("weekly:Fable", 100, reset)) == ("usable", None)
+    assert state("ignored", window("five_hour", 100, reset)) == ("ignored", None)
+    entry = _subscription("herni", "usable", windows=[window("five_hour", 3, reset)])
+    assert quotas.used_up_file(entry, now) is entry
+
+
 def _quotas(keys: Keys, actor: Any = None) -> Json:
     response = (actor or keys.bill.scene.writer).browser.get(f"/v1/orgs/{keys.org}/quotas")
     assert response.status_code == 200, response.text
@@ -323,9 +345,11 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
         ("max-04", "blocked", None),
         ("max-05", "usable", 10),
         ("max-06", "usable", 90),
-        ("max-07", "usable", 100),
-        ("max-08", "usable", 100),
-        ("max-09", "usable", 100),
+        # a window of the whole subscription at 100 %: exhausted by the hub's reading of the windows, whatever the
+        # device calls it (it knows only usable and ignored)
+        ("max-07", "exhausted", 100),
+        ("max-08", "exhausted", 100),
+        ("max-09", "exhausted", 100),
     ]
     assert found["operator"]["subscriptions"][1]["resets_at"] is None  # the seven-day window is the fullest
     # for using Fable only (ADR-091 section 3a, 2026-12-02): the fullest of the 5 hours, the week and the week of Fable
@@ -355,6 +379,12 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     # every token file brings its state and release for the one count of the browser (ADR-091 section 3b)
     files = {entry["label"]: (entry["state"], entry["until"]) for entry in found["operator"]["subscriptions"]}
     assert files["max-01"] == ("exhausted", format_time(soon))
+    # until the reset of the used-up window; a used-up window without a known reset leaves the release unknown, also
+    # beside a used-up window with one
+    assert files["max-07"] == ("exhausted", format_time(later))
+    assert files["max-08"] == ("exhausted", None)
+    assert files["max-09"] == ("exhausted", None)
+    assert files["max-06"] == ("usable", None)
     # what the page shows of each is the hub's (owner rule 2026-12-10): what is left of the fullest window and the time
     # it names - an exhausted one's release, else the reset of its fullest window
     entries = found["operator"]["subscriptions"]
