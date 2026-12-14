@@ -192,8 +192,9 @@ LOGIN_CPUS = 4
 TOOL_SIZE_ERROR = "params_invalid"
 """The tool error of a call whose size is refused (no `cpus` and no declaration for a VM it must obtain, invalid
 cores, a size name, RAM or disk that does not follow from the cores): the closed code list of
-`mcp/objects.json#/$defs/tool_error` has no `vm_size_invalid`, so the call answers `params_invalid` with the fixed sentence and the reason of `vm_size`
-(the guest refuses an out-of-range `cpus` itself, journal record `platform.refused` `vm_size_invalid`)."""
+`mcp/objects.json#/$defs/tool_error` has no `vm_size_invalid`, so the call answers `params_invalid` with the fixed
+sentence and the reason of `vm_size` (the guest refuses an out-of-range `cpus` itself, journal record
+`platform.refused` `vm_size_invalid`)."""
 POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
@@ -1266,7 +1267,8 @@ class WorkVms:
             got = await self.ensure_running(existing)
         if got is not None:
             self.start_failed.pop(key, None)  # the scope that got the VM: its kept failure is stale
-            return self._result(got, created=False, started=started, choice=self._ran(need, got, None, command))
+            # the declaration as `size_for` judged it on this device's class (its RAM that of the class's row)
+            return self._result(got, created=False, started=started, choice=self._ran(choice.need, got, None, command))
         # a start in flight of the scope's VM until this request answers (`_held_by`): also a pool VM handed over
         # without a waiter, and after the start left the queue (`_leave`); the VM has no ID before its row: the scope
         with self._requesting(key):
@@ -1274,7 +1276,8 @@ class WorkVms:
             self.start_failed.pop(key, None)
             if previous is not None:  # it replaced a smaller VM: its first job records `enlarged`, gets the workspace
                 self.enlarged[vm.id] = previous
-            return self._result(vm, created=True, started=started, choice=self._ran(need, vm, previous, command))
+            chosen = self._ran(choice.need, vm, previous, command)
+            return self._result(vm, created=True, started=started, choice=chosen)
 
     def size_for(self, need: Need | None, requested: int | None = None) -> Choice | None:
         """The cores for `need` and the `requested` cores (the larger of both) on this device, None when neither names
@@ -1304,7 +1307,7 @@ class WorkVms:
         deletion Lima did not finish leaves the row `deleting` for the sweep and still holds the scope: `CallFailed`
         `unavailable`, try again once the sweep removed it."""
         self.deps.log(f"runner.workvm resizing workvm_id={vm.id} cpus={vm.cpus} needed={choice.cpus}")
-        has, gets = vm_size.label(vm.cpus, vm.memory_mib), vm_size.label(choice.cpus)
+        has, gets = vm_size.label(vm.cpus, vm.memory_mib), vm_size.label(choice.cpus, choice.memory_mib)
         try:
             if not await self.delete(vm, reason="resized", unless_busy=True):
                 row = await records.get(self.deps.db, vm.id)
@@ -3789,7 +3792,9 @@ class WorkVms:
             marked = self._claim(vm.id) if tool == "workvm_exec" else None
             # a job records `enlarged` only through the mark it claimed - also the job of the call that replaced the
             # smaller VM (`_implicit` and `request` put the mark on its replacement): a concurrent job may take it first
-            ran = self._ran(need, vm, marked if tool == "workvm_exec" else previous)
+            # the declaration as `size_for` judged it on this device's class (its RAM that of the class's row)
+            judged = need if choice is None else choice.need
+            ran = self._ran(judged, vm, marked if tool == "workvm_exec" else previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:

@@ -3078,8 +3078,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour and those of VMs no
             # session held, which an update only adds to (ADR-1010 section 4, ADR-1085 D15), the combination of a
             # task (its trigger refuses a change), the default of a workgroup, overwritten by an admin (ADR-1027), the
-            # laptop bridge's switch, releases and requests (ADR-904 stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
-            # only added up (ADR-1051, 20261212160512_github_budgets), the direct messages, whose read time is set
+            # laptop bridge's switch, releases and requests (ADR-904 stage S4a), the GitHub budgets and webhook words
+            # the executors report, replaced by the next report or only added up (ADR-1051,
+            # 20261212160512_github_budgets), the direct messages, whose read time is set
             # once (ADR-1050), the purchased and other credit of an org, which every settle updates, a referrer's
             # day rows, which only add until they are booked (ADR-1104), and the bookings of a dedicated Mac with
             # their holders, ended once (ADR-1106): never removed
