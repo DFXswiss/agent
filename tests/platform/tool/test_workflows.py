@@ -704,7 +704,8 @@ def test_a_search_reads_the_names_of_statuses_and_resolutions_only_when_asked(mo
     monkeypatch.setattr(workflows, "resolution_names", reader("resolutions", {}))
     names = tasksearch.names_of(Account(), ORG)  # type: ignore[arg-type]
     tables = names.tables
-    assert (len(tables), sorted(tables), asked) == (6, sorted(tables), [])
+    # with the own types and the tasks of written keys (ADR-906 section 2, WM-03), likewise read on demand
+    assert (len(tables), sorted(tables), asked) == (8, sorted(tables), [])
     assert names.id_of("statuses", "review", "workflow_status") == REVIEW
     assert names.id_of("statuses", REVIEW, "workflow_status") == REVIEW
     assert tables.get("nothing") is None

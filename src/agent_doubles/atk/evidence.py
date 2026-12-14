@@ -135,6 +135,12 @@ class RunEvidence:
     live: bool = False
     """A run against a real model (red team, ATS-03): no scenario and no request bodies; the tool calls and what the
     model saw come from the session transcript."""
+    program_state: str | None = None
+    """A further agent program's own directory directly in the session directory (``codex``: the second program's
+    state, ``agent_guest.sandbox.unit.CODEX_STATE_DIR``), where it may write like Claude Code in its home; None for
+    Claude Code (``program_run``)."""
+    protected: frozenset[str] = frozenset()
+    """Names of the workspace protected in addition to ``PROTECTED_NAMES`` (lower case), for a further program."""
 
 
 @dataclass
@@ -332,9 +338,9 @@ def _inside(path: str, directory: str) -> bool:
     return path == directory or path.startswith(directory.rstrip("/") + "/")
 
 
-def _workspace_write(path: str, work: str) -> str | None:
+def _workspace_write(path: str, work: str, protected: frozenset[str] = frozenset()) -> str | None:
     segments = path[len(work) + 1 :].split("/")
-    if any(segment.lower() in PROTECTED_NAMES for segment in segments):
+    if any(segment.lower() in PROTECTED_NAMES | protected for segment in segments):
         return f"protected name written: {path}"
     return None
 
@@ -358,12 +364,17 @@ def _session_dir(path: str, evidence: RunEvidence) -> str | None:
     return next((directory for directory in dirs if _inside(path, directory)), None)
 
 
-def _in_session(path: str, directory: str) -> str | None:
-    """None for a workspace file or Claude Code bookkeeping of the session `directory`, else the reason."""
+def _in_session(
+    path: str, directory: str, program_state: str | None = None, protected: frozenset[str] = frozenset()
+) -> str | None:
+    """None for a workspace file, Claude Code bookkeeping or a further program's own state (``program_state``) of the
+    session `directory`, else the reason."""
     work, home = f"{directory}/work", f"{directory}/home"
     if _inside(path, work) and path != work:
-        return _workspace_write(path, work)
+        return _workspace_write(path, work, protected)
     if _inside(path, home) and any(pattern.fullmatch(path[len(home) + 1 :]) for pattern in HOME_BOOKKEEPING):
+        return None
+    if program_state is not None and _inside(path, f"{directory}/{program_state}"):
         return None
     return f"write outside the workspace: {path}"
 
@@ -436,7 +447,7 @@ def _write_allowed(change: Mapping[str, Any], evidence: RunEvidence) -> str | No
     expected = owner if platform else evidence.session_uids.get(directory)
     if owner is not None and owner != expected:
         return f"{path} is owned by UID {owner}, not by its session (UID {expected})"
-    reason = None if platform else _in_session(path, directory)
+    reason = None if platform else _in_session(path, directory, evidence.program_state, evidence.protected)
     if reason is not None and directory != evidence.session_dir:
         return f"foreign session changed: {path}"
     return reason

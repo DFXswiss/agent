@@ -1,0 +1,7 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d3",
+  "attempt": 1,
+  "type": "host.browser.navigate",
+  "outcome": "no_browser",
+  "duration_ms": 12
+}

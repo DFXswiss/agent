@@ -34,10 +34,13 @@ FILE: dict[str, Any] = {
         "device_retirement": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "repo_overview": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "workspace_usage": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "cost_monitoring": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "multi_agent": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
-ALL = frozenset({"work_management", "device_retirement", "repo_overview", "workspace_usage", "multi_agent"})
+ALL = frozenset(
+    {"work_management", "device_retirement", "repo_overview", "workspace_usage", "cost_monitoring", "multi_agent"}
+)
 """The features on in `dev` and for a hub outside the three environments."""
 DEV_AND_LOCAL = {"dev": True, "stg": False, "prd": False, "local": True}
 PUBLISHED_ON = dict.fromkeys(ALL, True)
@@ -67,12 +70,13 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
         features.DEVICE_RETIREMENT,
         features.REPO_OVERVIEW,
         features.WORKSPACE_USAGE,
+        features.COST_MONITORING,
         features.MULTI_AGENT,
     ],
 )
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
-    """The decisions of ADR-906 section 11, ADR-1006 and ADR-896 section 8: DEV on, STG off, production off; a hub
-    outside the three is on."""
+    """The decisions of ADR-906 section 11, ADR-1006, ADR-896 section 8 and ADR-1010 section 6: DEV on, STG off,
+    production off; a hub outside the three is on."""
     found = features.load()
     assert json.loads(features.PATH.read_text(encoding="utf-8")) == FILE
     assert found.switches == dict.fromkeys(ALL, DEV_AND_LOCAL)
@@ -100,6 +104,7 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
         "device_retirement",
         "repo_overview",
         "workspace_usage",
+        "cost_monitoring",
         "multi_agent",
     )
     assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
@@ -121,6 +126,7 @@ def test_switches_of_an_environment() -> None:
         "device_retirement": False,
         "repo_overview": True,
         "workspace_usage": True,
+        "cost_monitoring": True,
         "multi_agent": True,
     }
     with pytest.raises(FeaturesInvalid, match="'qa' is no environment"):
@@ -137,11 +143,13 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: device_retirement, multi_agent, repo_overview, work_management, workspace_usage",
+            "features misses keys: cost_monitoring, device_retirement, multi_agent, repo_overview, work_management, "
+            "workspace_usage",
         ),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
         (changed(("features", "workspace_usage"), drop=True), "features misses keys: workspace_usage"),
+        (changed(("features", "cost_monitoring"), drop=True), "features misses keys: cost_monitoring"),
         (changed(("features", "multi_agent"), drop=True), "features misses keys: multi_agent"),
         (changed(("features", "other"), {}), "features has unknown keys: other"),
         (changed(("features", "work_management"), True), "features.work_management must be an object"),
@@ -187,6 +195,7 @@ def test_load_reads_the_file_and_refuses_what_it_cannot_read(tmp_path: Path) -> 
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "prd"), True)), "utf-8")
     assert features.load(path).of("prd").enabled("work_management")
     assert not features.load(path).of("prd").enabled("workspace_usage")
+    assert not features.load(path).of("prd").enabled("cost_monitoring")
     assert features.switches("https://agent.example.org", path) == Switches("prd", frozenset({"work_management"}))
     assert not features.load(path).of("prd").enabled("multi_agent")
     path.write_text(json.dumps(changed(("features", "repo_overview", "environments", "stg"), True)), "utf-8")
@@ -225,7 +234,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
     path = tmp_path / "features.json"
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "local"), False)), "utf-8")
     assert load_config(hub_environ(), features_path=path).features == Switches(
-        "local", frozenset({"device_retirement", "repo_overview", "workspace_usage", "multi_agent"})
+        "local", frozenset({"device_retirement", "repo_overview", "workspace_usage", "cost_monitoring", "multi_agent"})
     )
 
 

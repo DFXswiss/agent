@@ -122,6 +122,7 @@ class WatchItem(BaseModel):
     told_session_id: Uuid7 | None = None
     notice: Notice | None = None
     auto_merge: ReportModel | None = None
+    reason: watch.DeviceReason | None = None
 
 
 class WatchRequest(BaseModel):
@@ -343,7 +344,13 @@ async def get_device_pr_link(
 
 @router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
 async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    return await _device_work(context, principal, watch.assigned, read=True)
+    now = context.clock()
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: watch.assigned(connection, view, device, now=now),
+        read=True,
+    )
 
 
 # 100 items with a sealed notice of 21883 characters each are about 2.2 MB: the batch limit, not the default 1 MiB
@@ -360,6 +367,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             item.told_session_id,
             item.notice,
             None if item.auto_merge is None else item.auto_merge.report(),
+            item.reason,
         )
         for item in body.items
     ]
@@ -369,6 +377,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
         if item.state != "conflict" and (item.notice is not None or item.told_session_id is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/state"]})
+        if item.reason is not None and item.state not in ("conflict", "checking"):
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/reason"]})
     answer = await _device_work(
         context,
         principal,
@@ -446,7 +456,9 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         found = store.pr_link(connection, wg, epoch, tag)
         # the merge state the platform keeps (ADR-608); the device route of CI-02 answers the row without it
-        found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=context.clock()).get((epoch, tag))
+        now, online = context.clock(), context.config.device_online_seconds
+        found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=now).get((epoch, tag))
+        found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
         found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
         return found
 
@@ -486,7 +498,14 @@ def _pr_links(
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
         return store.list_links(
-            connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock(), open_only=open_only
+            connection,
+            wg,
+            task_id=task_id,
+            cursor=cursor,
+            limit=limit,
+            now=context.clock(),
+            online_seconds=context.config.device_online_seconds,
+            open_only=open_only,
         )
 
 
@@ -564,7 +583,7 @@ async def delete_pr_link(
 
 @router.post("/v1/device/pr-involvement", auth="device", right="device:session")
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
-    now = context.clock()
+    now, effects = context.clock(), Effects()
     replayed = await _device_work(
         context,
         principal,
@@ -579,15 +598,19 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             role=body.role,
             sealed=body.sealed,
             now=now,
+            effects=effects,
         ),
     )
+    effects.flush()  # the frames of a link the row made (`store.new_link`)
     return {"replayed": replayed}
 
 
 def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return involvement.read(connection, wg, epoch, tag, now=context.clock())
+        return involvement.read(
+            connection, wg, epoch, tag, now=context.clock(), online_seconds=context.config.device_online_seconds
+        )
 
 
 @router.get(
@@ -653,7 +676,9 @@ def _places(at: list[str] | None) -> list[who.Place]:
 
 def _who(context: HubContext, user: UUID, places: list[who.Place]) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return who.lookup(connection, user, places, now=context.clock())
+        return who.lookup(
+            connection, user, places, now=context.clock(), online_seconds=context.config.device_online_seconds
+        )
 
 
 @router.get("/v1/me/pr-involvement", auth="browser", right="user", read_resource="me.pr_involvement")

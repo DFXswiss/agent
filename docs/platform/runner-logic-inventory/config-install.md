@@ -170,10 +170,10 @@
 - where: `src/agent_runner/config.py` `_INTEGERS` (162-166); used in `contexts/env.py` (111-115)
 - names: `agent_runner.config:Config.context_interval_seconds`, `agent_runner.config:Config.context_cache_mib`, `agent_runner.config:Config.context_workspace_mib`, `agent_runner.config:Config.context_transcript_mib`, `agent_runner.config:Config.context_wait_seconds`
 - kind: schedule, threshold, local-state
-- decides: How often a working session is checkpointed, above which size a workspace is left out or a transcript cannot be saved, how large the local cache is, and how long a restore waits for the final checkpoint.
+- decides: How often a working session is checkpointed, above which size a transcript cannot be saved (no workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds an older guest's export and decides whether its unsaved files are counted; until then it decided above which size a workspace was left out), how large the local cache is, and how long a restore waits for the final checkpoint.
 - inputs: `CONTEXT_INTERVAL_SECONDS` (600), `CONTEXT_CACHE_MIB` (20480), `CONTEXT_WORKSPACE_MIB` (4096), `CONTEXT_TRANSCRIPT_MIB` (4096), `CONTEXT_WAIT_SECONDS` (180).
 - hub knows today: The outcome (checkpoints stored at the hub, audits of a skipped one); not the limits.
-- two devices differ: A session's workspace survives a VM switch when it ran on one device and is silently left out on another; a restore gives up at different times.
+- two devices differ: An older guest's unsaved files are counted on one device and not counted on another (no workspace is stored on either since 2026-12-12; before, a session's workspace survived a VM switch on one device and was left out on another); a restore gives up at different times.
 - verdict: moves
 - why: The hub should send the interval and the size limits (they decide what work survives); the cache cap may stay as a pure disk bound of the device.
 - adr538: none (P7 seals checkpoints but does not move these limits)

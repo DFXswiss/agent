@@ -27,7 +27,9 @@ Not file contents, and so kept: texts a person or a session writes for a reader 
 issue, a comment or a review, a commit message, a prompt of a subagent, the text of a mail, a Telegram message or a
 `person.request` - and the queries of `loki.query` and `telegram.find`. The scripts and inputs of a command
 (`host.exec`, `test.run`, `workvm.request`), contents written or read (`host.file`, `web.request`), patches, log
-excerpts and outputs are file contents.
+excerpts and outputs are file contents; so are, of the laptop bridge's stage S4b (ADR-904), an AppleScript and its
+output (`host.applescript`), the expression and the typed text of `host.browser.evaluate` and `host.browser.type`, and
+the snapshot, evaluated value and picture of a page (`host.browser.*`), which keep their sizes or SHA-256 only.
 """
 
 from __future__ import annotations
@@ -127,9 +129,24 @@ def _web_request_params(params: Mapping[str, Any]) -> dict[str, Any]:
     return _without(params, ("body",))
 
 
+def _host_applescript_params(params: Mapping[str, Any]) -> dict[str, Any]:
+    return _without(params, ("script",))
+
+
+def _host_browser_type_params(params: Mapping[str, Any]) -> dict[str, Any]:
+    return _without(params, ("text",))
+
+
+def _host_browser_evaluate_params(params: Mapping[str, Any]) -> dict[str, Any]:
+    return _without(params, ("expression",))
+
+
 CONTENT_PARAMS: Mapping[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "host.exec": _host_exec_params,
     "host.file": _host_file_params,
+    "host.applescript": _host_applescript_params,
+    "host.browser.type": _host_browser_type_params,
+    "host.browser.evaluate": _host_browser_evaluate_params,
     "test.run": _test_run_params,
     "workvm.request": _test_run_params,
     "web.request": _web_request_params,
@@ -203,10 +220,38 @@ def _test_run_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in result.items() if key != "tail"}
 
 
+def _host_browser_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """`host.browser.*` (ADR-904 stage S4b): the page's address, title and flags; the SHA-256 of the snapshot, the
+    evaluated value and the picture the session got instead of them (the page's content)."""
+    found = {key: value for key, value in result.items() if key not in ("snapshot", "value", "image")}
+    for name in ("snapshot", "value"):
+        value = result.get(name)
+        if isinstance(value, str):
+            found[f"{name}_sha256"] = digest(value)
+    image = result.get("image")
+    if isinstance(image, Mapping) and isinstance(image.get("data"), str):
+        found["image_format"] = image.get("format")
+        found["image_sha256"] = digest(image["data"])
+    return found
+
+
+BROWSER_TYPES = (
+    "host.browser.navigate",
+    "host.browser.snapshot",
+    "host.browser.click",
+    "host.browser.type",
+    "host.browser.evaluate",
+    "host.browser.screenshot",
+)
+"""The operations of the owner's Chrome through the laptop bridge (ADR-904 stage S4b)."""
+
+
 CONTENT_RESULTS: Mapping[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "github.get_pull_request": _pull_request,
     "github.get_job_logs": _job_logs,
     "host.exec": _host_exec_result,
+    "host.applescript": _host_exec_result,
+    **dict.fromkeys(BROWSER_TYPES, _host_browser_result),
     "host.file": _host_file_result,
     "web.request": _web_request_result,
     "test.run": _test_run_result,
@@ -225,7 +270,16 @@ ELSEWHERE = (
     " run's log holds the output when one was kept."
 )
 """The `tail` of a `test.run` answered from a stored result (`answer`)."""
-_DIGESTS = ("stdout_sha256", "stderr_sha256", "content_sha256", "body_sha256")
+_DIGESTS = (
+    "stdout_sha256",
+    "stderr_sha256",
+    "content_sha256",
+    "body_sha256",
+    "snapshot_sha256",
+    "value_sha256",
+    "image_format",
+    "image_sha256",
+)
 
 
 def _answered_job(job: Any) -> Any:
@@ -235,6 +289,19 @@ def _answered_job(job: Any) -> Any:
     found = {key: value for key, value in job.items() if key != "excerpt_count"}
     found.update(excerpts=[], cut=True)
     return found
+
+
+def _answered_page(found: Mapping[str, Any], out: dict[str, Any]) -> None:
+    """A stored `host.browser.*` result in the result contract (`result_host_browser`): a snapshot or a value left out
+    is empty, the picture is left out, and the page is marked `truncated`; one without a snapshot has it null."""
+    left_out = any(name in found for name in ("snapshot_sha256", "value_sha256", "image_sha256"))
+    if "snapshot_sha256" in found:
+        out["snapshot"] = ""
+    out.setdefault("snapshot", None)
+    if "value_sha256" in found:
+        out["value"] = ""
+    if left_out:
+        out["truncated"] = True
 
 
 def answer(op_type: str, found: Mapping[str, Any]) -> dict[str, Any]:
@@ -251,8 +318,10 @@ def answer(op_type: str, found: Mapping[str, Any]) -> dict[str, Any]:
         out["tail"] = ELSEWHERE
     elif op_type == "github.get_job_logs" and isinstance(out.get("jobs"), list):
         out["jobs"] = [_answered_job(job) for job in out["jobs"]]
-    elif op_type == "host.exec" and "stdout" not in out:
+    elif op_type in ("host.exec", "host.applescript") and "stdout" not in out:
         out.update(stdout="", stderr="", truncated=True)
+    elif op_type in BROWSER_TYPES:
+        _answered_page(found, out)
     elif op_type == "web.request" and "body" not in out:
         out.update(body="", truncated=True)
     elif op_type == "host.file" and "content_sha256" in found and "content" not in out:

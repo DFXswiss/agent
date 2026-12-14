@@ -14,7 +14,8 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
   section 3 (`agent_hub.agents.relay`).
 - `model_allowed`: the model of a combination. A family of the first program takes a model the catalog allows for the
   combination's access kind (`ModelCatalog.allowed`); a relayed family a model of its table
-  (`agent_hub.agents.programs.FAMILY_MODELS`); none always - the program's own default model.
+  (`agent_hub.agents.programs.FAMILY_MODELS`); none always - the family's named default model
+  (`agent_hub.agents.programs.session_model`), else the program's own.
 - `UNAVAILABLE` with the details of `DETAILS`: the failure of a session whose combination cannot run - no device with
   the program's runtime, no credential of the combination, no relay, the feature switched off, or a session the
   further programs cannot run yet (a subagent, a rights profile, a re-placement that would restore a checkpoint,

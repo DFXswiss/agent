@@ -956,6 +956,9 @@ def test_a_remote_child_without_an_instruction_pings_its_end_with_the_id_per_chi
         await found.controller.remote.tick()
         assert [p.ping_id for p in found.pinged] == [child_ping_id(child)]
         assert found.controller.remote.closing == {}
+        # the parent reads it `failed` - also a child the hub ended `model_outdated` on another device (ADR-641 §2)
+        answer = await found.read(parent, {"session_id": child})
+        assert answer["result"]["state"] == "failed"
 
     run(rig, body)
 

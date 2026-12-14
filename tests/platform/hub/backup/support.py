@@ -235,6 +235,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
+        own_type, keyed_topic = new_id(), new_id()
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -335,6 +336,27 @@ class Estate:
                 "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), org, workflow, writer.id, now),
+            ),
+            # an own issue type offered by a topic, and the keys of a topic with the task's key (ADR-906 section 2)
+            (
+                "INSERT INTO hub.issue_type (id, org_id, level, icon, created_by, created_at)"
+                " VALUES (%s, %s, 'standard', 'feature', %s, %s)",
+                (own_type, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position)"
+                " VALUES (%s, %s, %s, 'custom', %s, 0)",
+                (new_id(), keyed_topic, org, own_type),
+            ),
+            (
+                "INSERT INTO hub.topic_key_counter (topic_id, org_id, last, started_by, started_at)"
+                " VALUES (%s, %s, 1, %s, %s)",
+                (keyed_topic, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (keyed_topic, self.task, org, now, now),
             ),
             (
                 # the writer's pin of the task (ADR-715)
@@ -754,6 +776,13 @@ class Estate:
                 "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
                 " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000), (%s, %s, 'session', 'egress', 4, 4096)",
                 (self.session, self.session, str(self.session)),
+            ),
+            (
+                # the computed costs of the session per UTC hour (ADR-1010 section 4)
+                "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
+                " value_micro_usd) SELECT to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 3600) * 3600), id,"
+                " task_id, org_id, wg_id, 'tokens', 'claude-opus-5-5', 100, 5000 FROM hub.session WHERE id = %s",
+                (now, self.session),
             ),
             (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'

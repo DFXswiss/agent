@@ -16,6 +16,7 @@ test('flow:unlock', async ({ volume }, info) => {
   await measure(page, info, 'flow:unlock', {
     since,
     ready: page.getByTestId('attention.item').first(),
-    primary: page.getByTestId('composer.prompt'),
+    // "New task": the one control of the start page that opens the composer (closed while the org has tasks)
+    primary: page.getByTestId('home.new.toggle'),
   });
 });

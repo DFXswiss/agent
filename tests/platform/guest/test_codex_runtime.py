@@ -64,7 +64,15 @@ def test_the_program_gets_the_platform_tools_as_claude_code_and_nothing_else() -
     assert {"shell_tool", "multi_agent"} <= set(codex_runtime.DISABLED_FEATURES)
     assert "projects" not in config  # no trusted project: a workspace's own .codex/config.toml is never loaded
     assert (config["project_doc_max_bytes"], config["project_doc_fallback_filenames"]) == (0, [])  # no AGENTS.md
+    # ADR-1027 amendment of 2026-12-13: the built-in tools beyond the contract are off as well
+    assert {"view_image", "goals", "default_mode_request_user_input"} <= set(codex_runtime.DISABLED_FEATURES)
+    assert config["tools"] == {"experimental_request_user_input": {"enabled": False}}
+    assert config["skills"] == {"include_instructions": False, "bundled": {"enabled": False}}  # ATK-07
+    assert config["approvals_reviewer"] == "user"  # approvals reach the guest, never the program's own reviewer
+    assert {"guardian_approval", "guardianv2", "guardianv3"} <= set(codex_runtime.DISABLED_FEATURES)
     assert set(config) == {
+        "approvals_reviewer",
+        "skills",
         "model_provider",
         "web_search",
         "check_for_update_on_startup",
@@ -73,8 +81,40 @@ def test_the_program_gets_the_platform_tools_as_claude_code_and_nothing_else() -
         "features",
         "model_providers",
         "mcp_servers",
+        "tools",
         "history",
     }
+
+
+def test_the_catalog_is_named_only_with_a_path_and_holds_the_sessions_model_with_the_file_edit_only() -> None:
+    assert "model_catalog_json" not in tomllib.loads(codex_runtime.config_text())
+    assert "model_catalog_json" not in tomllib.loads(codex_runtime.config_text(None))
+    config = tomllib.loads(codex_runtime.config_text("/srv/sessions/s/codex/models.json"))
+    assert config["model_catalog_json"] == "/srv/sessions/s/codex/models.json"
+    assert config["model_provider"] == "agent-gateway"  # a top-level key, before every table
+    catalog = json.loads(codex_runtime.catalog_text("gpt-5.2-codex"))
+    [entry] = catalog["models"]
+    assert entry["slug"] == entry["display_name"] == "gpt-5.2-codex"
+    assert entry["apply_patch_tool_type"] == "freeform"  # the program's file edit, a `custom` tool on the wire
+    assert entry["shell_type"] == "disabled"
+    assert entry["supports_search_tool"] is False  # the platform's tools never behind a tool search
+    assert entry["experimental_supported_tools"] == []
+    assert entry["input_modalities"] == ["text"]
+    assert entry["base_instructions"] == codex_runtime.CATALOG_INSTRUCTIONS
+    assert "context_window" not in entry  # the gateway enforces the hub's window (`catalog.Policy`)
+    assert "apply_patch" in codex_runtime.LISTED_TOOLS
+    assert "PLATFORM_SESSION_TOKEN" not in codex_runtime.catalog_text("m")
+
+
+def test_no_side_model_of_the_programs_own_catalog_is_configured() -> None:
+    """The program's reviewers run a side model of its own catalog: they are off, and a review runs the session's
+    model, so every model request names a model of the family's list (the gateway refuses any other)."""
+    config = tomllib.loads(codex_runtime.config_text("/c/models.json", "gpt-5.2-codex"))
+    assert config["review_model"] == "gpt-5.2-codex"
+    assert all(config["features"][name] is False for name in ("guardian_approval", "guardianv2", "guardianv3"))
+    assert "review_model" not in tomllib.loads(codex_runtime.config_text())
+    models = {value for value in config.values() if isinstance(value, str) and value.startswith("gpt-")}
+    assert models == {"gpt-5.2-codex"}
 
 
 @pytest.mark.parametrize("content", [None, "{", "[]", "{}", '{"codex_app_server": {}}'])

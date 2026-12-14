@@ -52,6 +52,9 @@ class DueSession:
     due_at: datetime
     archive_sha256: str | None
     attempts: int
+    archive_state: str | None = None
+    """The workspace state of the checkpoint `archive_sha256` names (None: not known, a checkpoint of a runner
+    before)."""
 
 
 @dataclass(frozen=True)
@@ -145,7 +148,7 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
 
 DUE_COLUMNS = (
     "c.session_id::text AS session_id, c.task_id::text AS task_id, c.org_id::text AS org_id, c.wg_id::text AS wg_id,"
-    " c.due_at, c.archive_sha256, c.attempts"
+    " c.due_at, c.archive_sha256, c.attempts, c.archive_state"
 )
 _WAITING_VM = (
     "EXISTS (SELECT 1 FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id WHERE s.id = c.session_id"
@@ -204,16 +207,34 @@ async def pending(conn: AsyncConnection[Any], session_id: str) -> bool:
 
 
 async def taken(
-    conn: AsyncConnection[Any], session_id: str, *, due_at: datetime, sha256: str, workspace: str, at: datetime
+    conn: AsyncConnection[Any],
+    session_id: str,
+    *,
+    due_at: datetime,
+    sha256: str,
+    workspace: str,
+    at: datetime,
+    references: list[dict[str, Any]] | None = None,
 ) -> None:
-    """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace`; a request
-    that arrived meanwhile stays due."""
+    """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace` - kept as
+    `archive_state` next to `archive_sha256`, so an identical export takes it again (`DueSession.archive_state`) and
+    a `dropped` of a request in between never stays - and the `references` of its `git.json` (None: they stay); a
+    request that arrived meanwhile stays due."""
     await conn.execute(
-        "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = %s, last_at = %s, attempts = 0,"
+        "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = %s, archive_state = %s,"
+        " checkpoint_refs = COALESCE(%s, checkpoint_refs), last_at = %s, attempts = 0,"
         " next_at = NULL, impossible_reason = NULL, impossible_turns = NULL, impossible_vm_id = NULL,"
         " due_at = CASE WHEN due_at <= %s THEN NULL ELSE due_at END WHERE session_id = %s",
-        (sha256, workspace, at, due_at, session_id),
+        (sha256, workspace, workspace, None if references is None else Jsonb(references), at, due_at, session_id),
     )
+
+
+async def checkpoint_references(conn: AsyncConnection[Any], session_id: str) -> list[dict[str, Any]]:
+    """The references (`git.json` v2 `repos`) of the session's newest checkpoint of this release, [] when none."""
+    cur = await conn.execute("SELECT checkpoint_refs FROM runner.context_session WHERE session_id = %s", (session_id,))
+    row = await cur.fetchone()
+    found = None if row is None else row[0]
+    return list(found) if isinstance(found, list) else []
 
 
 DROP_OUTCOMES = frozenset({"dropped", "nothing", "impossible"})
@@ -252,8 +273,10 @@ async def drop_due(
     )
 
 
-COMPLETE_STATES = frozenset({"full", "empty"})
-"""Checkpoint states whose workspace came along completely (ADR-093 section 1)."""
+COMPLETE_STATES = frozenset({"full", "empty", "git"})
+"""Checkpoint states whose workspace comes along completely (ADR-093 section 1): `git` - git holds all of it, the
+checkpoint carries none (ADR-072 addendum 2026-12-12); `full` and `empty` of a checkpoint sealed before. `git_unsaved`
+(work git does not hold) holds a switch to a new golden like a partial workspace did."""
 
 
 async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -> dict[str, str | None]:
