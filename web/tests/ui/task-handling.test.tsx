@@ -174,6 +174,8 @@ describe('the form "New task"', () => {
     fireEvent.click(await screen.findByTestId('composer.handling.orchestrator'));
     // only rows of the first program, and "your current access" for the default of another program
     expect((await options()).every((text) => text.includes('Claude Code'))).toBe(true);
+    // no combination is sent, but the hub takes the first program without the other default's model: the role model
+    expect(screen.getByTestId('composer.model.default-order')).toHaveTextContent(ROLE_LINE);
     prompt('Coordinate the release');
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(posted(t)).toHaveLength(1));

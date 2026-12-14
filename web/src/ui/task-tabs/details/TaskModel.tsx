@@ -49,8 +49,8 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const text = useModelText();
   const fallback = useDefaultModel();
   // what a task of its own without a model runs on: a to-do takes the organization's model of its handling with its
-  // first agent; a task whose agent has started keeps the model of the settings (ADR-1012 section 4)
-  // first program; a task pinned to another program runs that program's default model (ADR-1027)
+  // first agent; a task whose agent has started keeps the model of the settings (ADR-1012 section 4); a task pinned to
+  // another program runs that program's default model (ADR-1027)
   const order =
     fallback.order === null
       ? null
