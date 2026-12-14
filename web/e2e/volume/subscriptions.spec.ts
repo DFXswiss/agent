@@ -13,6 +13,7 @@ export const COVERS = [
   'route:/subscriptions/all',
   'route:/subscriptions/usage',
   'list:subscriptions.shared',
+  'list:subscriptions.waiting',
 ];
 
 test('route:/subscriptions', async ({ volume }, info) => {
@@ -42,6 +43,17 @@ test('route:/subscriptions/all', async ({ volume }, info) => {
     id: 'list:subscriptions.shared',
     ready: (shown) => shown.getByTestId('subscriptions.shared.list').first(),
     primary: (shown) => shown.getByTestId('subscriptions.account.toggle').first(),
+  });
+});
+
+// the full list of exactly the subscriptions waiting for their owner (`?waiting=1`, ADR-796 C3): the address "Show all
+// {n}" of the waiting list of the landing page opens, measured once it states their number
+test('list:subscriptions.waiting', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'list:subscriptions.waiting',
+    path: '/subscriptions/all?waiting=1',
+    ready: (page) => page.getByTestId('subscriptions.waiting.count'),
+    primary: (page) => page.getByTestId('subscriptions.all.back'),
   });
 });
 

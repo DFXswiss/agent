@@ -186,8 +186,9 @@ def test_an_answer_without_an_id_is_unavailable(monkeypatch: pytest.MonkeyPatch)
 def test_agent_ci_never_reports_under_the_approval_gates_name() -> None:
     """The gate and agent CI share the App the rulesets trust for `agent/approval`: a check of the pull request's code
     must never post that name (ADR-871 section 2)."""
-    with pytest.raises(DefinitionError):
-        parse_definition(b'{"checks": [{"name": "approval", "command": "true"}]}')
+    with pytest.raises(DefinitionError) as refused:
+        parse_definition(b'{"checks": [{"name": "approval", "command": "true", "cpus": 4}]}')
+    assert refused.value.pointer == "/checks/0/name"
     double = _double()
     app = _app(double, [NOW])
     for reports in ("statuses", "check_runs", "both"):

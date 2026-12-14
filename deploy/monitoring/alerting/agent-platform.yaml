@@ -161,6 +161,8 @@
 # same way (reasons metrics_stuck: a round that did not end 10 s after its
 # cancel; metrics_stalled: three rounds in a row cut after 60 s; log lines
 # runner.alert metrics_stuck / metrics_restart name where the round waited).
+# A restart for a new class of the device (reason vm_class, the hub named another
+# class: runner.vm_class changed) is planned and raises no alert.
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -1157,7 +1159,10 @@ groups:
             of the sampling round asked for (a round that did not end 10 s
             after its cancel, or three rounds in a row cut after 60 s): the
             runner log lines runner.alert metrics_stalled, metrics_stuck and
-            metrics_restart name where the round waited.
+            metrics_restart name where the round waited. A restart for a new
+            class of the device (reason vm_class: a platform operator set
+            another class, runner.vm_class changed) is planned and is left
+            out.
         data:
           - refId: A
             relativeTimeRange: { from: 900, to: 0 }
@@ -1167,7 +1172,7 @@ groups:
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))
-                + sum by (server) (increase(agent_runner_device_self_restarts_total[15m]))
+                + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m]))
               instant: true
               range: false
               intervalMs: 1000

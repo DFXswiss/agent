@@ -64,9 +64,9 @@ def test_a_withdrawn_request_ends_device_short_and_gives_its_place_to_the_next(w
     working(world, (OTHER, TASK_B), (SESSION, TASK))
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(session(OTHER, task_id=TASK_B), {})
+        await vms.request(session(OTHER, task_id=TASK_B), {"cpus": 4})
         polled = await held(vms)
-        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {"cpus": 4}))
         await asyncio.wait_for(polled.wait(), 5)
         found = [len(vms.waiting(TASK)), len(vms.waiting(TASK_B)), vms.booting(TASK)]
         withdrawn = await vms.withdraw(TASK, set())
@@ -101,9 +101,9 @@ def test_the_views_of_a_task_name_its_vms_starts_calls_and_jobs(world: World) ->
     working(world, (SESSION, TASK), (OTHER, TASK_B))
 
     async def body(vms: WorkVms) -> list[Any]:
-        task_vm = (await vms.request(session(SESSION, task_id=TASK), {}))["workvm_id"]
+        task_vm = (await vms.request(session(SESSION, task_id=TASK), {"cpus": 4}))["workvm_id"]
         child = session(CHILD, task_id=TASK, parent_id=SESSION)
-        own_vm = (await vms.request(child, {"scope": "session"}))["workvm_id"]
+        own_vm = (await vms.request(child, {"cpus": 4, "scope": "session"}))["workvm_id"]
         found: list[Any] = [sorted(vm.id for vm in await vms.task_vms(TASK)) == sorted([task_vm, own_vm])]
         found.append([vm.id for vm in await vms.task_vms(TASK_B)])
         rows = await vms.task_vms(TASK)
@@ -159,18 +159,18 @@ def test_the_resume_of_the_main_sessions_stopped_vm_is_the_start_a_cut_takes_a_s
     child = session(CHILD, task_id=TASK, parent_id=SESSION)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(main, {})
+        await vms.request(main, {"cpus": 4})
         await vms.stop((await vms.task_vms(TASK))[0], reason="idle")
-        await vms.request(child, {})  # the subagent's own VM, beside the stopped one's disk
+        await vms.request(child, {"cpus": 4})  # the subagent's own VM, beside the stopped one's disk
         own = next(vm for vm in await vms.task_vms(TASK) if vm.state != "stopped")
         await vms.stop(own, reason="idle")
-        await vms.request(session(OTHER, task_id=TASK_B), {})  # the only slot: both stopped VMs wait for it
+        await vms.request(session(OTHER, task_id=TASK_B), {"cpus": 4})  # the only slot: both stopped VMs wait for it
         polled = await held(vms)
         found: list[Any] = []
         starts: list[Callable[[], Awaitable[Any]]] = [
-            lambda: vms.request(main, {}),
-            lambda: vms.call(None, main, "workvm_exec", {"command": "true", "wait_seconds": 0}),
-            lambda: vms.request(child, {}),
+            lambda: vms.request(main, {"cpus": 4}),
+            lambda: vms.call(None, main, "workvm_exec", {"cpus": 4, "command": "true", "wait_seconds": 0}),
+            lambda: vms.request(child, {"cpus": 4}),
         ]
         for start in starts:
             polled.clear()
@@ -207,17 +207,17 @@ def test_a_request_withdrawn_while_it_looks_gives_back_what_it_took(world: World
         found: list[Any] = []
         vms._fits = withdrawn_meanwhile  # type: ignore[method-assign]
         with pytest.raises(OperationFailed) as new:
-            await vms.request(main, {})
+            await vms.request(main, {"cpus": 4})
         found += [new.value.code, [(vm.state, vm.delete_reason) for vm in await all_rows(vms)], vms.queue]
         vms._fits = fits  # type: ignore[method-assign]
-        await vms.request(main, {})
+        await vms.request(main, {"cpus": 4})
         await vms.stop((await vms.task_vms(TASK))[0], reason="idle")
         vms._fits = withdrawn_meanwhile  # type: ignore[method-assign]
         with pytest.raises(OperationFailed) as resumed:
-            await vms.request(main, {})
+            await vms.request(main, {"cpus": 4})
         found += [resumed.value.code, [vm.state for vm in await vms.task_vms(TASK)], vms.queue]
         vms._fits = fits  # type: ignore[method-assign]
-        await vms.request(main, {})
+        await vms.request(main, {"cpus": 4})
         running = (await vms.task_vms(TASK))[0]
         await vms._give_back(manager.Waiter("t-pool"), running)  # a ready pool entry it was given: it stays
         found.append([vm.state for vm in await vms.task_vms(TASK)])
@@ -249,12 +249,12 @@ def test_a_request_withdrawn_after_it_got_its_slot_fails_once_its_start_ended(wo
 
         vms._boot = booting  # type: ignore[method-assign,assignment]
         with pytest.raises(OperationFailed) as new:
-            await vms.request(main, {})
+            await vms.request(main, {"cpus": 4})
         found: list[Any] = [new.value.code, [vm.state for vm in await vms.task_vms(TASK)]]
         await vms.stop((await vms.task_vms(TASK))[0], reason="idle")
         vms._start_stopped = starting  # type: ignore[method-assign,assignment]
         with pytest.raises(OperationFailed) as resumed:
-            await vms.request(main, {})
+            await vms.request(main, {"cpus": 4})
         found += [resumed.value.code, [vm.state for vm in await vms.task_vms(TASK)]]
         found += [[(waiter.granted, waiter.withdrawn, waiter.left.is_set()) for waiter in withdrawn], vms.queue]
         return found
@@ -280,10 +280,10 @@ def test_a_request_of_a_gated_task_takes_nothing_and_holds_no_one_back(world: Wo
     async def body(vms: WorkVms) -> list[Any]:
         polled = await held(vms)
         vms.deps.moves.gated.add(TASK)
-        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {"cpus": 4}))
         await asyncio.wait_for(polled.wait(), 5)  # it pauses without a look
         found: list[Any] = [len(vms.waiting(TASK, SESSION)), await vms.task_vms(TASK)]
-        other = await asyncio.wait_for(vms.request(session(OTHER, task_id=TASK_B), {}), 5)  # goes past it
+        other = await asyncio.wait_for(vms.request(session(OTHER, task_id=TASK_B), {"cpus": 4}), 5)  # goes past it
         found.append(other["workvm_id"] in [vm.id for vm in await vms.task_vms(TASK_B)])
         vms.deps.moves.gated.discard(TASK)
         vms.wake()
@@ -303,7 +303,7 @@ def test_a_request_of_a_leaving_session_ends_device_short(world: World) -> None:
     async def body(vms: WorkVms) -> list[Any]:
         vms.deps.moves.leaving[SESSION] = TASK
         with pytest.raises(OperationFailed) as ended:
-            await vms.request(session(SESSION, task_id=TASK), {})
+            await vms.request(session(SESSION, task_id=TASK), {"cpus": 4})
         return [ended.value.code, ended.value.message, await all_rows(vms), vms.queue]
 
     assert world.run(body) == ["device_short", manager.WITHDRAWN, [], []]
@@ -326,7 +326,7 @@ def test_what_a_look_took_while_the_gate_closed_waits_and_goes_back_unless_grant
             return await fits(*args, **named)
 
         vms._fits = gate_closes  # type: ignore[method-assign]
-        pending = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        pending = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {"cpus": 4}))
         await asyncio.wait_for(polled.wait(), 5)  # what it took waits for the decision
         found: list[Any] = [[(w.granted, w.workvm_id is not None) for w in vms.queue]]
         if ending == "cancelled":
@@ -385,9 +385,9 @@ def test_a_request_withdrawn_while_its_time_out_reads_the_device_name_keeps_no_p
         return "Box"
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(session(OTHER, task_id=TASK_B), {})  # holds the one slot
+        await vms.request(session(OTHER, task_id=TASK_B), {"cpus": 4})  # holds the one slot
         vms.deps.device_name = device_name
-        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {}))
+        waiting = asyncio.ensure_future(vms.request(session(SESSION, task_id=TASK), {"cpus": 4}))
         await asyncio.wait_for(reading.wait(), 5)
         before = sorted(key for key in vms.places if TASK in key or SESSION in key)
         withdrawn = await vms.withdraw(TASK, {SESSION})
@@ -422,10 +422,12 @@ def test_a_withdrawn_implicit_start_is_cancelled_and_frees_its_place(world: Worl
     working(world, (OTHER, TASK_B), (SESSION, TASK))
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(session(OTHER, task_id=TASK_B), {})
+        await vms.request(session(OTHER, task_id=TASK_B), {"cpus": 4})
         polled = await held(vms)
         call = asyncio.ensure_future(
-            vms.call(None, session(SESSION, task_id=TASK), "workvm_exec", {"command": "true", "wait_seconds": 0})
+            vms.call(
+                None, session(SESSION, task_id=TASK), "workvm_exec", {"cpus": 4, "command": "true", "wait_seconds": 0}
+            )
         )
         await asyncio.wait_for(polled.wait(), 5)
         await asyncio.gather(call, return_exceptions=True)

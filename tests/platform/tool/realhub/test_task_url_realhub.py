@@ -14,7 +14,9 @@ def test_every_result_that_names_a_task_carries_its_link(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
     tool = ada.tool
-    org = str(run_ok(tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
+    org = str(
+        run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
     wg = str(run_ok(tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
 
     def link(task: str) -> str:
@@ -59,7 +61,9 @@ def test_the_other_commands_about_one_task_carry_its_link_too(real: RealHub) -> 
     ada = person(real, "Ada")
     pair(real, ada)
     tool = ada.tool
-    org = str(run_ok(tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
+    org = str(
+        run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
     wg = str(run_ok(tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
 
     def link(task: str) -> str:

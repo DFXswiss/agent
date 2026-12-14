@@ -42,8 +42,9 @@ def test_live_work_vms_and_pool_entries_count_against_the_budget(dsn: str) -> No
 
     assert run(dsn, body) == [
         Usage(0, 0),
-        # running work keeps its RAM (the task and the run VM); the pool entry yields to a workgroup VM
-        Usage(vms=3, memory_mib=2 * 8192 + 4096, yielding_vms=1, yielding_mib=4096),
+        # running work keeps its RAM (the task and the run VM); the pool entry yields to a workgroup VM; every VM that
+        # is not deleted holds its disk, the stopped one too, and the pool entry the disk of the pool's size (ADR-1085)
+        Usage(vms=3, memory_mib=2 * 8192 + 4096, yielding_vms=1, yielding_mib=4096, disk_gib=3 * 50 + 60),
     ]
 
 
@@ -62,7 +63,7 @@ def test_idle_task_and_session_vms_yield(dsn: str, monkeypatch: pytest.MonkeyPat
         return await capacity.usage(SimpleNamespace(pool=db))
 
     monkeypatch.setattr(capacity, "existing", lambda context: Fake())
-    assert run(dsn, body) == Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192)
+    assert run(dsn, body) == Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192, disk_gib=50)
     assert asked == [False]
 
 
