@@ -4963,6 +4963,54 @@
       ],
       "additionalProperties": false
     },
+    "device_agent_profile": {
+      "type": "object",
+      "description": "a session's effective rights profile as the hub sends it to a device (device state, child_profile) and the runner to the guest (sessions-create profile): an agent_profile with what the hub decided a device applies beyond its types and reach (rule E-76, ADR-1012 section 2), each field only when set - withheld_tools: the agent's own tools the guest neither offers nor allows; brief: the brief of the rules the guest gives a main session (orchestrator_session: the section Orchestrator session); children_at_hub: the runner leaves the check of a child profile to the hub, which checks it against the task's ceiling (never sent to a guest). The hub sends them only to a runner that announced profile.tools, the runner only to a guest with the change ADR-1012-tools",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/agent_profile_name"
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/operation_type"
+          },
+          "maxItems": 256
+        },
+        "reads": {
+          "$ref": "#/$defs/agent_profile_reads"
+        },
+        "withheld_tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "Edit",
+              "NotebookEdit",
+              "Write"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 3
+        },
+        "brief": {
+          "type": "string",
+          "enum": [
+            "orchestrator_session"
+          ]
+        },
+        "children_at_hub": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "name",
+        "operations",
+        "reads"
+      ],
+      "additionalProperties": false
+    },
     "agent_profile_scope": {
       "type": "string",
       "description": "where a profile is defined (ADR-094 section 2)",

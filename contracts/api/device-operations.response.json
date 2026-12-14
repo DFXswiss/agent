@@ -20,13 +20,13 @@
         "child_profile": {
           "anyOf": [
             {
-              "$ref": "../common.json#/$defs/agent_profile"
+              "$ref": "../common.json#/$defs/device_agent_profile"
             },
             {
               "type": "null"
             }
           ],
-          "description": "the child's effective profile (ADR-094 section 3), only when the registration named child_profile"
+          "description": "the child's effective profile (ADR-094 section 3) in the device's form (device_agent_profile: its fields beyond agent_profile only to a runner that announced profile.tools), only when the registration named child_profile or the requesting session is an orchestrator session (ADR-1012 section 2)"
         },
         "request_task_id": {
           "$ref": "../common.json#/$defs/uuid",

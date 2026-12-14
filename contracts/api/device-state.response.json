@@ -1056,7 +1056,7 @@
         },
         "agent_profiles": {
           "type": "object",
-          "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup - to a device that has not announced orchestrator.lookups the built-in orchestrator without its read-only lookups and every profile without the right browser.input also without browser.open (ADR-912 section 4); always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup - to a device that has not announced orchestrator.lookups the built-in orchestrator without its read-only lookups and every profile without the right browser.input also without browser.open (ADR-912 section 4), and only to a device that announced profile.tools what it applies beyond the types (withheld_tools, brief, children_at_hub; rule E-76, ADR-1012 section 2); always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1071,7 +1071,7 @@
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "$ref": "../common.json#/$defs/agent_profile"
+                    "$ref": "../common.json#/$defs/device_agent_profile"
                   },
                   {
                     "type": "null"
@@ -1090,7 +1090,7 @@
                   "$ref": "../common.json#/$defs/agent_profile_name"
                 },
                 "additionalProperties": {
-                  "$ref": "../common.json#/$defs/agent_profile"
+                  "$ref": "../common.json#/$defs/device_agent_profile"
                 }
               }
             }

@@ -718,7 +718,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, local-state
   - Where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
-  - Decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator`, ADR-912: no file tool that writes, no question tool, of the untyped platform tools only its reads of tasks and its operation tools), which tool name or prefix stands for which operation type or right (`browser.input`, ADR-912), and which extra block the harness file gets.
+  - Decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator`, ADR-912: no file tool that writes, no question tool, of the untyped platform tools only its reads of tasks and its operation tools), which tool name or prefix stands for which operation type or right (`browser.input`, ADR-912), and which extra block the harness file gets;
+    for the orchestrator session of ADR-1012 the hub decides it (`withheld_tools` and `brief` of the profile, rule E-76), the guest applies it without the name.
   - Package: WP-10
 - ID: GU-10
   - Risk: high
@@ -817,8 +818,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `tool_type` (65)
-  - Decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and the list of workgroup-wide reads.
+  - Where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `ceiling_at_hub`, `tool_type` (65)
+  - Decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and the list of workgroup-wide reads; a child profile of a session whose profile the hub marked `children_at_hub` (ADR-1012, rule E-76) is left to the hub, by that field and never by a profile name.
   - Package: WP-09
 - ID: MI-33
   - Risk: high
