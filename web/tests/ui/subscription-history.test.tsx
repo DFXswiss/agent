@@ -243,6 +243,33 @@ describe('the course of "net free"', () => {
     expect(asked.slice(1)).toContain('fable');
   });
 
+  it('keeps the preview switched off while the variant switched to is still read (SUB-VARIANT)', async () => {
+    const t = await world();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // the shown variant at once, every read of the other one only once released
+    t.client.on(SUMMARY, async (_body: unknown, target: string) => {
+      const query = queryOf(target);
+      if (query.get('variant') === 'fable') await held;
+      return answer(NOW, figures(54, query), figures(15, query));
+    });
+    page(t);
+    await within(await screen.findByTestId('subscriptions.history')).findByTestId('uplot');
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
+    expect(screen.getByTestId('subscriptions.preview.switch')).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    // the charts are gone while the variant switched to is read
+    expect(screen.queryByTestId('subscriptions.charts')).toBeNull();
+    await act(async () => release());
+    const section_ = await screen.findByTestId('subscriptions.history');
+    expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
+      'Net free for Fable over time: DFX Workspace · Claude',
+    );
+    // the switch still off, and the chart the course alone
+    expect(screen.getByTestId('subscriptions.preview.switch')).not.toBeChecked();
+    expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-from');
+  });
+
   it('previews as far as the range: the recovery without further use, its milestones, and the switch', async () => {
     const t = await world();
     page(t);
