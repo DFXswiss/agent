@@ -91,6 +91,19 @@ FLAGGED_HELD_SQL = (
 """The `held` row that marks the flag of a turn (`after_turn_moving`): the session's `task.queue_wait` rows at the
 flag's time through `audit_session_action` (migration `20261214164819_routing_indexes`). The action is a literal: as a
 parameter a generic plan cannot choose the partial index and read every audit row of the session."""
+BUSY_CUT_SQL = (
+    f"SELECT {marks.QUEUE_MARK_SQL}, (SELECT (a.detail->>'waited_s')::bigint FROM hub.audit a"
+    f" WHERE a.session_id = s.id AND a.action = '{marks.QUEUE_WAIT}' AND a.detail->>'outcome' = %s"
+    " ORDER BY a.seq DESC LIMIT 1), s.release_requested_at FROM hub.session s WHERE s.id = %s"
+)
+"""The mark of the queue rule and the wait of its `moving` row (`busy_cut`, a device's answer `busy` to a cut): the
+session's `task.queue_wait` rows through `audit_session_action`, with the action a literal (as `FLAGGED_HELD_SQL`)."""
+RECORDED_SQL = (
+    f"SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = '{marks.QUEUE_WAIT}'"
+    " AND detail->>'outcome' = %s AND at > %s)"
+)
+"""A row `task.queue_wait` of the task with the outcome within the cooldown (`record`): the task's `task.queue_wait`
+rows through `audit_task_action` (migration `20261214164819_routing_indexes`), not every audit row of the task."""
 
 
 @dataclass(frozen=True)
@@ -210,12 +223,7 @@ def busy_cut(connection: Connection, task: TaskRow, session_id: UUID, device_id:
     this rule's (`marks.QUEUE_MARK_SQL`), its `held` row at `now` marks the flag as the rule's, so the end of the turn
     moves the task whatever the gate says (`rebalance.prepare_after_turn`); the wait is that of the request's `moving`
     row plus the time since."""
-    row = connection.execute(
-        f"SELECT {marks.QUEUE_MARK_SQL}, (SELECT (a.detail->>'waited_s')::bigint FROM hub.audit a"
-        " WHERE a.session_id = s.id AND a.action = %s AND a.detail->>'outcome' = %s ORDER BY a.seq DESC LIMIT 1),"
-        " s.release_requested_at FROM hub.session s WHERE s.id = %s",
-        (marks.QUEUE_WAIT, MOVING, session_id),
-    ).fetchone()
+    row = connection.execute(BUSY_CUT_SQL, (MOVING, session_id)).fetchone()
     found = cast(tuple[bool, int, datetime], row)
     if not found[0]:
         return
@@ -274,11 +282,7 @@ def record(
     Whether it was written."""
     if outcome != MOVING and not force:
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        found = connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND detail->>'outcome' = %s"
-            " AND at > %s)",
-            (task.id, marks.QUEUE_WAIT, outcome, now - marks.MOVE_COOLDOWN),
-        ).fetchone()
+        found = connection.execute(RECORDED_SQL, (task.id, outcome, now - marks.MOVE_COOLDOWN)).fetchone()
         if bool(cast(tuple[bool], found)[0]):
             return False
     audit(

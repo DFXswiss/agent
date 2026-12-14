@@ -20,7 +20,7 @@ import re
 import shutil
 import time
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -44,8 +44,8 @@ DEFINITIONS = {
     " 'task.queue_wait'::text]))",
     "audit_pr_outcome": "CREATE INDEX audit_pr_outcome ON hub.audit USING btree (task_id, target_id)"
     " WHERE (action = 'pr.outcome'::text)",
-    "audit_task_placement": "CREATE INDEX audit_task_placement ON hub.audit USING btree (task_id, seq)"
-    " WHERE (action = 'task.placement'::text)",
+    "audit_task_action": "CREATE INDEX audit_task_action ON hub.audit USING btree (task_id, action, seq)"
+    " WHERE (action = ANY (ARRAY['task.placement'::text, 'task.queue_wait'::text]))",
     "session_transition_working": "CREATE INDEX session_transition_working ON hub.session_transition USING btree"
     " (session_id, received_at) INCLUDE (reason) WHERE (state = 'working'::text)",
     "session_transition_first": "CREATE INDEX session_transition_first ON hub.session_transition USING btree"
@@ -64,6 +64,16 @@ BUFFERS_PER_SESSION = 4
 """What one session costs in one table through its index at most: a probe of a small index (and the heap page of a
 row whose detail is read). Without the indexes the statement reads the session's rows: about 750 audit buffers and
 over 100 transition buffers per session."""
+TAIL_TURNS = 5
+"""Turns per main session written after the last vacuum, with one refusal each session: rows on pages the visibility
+map does not mark all-visible, as production has them between two insert vacuums (migration
+`20261214231626_insert_vacuum_routing_tables`); 1,600 transitions and 160 audit rows, below its threshold."""
+INSERT_THRESHOLD = 10_000
+"""`autovacuum_vacuum_insert_threshold` of hub.audit and hub.session_transition: at most this many rows (plus what
+arrives during the autovacuum naptime) lie on pages not all-visible, which bounds the heap fetches of a read."""
+TAIL_FROM: dict[str, int] = {}
+"""Per test database: the transaction ID before the tail; a page that holds a row of a later transaction is not
+all-visible, and a row on it may need a heap fetch."""
 
 ORG, WG, OWNER, DEVICE = (f"0194c000-0000-7000-8000-00000000000{n}" for n in range(1, 5))
 OTHER_DEVICE = "0194c000-0000-7000-8000-000000000005"
@@ -221,13 +231,61 @@ def volume(migrated_db: HubDatabase) -> HubDatabase:
             )
         for table in ("hub.audit", "hub.session", "hub.session_transition"):
             _vacuum(admin, table)
+        before = admin.execute("SELECT txid_current() % 4294967296").fetchone()
+        assert before is not None
+        TAIL_FROM[migrated_db.name] = int(before[0])
+        # the tail after the last vacuum: `TAIL_TURNS` more turns of every main session and one refusal each, in the
+        # order received, on pages the visibility map does not mark all-visible
+        admin.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+            " SELECT s.id, q, CASE WHEN q %% 2 = 1 THEN 'working' ELSE 'idle' END,"
+            " s.created_at + q * interval '5 minutes', s.created_at + q * interval '5 minutes'"
+            " FROM hub.session s, generate_series(7 + 2 * %s, 6 + 2 * %s) q ORDER BY 5",
+            (TURNS, TURNS + TAIL_TURNS),
+        )
+        admin.execute(
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, detail,"
+            " prev_hash, hash)"
+            " SELECT m.top + n, date_trunc('milliseconds', now() - interval '90 minutes'), 'device',"
+            " 'session.prompt_refused', 'ok', %s, s.task_id, s.id, '{}'::jsonb,"
+            " md5((m.top + n - 1)::text) || md5((-(m.top + n - 1))::text),"
+            " md5((m.top + n)::text) || md5((-(m.top + n))::text)"
+            " FROM (SELECT id, task_id, row_number() OVER (ORDER BY id) AS n FROM hub.session) s,"
+            " (SELECT max(seq) AS top FROM hub.audit) m",
+            (ORG,),
+        )
+        for table in ("hub.audit", "hub.session", "hub.session_transition"):
+            admin.execute(f"ANALYZE {table}")
     return migrated_db
 
 
+def _tail_bound(connection: psycopg.Connection[Any], db: HubDatabase, sessions: list[str]) -> tuple[int, int]:
+    """How many rows the routing of `sessions` may fetch from the tables at most: its rows (refusals; `working`
+    transitions and first transitions) on the pages that took a row after the last vacuum - the new pages and the
+    older ones whose free space the tail filled, which the insert cleared from the visibility map."""
+    since = TAIL_FROM[db.name]
+    ids = [UUID(session) for session in sessions]
+    page = "(ctid::text::point)[0]"
+    row = connection.execute(
+        f"SELECT (SELECT count(*) FROM hub.audit WHERE session_id = ANY(%s) AND action = 'session.prompt_refused'"
+        f" AND {page} IN (SELECT {page} FROM hub.audit WHERE xmin::text::bigint > %s)),"
+        " (SELECT count(*) FROM hub.session_transition WHERE session_id = ANY(%s) AND (state = 'working' OR seq = 1)"
+        f" AND {page} IN (SELECT {page} FROM hub.session_transition WHERE xmin::text::bigint > %s))",
+        (ids, since, ids, since),
+    ).fetchone()
+    assert row is not None
+    return int(row[0]), int(row[1])
+
+
+def _heap_fetches(plan: dict[str, Any], table: str) -> int:
+    """The rows the plan's index-only scans of a table fetched from the table (pages not all-visible)."""
+    return sum(int(node.get("Heap Fetches", 0)) for node in _nodes(plan) if node.get("Relation Name") == table)
+
+
 def _vacuum(admin: psycopg.Connection[Any], table: str) -> None:
-    """`VACUUM ANALYZE` of a table until every page is all-visible, so an index-only scan fetches no row from it: a
-    transaction of another test on the same server that began before the rows were written keeps a vacuum from marking
-    their pages (seen with parallel test workers)."""
+    """`VACUUM ANALYZE` of a table until every page is all-visible, as an insert vacuum leaves the rows before the tail:
+    a transaction of another test on the same server that began before the rows were written keeps a vacuum from
+    marking their pages (seen with parallel test workers). The tail written after it stays unvacuumed (`volume`)."""
     for _attempt in range(100):
         admin.execute(f"VACUUM ANALYZE {table}")
         pages = admin.execute(
@@ -298,24 +356,32 @@ def _refusals(connection: psycopg.Connection[Any]) -> dict[str, int]:
     return {str(row[0]): int(row[1]) for row in rows}
 
 
+BOTH = "audit_session_action or audit_task_action"
+"""The index of a check of `task.queue_wait` rows: both partial indexes hold them, and the planner may take either -
+`audit_task_action` for a statement keyed only by the session as a scan of that whole small index when it estimates it
+cheaper than a probe of `audit_session_action`; the buffers stay bounded either way."""
 WRAP = "SELECT {} FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
 """The SQL fragments of `agent_hub.capacity.marks` over one session and its task."""
 
 
-def _checks() -> dict[str, tuple[str, tuple[Any, ...], bool, str]]:
+def _checks() -> dict[str, tuple[str, tuple[Any, ...], bool, str | None]]:
     """The checks around the routing over the probed session and its task: statement, parameters, whether the
-    session's newest `working` transition is read as well, the index of its audit read."""
+    session's newest `working` transition is read as well, the index of its audit read (None: it reads no audit)."""
     probed, task = session_id(1, 1), task_id(1)
-    action = "audit_session_action"
+    action, by_task = "audit_session_action", "audit_task_action"
+    day_ago = datetime.now(UTC) - timedelta(days=1)
     return {
         "stopped": (prompts.STOPPED_BY_PERSON_SQL, (probed,), False, action),
         "moved": (prompts.MOVED_ROW_SQL, (probed, task, DEVICE), False, action),
         "held": (failover.HELD_SQL, (probed, probed, probed), True, action),
         "person_stop": (WRAP.format(marks.PERSON_STOP_SQL), (probed,), False, action),
-        "queue_mark": (WRAP.format(marks.QUEUE_MARK_SQL), (probed,), False, action),
-        "queue_flag": (WRAP.format(marks.QUEUE_FLAG_SQL), (probed,), False, action),
-        "flagged_held": (stuck.FLAGGED_HELD_SQL, (task, probed, stuck.HELD), False, action),
-        "task_pin": (load.TASK_PIN_SQL, (task,), False, "audit_task_placement"),
+        "queue_mark": (WRAP.format(marks.QUEUE_MARK_SQL), (probed,), False, BOTH),
+        "queue_flag": (WRAP.format(marks.QUEUE_FLAG_SQL), (probed,), False, BOTH),
+        "queue_flag_current": (WRAP.format(marks.QUEUE_FLAG_CURRENT_SQL), (probed,), True, None),
+        "flagged_held": (stuck.FLAGGED_HELD_SQL, (task, probed, stuck.HELD), False, BOTH),
+        "busy_cut": (stuck.BUSY_CUT_SQL, (stuck.MOVING, probed), False, BOTH),
+        "recorded": (stuck.RECORDED_SQL, (task, stuck.MOVING, day_ago), False, by_task),
+        "task_pin": (load.TASK_PIN_SQL, (task,), False, by_task),
     }
 
 
@@ -329,19 +395,26 @@ def test_the_routing_reads_through_its_indexes_for_one_task_and_a_batch(volume: 
         for asked in ([tasks[0]], tasks):
             plan = _plan(writer, prompts.MAIN_SESSIONS_SQL, (*routing, [UUID(task) for task in asked]), mode)
             sessions = MAINS * len(asked)
+            ids = [session_id(index, main) for index in range(1, len(asked) + 1) for main in range(1, MAINS + 1)]
+            audit_tail, transitions_tail = _tail_bound(writer, volume, ids)
+            # the tail is there, and below the insert threshold that bounds it in production
+            assert 0 < transitions_tail + audit_tail <= INSERT_THRESHOLD
             audit, removed, buffers = _reads(plan, "audit")
             assert audit == {("Index Only Scan", "audit_session_action")}, plan
-            assert (removed, buffers <= BUFFERS_PER_SESSION * sessions) == (0, True), plan
+            fetched = _heap_fetches(plan, "audit")
+            assert fetched <= audit_tail, (fetched, audit_tail, plan)
+            assert (removed, buffers <= BUFFERS_PER_SESSION * sessions + fetched) == (0, True), plan
             transitions, removed, buffers = _reads(plan, "session_transition")
             only = {("Index Only Scan", "session_transition_working"), ("Index Only Scan", "session_transition_first")}
             assert transitions == only, plan
-            assert (removed, buffers <= 2 * BUFFERS_PER_SESSION * sessions) == (0, True), plan
-            assert {int(node.get("Heap Fetches", 0)) for node in _nodes(plan)} == {0}, plan
+            fetched = _heap_fetches(plan, "session_transition")
+            assert 0 < fetched <= transitions_tail, (fetched, transitions_tail, plan)
+            assert (removed, buffers <= 2 * BUFFERS_PER_SESSION * sessions + fetched) == (0, True), plan
             # the same steps as before: the counted `working` transitions and the session's refusals
             found = prompts.main_sessions(writer, asked)
             steps = {main.session_id: main.done + len(main.done_at or ()) for mains in found.values() for main in mains}
             assert len(steps) == sessions
-            assert steps == {session: TURNS + refusals.get(session, 0) for session in steps}
+            assert steps == {session: TURNS + TAIL_TURNS + refusals.get(session, 0) for session in steps}
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -351,17 +424,25 @@ def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabas
     with volume.connect(volume.writer_role) as writer:
         plan = _plan(writer, statement, params, mode)
         audit, removed, buffers = _reads(plan, "audit")
-        assert {found for _kind, found in audit} == {index}, plan
+        # a check of `task.queue_wait` rows may take either partial index (`BOTH`)
+        allowed = {"audit_session_action", "audit_task_action"} if index == BOTH else ({index} if index else set())
+        found_indexes = {found for _kind, found in audit}
+        assert found_indexes <= allowed, plan
+        assert bool(found_indexes) == bool(index), plan
         assert removed <= 2, plan
-        assert buffers <= 2 * BUFFERS_PER_SESSION, (buffers, plan)
+        assert _audit_buffers(plan) <= 2 * BUFFERS_PER_SESSION + _heap_fetches(plan, "audit"), (buffers, plan)
         if transitions:
             kinds, _removed, buffers = _reads(plan, "session_transition")
             assert kinds == {("Index Only Scan", "session_transition_working")}, plan
-            assert buffers <= BUFFERS_PER_SESSION, plan
+            # the session's newest `working` lies in the tail after the last vacuum: one row from the table
+            fetched = _heap_fetches(plan, "session_transition")
+            assert fetched <= 1, plan
+            assert buffers <= BUFFERS_PER_SESSION + fetched, plan
         answer = writer.execute(statement, params).fetchone()
     # what each check answers for the probed session: no stop, an interrupt after its newest turn, a move audited to
-    # another device only, a queue wait before the release request, no `held` row at the flag's time; its task's
-    # placement by the owner, without a stored device
+    # another device only, a queue wait before the release request, the flag set after its newest turn began, no
+    # `held` row at the flag's time, the `moving` row without a wait; the `moving` row of its task within a day; its
+    # task's placement by the owner, without a stored device
     expected: dict[str, tuple[Any, ...] | None] = {
         "stopped": (False,),
         "moved": (False,),
@@ -369,10 +450,13 @@ def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabas
         "person_stop": (False,),
         "queue_mark": (False,),
         "queue_flag": (False,),
+        "queue_flag_current": (True,),
         "flagged_held": None,
+        "busy_cut": (False, None),
+        "recorded": (True,),
         "task_pin": (None, None, UUID(OWNER)),
     }
-    assert answer == expected[name]
+    assert (answer[:2] if name == "busy_cut" and answer is not None else answer) == expected[name]
 
 
 ASKED = 30
@@ -380,7 +464,7 @@ ASKED = 30
 in a new turn (`working`)."""
 CONTROLS = 4_000
 """`session.control` rows of the other main sessions (interrupts and stops), which a read of one session never needs."""
-RUN = 7 + 2 * TURNS
+RUN = 7 + 2 * (TURNS + TAIL_TURNS)
 """The `seq` of the asked sessions' new `working` transition: their run begins there."""
 
 
@@ -450,7 +534,7 @@ def interrupted(volume: HubDatabase) -> tuple[list[str], dict[str, datetime]]:
                 (seq, starts[session] + timedelta(minutes=minutes), ORG, owner_task, session, action, *[seq] * 4),
             )
         for table in ("hub.audit", "hub.session", "hub.session_transition"):
-            admin.execute(f"VACUUM ANALYZE {table}")
+            admin.execute(f"ANALYZE {table}")  # no vacuum: the new rows stay on pages not all-visible
     answers: dict[str, datetime] = {}
     for session, _task, action, minutes in rows:
         if session != waiting and action == "interrupt" and minutes >= 0:
@@ -477,9 +561,10 @@ chooses with other statistics - at the reviewer's volume (2 million audit rows, 
 
 def _audit_buffers(plan: dict[str, Any]) -> int:
     """The buffers of a plan's reads of hub.audit alone: all of the plan's buffers less those of its scans of
-    hub.session and hub.session_transition (a sub-plan's buffers are counted again in the node that evaluates it)."""
+    hub.session, hub.task and hub.session_transition (a sub-plan's buffers are counted again in the node that evaluates
+    it)."""
     total = int(plan["Shared Hit Blocks"]) + int(plan["Shared Read Blocks"])
-    return total - _reads(plan, "session")[2] - _reads(plan, "session_transition")[2]
+    return total - sum(_reads(plan, table)[2] for table in ("session", "task", "session_transition"))
 
 
 @pytest.mark.parametrize("join", JOINS)
@@ -554,6 +639,8 @@ def test_without_the_indexes_the_statements_read_every_row_of_the_sessions(volum
         assert buffers > 50 * BUFFERS_PER_SESSION * MAINS * TASKS
         _kinds, removed, _buffers = _reads(plan, "session_transition")
         assert removed > TURNS * MAINS * TASKS
-        for name, (statement, params, _transitions, _index) in _checks().items():
-            _audit, _removed, buffers = _reads(_plan(writer, statement, params), "audit")
-            assert buffers > 50 * BUFFERS_PER_SESSION, (name, buffers)
+        for name, (statement, params, _transitions, index) in _checks().items():
+            # a check without an audit read walks the session's transitions instead
+            table = "audit" if index else "session_transition"
+            _kinds, _removed, buffers = _reads(_plan(writer, statement, params), table)
+            assert buffers > (50 if index else 10) * BUFFERS_PER_SESSION, (name, buffers)

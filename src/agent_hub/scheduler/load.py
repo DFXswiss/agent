@@ -510,7 +510,7 @@ TASK_PIN_SQL = (
     " WHERE t.id = %s"
 )
 """The statement of `task_pin`: the task's stored device and VM and who stored them. The newest `task.placement` row
-is read through `audit_task_placement` (migration `20261214164819_routing_indexes`), with the action a literal so a
+is read through `audit_task_action` (migration `20261214164819_routing_indexes`), with the action a literal so a
 generic plan chooses it too; through `audit_task` the read walked every audit row of the task newer than that row, or
 all of them when there is none (the device state reads it for each main session with a stored VM)."""
 
