@@ -153,7 +153,7 @@ def provisioning(port: int, wire: str, *, relay: bool = True) -> Credential:
 
 
 class Slots:
-    """The VM's model-request slots of the fake gateway: how many are free and how often one was taken and given back."""
+    """The VM's model-request slots of the fake gateway: how many are free, how often one was taken and given back."""
 
     def __init__(self, free: int = 4) -> None:
         self.free = free
