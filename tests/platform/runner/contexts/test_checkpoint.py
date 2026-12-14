@@ -809,9 +809,7 @@ def test_an_upload_expired_during_an_identical_export_is_taken_as_a_new_object(
     run(rig, body)
 
 
-def test_a_request_marked_during_an_identical_export_keeps_the_hash(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_request_marked_during_an_identical_export_keeps_the_hash(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #1172: only a request that forgot the hash keeps it forgotten. A turn's end marked during an
     identical export (no `forget`) stays due, and the take writes the hash, so the next round finds the unchanged
     archive identical and uploads no new object."""
