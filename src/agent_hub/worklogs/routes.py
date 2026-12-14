@@ -15,6 +15,12 @@ forbidden` on the two write routes, and so is a caller who is no member of the t
 who logs, voids or edits another person's work without being an admin of the organization. The rules of a log, the
 remaining estimate, the bounds and the audit rows are `agent_hub.worklogs.store`.
 
+The two write routes take no lock outside `agent_hub.workitems.store.LOCK_ORDER` (the task's row in step 3, the audit
+lock last), so no two writers of this release wait for each other in a circle; a deadlock or serialization failure the
+database still chose such a transaction for (the previous hub code during a rollout) is rolled back and answered `409
+conflict` with `detail.reason` `hierarchy` (`agent_hub.workitems.store.concurrent`), never a `5xx`, and the request may
+be sent again.
+
 The list is newest first with the cursor of the other lists (`next_before`), `limit` 1 to 200 (default 50). The read
 log `read.task.worklogs` is written by the pipeline.
 """
@@ -36,6 +42,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.links import readable_task
 from agent_hub.tasks.service import task_for_write
 from agent_hub.workgroups.routes import path_id
+from agent_hub.workitems.store import concurrent
 from agent_hub.worklogs import store
 
 router = HubRouter()
@@ -80,7 +87,7 @@ def _log(context: HubContext, user: UUID, task_id: UUID, body: WorklogRequest) -
         replaces_id=None if body.replaces_id is None else UUID(body.replaces_id),
     )
     now, effects = context.clock(), Effects()
-    with context.pool.connection() as connection, connection.transaction():
+    with concurrent(), context.pool.connection() as connection, connection.transaction():
         readable_task(connection, user, task_id)  # `404` for a task the caller cannot read, before any `403`
         task = task_for_write(connection, user, task_id)
         answer = store.log_work(connection, context.config.features, task, user, entry, now=now, effects=effects)
@@ -92,7 +99,7 @@ def _void(
 ) -> tuple[dict[str, Any], Effects]:
     """`POST /v1/tasks/{task}/worklogs/{worklog}/void` in one transaction."""
     now, effects = context.clock(), Effects()
-    with context.pool.connection() as connection, connection.transaction():
+    with concurrent(), context.pool.connection() as connection, connection.transaction():
         readable_task(connection, user, task_id)
         task = task_for_write(connection, user, task_id)
         answer = store.void(

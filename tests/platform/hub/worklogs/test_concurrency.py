@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import pytest
 
 from tests.platform.hub.watchers.support import execute
 from tests.platform.hub.whiteboards.support import Board
@@ -119,6 +120,49 @@ def test_two_logs_lower_the_remaining_estimate_both(board: Board) -> None:
     found = _race(board, task, first, lambda: logged(writer, task, 1800))
     assert found[0] == 200
     assert estimates(board, task) == (None, 10000 - 3600 - 1800)
+
+
+@pytest.mark.parametrize("route", ["void", "edit"])
+def test_a_deadlock_beside_another_writer_is_a_conflict_and_stores_nothing(board: Board, route: str) -> None:
+    """A writer outside the one order (the previous hub code during a rollout) holds the log's row and then asks for
+    the task's row, which the void or the edit holds while it waits for the log's row: the database ends the route's
+    transaction, which waited first, and the route answers `409 conflict` (`hierarchy`, the answer of
+    `agent_hub.workitems.store.concurrent`), never a `5xx`; nothing of the void or the edit is stored."""
+    writer = board.scene.writer
+    task = capture(board, writer)
+    worklog = log(board, writer, task, 3600)["worklog"]["worklog_id"]
+    out: dict[str, Any] = {}
+
+    def run() -> None:
+        if route == "void":
+            out["answer"] = writer.browser.post(f"/v1/tasks/{task}/worklogs/{worklog}/void", json={})
+        else:
+            out["answer"] = logged(writer, task, 600, replaces_id=worklog)
+
+    with board.scene.world.hub.pool.connection() as connection:
+        with connection.transaction():
+            # the log's row lock, by an update that changes nothing (the trigger `work_log_kept` allows it)
+            connection.execute("UPDATE hub.work_log SET voided_at = NULL WHERE id = %s", (worklog,))
+            thread = threading.Thread(target=run)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while _waiters(board) == 0:
+                assert time.monotonic() < deadline, "the void never waited for the log's row"
+                time.sleep(0.02)
+            connection.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+        thread.join(10)
+    assert not thread.is_alive()
+    answer = out["answer"]
+    assert (answer.status_code, answer.json()["error"], answer.json()["detail"]) == (
+        409,
+        "conflict",
+        {"reason": "hierarchy"},
+    )
+    assert spent(board, task) == 3600
+    assert board.rows("SELECT count(*) FROM hub.work_log WHERE task_id = %s", task) == [(1,)]
+    assert board.rows(
+        "SELECT count(*) FROM hub.audit WHERE task_id = %s AND action IN ('task.worklog', 'task.worklog_void')", task
+    ) == [(1,)]
 
 
 def test_a_log_beside_the_fields_route_loses_no_estimate(board: Board) -> None:

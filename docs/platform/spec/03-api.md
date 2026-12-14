@@ -2097,6 +2097,8 @@ The tables are
   Logs, edits, voids and the fields
   route's write of the estimates of one task run one after the other: no log is counted twice, voided twice or replaced
   twice, and no change of the remaining estimate is lost.
+  A deadlock or serialization failure the database still chooses such a write for (the previous hub code during a
+  rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, never a `5xx`.
 - **Watchers** (§4.9): a log, an edit and a void tell the task's watchers `task.changed` with the fields `worklogs`,
   and `remaining_seconds` when the remaining estimate changed; a change of an estimate through the fields route tells
   `task.changed` with the field's name.

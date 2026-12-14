@@ -1832,6 +1832,7 @@ What it settled beyond the decision above:
   Logs, edits, voids and the fields route's write of the estimates of one task therefore run one after the other
   (`tests/platform/hub/worklogs/test_concurrency.py`: two voids, two edits, a void beside an edit, two logs that lower
   the remaining estimate, a log beside the fields route).
+  A deadlock or serialization failure the database still chooses such a transaction for (the previous hub code during a rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, the answer of `agent_hub.workitems.store.concurrent`, never a `5xx`; the request may be sent again.
 - **Audit and history** (invariant 5): `task.worklog {worklog_id, user_id, started_at, seconds, replaces_id?,
   replaced_seconds?, remaining_before, remaining_after}` and `task.worklog_void {worklog_id, user_id, seconds,
   remaining_before, remaining_after}`; `task.fields` names the two estimates; the history trigger `task_history_time`
