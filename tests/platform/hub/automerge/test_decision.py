@@ -1582,7 +1582,7 @@ def test_a_head_in_a_class_waits_and_merges_like_any_candidate(checkpoints: Chec
     merged = decided(checkpoints, item("merged", auto_merge={"facts": after, "attempt": outcome(attempt, "merged")}))
     assert merged == [{"state": "merged", "reason": None, "attempt": None}]
     assert (shown(checkpoints)["state"], shown(checkpoints)["effective"]) == ("merged", False)
-    assert assignment(checkpoints) is None
+    assert watched(checkpoints)["items"] == []  # merged: the link leaves the watch
     # the task's audit names the class of every decision of the head (the merge reports itself in the task)
     rows = audit_rows(desk, store.AUDIT)
     assert [(row[3]["event"], row[3]["reason"], row[3]["change_class"]) for row in rows] == [
