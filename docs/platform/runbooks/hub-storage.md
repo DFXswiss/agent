@@ -260,16 +260,17 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   Production keeps its archives (section 8); `20261214151831_restore_archives` of #1182 brings them back empty where
   the drop ran.
   What still grows depends on whether the hub has the archives.
-  Without them (a hub on which the drop ran, before the restore fills the archives again), it is what grows with use: `event` (the conversations), `audit`, `row_history` (a few MB per device and
-  busy session and day; the jitter of the VM start queue ended with the hub of task 01a2699c,
+  Without them, it is what grows with use: `event` (the conversations), `audit`, `row_history` (a few MB per device
+  and busy session and day; the jitter of the VM start queue ended with the hub of task 01a2699c,
   `handlers_metrics.steady_entries`) and the small object metadata in `context_object_removed` and
   `attachment_object_removed`.
-  The archive growth measured before 2026-12-14 - about 6-14 GB a day of superseded checkpoints in
-  `context_chunk_removed` since 2026-12-10 - does not apply while that archive is dropped.
-  No daily figure of `event`, `audit` and `row_history` is measured yet; 2 GiB a day is about 3 % of the database a
-  day, far above what these tables took at their sizes of 2026-12-14, and a day above it means a table lost its bound.
-  With the archives that #1182 restored, the narrower rule of a later pull request of task 01a2739a decides what they
-  take from then on: measure again after that release (the `growth` line names each archive that exists).
+  No daily figure of `event`, `audit` and `row_history` is measured yet; 2 GiB a day is about 3 % of such a database
+  a day, far above what these tables took at their sizes of 2026-12-14, and a day above it means a table lost its bound.
+  With the archives (production, and every hub after `20261214151831_restore_archives`), the hub moves about 6-14 GB a
+  day of superseded checkpoint chunks into `context_chunk_removed` (measured since 2026-12-10, task 01a2699c) until the
+  narrower rule of a later pull request of task 01a2739a is released.
+  Until that release the warning is expected every day on such a hub: 2 GiB a day is the target after it.
+  Measure again after that release (the `growth` line names each archive that exists).
   Replace it by the measurement within the first two weeks after the release: the line `growth` of
   `storage-cleanup --measure` gives the rows and bytes each keep table took per day of the last 14 days, and
   `agent_hub_table_bytes` the day's growth of `event` and `audit`; set the threshold (`agent-platform.yaml`, refId C)
