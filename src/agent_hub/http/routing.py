@@ -100,6 +100,10 @@ class RouteSpec:
     """Query parameters of the route that belong to a feature: parameter name -> feature. While the feature is off
     in the hub's environment the parameter is none of the route (`off_parameters`): the pipeline refuses it before the
     route runs, exactly like a name the route never had (`agent_hub.http.pipeline.check_query`)."""
+    long_poll: bool = False
+    """The route holds a request until something happens or a bound runs out (a long poll): its timing is that of
+    the response start, with the kind `long_poll`, so it is told apart from a route that answers at once
+    (`agent_hub.http.timing`). It changes nothing else."""
 
     @property
     def signed(self) -> bool:
@@ -120,6 +124,7 @@ def make_spec(
     feature: str | None = None,
     query_features: Mapping[str, str] | None = None,
     read_cursor: Sequence[str] = (),
+    long_poll: bool = False,
 ) -> RouteSpec:
     """Check a declaration; a broken one stops the import of the area (fail closed)."""
     rights = (right,) if isinstance(right, str) else tuple(right)
@@ -161,6 +166,7 @@ def make_spec(
         feature=feature,
         read_cursor=positions,
         query_features=MappingProxyType(gated),
+        long_poll=long_poll,
     )
 
 
@@ -189,6 +195,7 @@ class HubRouter(APIRouter):
         feature: str | None = None,
         query_features: Mapping[str, str] | None = None,
         read_cursor: Sequence[str] = (),
+        long_poll: bool = False,
         **kwargs: Any,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         spec = make_spec(
@@ -203,6 +210,7 @@ class HubRouter(APIRouter):
             feature=feature,
             query_features=query_features,
             read_cursor=read_cursor,
+            long_poll=long_poll,
         )
         decorator = self.api_route(path, methods=[method, "HEAD"] if method == "GET" else [method], **kwargs)
 

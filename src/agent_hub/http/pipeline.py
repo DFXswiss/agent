@@ -57,6 +57,7 @@ from agent_hub.auth.keys import AGENT_PREFIX, ANONYMOUS, DEVICE_PREFIX, SESSION_
 from agent_hub.clock import epoch_seconds
 from agent_hub.errors import INTERNAL_ERROR, HubError, error_bytes
 from agent_hub.features import OFF, Switches
+from agent_hub.http import timing
 from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, SIGNED_KEY, HubContext
 from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
@@ -82,6 +83,14 @@ _QUERY_NAMES: dict[int, frozenset[str]] = {}
 def route_path(route: BaseRoute | None) -> str | None:
     """The path template of a matched route (`/v1/orgs/{org}`), None without a route."""
     return route.path if isinstance(route, APIRoute | APIWebSocketRoute) else None
+
+
+def route_kind(spec: RouteSpec) -> str:
+    """The kind of a route's requests for their timing (`agent_hub.http.timing.KINDS`): `stream` for a streaming
+    response, `long_poll` for a route that holds the request (`RouteSpec.long_poll`), else `plain`."""
+    if spec.streaming:
+        return "stream"
+    return "long_poll" if spec.long_poll else "plain"
 
 
 def acting_agent(principal: Principal) -> UUID | None:
@@ -336,6 +345,7 @@ class HubPipeline:
         resolve_source(context, scope)
         match = match_route(self.hub.router.routes, scope)
         spec = match.spec or UNROUTED
+        timing.route_found(route_path(match.route), route_kind(spec))
         write = match.route is not None and scope.get("method") in WRITE_METHODS
         try:
             signed = signed_headers(scope)
@@ -511,6 +521,7 @@ class HubPipeline:
         resolve_source(context, scope)
         match = match_route(self.hub.router.routes, scope)
         spec = match.spec
+        timing.route_found(route_path(match.route), "websocket")
         connect = await receive()
         try:
             if spec is None:

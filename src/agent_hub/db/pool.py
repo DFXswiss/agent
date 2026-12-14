@@ -14,6 +14,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import ConnectionString
+from agent_hub.http.timing import TimedCursor
 
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
@@ -33,7 +34,9 @@ def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
 
 
 def configure(connection: psycopg.Connection[Any]) -> None:
-    """Session settings of every new pooled connection; leaves the connection idle."""
+    """Session settings of every new pooled connection; leaves the connection idle. Its cursors time every statement
+    (`agent_hub.http.timing.TimedCursor`), these settings and the `reset` after every borrower included."""
+    connection.cursor_factory = TimedCursor
     _session(connection, SESSION)
 
 

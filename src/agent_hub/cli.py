@@ -36,6 +36,7 @@ from uvicorn.config import LOGGING_CONFIG
 from agent_hub import __version__
 from agent_hub.app import create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.http.timing import LOGGER as TIMING_LOGGER
 from agent_hub.registry import CLI, callables
 from agent_hub.stream.service import close_streams
 
@@ -72,11 +73,13 @@ PLACEMENT_LOGGER = "agent_hub.scheduler"
 
 
 def log_config() -> dict[str, Any]:
-    """uvicorn's logging configuration plus the placement log (ADR-626 §2): uvicorn sets up only its own loggers, so
-    `PLACEMENT_LOGGER` is added at INFO on uvicorn's `default` handler (stderr). Every other logger of the hub keeps
-    Python's default (warnings and errors only)."""
+    """uvicorn's logging configuration plus the placement log (ADR-626 §2) and the durations of requests and
+    statements (`TIMING_LOGGER`, `agent_hub.http.timing`): uvicorn sets up only its own loggers, so both are added at
+    INFO on uvicorn's `default` handler (stderr), without passing their lines on to the root logger. Every other logger
+    of the hub keeps Python's default (warnings and errors only)."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
+    settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     return settings
 
 

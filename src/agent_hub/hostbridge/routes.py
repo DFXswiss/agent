@@ -141,7 +141,7 @@ def _settle(context: HubContext, request: service.Request) -> dict[str, Any] | N
         return service.settle(connection, request, context.clock())
 
 
-@router.post("/v1/device/host/request", auth="device", right="device:session", max_body=MAX_ANSWER_BODY)
+@router.post("/v1/device/host/request", auth="device", right="device:session", max_body=MAX_ANSWER_BODY, long_poll=True)
 async def post_request(context: Context, principal: ActiveDevice, body: DeviceRequest) -> dict[str, Any]:
     request = service.Request(
         UUID(body.operation_id), UUID(body.session_id), body.attempt, body.wait_seconds, body.params
@@ -192,7 +192,7 @@ def _poll(context: HubContext, user: UUID, agent: UUID, relayed: bool) -> dict[s
     return found
 
 
-@router.post("/v1/me/host/poll", auth="browser", right="user")
+@router.post("/v1/me/host/poll", auth="browser", right="user", long_poll=True)
 async def post_poll(context: Context, principal: CurrentPrincipal, body: PollRequest) -> dict[str, Any]:
     user, agent = _agent(principal)
     until = time.monotonic() + HOLD

@@ -3,7 +3,9 @@
 The outermost hub middleware: it sets the headers on every response (API, errors, static files, the SPA page),
 replacing any value a route set, adds `Cache-Control: no-store` to API responses that set no caching and the hub's own
 time to every API response (`Server-Timing`, 06-web.md section 12.2a), and answers
-`503 unavailable` (never exception text) when anything below fails before a response started.
+`503 unavailable` (never exception text) when anything below fails before a response started. It also runs the clock
+of every request and WebSocket (`agent_hub.http.timing`): from its arrival here until its response is fully sent, or
+until a stream, long poll or WebSocket starts.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import time
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.errors import INTERNAL_ERROR, error_bytes
+from agent_hub.http import timing
 
 LOG = logging.getLogger("agent_hub.http")
 CSP = (
@@ -69,12 +72,16 @@ class SecurityHeaders:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            await self._websocket(scope, receive, send)
+            return
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         api = scope["path"].startswith(API_PREFIX)
         started = False
         begun = time.perf_counter()
+        clock = timing.begin(scope, begun)
 
         async def send_with_headers(message: Message) -> None:
             nonlocal started
@@ -87,7 +94,10 @@ class SecurityHeaders:
                     headers = [(name, value) for name, value in headers if name.lower() != SERVER_TIMING]
                     headers.append(server_timing(time.perf_counter() - begun))
                 message = {**message, "headers": [*headers, *SECURITY_HEADERS]}
+                clock.started(int(message["status"]))
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                clock.sent()
 
         try:
             await self.app(scope, receive, send_with_headers)
@@ -99,3 +109,23 @@ class SecurityHeaders:
                 503, error_bytes(INTERNAL_ERROR), [], head=scope.get("method") == "HEAD"
             ):
                 await send_with_headers(message)
+        finally:
+            clock.finish()
+
+    async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """A WebSocket passes unchanged; its clock runs until the hub accepts or closes it (`agent_hub.http.timing`):
+        accepted is status 101, closed before that 403 (the server refuses the upgrade), failed before either 500."""
+        clock = timing.begin(scope, time.perf_counter())
+
+        async def send_timed(message: Message) -> None:
+            if not clock.recorded and message["type"] in ("websocket.accept", "websocket.close"):
+                clock.started(101 if message["type"] == "websocket.accept" else 403)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_timed)
+        except Exception:
+            clock.status = 500
+            raise
+        finally:
+            clock.finish()

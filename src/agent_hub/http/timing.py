@@ -1,0 +1,543 @@
+"""The duration of every hub request and of every database statement (owner rule of 2026-12-14: every API call of the
+hub answers within 100 ms, server-side, per route, for every request; 08-monitoring.md section 3.1).
+
+**Requests.** The outermost hub middleware (`agent_hub.http.headers.SecurityHeaders`) opens the clock of a request
+when it arrives (`begin`) and closes it when the response is fully sent - its last body message handed to the server -
+or, for a stream, a long poll and a WebSocket, when the response starts (the kind tells them apart; `KINDS`). The
+request pipeline names the route as the router matched it (`route_found`): the route's template
+(`/v1/tasks/{task}`), never the concrete path, never a query string; a request no route serves is `UNMATCHED`, and a
+method outside `METHODS` is `OTHER`. Every request then writes one line `hub.request` on the logger `LOGGER` (INFO,
+enabled by the hub's log configuration, `agent_hub.cli.log_config`) and adds to the figures of its route in `TIMINGS`.
+
+**Statements.** Every statement the hub runs through its pool goes through `TimedCursor` (installed by
+`agent_hub.db.pool.configure`): its time from the call to the end of `execute` (results transferred) is added to the
+figures of its statement shape and of its owner - the request whose clock runs in the context (`CURRENT`; worker
+threads of `asyncio.to_thread` and of the routes carry it) or the background job (`attributed`, set by
+`agent_hub.jobs.runner.JobRunner.run_once`); anything else is `UNATTRIBUTED`. A statement over `BUDGET_SECONDS` writes
+one line `hub.statement` (WARNING). The shape is the SQL text with every quoted string and every number replaced by
+`?` and the whitespace folded, so it names placeholders as the code wrote them and never a value; a composed query
+(`psycopg.sql`) keeps its SQL parts and identifiers, its literals become `?` (`shape_of`).
+
+**Figures.** `Timings` keeps, per route (method, template, kind), the count, the count over the budget, the sum, the
+largest duration since the last snapshot and a histogram with the fixed bounds `BUCKETS` (100 ms is one of them);
+per statement shape and owner the count, the count over the budget, the sum and the largest since the last snapshot.
+They are figures of this process since its start: the hub runs as one process per database (hub-operation.md
+section 1), and a counter that starts again at 0 after a restart is what Prometheus' `rate` and `increase` expect.
+The job `storage.textfile` writes them into `agent_hub.prom` (`prom_lines`), read by the host's node_exporter.
+They are measurement, never an answer of the API: no route reads them, and nothing of them is written to the
+database on the request path. `Snapshot` is an immutable copy, so a later stored form (rows per interval) can be
+written from it by a job.
+
+**Rules of the measurement.** No body, header, parameter value, path ID, query string, token or client address
+reaches a line or a figure. No lock is held during I/O: the one lock of `Timings` guards only the counters, and each
+owner's own lock only its two totals. An exception inside the measurement never reaches the request or the statement:
+it is counted (`Timings.failures`, `agent_hub_timing_failures_total`) and logged once per process.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import re
+import threading
+import time
+from collections.abc import Iterable, Iterator
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, field
+from typing import Any, Self
+
+import psycopg
+from psycopg import sql
+from psycopg.abc import Params
+from starlette.types import Scope
+
+LOGGER = "agent_hub.timing"
+LOG = logging.getLogger(LOGGER)
+BUDGET_SECONDS = 0.1
+"""The owner's bound of an answer (100 ms) and of a statement: a duration above it counts as over the budget."""
+BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
+"""The upper bounds (seconds) of the request histogram; a duration above the last one counts only in `+Inf`."""
+UNMATCHED = "(unmatched)"
+UNATTRIBUTED = "(unattributed)"
+OTHER = "OTHER"
+METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+KINDS = ("plain", "stream", "long_poll", "websocket")
+"""`plain`: timed until the response is fully sent; the others until the response starts (a WebSocket: accepted or
+closed)."""
+CLIENT_GONE = 499
+"""The status of a request whose client left before an answer started (nothing was sent)."""
+MAX_STATEMENT_KEYS = 20_000
+"""Statement figures kept at most (shape and owner); beyond, a new pair counts under the shape `OVERFLOW`."""
+MAX_SHAPES = 4096
+"""Statement texts whose shape is remembered; beyond, a new text is shaped again at each call."""
+SQL_SHOWN = 80
+"""Characters of a statement's shape shown in a log line and in `agent_hub_statement_info`."""
+_LITERALS = re.compile(r"'(?:[^']|'')*'|\b\d+(?:\.\d+)?\b")
+_SPACE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True)
+class Shape:
+    """The shape of a statement: a stable short hash of its text without values, and the start of that text."""
+
+    digest: str
+    text: str
+
+
+OVERFLOW = Shape("overflow", "(more statement shapes than the hub keeps)")
+
+
+@dataclass
+class Owner:
+    """What runs statements: a request (its method and route template) or a background job (`method` empty, `route`
+    its name); its statements so far."""
+
+    method: str
+    route: str
+    kind: str = "plain"
+    statements: int = 0
+    statement_seconds: float = 0.0
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    @property
+    def name(self) -> str:
+        """`GET /v1/tasks/{task}` for a request, `job monitoring.rollup` for a background job."""
+        return f"{self.method} {self.route}" if self.method else f"job {self.route}"
+
+    def add(self, seconds: float) -> None:
+        """Count one statement of this owner (several worker threads of one request may run statements)."""
+        with self._lock:
+            self.statements += 1
+            self.statement_seconds += seconds
+
+
+CURRENT: ContextVar[Owner | None] = ContextVar("agent_hub_timing_owner", default=None)
+
+
+@dataclass
+class _Route:
+    buckets: list[int]
+    count: int = 0
+    over: int = 0
+    seconds: float = 0.0
+    largest: float = 0.0
+
+
+@dataclass
+class _Statement:
+    count: int = 0
+    over: int = 0
+    seconds: float = 0.0
+    largest: float = 0.0
+
+
+@dataclass(frozen=True)
+class RouteFigures:
+    """The figures of one route: `buckets` cumulative, one per bound of `BUCKETS`, then `+Inf` (equal to `count`)."""
+
+    method: str
+    route: str
+    kind: str
+    buckets: tuple[int, ...]
+    count: int
+    over: int
+    seconds: float
+    largest: float
+
+
+@dataclass(frozen=True)
+class StatementFigures:
+    """The figures of one statement shape under one owner."""
+
+    owner: str
+    shape: Shape
+    count: int
+    over: int
+    seconds: float
+    largest: float
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """An immutable copy of the figures (`Timings.snapshot`)."""
+
+    routes: tuple[RouteFigures, ...]
+    statements: tuple[StatementFigures, ...]
+    failures: int
+
+
+class Timings:
+    """The figures of one hub process (module docstring)."""
+
+    def __init__(self, max_statements: int = MAX_STATEMENT_KEYS) -> None:
+        self._lock = threading.Lock()
+        self._max_statements = max_statements
+        self._routes: dict[tuple[str, str, str], _Route] = {}
+        self._statements: dict[tuple[str, Shape], _Statement] = {}
+        self.failures = 0
+        self._reported = False
+
+    def request(self, method: str, route: str, kind: str, seconds: float) -> None:
+        """Add one request of the route."""
+        index = bucket_index(seconds)
+        with self._lock:
+            found = self._routes.get((method, route, kind))
+            if found is None:
+                found = self._routes[(method, route, kind)] = _Route(buckets=[0] * (len(BUCKETS) + 1))
+            found.buckets[index] += 1
+            found.count += 1
+            found.over += seconds > BUDGET_SECONDS
+            found.seconds += seconds
+            found.largest = max(found.largest, seconds)
+
+    def statement(self, owner: str, shape: Shape, seconds: float) -> None:
+        """Add one statement of the shape under the owner (`OVERFLOW` once `max_statements` pairs are kept)."""
+        with self._lock:
+            found = self._statements.get((owner, shape))
+            if found is None:
+                key = (owner, shape) if len(self._statements) < self._max_statements else (owner, OVERFLOW)
+                found = self._statements.setdefault(key, _Statement())
+            found.count += 1
+            found.over += seconds > BUDGET_SECONDS
+            found.seconds += seconds
+            found.largest = max(found.largest, seconds)
+
+    def failed(self) -> None:
+        """Count a failure of the measurement; the first one of the process is logged with its trace."""
+        with self._lock:
+            self.failures += 1
+            first, self._reported = not self._reported, True
+        if first:
+            LOG.error("hub.timing failed; the request or statement went on unmeasured", exc_info=True)
+
+    def snapshot(self, *, restart_window: bool = False) -> Snapshot:
+        """A copy of the figures; `restart_window` starts the largest durations again from 0 (the textfile job takes
+        one per write, so each written maximum is that of the interval since the write before)."""
+        with self._lock:
+            routes = tuple(
+                RouteFigures(
+                    method,
+                    route,
+                    kind,
+                    cumulative(found.buckets),
+                    found.count,
+                    found.over,
+                    found.seconds,
+                    found.largest,
+                )
+                for (method, route, kind), found in sorted(self._routes.items())
+            )
+            statements = tuple(
+                StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest)
+                for (owner, shape), found in sorted(self._statements.items(), key=_statement_order)
+            )
+            if restart_window:
+                for item in self._routes.values():
+                    item.largest = 0.0
+                for each in self._statements.values():
+                    each.largest = 0.0
+            return Snapshot(routes, statements, self.failures)
+
+
+TIMINGS = Timings()
+"""The figures of this process."""
+
+
+def _statement_order(item: tuple[tuple[str, Shape], _Statement]) -> tuple[str, str]:
+    (owner, shape), _found = item
+    return owner, shape.digest
+
+
+def bucket_index(seconds: float) -> int:
+    """The index of the first bound of `BUCKETS` at or above `seconds`; `len(BUCKETS)` for `+Inf`."""
+    for index, bound in enumerate(BUCKETS):
+        if seconds <= bound:
+            return index
+    return len(BUCKETS)
+
+
+def cumulative(counts: Iterable[int]) -> tuple[int, ...]:
+    """The running totals of `counts` (a Prometheus histogram's buckets are cumulative)."""
+    total = 0
+    found: list[int] = []
+    for count in counts:
+        total += count
+        found.append(total)
+    return tuple(found)
+
+
+def method_of(scope: Scope) -> str:
+    """The method of a request, `OTHER` for a method no route of the hub can have (a client chooses it freely)."""
+    method = str(scope.get("method", "GET"))
+    return method if method in METHODS else OTHER
+
+
+# --- requests --------------------------------------------------------------------------------------------------------
+
+
+class RequestClock:
+    """The clock of one request (`begin`); records exactly once."""
+
+    def __init__(self, owner: Owner, begun: float, token: Token[Owner | None] | None) -> None:
+        self.owner = owner
+        self.begun = begun
+        self._token = token
+        self.status = CLIENT_GONE
+        self.recorded = False
+
+    def started(self, status: int) -> None:
+        """The response starts with `status`; a stream, long poll or WebSocket is recorded now."""
+        try:
+            self.status = status
+            if self.owner.kind != "plain":
+                self._record(time.perf_counter())
+        except Exception:
+            TIMINGS.failed()
+
+    def sent(self) -> None:
+        """The last body message of the response was handed to the server."""
+        try:
+            self._record(time.perf_counter())
+        except Exception:
+            TIMINGS.failed()
+
+    def finish(self) -> None:
+        """The request ended (also by an exception): record it unless it was, and leave the context."""
+        try:
+            self._record(time.perf_counter())
+        except Exception:
+            TIMINGS.failed()
+        finally:
+            if self._token is not None:
+                CURRENT.reset(self._token)
+                self._token = None
+
+    def _record(self, now: float) -> None:
+        if self.recorded:
+            return
+        self.recorded = True
+        seconds = max(0.0, now - self.begun)
+        owner = self.owner
+        TIMINGS.request(owner.method, owner.route, owner.kind, seconds)
+        LOG.info(
+            "hub.request method=%s route=%s kind=%s status=%d ms=%.1f budget=%s statements=%d db_ms=%.1f",
+            owner.method,
+            owner.route,
+            owner.kind,
+            self.status,
+            seconds * 1000,
+            "over" if seconds > BUDGET_SECONDS else "ok",
+            owner.statements,
+            owner.statement_seconds * 1000,
+        )
+
+
+class _Unmeasured(RequestClock):
+    """The clock of a request whose measurement could not start: it does nothing."""
+
+    def __init__(self) -> None:
+        super().__init__(Owner(OTHER, UNMATCHED), 0.0, None)
+        self.recorded = True
+
+
+def begin(scope: Scope, begun: float) -> RequestClock:
+    """Open the clock of a request that arrived at `begun` (`time.perf_counter`) and make it the owner of the
+    statements that run in its context; a clock that does nothing when that fails."""
+    try:
+        kind = "websocket" if scope.get("type") == "websocket" else "plain"
+        owner = Owner(method_of(scope), UNMATCHED, kind)
+        return RequestClock(owner, begun, CURRENT.set(owner))
+    except Exception:
+        TIMINGS.failed()
+        return _Unmeasured()
+
+
+def route_found(route: str | None, kind: str) -> None:
+    """The pipeline matched the request: `route` is the template (None: no route serves it), `kind` the route's kind
+    (`stream`, `long_poll` or `plain`; a WebSocket stays `websocket`)."""
+    try:
+        owner = CURRENT.get()
+        if owner is None or not owner.method:
+            return
+        owner.route = route or UNMATCHED
+        if owner.kind != "websocket":
+            owner.kind = kind
+    except Exception:
+        TIMINGS.failed()
+
+
+@contextlib.contextmanager
+def attributed(job: str) -> Iterator[Owner]:
+    """Make the background job `job` the owner of the statements that run in this context (and the worker threads it
+    starts)."""
+    owner = Owner("", job, "job")
+    token = CURRENT.set(owner)
+    try:
+        yield owner
+    finally:
+        CURRENT.reset(token)
+
+
+# --- statements ------------------------------------------------------------------------------------------------------
+
+
+_SHAPES: dict[str, Shape] = {}
+_SHAPES_LOCK = threading.Lock()
+
+
+def composed_text(query: sql.Composable) -> str:
+    """The SQL of a composed query without its values: SQL parts and identifiers as written, every literal `?`,
+    placeholders as written."""
+    if isinstance(query, sql.Composed):
+        return "".join(composed_text(part) for part in query)
+    if isinstance(query, sql.SQL | sql.Identifier | sql.Placeholder):
+        return query.as_string(None)
+    return "?"
+
+
+def query_text(query: object) -> str:
+    """The SQL text of a query without values: a text as it is (its quoted strings and numbers are replaced by
+    `shape_of`), a composed query by `composed_text`, a template string (`string.templatelib.Template`) by its literal
+    parts with `?` for each interpolation; anything else by its type alone (its `str` could carry values)."""
+    if isinstance(query, str):
+        return query
+    if isinstance(query, bytes):
+        return query.decode("utf-8", "replace")
+    if isinstance(query, sql.Composable):
+        return composed_text(query)
+    strings = getattr(query, "strings", None)
+    if isinstance(strings, tuple) and all(isinstance(part, str) for part in strings):
+        return "?".join(strings)
+    return f"({type(query).__name__})"
+
+
+def shape_of(query: object) -> Shape:
+    """The shape of a statement (module docstring); a text seen before is looked up, not shaped again."""
+    text = query_text(query)
+    found = _SHAPES.get(text)
+    if found is not None:
+        return found
+    folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip()
+    shape = Shape(hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest(), folded[:SQL_SHOWN])
+    with _SHAPES_LOCK:
+        if len(_SHAPES) < MAX_SHAPES:
+            _SHAPES[text] = shape
+    return shape
+
+
+def statement_done(query: Any, seconds: float) -> None:
+    """Add one statement that took `seconds` to the figures of its shape and owner; never raises."""
+    try:
+        owner = CURRENT.get()
+        name = owner.name if owner is not None else UNATTRIBUTED
+        shape = shape_of(query)
+        TIMINGS.statement(name, shape, seconds)
+        if owner is not None:
+            owner.add(seconds)
+        if seconds > BUDGET_SECONDS:
+            LOG.warning(
+                "hub.statement owner=%s ms=%.1f statement=%s sql=%s",
+                json.dumps(name),
+                seconds * 1000,
+                shape.digest,
+                json.dumps(shape.text),
+            )
+    except Exception:
+        TIMINGS.failed()
+
+
+class TimedCursor(psycopg.Cursor[Any]):
+    """The client-side cursor of the hub's pooled connections: times `execute` and `executemany` (module docstring)."""
+
+    def execute(
+        self,
+        query: Any,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        begun = time.perf_counter()
+        try:
+            super().execute(query, params, prepare=prepare, binary=binary)
+        finally:
+            statement_done(query, time.perf_counter() - begun)
+        return self
+
+    def executemany(self, query: Any, params_seq: Iterable[Params], *, returning: bool = False) -> None:
+        begun = time.perf_counter()
+        try:
+            super().executemany(query, params_seq, returning=returning)
+        finally:
+            statement_done(query, time.perf_counter() - begun)
+
+
+# --- textfile --------------------------------------------------------------------------------------------------------
+
+
+def label(value: str) -> str:
+    """A label value of the text format (backslash, double quote and line feed escaped)."""
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def _seconds(value: float) -> str:
+    return f"{value:.6f}"
+
+
+def prom_lines(found: Snapshot) -> list[str]:
+    """The lines of the figures in `agent_hub.prom` (08-monitoring.md section 3.1)."""
+    lines = [
+        "# HELP agent_hub_request_duration_seconds Server-side duration of hub requests by route (to the response"
+        " fully sent; stream, long poll and WebSocket to the response start).",
+        "# TYPE agent_hub_request_duration_seconds histogram",
+    ]
+    for item in found.routes:
+        named = f'method="{item.method}",route="{label(item.route)}",kind="{item.kind}"'
+        for bound, count in zip((*BUCKETS, None), item.buckets, strict=True):
+            le = "+Inf" if bound is None else f"{bound:g}"
+            lines.append(f'agent_hub_request_duration_seconds_bucket{{{named},le="{le}"}} {count}')
+        lines.append(f"agent_hub_request_duration_seconds_sum{{{named}}} {_seconds(item.seconds)}")
+        lines.append(f"agent_hub_request_duration_seconds_count{{{named}}} {item.count}")
+    lines += [
+        "# HELP agent_hub_requests_over_budget_total Hub requests by route that took longer than 100 ms.",
+        "# TYPE agent_hub_requests_over_budget_total counter",
+        *(
+            f'agent_hub_requests_over_budget_total{{method="{i.method}",route="{label(i.route)}",kind="{i.kind}"}}'
+            f" {i.over}"
+            for i in found.routes
+        ),
+        "# HELP agent_hub_request_duration_seconds_max Longest hub request by route since the file was written before.",
+        "# TYPE agent_hub_request_duration_seconds_max gauge",
+        *(
+            f'agent_hub_request_duration_seconds_max{{method="{i.method}",route="{label(i.route)}",kind="{i.kind}"}}'
+            f" {_seconds(i.largest)}"
+            for i in found.routes
+        ),
+    ]
+    statements = [(f'owner="{label(i.owner)}",statement="{i.shape.digest}"', i) for i in found.statements]
+    lines += [
+        "# HELP agent_hub_statements_total Database statements of the hub by owner (route or job) and statement shape.",
+        "# TYPE agent_hub_statements_total counter",
+        *(f"agent_hub_statements_total{{{named}}} {i.count}" for named, i in statements),
+        "# HELP agent_hub_statement_seconds_total Time of those statements.",
+        "# TYPE agent_hub_statement_seconds_total counter",
+        *(f"agent_hub_statement_seconds_total{{{named}}} {_seconds(i.seconds)}" for named, i in statements),
+        "# HELP agent_hub_statements_over_budget_total Those statements that took longer than 100 ms.",
+        "# TYPE agent_hub_statements_over_budget_total counter",
+        *(f"agent_hub_statements_over_budget_total{{{named}}} {i.over}" for named, i in statements),
+        "# HELP agent_hub_statement_duration_seconds_max Longest such statement since the file was written before.",
+        "# TYPE agent_hub_statement_duration_seconds_max gauge",
+        *(f"agent_hub_statement_duration_seconds_max{{{named}}} {_seconds(i.largest)}" for named, i in statements),
+        "# HELP agent_hub_statement_info The start of a statement shape's text (values replaced by ?).",
+        "# TYPE agent_hub_statement_info gauge",
+        *(
+            f'agent_hub_statement_info{{statement="{shape.digest}",sql="{label(shape.text)}"}} 1'
+            for shape in sorted({i.shape for i in found.statements}, key=lambda shape: shape.digest)
+        ),
+        "# HELP agent_hub_timing_failures_total Failures of the hub's duration measurement (the work went on).",
+        "# TYPE agent_hub_timing_failures_total counter",
+        f"agent_hub_timing_failures_total {found.failures}",
+    ]
+    return lines
