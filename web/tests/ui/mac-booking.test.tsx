@@ -66,6 +66,7 @@ function booking(holder: string, minimumUntil = '2026-12-15T10:00:00.000Z', stat
         reason: null,
       },
     ],
+    holders_truncated: false,
   };
 }
 
@@ -275,6 +276,15 @@ describe('the booking of a dedicated Mac', () => {
     expect(() => parseView({ ...EMPTY, agents: [{ ...AGENTS[0], takes_mac: 1 }] })).toThrow('response_invalid');
     expect(() => parseView({ ...EMPTY, booking: { ...booking(FIRST), state: 'odd' } })).toThrow('response_invalid');
     expect(() => parseView({ ...EMPTY, can_end: 'yes' })).toThrow('response_invalid');
+    // the booking's flag of the holders cap (MAC-BOOKING-HOLDERS-CAP) is required and a boolean
+    const { holders_truncated: _flag, ...withoutFlag } = booking(FIRST);
+    expect(() => parseView({ ...EMPTY, booking: withoutFlag })).toThrow('response_invalid');
+    expect(() => parseView({ ...EMPTY, booking: { ...booking(FIRST), holders_truncated: 'no' } })).toThrow(
+      'response_invalid',
+    );
+    expect(
+      parseView({ ...EMPTY, booking: { ...booking(FIRST), holders_truncated: true } }).booking?.holdersTruncated,
+    ).toBe(true);
     expect(parseView({ ...EMPTY, mac_hour_micro_usd: null }).macHourMicroUsd).toBeNull();
     const catalogs = [en, de] as Record<string, string>[];
     for (const catalog of catalogs) {
