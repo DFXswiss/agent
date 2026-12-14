@@ -898,7 +898,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 darf auf dem Rechner eines Nutzers laufen,
   der sie einrichtet. Stand 2026-12-12 (Stufe S4a): Die Brücke ist ein Teil des Agentenwerkzeugs (`agent-platform host
   on|off`), nur auf Wunsch des Nutzers eingeschaltet; sie beantwortet `host.exec` und `host.file` seiner eigenen
-  Aufgaben und ist kein Ausführungsgerät.
+  Aufgaben und ist kein Ausführungsgerät. Stand 2026-12-12 (Stufe S4b): dazu `host.applescript` und
+  `host.browser.*` (ein eigener Tab im Chrome des Nutzers über dessen lokales Entwicklerprotokoll).
 
 <a id="e-33"></a>
 

@@ -35,8 +35,9 @@ peer-bound session token. Its worker serializes registered prompts into one app-
 records directly; it does not use tmux delivery, Claude hooks/transcripts, resume state or provider credentials.
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
-tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests are decided by
-the session's policy (``antigravity_runtime.path_check``).
+tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests and the
+second program's file changes are decided by the session's policy with the rights profile's write right
+(``antigravity_runtime.path_check``; for the second program ADR-1027 amendment of 2026-12-13, point 5).
 
 ``restart`` (HOT-09) starts the agent of a session that is still ``agent_starting`` again: the run is stopped like
 ``stop`` does (unit, tmux session), the session gets a new token (so the tools mark of the old run no longer counts,
@@ -771,7 +772,7 @@ class SessionManager:
         for sub in ("work", "home", *runtime):
             os.mkdir(f"{base}/{sub}", 0o700)
         owned = [f"{base}/work", f"{base}/home"]
-        self._seed_runtime(base, start.agent, owned)
+        self._seed_runtime(base, start.agent, owned, start.model_id)
         for path in owned:
             self.system.chown(path, uid)
         if staged is not None:
@@ -781,7 +782,7 @@ class SessionManager:
             skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
 
     @staticmethod
-    def _seed_runtime(base: str, agent: AgentRuntime, owned: list[str]) -> None:
+    def _seed_runtime(base: str, agent: AgentRuntime, owned: list[str], model_id: str | None = None) -> None:
         if agent == "claude":
             seeded = f"{base}/home/.claude/.claude.json"
             Path(seeded).write_text(claude_json(f"{base}/work"), encoding="utf-8")
@@ -803,12 +804,20 @@ class SessionManager:
         state = f"{base}/{unit.CODEX_STATE_DIR}"
         source = f"{base}/{unit.CODEX_CONFIG_SOURCE}"
         target = f"{state}/{unit.CODEX_CONFIG_TARGET}"
-        # State is session-owned; the root-owned source is mounted read-only over this ordinary root-owned target.
-        Path(source).write_text(codex_runtime.config_text(), encoding="utf-8")
-        Path(target).touch(mode=0o444, exist_ok=False)
+        catalog_source = f"{base}/{unit.CODEX_CATALOG_SOURCE}"
+        catalog_target = f"{state}/{unit.CODEX_CATALOG_TARGET}"
+        # State is session-owned; the root-owned sources are mounted read-only over these ordinary root-owned
+        # targets. The catalog names the hub's model (`codex_runtime.catalog_text`); a start without one gets an
+        # empty catalog the configuration does not name (the program then offers no file edit).
+        catalog = None if model_id is None else catalog_target
+        Path(source).write_text(codex_runtime.config_text(catalog, model_id), encoding="utf-8")
+        listed = '{"models": []}\n' if model_id is None else codex_runtime.catalog_text(model_id)
+        Path(catalog_source).write_text(listed, encoding="utf-8")
+        for placeholder in (target, catalog_target):
+            Path(placeholder).touch(mode=0o444, exist_ok=False)
         os.chmod(state, 0o700)
-        os.chmod(source, 0o444)
-        os.chmod(target, 0o444)
+        for path in (source, target, catalog_source, catalog_target):
+            os.chmod(path, 0o444)
         owned.append(state)
 
     def _fail_new(self, session_id: str) -> None:
@@ -1064,8 +1073,9 @@ class SessionManager:
         model_id = running.start.model_id
         instructions = Path(self.paths.harness_file(session_id)).read_text(encoding="utf-8")
         protocol: PipedSession
+        # the rights profile's write right decides the file changes of both further programs
+        writes = profiles.writes_files(self.profile(session_id))
         if running.start.agent == "agy":
-            writes = profiles.writes_files(self.profile(session_id))
             rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
             tools = running.start.tools or {}
             protocol = antigravity_runtime.session(
@@ -1082,11 +1092,15 @@ class SessionManager:
                 ),
             )
         else:
-            # no model: the program's own default (ADR-1027 section 12 e; the hub named none)
+            # every session of the second program: the hub's model (none only from a hub without the family's named
+            # default: then the program's own), and every file change decided by the session's policy, as the third
+            # program's permission requests (ADR-1027 amendment of 2026-12-13)
+            rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
             protocol = CodexStdioSession(
                 process.transport,
                 ThreadConfig(model_id, session.workspace, instructions),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
+                paths=antigravity_runtime.path_check(rules),
             )
         running.protocol = protocol
         if protocol.start().failure is not None:

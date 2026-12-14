@@ -36,6 +36,13 @@ export const VIEW_PATTERNS = {
   'wg-settings': ['/o/:org/w/:wg/settings'],
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
+  // the cost monitoring (ADR-1010, 06-web.md section 9.3)
+  costs: ['/o/:org/costs'],
+  'costs.people': ['/o/:org/costs/people'],
+  'costs.person': ['/o/:org/costs/people/:user'],
+  'costs.tasks': ['/o/:org/costs/tasks'],
+  'costs.models': ['/o/:org/costs/models'],
+  'costs.person-models': ['/o/:org/costs/people/:user/models'],
   audit: ['/o/:org/audit'],
   settings: [
     '/settings',

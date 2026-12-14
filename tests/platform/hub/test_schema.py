@@ -1307,6 +1307,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("price_id", BI),
         ("quantity", BI),
     ],
+    # the computed costs per UTC hour (ADR-1010 section 4, migration 20261212093011_cost_hour)
+    "cost_hour": [
+        ("hour", TS),
+        ("session_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("source", T),
+        ("model_id", T),
+        ("price_id", BI),
+        ("quantity", BI),
+        ("value_micro_usd", BI),
+        ("spread", "boolean"),
+    ],
     # the usage counters per session and model (ADR-477, migration 0070_task_consumption)
     "usage_model_counter": [
         ("session_id", U),
@@ -1908,6 +1922,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
     "token_usage": ("slot", "session_id", "user_id", "access", "model_id"),  # ADR-896 section 8
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
+    "cost_hour": ("hour", "session_id", "source", "model_id", "price_id", "spread"),  # ADR-1010 section 4
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),
@@ -2369,6 +2384,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "task.reply",  # ADR-351
                 "skills.failed",  # ADR-433, migration 0098_skill_sets
                 "monitor.alert",  # ADR-940, migration 20261211141501_monitor
+                "host.waiting",  # ADR-904 stage S4b, migration 20261212145433_host_bridge_apps
                 # ADR-906 section 9, migration 20261211180947_work_watchers: the kinds of the watchers, and the
                 # kinds admitted for the packages of their data (a due day, a sprint, an offer, a rule's notice)
                 "task.assigned",
@@ -2530,6 +2546,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "cost_hour",
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -2546,10 +2563,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link), the combination of a task (its trigger refuses a
-            # change), the default of a workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch,
-            # releases and requests (ADR-904 stage S4a), and the GitHub budgets and webhook words the executors report,
-            # replaced by the next report or only added up (ADR-1051, 20261212160512_github_budgets): never removed
+            # change (ADR-695; a link's rows go with the link), the computed costs per hour, which an update only adds
+            # to (ADR-1010 section 4), the combination of a task (its trigger refuses a change), the default of a
+            # workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch, releases and requests (ADR-904
+            # stage S4a), and the GitHub budgets and webhook words the executors report, replaced by the next report
+            # or only added up (ADR-1051, 20261212160512_github_budgets): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

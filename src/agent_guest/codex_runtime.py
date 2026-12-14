@@ -61,20 +61,77 @@ DISABLED_FEATURES: tuple[str, ...] = (
     "plugins",
     "memories",
     "request_permissions_tool",
+    "view_image",
+    "goals",
+    "default_mode_request_user_input",
+    "guardian_approval",
+    "guardianv2",
+    "guardianv3",
 )
-"""``[features]`` switched off (developers.openai.com/codex/config-reference): the program's command execution tools,
-its subagents, apps, plugins, memories and its own permission requests - layer 1 of ADR-008 as ADR-021 requires it
-(the program restricted to the platform's tools and its file edits in the workspace)."""
+"""``[features]`` switched off (the pinned version's feature table): the program's command execution tools, its
+subagents, apps, plugins, memories and its own permission requests - layer 1 of ADR-008 as ADR-021 requires it (the
+program restricted to the platform's tools and its file edits in the workspace) - and, ADR-1027 amendment of
+2026-12-13, its built-in tools beyond that contract: the image viewer (a read of any file the sandbox lets it read),
+the persisted thread goals (``get_goal``, ``create_goal``, ``update_goal``) and the question to the user in the default
+mode (``request_user_input``, also off by ``[tools.experimental_request_user_input]``) - and its risk reviewers
+(``guardian_approval``, ``guardianv2``, ``guardianv3``), which run a side model of the program's own catalog that the
+family's list does not hold; approvals go to the guest (``approvals_reviewer`` ``user``) and a review runs the session's
+model (``review_model``)."""
 MCP_SERVER = settings.MCP_SERVER
 MCP_URL = "http://127.0.0.1:7700/mcp"
 MCP_STARTUP_SECONDS = 30
+CATALOG_INSTRUCTIONS = (
+    "You work in a sandboxed session of the platform. Follow the developer instructions. Change files of the "
+    "workspace only with the apply_patch tool; use the platform's tools for everything else."
+)
+"""The base instructions of the catalog entry (the pinned version refuses an entry without them); the session's
+harness reaches the program as its developer instructions (``codex_stdio.ThreadConfig``)."""
+LISTED_TOOLS: frozenset[str] = frozenset(
+    {"apply_patch", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}
+)
+"""The program's own tools of the pinned version that remain with this configuration besides the platform's namespace
+(``mcp__platform``), as the acceptance probe of the real binary listed them: the file edit (``custom``, applied by the
+program once the guest accepted the file change, ADR-1027 amendment point 5) and the three MCP resource readers,
+which no switch of the pinned version removes and which reach only the configured MCP server, the guest's own
+(``[mcp_servers.platform]``)."""
 
 
 def _toml_list(values: tuple[str, ...]) -> str:
     return "[" + ", ".join(json.dumps(value) for value in values) + "]"
 
 
-def config_text() -> str:
+def catalog_text(model_id: str) -> str:
+    """The program's model catalog (``model_catalog_json``) with one entry: the session's model as the hub named it.
+
+    The pinned version offers its file edit (``apply_patch``) only to a model of its catalog, and its bundled catalog
+    does not hold the hub's models (ADR-1027 amendment of 2026-12-13). The entry is the narrowest the pinned version
+    accepts: the freeform file edit, no search tool (the platform's tools stay offered directly, never behind a tool
+    search), no experimental tools, text input only; the context window is left to the program, the gateway enforces
+    the hub's (``catalog.Policy``). Contains no credential and no request text."""
+    entry = {
+        "slug": model_id,
+        "display_name": model_id,
+        "description": "",
+        "base_instructions": CATALOG_INSTRUCTIONS,
+        "apply_patch_tool_type": "freeform",
+        "shell_type": "disabled",
+        "supports_search_tool": False,
+        "experimental_supported_tools": [],
+        "input_modalities": ["text"],
+        "visibility": "list",
+        "supported_in_api": True,
+        "priority": 1,
+        "supported_reasoning_levels": [{"effort": "medium", "description": "medium"}],
+        "default_reasoning_level": "medium",
+        "supports_reasoning_summaries": False,
+        "support_verbosity": False,
+        "supports_parallel_tool_calls": False,
+        "truncation_policy": {"mode": "tokens", "limit": 10000},
+    }
+    return json.dumps({"models": [entry]}, indent=1) + "\n"
+
+
+def config_text(catalog: str | None = None, model_id: str | None = None) -> str:
     """Fixed app-server configuration; contains no credential or request input.
 
     The platform's tools come from the guest's MCP server ``platform`` exactly as Claude Code gets them
@@ -85,12 +142,21 @@ def config_text() -> str:
     program does not start without them. Web search, updates and the features of ``DISABLED_FEATURES`` are off; no
     ``AGENTS.md`` of the workspace is read as instructions (``project_doc_max_bytes`` 0: ADR-045's protected
     instruction file, which the program's own edits could otherwise write; the session's harness reaches it as its
-    developer instructions); no project is trusted, so a workspace's own ``.codex/config.toml`` is never loaded.
+    developer instructions); no project is trusted, so a workspace's own ``.codex/config.toml`` is never loaded. The
+    program's bundled skills and its skills block in every turn are off (``[skills]``, ATK-07; ADR-1027 amendment of
+    2026-12-13). ``catalog``: the read-only path of the session's model catalog (``catalog_text``), None for a session
+    without a model of the hub (the program then offers no file edit); ``model_id``: the session's model, also the
+    model of a review (``review_model``) - no side model of the program's own catalog reaches the gateway.
     """
 
     features = "".join(f"{name} = false\n" for name in DISABLED_FEATURES)
+    catalog_line = "" if catalog is None else f"model_catalog_json = {json.dumps(catalog)}\n"
+    review_line = "" if model_id is None else f"review_model = {json.dumps(model_id)}\n"
     return (
         'model_provider = "agent-gateway"\n'
+        f"{catalog_line}"
+        f"{review_line}"
+        'approvals_reviewer = "user"\n'
         'web_search = "disabled"\n'
         "check_for_update_on_startup = false\n"
         "project_doc_max_bytes = 0\n"
@@ -114,6 +180,15 @@ def config_text() -> str:
         f"startup_timeout_sec = {MCP_STARTUP_SECONDS}\n"
         'default_tools_approval_mode = "approve"\n'
         f"enabled_tools = {_toml_list(settings.MCP_TOOLS)}\n"
+        "\n"
+        "[tools.experimental_request_user_input]\n"
+        "enabled = false\n"
+        "\n"
+        "[skills]\n"
+        "include_instructions = false\n"
+        "\n"
+        "[skills.bundled]\n"
+        "enabled = false\n"
         "\n"
         "[history]\n"
         'persistence = "none"\n'

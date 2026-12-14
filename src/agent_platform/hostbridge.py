@@ -1,7 +1,8 @@
-"""`agent-platform host ...`: the laptop bridge of the owner's agent tool (ADR-904 section 4, stage S4a; 11-agent-access
-section 8.4).
+"""`agent-platform host ...`: the laptop bridge of the owner's agent tool (ADR-904 section 4, stages S4a and S4b;
+11-agent-access section 8.4).
 
-The bridge answers the operations `host.exec` and `host.file` of the owner's own tasks while the owner lets it. It is
+The bridge answers the operations `host.exec`, `host.file`, `host.applescript` and `host.browser.*` (`hostchrome`) of
+the owner's own tasks while the owner lets it. It is
 no execution device: it holds no platform key, runs no VM and decides nothing the hub decides - the hub admits every
 use (the owner's task, released to a workgroup of the owner's private organization where the owner alone writes,
 running on an own device of that organization, ADR-904 decisions 5 and 13). What the bridge adds is the owner's own gate
@@ -22,12 +23,16 @@ running on an own device of that organization, ADR-904 decisions 5 and 13). What
 - `host status`: the hub's view (switch, last seen, connected, releases) and the laptop's gate.
 - `host release --wg <id> [--off]`: release the bridge to a workgroup or take it back.
 - `host confirm on|off`: the confirmation per operation (on by default).
-- `host allow --task <id> --category shell|files --minutes <n>` and `host revoke [--task <id>]`: standing permissions.
+- `host allow --task <id> --category shell|files|applescript|browser --minutes <n>` and `host revoke [--task <id>]`:
+  standing permissions.
 
 `host.exec` runs `/bin/sh -c <command>` in the working directory (default the home directory), with standard input,
 a timeout (default 60 s) and each output stream kept to its first
-`MAX_OUTPUT` bytes (`MAX_ANSWER_BYTES` for the whole sealed answer). `host.file` reads or writes one file of at most
-`MAX_FILE` bytes of a regular file. Paths are absolute or start with `~/`.
+`MAX_OUTPUT` bytes (`MAX_ANSWER_BYTES` for the whole sealed answer). `host.applescript` runs an AppleScript of at most
+`MAX_SCRIPT` characters with `osascript` (`run_script`), with the same timeout, output and stopping; the question
+shows the whole script, line by line. `host.file` reads or writes one file of at most
+`MAX_FILE` bytes of a regular file. Paths are absolute or start with `~/`. `host.browser.*` drives a tab of its own in
+the owner's Chrome through the developer protocol the owner opened on this computer's loopback (`hostchrome`).
 
 The bridge waits for a command until it has ended and closed its output, never past the timeout or a switch off: then
 it stops the command's process group, every descendant it saw (also one that left the group with `setsid`) and, on
@@ -53,7 +58,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, cast
 
-from agent_platform import eventio, hostgate
+from agent_platform import eventio, hostchrome, hostgate
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -82,10 +87,15 @@ PREVIEW = 2000
 SECRET_ENVIRONMENT = ("AGENT_PLATFORM_", "AGENT_HUB_")
 """Prefixes of the agent tool's own variables (its recovery code, keys and settings): never in a command's
 environment."""
-TYPES = ("host.exec", "host.file")
+TYPES = ("host.exec", "host.file", "host.applescript", *hostgate.BROWSER_TYPES)
 ANSWER_KIND = "host.answer"
 PARAMS_KIND = "host.params"
 SHELL = "/bin/sh"
+OSASCRIPT = hostgate.OSASCRIPT
+"""The program that runs an AppleScript (`host.applescript`); tests put a double in its place."""
+MAX_SCRIPT = 8192
+"""Characters of an AppleScript (`params_host_applescript`), as many as a `host.exec` command: the owner's question
+shows the whole script."""
 PROC = "/proc"
 """Where Linux lists its processes (`processes`, `pipe_holders`); on macOS `ps` lists them."""
 
@@ -326,12 +336,37 @@ def run_command(
     timeout = _int(params, "timeout_seconds", 1, 600, DEFAULT_TIMEOUT)
     stdin = (_text(params, "stdin", 65536) or "").encode()
     _require_dir(cwd)
+    return _execute([SHELL, "-c", command], cwd, stdin, timeout, watch)
+
+
+def run_script(
+    home: Home, params: Mapping[str, Any], user_home: Path, watch: hostgate.OffWatch | None = None
+) -> dict[str, Any]:
+    """`host.applescript` in the owner's account (ADR-904 stage S4b): `OSASCRIPT` reads the script from its standard
+    input - never from a file or an argument - in the home directory, with the same timeout, bounded output, off
+    watch and stopping as `host.exec` (`_execute`). The script is refused before it runs when it reaches the keychain,
+    a hardware key or a credential tool (`hostgate.refused_script`, best effort). A computer without `OSASCRIPT` (no
+    macOS) answers `failed`."""
+    watch = watch or hostgate.OffWatch(home)
+    script = _text(params, "script", MAX_SCRIPT)
+    if not script or "\x00" in script:
+        raise Refusal("invalid")
+    if hostgate.refused_script(script):
+        raise Refusal("refused_tool")
+    timeout = _int(params, "timeout_seconds", 1, 600, DEFAULT_TIMEOUT)
+    _require_dir(user_home)
+    return _execute([OSASCRIPT], user_home, script.encode(), timeout, watch)
+
+
+def _execute(argv: list[str], cwd: Path, stdin: bytes, timeout: int, watch: hostgate.OffWatch) -> dict[str, Any]:
+    """Run `argv` in `cwd` with `stdin` (module docstring: one `select` loop, never past the timeout or a switch off,
+    the whole family stopped); the result of `result_host_exec`."""
     if watch.off(now=True):
         raise Refusal(hostgate.OFF)
     started = time.monotonic()
     try:
         process = subprocess.Popen(
-            [SHELL, "-c", command],
+            argv,
             cwd=cwd,
             env=environment(os.environ),
             stdin=subprocess.PIPE,
@@ -581,7 +616,60 @@ def _block(label: str, value: object) -> str:
     return f"{label} ({len(text)} characters): {shown}{more}"
 
 
-def describe(request: Mapping[str, Any], params: Mapping[str, Any]) -> str:
+SCRIPT_MARK = "  | "
+"""The start of each line of a script in the question: a script's own line can never look like another field."""
+
+
+APPLESCRIPT_LINE_ENDS = re.compile("(\r\n|\r|\n)")
+"""Where AppleScript ends a line: a line feed, a lone carriage return or both."""
+JAVASCRIPT_LINE_ENDS = re.compile("(\r\n|\r|\n|\u2028|\u2029)")
+"""Where JavaScript ends a line (ECMAScript LineTerminatorSequence): also a lone carriage return and the line and
+paragraph separators U+2028 and U+2029, which end a `//` comment as a line feed does."""
+
+
+def _script_lines(script: str, label: str = "Script", ends: re.Pattern[str] = APPLESCRIPT_LINE_ENDS) -> list[str]:
+    """The whole script for the question (ADR-904 stage S4b: the owner sees everything that runs): its size, then each
+    of its lines after `SCRIPT_MARK`, escaped (`visible`), and the line's end written out after it (`\\n`, `\\r`,
+    `\\r\\n`, `\\u{2028}`, `\\u{2029}`). A line ends at every line terminator of the language (`ends`), so code after a
+    line comment that a lone carriage return or a line separator ends stands on a marked line of its own, never inside
+    the comment's line (Review 1 of #1044 at ff31704, defect 2); a backslash of the script itself is doubled, so a
+    written-out end cannot be faked."""
+    parts = ends.split(script)
+    lines, terminators = parts[0::2], [*parts[1::2], ""]
+    shown = [f"{label} ({len(script)} characters, {len(lines)} lines):"]
+    shown.extend(SCRIPT_MARK + visible(line) + visible(end) for line, end in zip(lines, terminators, strict=True))
+    return shown
+
+
+BROWSER_ACTIONS = {
+    "host.browser.navigate": "open a page in your Chrome (signed in as you).",
+    "host.browser.snapshot": "read the page of its tab in your Chrome.",
+    "host.browser.click": "click on the page of its tab in your Chrome (signed in as you).",
+    "host.browser.type": "type into the page of its tab in your Chrome (signed in as you).",
+    "host.browser.evaluate": "run JavaScript in the page of its tab in your Chrome (it reads what the page reads).",
+    "host.browser.screenshot": "take a picture of the page of its tab in your Chrome.",
+}
+
+
+def _browser_lines(op_type: str, params: Mapping[str, Any], home: Home | None = None) -> list[str]:
+    """The question of a `host.browser.*` operation: what it does and every parameter, escaped (`visible`); the
+    expression of `evaluate` whole, line by line like a script; the address it first requests again when the bridge's
+    tab has one kept (`hostchrome.reopening`, Review 1 pass 10 of #1044)."""
+    lines = [BROWSER_ACTIONS[op_type]]
+    again = None if home is None else hostchrome.reopening(home, op_type)
+    if again is not None:
+        lines.append(f"First it requests again the page the last operation showed: {visible(again)}")
+    for name in ("url", "target", "wait_until", "clear", "submit", "full_page", "snapshot"):
+        if name in params:
+            lines.append(f"{name.replace('_', ' ').capitalize()}: {visible(params[name])}")
+    if "text" in params:
+        lines.append(_block("Text", params["text"]))
+    if "expression" in params:
+        lines.extend(_script_lines(str(params["expression"]), "JavaScript", JAVASCRIPT_LINE_ENDS))
+    return lines
+
+
+def describe(request: Mapping[str, Any], params: Mapping[str, Any], home: Home | None = None) -> str:
     """The question to the owner (only on the laptop): the task, the operation and everything it carries - the whole
     command, the working directory, the size and the start of standard input or of the content to write - with every
     invisible or control character escaped (`visible`), so nothing can hide behind padding or a reordered line."""
@@ -592,6 +680,11 @@ def describe(request: Mapping[str, Any], params: Mapping[str, Any]) -> str:
         lines.append(f"Directory: {visible(params.get('cwd', '~/'))}")
         if "stdin" in params:
             lines.append(_block("Input", params["stdin"]))
+    elif request["type"] == "host.applescript":
+        lines.append("run an AppleScript in your account (it can control your apps).")
+        lines.extend(_script_lines(str(params.get("script", ""))))
+    elif request["type"] in hostgate.BROWSER_TYPES:
+        lines.extend(_browser_lines(request["type"], params, home))
     elif params.get("action") == "write":
         lines.append(f"write the file {visible(params.get('path'))}.")
         lines.append(_block(f"Content ({visible(params.get('encoding', 'utf8'))})", params.get("content", "")))
@@ -617,16 +710,13 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
         if not hostgate.first_hand_over(home, str(request["operation_id"]), moment):
             raise Refusal("unverified")  # a request handed over again never runs twice
         settings = hostgate.load(home)
-        if request["type"] == "host.exec" and hostgate.refused_command(str(params.get("command", ""))):
+        if _refused(request["type"], params):
             raise Refusal("refused_tool")
         if settings.confirm and not hostgate.permitted(settings, str(request["task_id"]), request["type"], _now()):
-            said = hostgate.ask(home, environ, describe(request, params), watch=watch)
+            said = hostgate.ask(home, environ, describe(request, params, home), watch=watch)
             if said != hostgate.ALLOW:
                 raise Refusal(hostgate.OFF if said == hostgate.OFF else "denied")
-        if request["type"] == "host.exec":
-            result = bounded(run_command(home, params, user_home, watch))
-        else:
-            result = file_operation(params, user_home, home.path)
+        result = _carried_out(account, request, params, environ=environ, user_home=user_home, watch=watch)
     except Refusal as refusal:
         if refusal.reason != hostgate.OFF:
             _answer(account, request, {"reason": refusal.reason})
@@ -650,6 +740,40 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
         return "failed"
     _answer(account, request, {"answer": sealed})
     return "ok"
+
+
+def _refused(op_type: str, params: Mapping[str, Any]) -> bool:
+    """Refused before the owner is asked (`hostgate`'s lists, best effort): a command or a script of a credential tool,
+    a script that reaches the keychain or a hardware key; the carrying out checks again."""
+    if op_type == "host.exec":
+        return hostgate.refused_command(str(params.get("command", "")))
+    if op_type == "host.applescript":
+        return hostgate.refused_script(str(params.get("script", "")))
+    return False
+
+
+def _carried_out(
+    account: Account,
+    request: Mapping[str, Any],
+    params: Mapping[str, Any],
+    *,
+    environ: Mapping[str, str],
+    user_home: Path,
+    watch: hostgate.OffWatch,
+) -> dict[str, Any]:
+    """The operation carried out after the gate let it pass: its result, or a `Refusal`."""
+    home = account.home
+    op_type = request["type"]
+    if op_type == "host.exec":
+        return bounded(run_command(home, params, user_home, watch))
+    if op_type == "host.applescript":
+        return bounded(run_script(home, params, user_home, watch))
+    if op_type == "host.file":
+        return file_operation(params, user_home, home.path)
+    try:
+        return hostchrome.operate(home, op_type, params, environ=environ, user_home=user_home, watch=watch)
+    except hostchrome.Unavailable as refused:
+        raise Refusal(refused.reason) from None
 
 
 def _answer(account: Account, request: Mapping[str, Any], body: Mapping[str, Any]) -> None:
@@ -750,6 +874,8 @@ def serve(
     error of one request ends the bridge."""
     home = account.home
     home.ensure_dir()
+    owner_home = user_home or Path.home()
+    close_browser(home, environ, owner_home)  # a tab left from an earlier run never runs on (defect A)
     if respect_off:
         if not hub_holds_on(account, once=once, sleep=sleep):
             return {"enabled": False, "stopped": "off", "handled": {}}
@@ -762,6 +888,7 @@ def serve(
     while True:
         if hostgate.is_off(home):
             reason = "off"
+            close_browser(home, environ, owner_home)  # the bridge's tab and its popups end with it
             break
         found = _polled(account, once)
         if found is None:
@@ -772,11 +899,12 @@ def serve(
             # LaunchAgent's restart with `--respect-off` does not serve again
             hostgate.off_marker(home).touch(mode=0o600)
             reason = "switched_off"
+            close_browser(home, environ, owner_home)
             break
         request = found.get("request")
         if isinstance(request, dict) and _request_ok(request):
             try:
-                outcome = handle(account, environ, request, user_home or Path.home())
+                outcome = handle(account, environ, request, owner_home)
             except PlatformError:
                 if once:
                     raise
@@ -824,10 +952,19 @@ def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return serve(account, context.environ, once=args.once, respect_off=args.respect_off)
 
 
+def close_browser(home: Home, environ: Mapping[str, str], user_home: Path) -> None:
+    """Close the bridge's Chrome tab and its popups (`hostchrome.close_all`): at `host off` and when the bridge starts
+    or stops serving, so no page an operation opened keeps running signed in as the owner (Review 1 pass 2 of #1044 at
+    eb18f64, defect A). A failure here never stops the switch."""
+    with contextlib.suppress(Exception):
+        hostchrome.close_all(home, environ, user_home)
+
+
 def _off(account: Account, args: Any, context: Context) -> dict[str, Any]:
     home = account.home
     home.ensure_dir()
     hostgate.off_marker(home).touch(mode=0o600)
+    close_browser(home, context.environ, Path.home())
     return switch(account, False)
 
 
@@ -922,12 +1059,12 @@ def register(tree: Tree) -> None:
         group,
         "allow",
         _allow,
-        "a standing permission for one task's shell or file operations for a limited time",
+        "a standing permission for one task's shell, file, AppleScript or Chrome operations for a limited time",
         example="agent-platform host allow --task <task_id> --category shell --minutes 30",
         words="erlauben erlaubnis dauerhaft permission allow " + words,
     )
     sub.add_argument("--task", required=True, help="the task ID")
-    sub.add_argument("--category", required=True, choices=("shell", "files"))
+    sub.add_argument("--category", required=True, choices=tuple(dict.fromkeys(hostgate.CATEGORIES.values())))
     sub.add_argument("--minutes", required=True, type=int, help=f"1-{hostgate.MAX_PERMISSION_MINUTES}")
     sub = tree.command(
         group,

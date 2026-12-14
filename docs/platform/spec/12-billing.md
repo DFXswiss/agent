@@ -81,7 +81,8 @@ has no account).
   `standard`, to its session – through the same extension point; without credit no browser opens and an open one is
   closed (`credit_exhausted`).
 - `runtime` (new): `{session_id, vm_id, vm_kind: "session"|"work", size, from, to, runtime_ms}` with `0 < runtime_ms ≤
-  to − from` (ms) and `runtime_ms ≤ 3 600 000`, `to` at most 300 s after the receive time. Scope: a session of an
+  to − from` (ms), `runtime_ms ≤ 3 600 000` and `to − from ≤` one hour (ADR-1010 §4), `to` at most 300 s after the
+  receive time. Scope: a session of an
   org the device serves (`403 forbidden` otherwise, `404 not_found` for an unknown session). Charged only when the
   pushing device is a platform device. The runner sends it only to a hub whose device state has `billing.api`.
   From `billing.api` 2 (ADR-477 §7) the item carries the VM's `cpus`, `memory_mib` and `disk_gib` (none for a Mac),
