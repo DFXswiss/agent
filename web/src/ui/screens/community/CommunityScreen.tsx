@@ -246,7 +246,8 @@ export function CommunityScreen() {
       )}
       {phase === 'absent' && <p data-testid="community.absent">{t('community.absent')}</p>}
       {phase === 'error' && (
-        <Failure code={code!} onRetry={() => void engine.start()} testId="community.error" retryId="community.retry" />
+        // "Try again" is a new read of the visit, which starts the client again
+        <Failure code={code!} onRetry={visit.retry} testId="community.error" retryId="community.retry" />
       )}
       {phase === 'ready' && failed !== null && (
         <Failure code={failed} onRetry={visit.retry} testId="community.read-error" retryId="community.read-retry" />

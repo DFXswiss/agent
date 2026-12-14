@@ -624,13 +624,26 @@ export class Community {
 
   /**
    * Reads the shown messages again from the oldest one on, and every newer one (a visit of the screen, 06-web.md
-   * section 12.2a: removals, actions and figures as the hub holds them now); without a shown message, like `pullNew`.
+   * section 12.2a: removals, actions and figures as the hub holds them now; after the reader's moderator role changed,
+   * the hub's `actions` of every row). The pages of the shown window are asked for side by side (the `seq` of the
+   * community is gapless, so `after=` steps of `PULL` cover it); a full last page pulls on from its end. Without a
+   * shown message, like `pullNew`; one read at a time, like the pulls.
    */
   readShown(): Promise<void> {
-    return this.#pulling(() => {
-      const oldest = this.#state.messages[0]?.seq;
-      return oldest === undefined ? this.#newest() : oldest - 1;
-    });
+    this.#pull = this.#pull.catch(() => undefined).then(() => this.#readShown());
+    return this.#pull;
+  }
+
+  async #readShown(): Promise<void> {
+    const shown = this.#state.messages;
+    if (shown.length === 0) return this.#pullFrom(this.#newest());
+    const newest = shown[shown.length - 1]!.seq;
+    const starts: number[] = [];
+    // every window of the shown messages, and the one after the newest when the last window ends with it
+    for (let after = shown[0]!.seq - 1; after <= newest; after += PULL) starts.push(after);
+    const pages = await Promise.all(starts.map((after) => this.#page(`after=${after}&limit=${PULL}`, () => ({}))));
+    const last = pages[pages.length - 1]!;
+    if (last.length === PULL) await this.#pullFrom(last[last.length - 1]!.seq);
   }
 
   /** The `seq` after which new messages start: the newest one known, before the first page the hub's head. */
@@ -639,12 +652,9 @@ export class Community {
     return Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
   }
 
-  /**
-   * Reads the loaded messages again from the oldest one on, so every row carries the hub's current `actions` (after
-   * the reader's moderator role changed; one pull at a time, like `pullNew`).
-   */
+  /** The loaded messages again, so every row carries the hub's current `actions` (`readShown`). */
   #reload(): Promise<void> {
-    return this.#pulling(() => (this.#state.messages[0]?.seq ?? 1) - 1);
+    return this.readShown();
   }
 
   #pulling(from: () => number): Promise<void> {

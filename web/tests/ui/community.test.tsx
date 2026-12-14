@@ -196,6 +196,12 @@ describe('community screen states', () => {
     expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'false');
     // the start error carries the catalog's title and text, like the failed read of a visit
     expect(screen.getByTestId('community.error').querySelectorAll('p')).toHaveLength(2);
+    // "Try again" starts the client again as a read of the visit: once it is ready, the visit is read
+    w.spies.start.mockImplementation(async () => ready(w.store));
+    fireEvent.click(screen.getByTestId('community.retry'));
+    await waitFor(() => expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'true'));
+    expect(w.spies.start).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('community.error')).toBeNull();
   });
 
   it('reads the state and the shown messages again at every visit of a running client, showing what it holds meanwhile', async () => {

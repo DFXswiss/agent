@@ -395,6 +395,41 @@ describe('reading', () => {
     expect(state(A).messages.map((m) => m.seq)).toEqual(Array.from({ length: 51 }, (_, index) => 11 + index));
   });
 
+  it('asks for every page of the shown window side by side, and pulls on after a full last page', async () => {
+    const hub = new CommunityHub();
+    const a = await hub.user();
+    await seedKey(hub, a, random(32));
+    for (let i = 0; i < 260; i += 1) hub.insert(a.id, null);
+    const A = connect(hub, a);
+    await A.engine.start();
+    for (let i = 0; i < 4; i += 1) await A.engine.loadOlder();
+    expect(state(A).messages.map((m) => m.seq)).toEqual(Array.from({ length: 250 }, (_, index) => 11 + index));
+    // no answer before every page was asked for
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    hub.answer.set('GET /v1/community/messages', (result) => held.then(() => result));
+    hub.calls.length = 0;
+    const reading = A.engine.readShown();
+    await until(() => hub.calls.length === 3);
+    expect(hub.calls).toEqual([
+      'GET /v1/community/messages?after=10&limit=100',
+      'GET /v1/community/messages?after=110&limit=100',
+      'GET /v1/community/messages?after=210&limit=100',
+    ]);
+    release();
+    await reading;
+    // 150 newer ones: the last window is full, so the read pulls on from its end
+    hub.answer.delete('GET /v1/community/messages');
+    for (let i = 0; i < 150; i += 1) hub.insert(a.id, null);
+    hub.calls.length = 0;
+    await A.engine.readShown();
+    expect(hub.calls.slice(3)).toEqual([
+      'GET /v1/community/messages?after=310&limit=100',
+      'GET /v1/community/messages?after=410&limit=100',
+    ]);
+    expect(state(A).messages.at(-1)!.seq).toBe(410);
+  });
+
   it('shows a removal another browser made while no frame arrived once the shown messages are read again', async () => {
     const { hub, a, A, raw } = await withHolder();
     const row = await hub.sealed(a, raw, body('Anna', 'x'));
