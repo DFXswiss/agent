@@ -197,15 +197,16 @@ function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly
 }
 
 /** The state in words with its tone (module comment); `data-at` is the hub's time of an outcome. */
-function StateWord({ display }: { readonly display: PullDisplay }) {
+function StateWord({ display, hideOpen }: { readonly display: PullDisplay; readonly hideOpen: boolean }) {
   const { t } = useI18n();
   const reason = useReason();
   const state = stateOf(display);
   return (
     <span
-      // "Open" is what every row of the workgroup's list is: said to a screen reader, not shown on each row; the
-      // conflict state beside it carries what differs
-      className={state === 'open' ? 'sr-only' : 'inline-flex shrink-0'}
+      // "Open" is what every row of the workgroup's list is (it lists the open links only): there it is said to a
+      // screen reader, not shown on each row, and the conflict state beside it carries what differs; the task's tab
+      // lists every link of the task, so it shows the word (Review 2, defect 3)
+      className={hideOpen && state === 'open' ? 'sr-only' : 'inline-flex shrink-0'}
       data-testid="pulls.state"
       data-state={state}
       data-at={display.kind === 'ended' ? display.at : undefined}
@@ -361,7 +362,7 @@ export function PullRow({
           </div>
         )}
         <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-3">
-          {pull !== null && <StateWord display={display} />}
+          {pull !== null && <StateWord display={display} hideOpen={showTask} />}
           {conflict !== null && (
             <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
               <StateLabel

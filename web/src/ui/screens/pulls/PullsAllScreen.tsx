@@ -13,7 +13,7 @@ import { AUTO_FILTERS, matchesFilters, needRank, STATE_FILTERS } from '../../../
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
 import { useI18n } from '../../i18n';
-import { type LinkEntry, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
@@ -31,8 +31,19 @@ const matches = (entry: LinkEntry, values: Readonly<Record<string, string>>): bo
 function All({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
   const { org, wg, writer } = scope;
-  const links = useLinks(org, wg, null);
+  const locked = useLocked(org, wg);
+  // read once the workgroup's key is there: a body read without it never opens (Review 2, defect 1)
+  const links = useLinks(org, wg, null, !locked);
   const { list, items } = links;
+  // a failure after rows were loaded (a failed "Load more" or new read) stands above them (Review 2, defect 2)
+  const failedAbove = !locked && list.status === 'error' && items.length > 0;
+  const intro =
+    scope.workgroups.length > 1 || failedAbove ? (
+      <>
+        <Levels scope={scope} all />
+        {failedAbove && <LinkError links={links} />}
+      </>
+    ) : undefined;
   const entries = useMemo(
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
     [items, org, writer],
@@ -60,12 +71,11 @@ function All({ scope }: { readonly scope: PullsScope }) {
     ],
     [t],
   );
-  const locked = useLocked(org, wg);
   return (
     <FullListPage<LinkEntry>
       title={t('pulls.all.title', { wg: scope.wgName(wg) })}
       back={{ to: scope.path(wg), label: t('pulls.all.back') }}
-      {...(scope.workgroups.length > 1 && { intro: <Levels scope={scope} all /> })}
+      {...(intro !== undefined && { intro })}
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}

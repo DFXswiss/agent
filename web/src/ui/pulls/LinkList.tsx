@@ -41,8 +41,12 @@ export interface Links {
   readonly reload: () => void;
 }
 
-/** The links of `wg` (of one task with `task`), the first page loaded when the list is shown (module comment). */
-export function useLinks(org: string, wg: string, task: string | null): Links {
+/**
+ * The links of `wg` (of one task with `task`), the first page loaded when the list is shown (module comment). With
+ * `read` false (the workgroup is being unlocked: no key of its current epoch, ADR-058 section 2) nothing is read, since
+ * no body could be opened; the first page is read once `read` turns true.
+ */
+export function useLinks(org: string, wg: string, task: string | null, read = true): Links {
   const { app } = useAppEnv();
   const key = listKey(wg, task);
   const list = useStore((state) => linkList(state.pulls, key), app.store);
@@ -50,24 +54,34 @@ export function useLinks(org: string, wg: string, task: string | null): Links {
   const items = useStore(select, app.store);
   const more = useCallback(() => void loadLinks(app.tasks, org, wg, task, true), [app, org, wg, task]);
   const reload = useCallback(() => void loadLinks(app.tasks, org, wg, task), [app, org, wg, task]);
-  useEffect(() => reload(), [reload]);
+  useEffect(() => {
+    if (read) reload();
+  }, [reload, read]);
   return { list, items, more, reload };
+}
+
+/** The load error with "Try again" (also above rows loaded before, after a failed "Load more" or a failed new read). */
+export function LinkError({ links }: { readonly links: Links }) {
+  const { t, error } = useI18n();
+  const { list } = links;
+  if (list.status !== 'error') return null;
+  return (
+    <div className="flex flex-col gap-2" role="alert" data-testid="pulls.error.list" data-code={list.code!}>
+      <p className="text-sm text-red-800">{t('pulls.load-failed', { reason: error(list.code!).title })}</p>
+      <button type="button" className={BUTTON} onClick={links.reload} data-testid="pulls.reload">
+        {t('pulls.reload')}
+      </button>
+    </div>
+  );
 }
 
 /** The load error with "Try again", the loading text before the first page, and the empty text of a read list. */
 export function LinkState({ links, empty }: { readonly links: Links; readonly empty: string }) {
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const { list, items } = links;
   return (
     <>
-      {list.status === 'error' && (
-        <div className="flex flex-col gap-2" role="alert" data-testid="pulls.error.list" data-code={list.code!}>
-          <p className="text-sm text-red-800">{t('pulls.load-failed', { reason: error(list.code!).title })}</p>
-          <button type="button" className={BUTTON} onClick={links.reload} data-testid="pulls.reload">
-            {t('pulls.reload')}
-          </button>
-        </div>
-      )}
+      <LinkError links={links} />
       {list.status === 'loading' && items.length === 0 && (
         <p className="text-sm text-gray-600" data-testid="pulls.loading">
           {t('pulls.loading')}

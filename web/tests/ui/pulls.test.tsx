@@ -1743,6 +1743,51 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(await screen.findByTestId('pulls.screen')).toBeInTheDocument();
   });
 
+  it('shows a failed "Load more" of the full list above the rows it loaded, with "Try again"', async () => {
+    // Review 2, defect 2: the failure of a further page must not hide behind the rows read before
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const first = await sealedRow(t, { task: TASK, ref: A });
+    const second = await sealedRow(t, { task: TASK, ref: B });
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (!target.includes('cursor=')) return { items: [first], next_cursor: 'c1' };
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: [second], next_cursor: null };
+    });
+    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await screen.findByTestId('pulls.item');
+    fireEvent.click(await screen.findByTestId('pulls.all.rows.load-more'));
+    const failed = await screen.findByTestId('pulls.error.list');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(within(screen.getByTestId('pulls.all.intro')).getByTestId('pulls.error.list')).toBe(failed);
+    expect(screen.getAllByTestId('pulls.item')).toHaveLength(1);
+    // "Try again" reads the list anew
+    fail = false;
+    fireEvent.click(screen.getByTestId('pulls.reload'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
+    fireEvent.click(await screen.findByTestId('pulls.all.rows.load-more'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+  });
+
+  it('shows the word "Open" in the task tab, which lists every link of its task, and hides it in the open list', async () => {
+    // Review 2, defect 3
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    const tabState = await within(await screen.findByTestId('task.pulls')).findByTestId('pulls.state');
+    expect(tabState).toHaveTextContent('Open');
+    expect(tabState).not.toHaveClass('sr-only');
+    cleanup();
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const listState = await within(await screen.findByTestId('pulls.item')).findByTestId('pulls.state');
+    expect(listState).toHaveTextContent('Open');
+    expect(listState).toHaveClass('sr-only');
+  });
+
   it('says Task and Workgroup in German, never Aufgabe or Arbeitsgruppe (C10, D-796-2)', () => {
     // Review 1, defect 1: the measured defect of WP-6, "Aufgabe" and "Arbeitsgruppe" beside "Task" and "Workgroup"
     const old = Object.entries(pullsDe as Record<string, string>).filter(([, text]) =>
@@ -1756,7 +1801,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // Review 1, defect 3: a link is sealed with the key of the current epoch, so "Link a pull request" waits for it
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    const reads = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
     const keys = t.store.getState().orgs.byId[t.org]!.keys;
     const setKeys = (value: typeof keys) =>
       t.store.update('orgs', (orgs) => ({
@@ -1778,13 +1825,17 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('pulls.all.back')).toBeInTheDocument();
     expect(screen.getByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
-    expect(screen.queryByTestId('pulls.empty')).toBeNull();
-    // with the key the list and the control come
+    expect(screen.queryByTestId('pulls.item')).toBeNull();
+    // nothing is read without the key: no body could be opened (Review 2, defect 1)
+    expect(reads()).toBe(0);
+    // with the key the list is read, its rows open, and the control comes
     act(() => setKeys(keys));
-    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+    expect(await screen.findByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7');
+    expect(screen.queryByTestId('pulls.unavailable')).toBeNull();
     expect(screen.queryByTestId('unlocking')).toBeNull();
     act(() => void router.navigate(`/o/${t.org}/pulls`));
     expect(await screen.findByTestId('pulls.link.open')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7'));
   });
 
   it('shows the full list of another workgroup, its load error and its empty state, and hides an unreadable one', async () => {

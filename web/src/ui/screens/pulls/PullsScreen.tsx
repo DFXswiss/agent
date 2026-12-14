@@ -82,7 +82,9 @@ function LinkControl({ scope }: { readonly scope: PullsScope }) {
 function Landing({ scope }: { readonly scope: PullsScope }) {
   const { t, locale } = useI18n();
   const { org, wg, writer } = scope;
-  const links = useLinks(org, wg, null);
+  const locked = useLocked(org, wg);
+  // read once the workgroup's key is there: a body read without it never opens (Review 2, defect 1)
+  const links = useLinks(org, wg, null, !locked);
   const { list, items } = links;
   const entries = useMemo(
     () =>
@@ -111,7 +113,6 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
     // each figure counts the loaded rows only while the hub has a further page
     ...(partial && { hint: t('pulls.summary.partial') }),
   });
-  const locked = useLocked(org, wg);
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="pulls.screen" data-wg={wg}>
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
