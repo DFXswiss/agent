@@ -7,20 +7,25 @@
 // it sends it and shows that message. The size names `standard`, `large` and `xlarge` are gone from every input;
 // records written before keep them as history and every reader still shows them (`OLD_SIZES`).
 
+// The values below are those of the package catalogue `contracts/vm/packages.json` (the single source), kept equal to
+// it by `tests/core/vmsize.test.ts` (the vector pattern of `contracts/tasks/agent-name.json`); the sizes and the
+// sentence are derived from them, never typed by hand.
 export const VM_SIZE_INVALID = 'vm_size_invalid';
 export const MIN_CPUS = 1;
 export const MAX_CPUS = 12;
-/** The 12 sizes, in cores. */
-export const VM_CPUS = Array.from({ length: MAX_CPUS }, (_, index) => index + MIN_CPUS);
+/** The sizes on offer, in cores. */
+export const VM_CPUS = Array.from({ length: MAX_CPUS - MIN_CPUS + 1 }, (_, index) => index + MIN_CPUS);
 export const MIB_PER_CPU = 2048;
-export const GIB_PER_CPU = 2;
-/** The disk of one package in GiB (owner decision of 2026-12-14): the one place to change it. */
+export const GIB_PER_CPU = MIB_PER_CPU / 1024;
+/** The disk of one package in GiB (owner decision of 2026-12-14). */
 export const DISK_GIB_PER_CPU = 15;
 /** The cores a workgroup that existed before the packages got, and the value the creation form shows first. */
 export const SESSION_VM_CPUS_DEFAULT = 4;
+const PAIRS = VM_CPUS.map((cpus) => `${cpus}/${GIB_PER_CPU * cpus}`);
+/** The fixed sentence of `vm_size_invalid` (`message` of the catalogue). */
 export const VM_SIZE_SENTENCE =
-  'A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, ' +
-  '7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).';
+  `A VM size is the number of CPU cores, ${MIN_CPUS} to ${MAX_CPUS}; RAM is twice the cores in GiB: ` +
+  `${PAIRS.slice(0, -1).join(', ')} or ${PAIRS[PAIRS.length - 1]} (cores/GiB).`;
 /** The size names of records written before the packages, with their cores (history only). */
 export const OLD_SIZES = { standard: 4, large: 8, xlarge: 12 } as const;
 export type OldSize = keyof typeof OLD_SIZES;

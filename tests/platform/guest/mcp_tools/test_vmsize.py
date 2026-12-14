@@ -1,13 +1,15 @@
-"""The size of a VM in the requests of a session (owner rule of 2026-12-14, `agent_guest.vmsize`): packages of 1 CPU
-core and 2 GiB RAM, `cpus` 1 to 12 the only size input; a size name or `cpus` outside 1 to 12 is `vm_size_invalid`
-with the fixed sentence and one reason, before anything is forwarded (`workvm_exec`, `workvm_browse`) or as the local
-check of `request_operation` (`workvm.request`, `test.run`)."""
+"""The size of a VM in the requests of a session (owner rules of 2026-12-14, `agent_guest.vmsize`) against the package
+catalogue `contracts/vm/packages.json`, the single source: `cpus` within its bounds is the only size input; a size
+name or `cpus` outside them is `vm_size_invalid` with its sentence and one reason, before anything is forwarded
+(`workvm_exec`, `workvm_browse`) or as the local check of `request_operation` (`workvm.request`, `test.run`). No size
+is typed here: they all come from the catalogue."""
 
 from __future__ import annotations
 
 import json
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,15 +24,16 @@ from tests.platform.guest.mcp_tools.conftest import FakeRunner, forwarded
 
 Runner = Callable[..., FakeRunner]
 
-SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
-    "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
+CATALOGUE: dict[str, Any] = json.loads(
+    (Path(__file__).resolve().parents[4] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
+LOW, HIGH = int(CATALOGUE["cores_min"]), int(CATALOGUE["cores_max"])
+SENTENCE = str(CATALOGUE["message"])
 TEST_RUN = {"kind": "unit", "command": "pytest tests/test_x.py"}
 REQUEST = {"command": "bash scripts/ci.sh"}
 REFUSED: list[tuple[dict[str, Any], str]] = [
-    ({"cpus": 0}, "cores out of range: 0"),
-    ({"cpus": 13}, "cores out of range: 13"),
+    ({"cpus": LOW - 1}, f"cores out of range: {LOW - 1}"),
+    ({"cpus": HIGH + 1}, f"cores out of range: {HIGH + 1}"),
     ({"cpus": -1}, "cores out of range: -1"),
     ({"cpus": True}, "cores out of range: true"),
     ({"cpus": 4.5}, "cores out of range: 4.5"),
@@ -49,13 +52,16 @@ def tool_json(result: dict[str, Any]) -> Any:
     return json.loads(item["text"])
 
 
-def test_the_sentence_is_the_fixed_one() -> None:
+def test_the_guest_is_the_catalogue() -> None:
+    assert (vmsize.MIN_CPUS, vmsize.MAX_CPUS) == (LOW, HIGH)
+    expected = (CATALOGUE["memory_mib_per_core"], CATALOGUE["error_code"])
+    assert expected == (vmsize.MIB_PER_CPU, vmsize.CODE)
     assert vmsize.SENTENCE == SENTENCE
     assert vmsize.message("cores missing") == f"{SENTENCE} cores missing"
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
-def test_the_twelve_sizes_are_accepted(cpus: int) -> None:
+@pytest.mark.parametrize("cpus", range(LOW, HIGH + 1))
+def test_every_size_of_the_catalogue_is_accepted(cpus: int) -> None:
     assert vmsize.valid_cpus(cpus)
     assert vmsize.reason({"cpus": cpus}) is None
     for kind, params in (("test.run", TEST_RUN), ("workvm.request", REQUEST)):
@@ -99,7 +105,7 @@ def test_the_local_check_refuses_a_wrong_size_first(schemas: SchemaSet, given: d
     assert error == {"code": "vm_size_invalid", "message": f"{SENTENCE} {why}"}
 
 
-@pytest.mark.parametrize("cpus", [1, 4, 12])
+@pytest.mark.parametrize("cpus", [LOW, HIGH])
 def test_the_local_check_passes_the_allowed_sizes(schemas: SchemaSet, cpus: int) -> None:
     assert request_operation.local_check(schemas, "test.run", {**TEST_RUN, "cpus": cpus}) is None
     assert request_operation.local_check(schemas, "workvm.request", {**REQUEST, "cpus": cpus}) is None
@@ -108,7 +114,7 @@ def test_the_local_check_passes_the_allowed_sizes(schemas: SchemaSet, cpus: int)
 @pytest.mark.parametrize("tool", ["workvm_exec", "workvm_browse"])
 @pytest.mark.parametrize(
     ("given", "why"),
-    [({"cpus": 0}, "cores out of range: 0"), ({"size": "xlarge"}, "size names are gone: xlarge")],
+    [REFUSED[1], ({"size": "xlarge"}, "size names are gone: xlarge")],
 )
 def test_a_work_vm_tool_with_a_wrong_size_is_refused_and_not_forwarded(
     *,

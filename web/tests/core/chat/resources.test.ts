@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { resources } from '../../../src/core/chat/shape';
 import { parseTestRun, parseTestRunResult } from '../../../src/core/chat/testrun';
 import { parseWorkvmRun, parseWorkvmState, resourcesText } from '../../../src/core/chat/workvm';
+import { VM_CPUS } from '../../../src/core/vmsize';
 
 const declared = { cpus: 8, memory_mib: 16384, disk_gib: null, sources: ['ci.sh:2'] };
 const valid = {
@@ -80,7 +81,7 @@ describe('workvm_resources', () => {
     expect(parseTestRun({ ...body, resources: null })).toBeNull();
     // VM packages (owner rule of 2026-12-14): a run written since names its cores, memory and disk, no size name
     const { size: _size, ...plain } = body;
-    for (const cpus of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    for (const cpus of VM_CPUS)
       expect(parseTestRun({ ...plain, cpus, memory_mib: 2048 * cpus, disk_gib: 50 })).not.toBeNull();
     expect(parseTestRun(plain)).toBeNull();
     expect(parseTestRun({ ...plain, cpus: 13, memory_mib: 26624, disk_gib: 200 })).toBeNull();

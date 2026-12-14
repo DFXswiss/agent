@@ -1,18 +1,28 @@
-"""The size of a VM in the agent tool (owner rule of 2026-12-14, `agent_platform.vmsize`): packages of 1 CPU core,
-2 GiB RAM and 15 GiB disk, N = 1 to 12; the 12 sizes are taken, everything else is `vm_size_invalid` with the fixed
-sentence and one reason; old size names only as history."""
+"""The size of a VM in the agent tool (owner rules of 2026-12-14, `agent_platform.vmsize`) against the package
+catalogue `contracts/vm/packages.json`, the single source: its bounds, memory and disk per core, error code and
+sentence are the tool's; every size of the catalogue is taken, everything else is `vm_size_invalid` with the sentence
+and one reason; old size names only as history. No size is typed here: they all come from the catalogue."""
 
 from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from agent_platform import vmsize
 from agent_platform.errors import CODES, PlatformError
 
-SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
-    "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
+CATALOGUE: dict[str, Any] = json.loads(
+    (Path(__file__).resolve().parents[3] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
+LOW, HIGH = int(CATALOGUE["cores_min"]), int(CATALOGUE["cores_max"])
+SIZES = range(LOW, HIGH + 1)
+MIB = int(CATALOGUE["memory_mib_per_core"])
+GIB = MIB // 1024
+DISK = int(CATALOGUE["disk_gib_per_core"])
+SENTENCE = str(CATALOGUE["message"])
 
 
 def refusal(value: object, memory: object = None) -> dict[str, object]:
@@ -21,41 +31,42 @@ def refusal(value: object, memory: object = None) -> dict[str, object]:
 
     with pytest.raises(PlatformError) as caught:
         check()
-    assert caught.value.code == "vm_size_invalid"
-    shown = caught.value.to_json()
-    assert str(shown["message"]).startswith(SENTENCE + " ")
-    assert str(shown["next"]).startswith(SENTENCE)
+    assert caught.value.code == CATALOGUE["error_code"]
+    assert str(caught.value.to_json()["message"]).startswith(SENTENCE + " ")
     return dict(caught.value.fields)
 
 
-def test_the_sentence_and_the_code() -> None:
+def test_the_tool_is_the_catalogue() -> None:
+    assert (vmsize.MIN_CPUS, vmsize.MAX_CPUS) == (LOW, HIGH)
+    expected = (MIB, DISK, CATALOGUE["error_code"])
+    assert expected == (vmsize.MIB_PER_CPU, vmsize.DISK_GIB_PER_CPU, vmsize.CODE)
     assert vmsize.SENTENCE == SENTENCE
-    assert "vm_size_invalid" in CODES
+    assert tuple(SIZES) == vmsize.ALLOWED
+    assert vmsize.CODE in CODES
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
-def test_the_twelve_sizes(cpus: int) -> None:
+@pytest.mark.parametrize("cpus", SIZES)
+def test_every_size_of_the_catalogue(cpus: int) -> None:
     assert vmsize.cpus_of(cpus) == cpus
     assert vmsize.cpus_of(str(cpus)) == cpus
-    assert vmsize.memory_of(cpus, None) == 2048 * cpus
-    assert vmsize.memory_of(cpus, 2 * cpus) == 2048 * cpus
-    assert vmsize.memory_of(cpus, f"{2 * cpus}GiB") == 2048 * cpus
-    # the disk comes free with the cores like the RAM: 15 GiB per core (owner decision of 2026-12-14)
-    assert vmsize.disk_gib(cpus) == 15 * cpus
-    assert vmsize.disk_of(cpus, None) == 15 * cpus
-    assert vmsize.disk_of(cpus, 15 * cpus) == 15 * cpus
-    assert vmsize.disk_of(cpus, f"{15 * cpus}GiB") == 15 * cpus
-    assert cpus in vmsize.ALLOWED
+    assert vmsize.memory_of(cpus, None) == MIB * cpus
+    assert vmsize.memory_of(cpus, GIB * cpus) == MIB * cpus
+    assert vmsize.memory_of(cpus, f"{GIB * cpus}GiB") == MIB * cpus
+    # the disk comes free with the cores like the RAM (owner decision of 2026-12-14)
+    assert vmsize.disk_gib(cpus) == DISK * cpus
+    assert vmsize.disk_of(cpus, None) == DISK * cpus
+    assert vmsize.disk_of(cpus, DISK * cpus) == DISK * cpus
+    assert vmsize.disk_of(cpus, f"{DISK * cpus}GiB") == DISK * cpus
 
 
-@pytest.mark.parametrize(("cpus", "disk"), [(4, 50), (8, "100GiB"), (12, 200), (1, 16), (2, "x")])
-def test_a_disk_that_is_not_15_gib_per_core(cpus: int, disk: object) -> None:
+@pytest.mark.parametrize(
+    ("cpus", "disk"), [(LOW, DISK * LOW + 1), (HIGH, DISK * HIGH - 1), (HIGH, f"{DISK * LOW}GiB"), (LOW, "x")]
+)
+def test_a_disk_that_is_not_the_disk_per_core(cpus: int, disk: object) -> None:
     with pytest.raises(PlatformError) as caught:
         vmsize.disk_of(cpus, disk)
-    assert caught.value.fields == {
-        "reason": f"disk {disk} is not 15 GiB per core",
-        "message": f"{SENTENCE} disk {disk} is not 15 GiB per core",
-    }
+    reason = f"disk {disk} is not {DISK} GiB per core"
+    assert caught.value.fields == {"reason": reason, "message": f"{SENTENCE} {reason}"}
 
 
 @pytest.mark.parametrize(
@@ -63,12 +74,12 @@ def test_a_disk_that_is_not_15_gib_per_core(cpus: int, disk: object) -> None:
     [
         (None, "cores missing"),
         ("", "cores missing"),
-        (0, "cores out of range: 0"),
-        (13, "cores out of range: 13"),
-        ("13", "cores out of range: 13"),
+        (LOW - 1, f"cores out of range: {LOW - 1}"),
+        (HIGH + 1, f"cores out of range: {HIGH + 1}"),
+        (str(HIGH + 1), f"cores out of range: {HIGH + 1}"),
         (-4, "cores out of range: -4"),
         (True, "cores out of range: true"),
-        (4.0, "cores out of range: 4.0"),
+        (float(LOW), f"cores out of range: {float(LOW)}"),
         ("four", "cores out of range: four"),
         ("standard", "size names are gone: standard"),
         ("Large", "size names are gone: Large"),
@@ -77,20 +88,22 @@ def test_a_disk_that_is_not_15_gib_per_core(cpus: int, disk: object) -> None:
     ],
 )
 def test_a_refused_size(value: object, reason: str) -> None:
-    fields = refusal(value)
-    assert fields == {"reason": reason, "message": f"{SENTENCE} {reason}"}
+    assert refusal(value) == {"reason": reason, "message": f"{SENTENCE} {reason}"}
 
 
-@pytest.mark.parametrize(("cpus", "memory"), [(4, 4), (4, "16GiB"), (1, 1), (12, 25), (2, "x")])
+@pytest.mark.parametrize(
+    ("cpus", "memory"), [(LOW, GIB * LOW + 1), (HIGH, f"{GIB * HIGH - 1}GiB"), (HIGH, LOW), (LOW, "x")]
+)
 def test_a_ram_that_is_not_twice_the_cores(cpus: int, memory: object) -> None:
     assert refusal(cpus, memory)["reason"] == f"RAM {memory} is not twice the cores"
 
 
 def test_records_name_their_cores_or_their_old_size() -> None:
-    assert vmsize.size_label({"cpus": 6, "memory_mib": 12288}) == "6 cores / 12 GiB"
-    assert vmsize.size_label({"cpus": 3}) == "3 cores / 6 GiB"
+    assert vmsize.size_label({"cpus": HIGH, "memory_mib": MIB * HIGH}) == f"{HIGH} cores / {GIB * HIGH} GiB"
+    assert vmsize.size_label({"cpus": LOW}) == f"{LOW} cores / {GIB * LOW} GiB"
     assert vmsize.size_label({"size": "large"}) == "large"
     assert vmsize.size_label({}) is None
-    assert vmsize.cpus_of_record({"cpus": 7}) == 7
-    assert [vmsize.cpus_of_record({"size": name}) for name in ("standard", "large", "xlarge")] == [4, 8, 12]
+    assert vmsize.cpus_of_record({"cpus": HIGH}) == HIGH
+    # ADR-1085 D4: the old names in cores, history only
+    assert [vmsize.cpus_of_record({"size": name}) for name in ("standard", "large", "xlarge")] == [4, 8, HIGH]
     assert vmsize.cpus_of_record({"size": "huge"}) is None

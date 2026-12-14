@@ -20,13 +20,24 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
+# The values of the package catalogue `contracts/vm/packages.json` (the single source), kept equal to it by
+# `tests/platform/guest/mcp_tools/test_vmsize.py`; the sentence is derived from them, no size is typed by hand.
 CODE = "vm_size_invalid"
 MIN_CPUS = 1
 MAX_CPUS = 12
-SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
-    "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
-)
+MIB_PER_CPU = 2048
+
+
+def _sentence() -> str:
+    pairs = [f"{cpus}/{MIB_PER_CPU // 1024 * cpus}" for cpus in range(MIN_CPUS, MAX_CPUS + 1)]
+    return (
+        f"A VM size is the number of CPU cores, {MIN_CPUS} to {MAX_CPUS}; RAM is twice the cores in GiB: "
+        f"{', '.join(pairs[:-1])} or {pairs[-1]} (cores/GiB)."
+    )
+
+
+SENTENCE = _sentence()
+"""The fixed sentence of ``vm_size_invalid`` (``message`` of the catalogue)."""
 SIZED_OPERATIONS = frozenset({"workvm.request", "test.run"})
 SIZED_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 MAX_VALUE_CHARS = 40

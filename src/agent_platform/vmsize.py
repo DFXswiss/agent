@@ -20,18 +20,29 @@ from typing import Any
 
 from agent_platform.errors import PlatformError
 
+# The package catalogue is `contracts/vm/packages.json` (the single source); these constants are its values, kept
+# equal to it by `tests/platform/tool/test_vmsize.py` (the vector pattern of `contracts/tasks/agent-name.json`), so the
+# installed tool needs no contract file. The sizes and the sentence are derived from them, never typed by hand.
 CODE = "vm_size_invalid"
 MIN_CPUS = 1
 MAX_CPUS = 12
 ALLOWED = tuple(range(MIN_CPUS, MAX_CPUS + 1))
 MIB_PER_CPU = 2048
-GIB_PER_CPU = 2
+GIB_PER_CPU = MIB_PER_CPU // 1024
 DISK_GIB_PER_CPU = 15
-"""The disk of one package in GiB (owner decision of 2026-12-14): the one place to change it."""
-SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
-    "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
-)
+"""The disk of one package in GiB (owner decision of 2026-12-14)."""
+
+
+def _sentence() -> str:
+    pairs = [f"{cpus}/{GIB_PER_CPU * cpus}" for cpus in ALLOWED]
+    return (
+        f"A VM size is the number of CPU cores, {MIN_CPUS} to {MAX_CPUS}; RAM is twice the cores in GiB: "
+        f"{', '.join(pairs[:-1])} or {pairs[-1]} (cores/GiB)."
+    )
+
+
+SENTENCE = _sentence()
+"""The fixed sentence of `vm_size_invalid` (`message` of the catalogue)."""
 OLD_SIZES: Mapping[str, int] = {"standard": 4, "large": 8, "xlarge": 12}
 """The size names of the records written before the packages, with their number of cores (history only)."""
 SESSION_DEFAULT = 4
