@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-prs-post.request.json",
+  "title": "POST /v1/orgs/{org}/milestones/{milestone}/prs request",
+  "description": "Add a pull request, named by its link row, to a milestone (ADR-1049 sections 5, 7): a contributor; the link row exists and its workgroup is readable (404 not_found); a workgroup milestone takes only link rows of its workgroup (400 request_invalid at /wg_id); the same live link again answers it with created false; 100 live pull requests are 413 quota_exceeded; a reached or cancelled milestone is 409 conflict (milestone_ended).",
+  "type": "object",
+  "properties": {
+    "wg_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "tag": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    }
+  },
+  "required": [
+    "wg_id",
+    "epoch",
+    "tag"
+  ],
+  "additionalProperties": false
+}

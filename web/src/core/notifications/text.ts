@@ -46,9 +46,12 @@ import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
 import { agentName } from '../store/slices/agents';
+import { newestByRef } from '../tasks/org-events';
+import { MILESTONE_PROFILE } from '../work/kinds';
 import {
   ACCOUNT_KIND,
   detailText,
+  MILESTONE_KINDS,
   OPERATOR_KIND,
   type NotificationRow,
   SUBSCRIPTION_KIND,
@@ -67,6 +70,9 @@ export interface Names {
   readonly subject: string | null;
   /** The name of the agent of an `agent.account_change`. */
   readonly agent: string | null;
+  /** The sealed title of the milestone of a `milestone.*` row (ADR-1049 section 4), null while it is not read; absent
+   *  for every other kind. */
+  readonly milestone?: string | null;
 }
 
 /** The account-changing actions of an agent the hub reports (`agents/notify.py`). */
@@ -238,6 +244,14 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
     }
+    case 'milestone.at_risk':
+    case 'milestone.overdue':
+    case 'milestone.reached': {
+      // the sentence of the kind with the milestone's sealed title; while it is not read, the sentence without it
+      const key = `milestones.notification.${row.kind.slice('milestone.'.length)}`;
+      const title = names.milestone ?? null;
+      return title === null ? { key: `${key}.unnamed`, params: { org } } : { key, params: { title, org } };
+    }
     default:
       return { key: 'notifications.text.unknown', params: { org } };
   }
@@ -270,7 +284,7 @@ export function targetFeature(row: Pick<NotificationRow, 'target'>): string | nu
 export function notificationTarget(row: NotificationRow, member = true): string {
   if (!member && row.org_id !== null && row.kind.startsWith('support.')) return '/support';
   const { target } = row;
-  const id = (name: 'org' | 'wg' | 'task' | 'subscription') => encodeURIComponent(target[name]!);
+  const id = (name: 'org' | 'wg' | 'task' | 'subscription' | 'milestone') => encodeURIComponent(target[name]!);
   switch (target.kind) {
     case 'subscriptions':
       // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
@@ -295,6 +309,9 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       // the conversation with the sender (ADR-1050 C5); no quote inside the template, so the one-place check reads the
       // path (web/tests/ui/one-place.test.tsx)
       return `/o/${encodeURIComponent(target.org!)}/messages/${encodeURIComponent(target.with!)}`;
+    case 'milestone':
+      // the page of the milestone (ADR-1049 section 9)
+      return `/o/${id('org')}/milestones/${id('milestone')}`;
     default:
       return `/o/${id('org')}`;
   }
@@ -368,5 +385,19 @@ function readNames(state: StoreState, row: NotificationRow): Names {
     task: title?.status === 'verified' ? title.text : null,
     subject,
     agent: null,
+    ...(MILESTONE_KINDS.includes(row.kind) && { milestone: milestoneTitle(state, row) }),
   };
+}
+
+/**
+ * The title of the milestone of a `milestone.*` row: the newest verified `milestone.profile` of the milestone (the
+ * detail's `milestone`) in its scope - its workgroup's (the row's `wg_id`) or the organization's - null while it is not
+ * read or cannot be opened.
+ */
+function milestoneTitle(state: StoreState, row: NotificationRow): string | null {
+  const milestone = detailText(row, 'milestone');
+  const scope = state.events[row.wg_id ?? row.org_id!];
+  if (milestone === '' || scope === undefined) return null;
+  const body = newestByRef(scope, MILESTONE_PROFILE).get(milestone)?.body;
+  return isRecord(body) && typeof body.title === 'string' ? body.title : null;
 }

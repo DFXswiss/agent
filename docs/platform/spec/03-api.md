@@ -476,8 +476,8 @@ New audit actions: `auth.method_add`,
     the registration of `person.request`)
 - Endpoint: `GET /v1/scopes/{scope_id}/events`
   - Right: org:member (org scope) / wg:read (wg scope)
-  - Request → Response: `?after=&limit=&kinds=a,b&task=&session=&ref=` → `{events:[{scope_seq,received_at,event}],next_after,head}`; newest first with `before=<scope_seq>` instead of `after` (both: `400 request_invalid`; KOR-44): the `limit` matching events below it in descending order plus `next_before` (the smallest returned `scope_seq` while older ones exist, else null);
-    the watched kinds `session.terminal` and `browser.action` only when listed in `kinds`; the newest page: `before` above `head`, e.g. 9999999999999999; every filter applies; both directions are read in index order (ADR-086 §2);
+  - Request → Response: `?after=&limit=&kinds=a,b&task=&session=&ref=` (`kinds`: at most 64, ADR-1049) → `{events:[{scope_seq,received_at,event}],next_after,head}`; newest first with `before=<scope_seq>` instead of `after` (both: `400 request_invalid`;
+    KOR-44): the `limit` matching events below it in descending order plus `next_before` (the smallest returned `scope_seq` while older ones exist, else null); the watched kinds `session.terminal` and `browser.action` only when listed in `kinds`; the newest page: `before` above `head`, e.g. 9999999999999999; every filter applies; both directions are read in index order (ADR-086 §2);
     a page holds at most `limit` events and at most 4 MiB of stored event bytes (header, `ct`, `sig`), always at least one event, so the answer stays below the 8 MiB a signed client accepts; `next_after`/`next_before` point behind the last event served (HOT-29)
 
 ### 4.5 Workgroups and devices
@@ -2243,7 +2243,8 @@ kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{
 `model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,
 `support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}`,
 `task.reply` `{completed,entry?}`, `skills.failed` `{setting,error}` (ADR-433), `monitor.alert` `{event}` (ADR-940), `host.waiting` `{operation}` (ADR-904
-stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), `message.direct` `{from,message}` (ADR-1050), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
+stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), `message.direct` `{from,message}` (ADR-1050),
+`milestone.at_risk`, `milestone.overdue`, `milestone.reached` `{milestone,seq}` (ADR-1049, target kind `milestone` `{kind,org,milestone}`), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
 `{}` without a reference; the kinds of work management below: `task.assigned` `{by}`, `task.status` and `task.changed`
 `{by,fields}`, `task.mentioned` `{by,event}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
 task?,level?,subscription?,with?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
@@ -3097,6 +3098,45 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the requests per hour and the floors of the lanes, the holds and the longest hold per lane of the last 15 minutes, and the alarms (`low`: below 30 % more than 15 minutes before the reset; `person_held`: a read or a write was held) (read resource `platform.github_budgets`)
 
 The event `issues` is stored as well (ADR-1035: the count of open issues of the repository overview).
+
+### 4.18 Milestones **(new, ADR-1049; feature `milestones`)**
+
+A milestone is a dated goal of an organization (optionally of one workgroup) with a responsible person, decided by
+pull requests (link rows of `hub.pr_link`) and checklist items, with its tasks (`agent_hub.milestones`).
+Every route:
+browser, `org:member` on `{org}`, the finer rights of ADR-1049 §5 checked by the hub (read: `org:member` for an
+organization's milestone, `wg:read` for a workgroup's; manager: `org:admin` or the responsible person, `wg:write` for a
+workgroup's - create needs `org:admin`; contributor: `org:member`, `wg:write` for a workgroup's).
+A milestone the caller
+cannot read is `404 not_found`.
+Every answer is `200`; the state, reasons and figures are computed by the hub at request
+time (`agent_hub.milestones.state.evaluate`).
+While the feature is off the routes do not exist.
+
+- Method and path: `POST /v1/orgs/{org}/milestones`
+  - Answer: `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` → `{milestone}`: `event` the sealed `milestone.profile` (`ref` = `id`, scope of the milestone), stored in the same transaction; the due time is computed from the target (a local time that does not exist `400` at `/target/time`);
+    the same ID with the same content answers the stored milestone, other content `409 id_conflict`; 500 open milestones of the organization `413 quota_exceeded` (scope `org`); audit `milestone.create`
+- Method and path: `GET /v1/orgs/{org}/milestones`
+  - Answer: `?state=open|ended&wg=&task=&limit=1..50&cursor=` → `{items:[milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles}` (`counts` within the filters, the same for both states and every page: the open ones by state, `live` all open ones, `ended` the reached and cancelled ones, `all` both; ADR-1049 §7);
+    open ones by due time, ended ones by their last change, newest first; read log `read.milestones`
+- Method and path: `GET /v1/orgs/{org}/milestones/{milestone}`
+  - Answer: → `{milestone, prs, tasks, items, hidden {prs, tasks}, missing {prs, items}, profiles, item_texts}`; pull requests not merged first; what the caller cannot read only counted in `hidden`; read log `read.milestone`
+- Method and path: `PUT /v1/orgs/{org}/milestones/{milestone}`
+  - Answer: `{target?, responsible_id?, event?}` (at least one) → `{milestone}`; a manager; a reached or cancelled milestone takes only a new profile (`409 conflict`, reason `milestone_ended`); audit `milestone.edit`
+- Method and path: `POST .../{milestone}/cancel`
+  - Answer: `{}` → `{milestone}`; a manager; audit `milestone.cancel`
+- Method and path: `POST .../{milestone}/prs`, `POST .../prs/{link}/end`
+  - Answer: `{wg_id, epoch, tag}` → `{pr, created, milestone}` / `{}` → `{pr, milestone}`; a contributor; 100 live pull requests `413 quota_exceeded` (scope `object`); audit `milestone.pr_link` / `milestone.pr_unlink`
+- Method and path: `POST .../{milestone}/tasks`, `POST .../tasks/{link}/end`
+  - Answer: `{task_id}` → `{task, created, milestone}` / `{}` → `{task, milestone}`; a contributor with `task:read`; 100 live tasks; audit `milestone.task_link` / `milestone.task_unlink`
+- Method and path: `POST .../{milestone}/items`, `PUT .../items/{item}/done`, `POST .../items/{item}/end`
+  - Answer: `{id, event}` → `{item, milestone}` (`event` the sealed `milestone.item`); `{done}` → `{item, milestone}`; `{}` → `{item, milestone}`; a contributor; 50 live items; audit `milestone.item_add`, `milestone.item_done` / `milestone.item_undone`, `milestone.item_remove`
+
+Nothing is deleted: an end sets `ended_at`, a tick taken back clears `done_at` (kept in `hub.row_history`).
+Every write
+evaluates the milestone, and the job `milestones.evaluate` (60 s) the open ones; a change of state is recorded once
+(`hub.milestone_transition`, audit `milestone.state`) and a transition to `at_risk`, `overdue` or `reached` notifies the
+responsible person (`milestone.<state>`, `ref` `<milestone>:<seq>`).
 
 ### 4.19 Repository overview **(new, ADR-1035; feature `repo_overview`)**
 
@@ -4794,6 +4834,20 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: -
   - Result: `{chat, message_id, date}` - one plain-text message as the owner (no formatting, no link preview, no media); a personal account only in the owner's own tasks where the owner alone writes (decision 13); held while the owner's confirmation is asked; at most ten new sends a minute per item (`limit_exceeded`);
     a failure after the request left is never retried, nor a send found running after a restart; class `write`
+- Type: `milestone.list` / `milestone.show` (ADR-1049 §8; feature `milestones`)
+  - Params: `{state?}` / `{milestone_id}`
+  - Formal checks (runner): `state` `open` (default) or `ended`; class `read`; the registration carries `milestone_query {state?}` / `{milestone_id}`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{milestones:[{id, wg_id, due_at, target, state, reasons, figures, linked}]}` (at most 50 the task owner reads; `linked`: the task or one of its link rows is in it) / `{milestone, prs:[{id, task_id, state, own}], items:[{id, position, done}], hidden}`; the hub answers when it accepts the registration; an unknown or unreadable milestone ⇒ `not_found`; titles and goals stay sealed;
+    while the feature is off ⇒ `unknown_type`
+- Type: `milestone.link_pr` / `milestone.link_task` (ADR-1049 §8; feature `milestones`)
+  - Params: `{milestone_id, repo, number}` / `{milestone_id}`
+  - Formal checks (runner): `repo` and `number` as `github.get_pull_request`; class `write`; the registration carries `milestone_link {milestone_id, epoch, tag}` (the tag of the task's link row under the workgroup's current key) / `{milestone_id}`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{milestone_id, link_id, created, state}` – only a link row of the session's own task, only the own task, as the task owner (a contributor of the milestone);
+    no such link row ⇒ `params_invalid` (`pr_not_linked`), a reached or cancelled milestone ⇒ `params_invalid` (`milestone_ended`), another workgroup ⇒ `params_invalid` (`other_workgroup`), no right ⇒ `rights_denied`, a bound ⇒ `limit_exceeded`; the same live link ⇒ `created: false`
 - Type: `mac.request` / `mac.release` (ADR-325)
   - Params: `{purpose, duration_minutes?, scope?}` / `{scope?}`
   - Formal checks (runner): purpose 1–500, duration 15–10080 minutes (default 240), scope `task`/`session` (a subagent always `session`)

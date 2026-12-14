@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events import read
+from agent_hub.events.routes import KINDS_MAX
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
 
@@ -155,6 +156,7 @@ def test_read_refuses_bad_parameters(scene: Scene) -> None:
         {"limit": "1001"},
         {"kinds": "Prompt"},
         {"kinds": "prompt,nothing.known"},
+        {"kinds": ",".join(["prompt"] * (KINDS_MAX + 1))},
         {"task": "x"},
         {"session": new_id().upper()},
         {"ref": "entry"},
@@ -164,6 +166,8 @@ def test_read_refuses_bad_parameters(scene: Scene) -> None:
         )
         assert response.json() == {"error": "request_invalid"}, query
     assert scene.read(scene.writer, limit="1000").status_code == 200
+    # at most `KINDS_MAX` kinds: the web client's pull after a resync frame names every kind it keeps (ADR-1049)
+    assert scene.read(scene.writer, kinds=",".join(["prompt"] * KINDS_MAX)).status_code == 200
 
 
 def test_read_is_logged(scene: Scene) -> None:

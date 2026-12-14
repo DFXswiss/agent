@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestones.response.json",
+  "title": "GET /v1/orgs/{org}/milestones response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/milestones.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone"
+      },
+      "maxItems": 50
+    },
+    "counts": {
+      "type": "object",
+      "description": "ADR-1049 section 7: the hub's counts within the filters (wg, task, the workgroups the reader reads), independent of state, limit and cursor - the numbers of \"Show all {n}\", so no client counts",
+      "properties": {
+        "open": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "neither reached nor cancelled, state open now"
+        },
+        "at_risk": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "neither reached nor cancelled, state at_risk now"
+        },
+        "overdue": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "neither reached nor cancelled, state overdue now"
+        },
+        "live": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "neither reached nor cancelled: open + at_risk + overdue, the length of the list state=open"
+        },
+        "ended": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "reached or cancelled: the length of the list state=ended"
+        },
+        "all": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "live + ended: every milestone within the filters, open and ended"
+        }
+      },
+      "required": [
+        "open",
+        "at_risk",
+        "overdue",
+        "live",
+        "ended",
+        "all"
+      ],
+      "additionalProperties": false
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "profiles": {
+      "$ref": "objects.json#/$defs/milestone_events"
+    }
+  },
+  "required": [
+    "items",
+    "counts",
+    "next_cursor",
+    "profiles"
+  ],
+  "additionalProperties": false
+}
