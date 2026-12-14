@@ -24,6 +24,27 @@
    "MAX_TOKEN_CHARS": "size",
    "MAX_WAIT_SECONDS": "time"
   },
+  "src/agent_hub/pulls/handoff.py": {
+   "BRANCH_MAX": "size",
+   "GITHUB_ID_MAX": "integer",
+   "LOGIN_MAX": "size",
+   "NAME_MAX": "size",
+   "NUMBER_MAX": "integer",
+   "TITLE_MAX": "size"
+  },
+  "src/agent_hub/pulls/read.py": {
+   "CHANGES_MAX": "page",
+   "PULLS_MAX": "page"
+  },
+  "src/agent_hub/pulls/routes.py": {
+   "NUMBER_MAX": "integer"
+  },
+  "src/agent_hub/glance/read.py": {
+   "LIMIT": "answer"
+  },
+  "src/agent_hub/glance/stages.py": {
+   "MAX_RELEASES": "rate"
+  },
   "src/agent_hub/loki/answer.py": {
    "MAX_ANSWER_BYTES": "size",
    "MAX_LINE": "size",
@@ -700,6 +721,9 @@
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
   },
+  "src/agent_hub/storage/classes.py": {
+   "max_batch": "answer"
+  },
   "src/agent_hub/stream/browser.py": {
    "LIMITER": "page",
    "limit": "page"
@@ -1316,7 +1340,8 @@
    "MAX_BYTES": "size"
   },
   "src/agent_runner/model/orders.py": {
-   "MAX_CHILDREN": "answer"
+   "MAX_CHILDREN": "answer",
+   "MAX_VERSION": "integer"
   },
   "src/agent_runner/model/provision.py": {
    "MAX_KEY_BYTES": "size"
@@ -2256,6 +2281,13 @@
  "sql": {
   "src/agent_hub/macbooking/store.py": {
    "LIMIT 200": "answer"
+  },
+  "src/agent_hub/glance/check.py": {
+   "LIMIT 100": "page",
+   "LIMIT 2": "integer"
+  },
+  "src/agent_hub/glance/read.py": {
+   "LIMIT 2": "integer"
   }
  },
  "contracts": {
@@ -2956,6 +2988,23 @@
    "/properties/total/maximum": "open",
    "/properties/watchers/maxItems": "page"
   },
+  "contracts/api/task-glance.response.json": {
+   "/$defs/glance/properties/pulls/maxItems": "answer",
+   "/$defs/pull/properties/number/maximum": "integer",
+   "/$defs/pull/properties/stages/maxItems": "answer",
+   "/$defs/release_pull/properties/number/maximum": "integer",
+   "/$defs/revert/properties/number/maximum": "integer"
+  },
+  "contracts/api/pull.response.json": {
+   "/properties/number/maximum": "integer"
+  },
+  "contracts/api/pulls.response.json": {
+   "/properties/pulls/items/properties/number/maximum": "integer",
+   "/properties/pulls/maxItems": "page"
+  },
+  "contracts/api/pulls-changes.response.json": {
+   "/properties/changes/maxItems": "page"
+  },
   "contracts/api/tasks-create.request.json": {
    "/properties/events/maxItems": "answer",
    "/properties/modes/maxItems": "answer"
@@ -3573,6 +3622,7 @@
    "/$defs/stored_result_web_request/properties/status/maximum": "external"
   },
   "contracts/outbox/objects.json": {
+   "/$defs/body_access_observation/oneOf/0/properties/record_version/maximum": "integer",
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
    "/$defs/body_audit/oneOf/0/properties/detail/properties/rule/maximum": "integer",
    "/$defs/body_audit/oneOf/23/properties/detail/properties/value/anyOf/0/maximum": "integer",

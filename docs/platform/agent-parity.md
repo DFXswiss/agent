@@ -684,6 +684,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/workgroups
   - Command: `wg vm-switch --wg --vm [--preview]`
   - State: done
+- Action: wg-mac-booking
+  - Screen: screens/wg-settings (the workgroup's booking of a whole Mac mini for at least 24 hours: shown, booked for an agent, given to another agent, ended, ADR-1106)
+  - Command: `wg mac-booking --wg --book --hours --assign --end`
+  - State: done
 - Action: devices-unassign
   - Screen: screens/devices
   - Command: `device unassign`
@@ -860,6 +864,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: pr-auto-merge
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
+  - State: done
+- Action: pr-assignee
+  - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
+  - Command: `api PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee --body -` (the generic call; the tool has no command of its own for it)
   - State: done
 - Action: wg-auto-merge
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)
@@ -1064,6 +1072,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: task-details
   - Screen: screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total as a link to the tab "Costs", the ticket fields and the link to the tab "Pull requests"; 06-web.md §5.2b, ADR-642)
   - Command: `task show --task`, `task edit --task`, `task charges --task`, `pr list --task`
+  - State: done
+- Action: task-glance
+  - Screen: screens/task (the task at a glance: its state word, its pull requests of the core repositories and the stages a merged one reached, contracts/changes/TASK-GLANCE.md)
+  - Command: `task show --task` (its field glance)
   - State: done
 - Action: task-topics
   - Screen: screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3)
@@ -1553,6 +1565,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
   - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts
+- Route: `GET /v1/tasks/{task}/glance`
+  - Actions: task-glance
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
@@ -1609,6 +1623,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: prompt-attachments
 - Route: `POST /v1/workgroups/{wg}/vms/{vm}/switch`
   - Actions: wg-vm-switch
+- Route: `GET /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `PUT /v1/workgroups/{wg}/mac-booking/holder`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking/end`
+  - Actions: wg-mac-booking
 - Route: `GET /v1/workgroups/{wg}/tasks`
   - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption
 - Route: `GET /v1/workgroups/{wg}/pr-links`
@@ -1621,6 +1643,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: pr-unlink
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`
   - Actions: pr-auto-merge
+- Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
+  - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`

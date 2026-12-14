@@ -1331,6 +1331,11 @@ bearing on keys).
     The hub is a new holder of a GitHub credential, read-only and for the installed repositories only; no workgroup key, no person's key and no platform key is involved, and the state of those pull requests is stored in the clear.
   - Status: none
   - Section: –
+- Concept: [E-85](KONZEPT.md#e-85)
+  - Bearing on the key model: Referral credit ([ADR-1104](adr/1104-referral-credit.md)): 10 % of a customer's paid capacity charges as credit of the inviting person's private organization; credit entries and invitations are billing metadata the hub stores in clear.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

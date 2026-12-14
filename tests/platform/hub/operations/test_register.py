@@ -442,8 +442,15 @@ def test_no_pull_request_table(ops: Ops) -> None:
     # state and kept notice (ADR-608) only that tag, an HMAC conflict key and a sealed notice body;
     # `pr_involvement` the same tag with the task, session and role of an operation that touched it (ADR-650);
     # `pr_link_auto_merge` the same tag with the link's auto-merge setting and its extra conditions (ADR-695 section
-    # 10); `milestone_pr` names such link rows by their tag (ADR-1049)
+    # 10); `milestone_pr` names such link rows by their tag (ADR-1049). The one exception are the pull requests of the
+    # core repositories, which the hub reads itself and keeps in the clear (rule E-83, ADR-1137): `core_pull`, its
+    # changes and its tasks, and the stages and reverts of a merged one (the task at a glance, TASK-GLANCE)
     assert sorted(tables) == [
+        ("core_pull",),
+        ("core_pull_change",),
+        ("core_pull_revert",),
+        ("core_pull_stage",),
+        ("core_pull_task",),
         ("milestone_pr",),
         ("pr_involvement",),
         ("pr_link",),
