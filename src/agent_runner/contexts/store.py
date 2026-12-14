@@ -1,11 +1,11 @@
 """Rows of the context area (`store/migrations/0017_context.sql`; ADR-072 sections 4 and 7).
 
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
-  `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `checkpoint_holds`: whether the newest
-  checkpoint is complete, `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started
-  with (`set_restored`, `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`,
-  `restore_failures`, `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`,
-  ADR-791).
+  `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `working_since`: the periodic interval
+  counts from a turn's start, `checkpoint_holds`: whether the newest checkpoint is complete, `checkpoint_state` of
+  migration `0034_golden_switch`, ADR-093), plus the restore it started with (`set_restored`, `take_restore_audit`,
+  `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`, `restore_failures`, `restore_refused`), and
+  whether a checkpoint's session crossed provider families (`crossed`, ADR-791).
 - `context_object`: the encrypted checkpoints of the local cache (`insert_object`, `get_object`, `objects_of_task`,
   `uploads`, `uploaded`, `finish_object`, `retry_upload`, `delete_object`, `cache_rows`), and the
   logs of test runs and work VM jobs an older runner sealed (`kind` `log`, KOR-43; since the ADR-080 addendum of
@@ -126,8 +126,9 @@ async def mark_due(
 
 
 async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: datetime) -> int:
-    """Main sessions of this device that are `working` and had no checkpoint for `interval_s` become due (a session
-    seen working for the first time counts from now); returns the number of sessions that became due."""
+    """Main sessions of this device that are `working` and had no checkpoint for `interval_s` of work become due (a
+    session seen working for the first time counts from now, a turn after a taken checkpoint from its start:
+    `working_since`); returns the number of sessions that became due."""
     cur = await conn.execute(
         "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, last_at)"
         " SELECT s.id, s.task_id, s.org_id, s.wg_id, %s FROM runner.session s"
@@ -144,6 +145,25 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
         (at, at - timedelta(seconds=interval_s)),
     )
     return cur.rowcount
+
+
+async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetime) -> bool:
+    """The session starts a turn at `at` (the guest's `prompt_accepted`, `contexts.session_state`; never a guest
+    `working`, which may come in the middle of a turn): the periodic interval (`mark_periodic`) counts from the turn's
+    start, not from the last checkpoint, so the time the session sat idle after that checkpoint is no working time.
+    Without this a session idle for longer than the interval became periodic due in the first export round of its next
+    turn - a
+    checkpoint seconds after the prompt, holding nothing but the prompt, and a second one at the turn's end (measured
+    2026-12-13/14: 16 of 33 gaps of one session 15-64 s, each a full copy). Only when the newest request was taken (a
+    checkpoint or an identical archive: `checkpoint_state` not one of `DROP_OUTCOMES`) and none is due: a session whose
+    last turn was never saved keeps its old `last_at`, so its periodic checkpoint still comes at once. Returns whether
+    the clock moved."""
+    cur = await conn.execute(
+        "UPDATE runner.context_session SET last_at = GREATEST(last_at, %s) WHERE session_id = %s AND due_at IS NULL"
+        " AND last_at IS NOT NULL AND checkpoint_state IS NOT NULL AND checkpoint_state <> ALL(%s)",
+        (at, session_id, sorted(DROP_OUTCOMES)),
+    )
+    return cur.rowcount > 0
 
 
 DUE_COLUMNS = (

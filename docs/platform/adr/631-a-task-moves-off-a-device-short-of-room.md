@@ -957,4 +957,4 @@ Sections 1 to 7 (a moved task, a child on another device) are unchanged.
 **Open point for the owner (E-78).**
 E-78 says that tests and CI checks run on any device and that no work is tied to a device.
 With section 8 withdrawn, a test run is bound to the device of its session (which may still move, sections 3 to 6) and a CI check to the device of its controller.
-This change records that as a consequence of the decision of 2026-12-12 and does not add a deviation to KONZEPT part D (another pull request changes KONZEPT); the owner decides whether a relay (option 3) restores the move or whether the binding is accepted.
+This change records that as a consequence of the decision of 2026-12-12 and does not add a deviation to [KONZEPT part D](../KONZEPT.md#d-offen) (it records the handover as removed in [E-67](../KONZEPT.md#e-67)); the owner decides whether a relay (option 3) restores the move or whether the binding is accepted.

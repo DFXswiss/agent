@@ -330,7 +330,9 @@ Expected growth per day of what is now kept
 - Table (what writes): `context_object_removed`, `context_chunk_removed`
   - Rows per day: –
   - Bytes per day: unknown; at most about 19 GB
-  - Basis: 0.8 GB/h × 24 h at the full checkpoints of 30 November (section "Context"); checkpoints are smaller since section 1, and the repository has no figure for them since - the main risk, measured before the rollout
+  - Basis: 0.8 GB/h × 24 h at the full checkpoints of 30 November (section "Context"); checkpoints are smaller since section 1, and the repository has no figure for them since - the main risk, measured before the rollout.
+    Cadence: one checkpoint per main session at each end of a turn (`idle`, and at `suspended`, `stopped`, `failed` and before its VM goes away) and one per `CONTEXT_INTERVAL_SECONDS` (600) of work within a turn, counted from the turn's start, the guest's `prompt_accepted` (`agent_runner/contexts/session_state.py`, `store.working_since`); an unchanged conversation is not stored again.
+    Before 2026-12-14 the interval counted from the last checkpoint, so a session idle longer than 600 s got a periodic checkpoint seconds into its next turn and a second one at its end (16 of 33 gaps of one session 15-64 s on 2026-12-13)
 - Table (what writes): `request_nonce_removed`
   - Rows per day: one per signed request
   - Bytes per day: about 0.2 KB per signed request, kept for ever and exported with the owner of its key

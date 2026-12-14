@@ -30,7 +30,11 @@ def test_an_accepted_test_run_runs_on_the_session_s_device(ops: Ops) -> None:
     ]
 
 
-@pytest.mark.parametrize("path", ["", "/room", f"/{new_id()}/report", f"/{new_id()}/cancel"])
+# fixed IDs: the parameters must be the same in every xdist worker (a fresh ID per collection splits the collection)
+HANDOVER_ID = "0193000a-0000-7000-8000-00000000c1a0"
+
+
+@pytest.mark.parametrize("path", ["", "/room", f"/{HANDOVER_ID}/report", f"/{HANDOVER_ID}/cancel"])
 def test_the_routes_of_the_ci_handover_are_gone(ops: Ops, path: str) -> None:
     client = ops.fleet.client(ops.device)
     response = client.post(f"/v1/device/ci-handovers{path}", json={}, extensions=NOT_CONTRACT)

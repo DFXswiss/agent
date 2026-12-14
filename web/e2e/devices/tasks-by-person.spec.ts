@@ -1,5 +1,5 @@
 // The task dashboard by responsible person (06-web.md section 5.1a, owner order of 2026-12-12) against the real hub,
-// which has work management switched on (a hub on `localhost` is the environment `local`), on the desktop: one click
+// with the feature `work_management` (on in the test hub, scripts/hub_test_server.py), on the desktop: one click
 // from Home opens the dashboard grouped by person with only the open tasks; the responsible person is
 // the task's person, else the person who opened it - also for captured tasks nobody started -; every header carries the
 // hub's figures of the person (open, active now), which count every open task, also beyond the one page of the list
