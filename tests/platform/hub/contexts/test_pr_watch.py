@@ -386,6 +386,20 @@ def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints:
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
+def test_a_resting_session_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:
+    """Addendum of 2026-12-14 to ADR-076: the task's idle main session failed `agent_exited` after a device restart, so
+    the task waits `idle`; a conflict of its pull request starts the task's next main session for the notice, so the
+    wake-up the task waits for is not lost."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    desk.transition(session, "idle")
+    desk.transition(session, "suspended", "device_restart")
+    desk.transition(session, "failed", "agent_exited")
+    assert desk.task(task)["state"] == "idle"
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [answer("started")]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
 def test_a_session_the_closing_of_its_task_ended_is_not_started_again(checkpoints: Checkpoints) -> None:
     """Defect 3 of review 1 round 5: a person closed the task (its session ended `stopped`) and reopened it later
     without a session (a change of its status, ADR-108); a conflict waits for the person instead of starting one."""
