@@ -5,7 +5,8 @@ cores `N` is the only size input; RAM and disk follow from it and from the class
 (`hub.device.vm_class`, owner decision of 2026-12-14):
 
 - class M6, the class sold to every organization: 2 GiB RAM and 15 GiB disk per core (ADR-1085 D3);
-- class M5, the operator's own workspace devices: 6 GiB RAM and 24 GiB disk per core, never sold and never charged;
+- class M5, the operator's own workspace devices: never sold and never charged, only for the workgroups of the
+  device's own organization; for the time being (`interim`) with the ratio of M6, 2 GiB RAM and 15 GiB disk per core;
 - `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the twelve tuples `(N, memory_mib, disk_gib)`;
   `CLASSES` is a copy of the one catalogue `contracts/vm/packages.json` (ADR-1085 D14; the contracts directory is not
   installed with the package, and a test compares the two), like `SENTENCE`, whose RAM figures are those of M6.
@@ -45,6 +46,8 @@ class VmClass:
     memory_mib_per_core: int
     disk_gib_per_core: int
     sold: bool
+    interim: bool = False
+    """The ratio is set for the time being (owner decision of 2026-12-14); it is used like any other."""
 
 
 SOLD = "M6"
@@ -54,7 +57,7 @@ WORKSPACE = "M5"
 organization (`agent_hub.scheduler.load`)."""
 CLASSES: Mapping[str, VmClass] = {
     SOLD: VmClass(memory_mib_per_core=MIB_PER_CPU, disk_gib_per_core=DISK_GIB_PER_CPU, sold=True),
-    WORKSPACE: VmClass(memory_mib_per_core=6144, disk_gib_per_core=24, sold=False),
+    WORKSPACE: VmClass(memory_mib_per_core=2048, disk_gib_per_core=15, sold=False, interim=True),
 }
 """The classes of `contracts/vm/packages.json`."""
 SENTENCE = (

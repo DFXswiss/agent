@@ -350,7 +350,7 @@ def test_capacity_of_an_item() -> None:
     assert capacity(body(vm_kind="work", size="tiny")) == {"vcpu": 16, "memory": 32768, "disk": 200}
     # a part the item leaves out follows from the cores and the class of the device
     assert capacity(body(cpus=4)) == {"vcpu": 4, "memory": 8192, "disk": 60}
-    assert capacity(body(cpus=4), "M5") == {"vcpu": 4, "memory": 24576, "disk": 96}
+    assert capacity(body(cpus=4), "M5") == {"vcpu": 4, "memory": 8192, "disk": 60}  # the interim ratio of M5
     assert capacity(body(vm_kind="mac", size="mac", cpus=8, memory_mib=8192)) == {"mac": 1}
     # the capacity is left out or a number, never null (the contract has no null for it)
     for name in ("cpus", "memory_mib", "disk_gib"):

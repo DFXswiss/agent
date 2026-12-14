@@ -47,7 +47,7 @@ def test_the_offers_are_the_twelve_sizes_of_class_m6_only(hub: HubHarness) -> No
         }
         for cores in range(1, 13)
     ]
-    # class M5 never appears: no 6 GiB per core
+    # class M5 never appears
     assert "M5" not in json.dumps(body)
     assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (0.864, 24, 20.736)
     assert (body["vm_billing_granularity"], body["charged"], body["price_list_valid_from"]) == (

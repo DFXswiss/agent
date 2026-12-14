@@ -72,9 +72,9 @@ def test_a_long_value_is_cut_in_the_reason() -> None:
         ("M6", 1, 2048, 15),
         ("M6", 4, 8192, 60),
         ("M6", 12, 24576, 180),
-        ("M5", 1, 6144, 24),
-        ("M5", 4, 24576, 96),
-        ("M5", 12, 73728, 288),
+        ("M5", 1, 2048, 15),
+        ("M5", 4, 8192, 60),
+        ("M5", 12, 24576, 180),
     ],
 )
 def test_ram_and_disk_follow_the_class(vm_class: str, cpus: int, memory: int, disk: int) -> None:
