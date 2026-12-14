@@ -114,8 +114,9 @@ def end_of(
     """What ended one limit (`kind`, `until`, `ended_at`, `ended_by`, `identity` of `row`), null while it holds
     (`limits.active`, the same rule):
 
-    - `ended_at` set: its cause as `ended_by` names it (`reading`, `success`, `version`); without it (a row of an older
-      hub) `version` for the block of the primary record (only its new version sets it, `limits.renewed`) and
+    - `ended_at` set: its cause as `ended_by` names it (`reading`, `success`, `version`); without it (an end made before
+      that column existed, or the end of the primary record's block by its stored record, which `limits.renewed`
+      leaves NULL) `version` for the block of the primary record (only its new version sets it, `limits.renewed`) and
       `reading` for every other one (only a reading set it then, `limits.read`);
     - `until` passed (`until`);
     - a new version of the record (`version`), with the time of the write when it is the next version;
