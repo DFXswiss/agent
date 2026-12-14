@@ -265,6 +265,9 @@ added to §11 and the contracts with their packages: `login_failed`, `handle_inv
 | `GET /v1/tasks/{task}/watchers?before&limit` **(new, ADR-906 §9, WM-16a; feature `work_management`)** | task:read | → `{watchers:[{user_id,since,source}],next_before,total}`: the open watchers who read the task at that moment (ADR-906 §12, invariant 2: a watcher who lost access is neither listed nor counted, and counts again with the access), newest first (`since`, then the row's ID, both descending), `limit` 1–200 (default 50) with the cursor of the other lists; `total` is the hub's count of the whole list, the same on every page; `source` one of `manual`, `creator`, `assignee`, `mention`, `rule`; read log `read.task.watchers` |
 | `POST /v1/tasks/{task}/watchers` **(new, ADR-906 §9, WM-16a; feature `work_management`)** | task:write | `{user_id}` → `{task_id,user_id,watching:true}`: another person watches the task (`source` `manual`, audit `task.watch` with the caller as actor); the person is an active member with access to the task's workgroup, else `400 request_invalid` at `/user_id`; a repetition changes nothing; the bound of 200 as above; `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader without `task:write` |
 | `POST /v1/tasks/{task}/mentions` **(new, ADR-906 §9, WM-16a; feature `work_management`)** | task:write | `{event_id,user_ids:[…]}` (1–20) → `{mentioned,skipped}`: the client that stored a text of the task names whom it mentions, because the hub cannot read the sealed text. `event_id` is an event of this task that the caller wrote (the person of an agent author is its user, ADR-082) of the kind `prompt`, `whiteboard.entry` or `whiteboard.edit`; anything else is `400 request_invalid` at `/event_id`. A named person who reads the task is stored once per event (`hub.task_mention`, audit `task.mention {event_id,user_id}`), watches the task (`source` `mention`) and is told `task.mentioned` once (§4.9) – a repetition stores and tells nothing again; a named person who does not read the task is answered in `skipped` and gets nothing. Both lists are in the order of the request. In the sealed text a mention is written `@[<name>](user:<user id>)`; the hub never sees it. `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader without `task:write` |
+| `GET /v1/tasks/{task}/worklogs?before&limit` **(new, ADR-906 §9, WM-16b; feature `work_management`)** | task:read | → `{worklogs:[work_log],next_before,time}`: every work log of the task, live and voided, newest first (`created_at`, then the log's ID, both descending), `limit` 1–200 (default 50) with the cursor of the other lists; `work_log` `{worklog_id,user_id,started_at,seconds,created_at,created_by,voided_at,voided_by,replaces_id}`; `time {original,remaining,spent}` of the task (§4.6.10); read log `read.task.worklogs`; `404 not_found` for a task the caller cannot read |
+| `POST /v1/tasks/{task}/worklogs` **(new, ADR-906 §9, WM-16b; feature `work_management`)** | task:write | `{worklog_id,started_at,seconds,user_id?,adjust?,remaining_seconds?,replaces_id?}` → `{worklog,time}`: work logged on the task (§4.6.10): `seconds` 60–604800, `started_at` in the years 1900–2999, `user_id` whose work (default the caller; another person: an admin of the organization, `403 forbidden` otherwise; the person is an active member with access to the task's workgroup, else `400 request_invalid` at `/user_id`), `adjust` `auto` (default) \| `set` (with `remaining_seconds`, 0–999999999, and only with it: `400` at `/remaining_seconds`) \| `leave`, `replaces_id` the live log of this task the new one corrects (it is voided in the same transaction; another task's or an unknown one `400` at `/replaces_id`, a voided one `409 conflict` `detail.reason: voided`). A repetition of `worklog_id` with the same values changes nothing; other values are `409 id_conflict`. The 2001st live log of a task is `413 quota_exceeded` `{scope: task, limit, used}`. Audit `task.worklog`; the task's frame is sent, its last activity stays |
+| `POST /v1/tasks/{task}/worklogs/{worklog}/void` **(new, ADR-906 §9, WM-16b; feature `work_management`)** | task:write | `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`. Audit `task.worklog_void` |
 | `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)** | task:read | `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task |
 
 Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null otherwise; ADR-097 §1).
@@ -1238,6 +1241,50 @@ hold it alike are an error naming both (`key_ambiguous`), never a guess.
 the reads append `read.org.issue_types`, `read.org.topic.types` and `read.org.topic.key`. The new fields of a task, and
 what a request's triggers changed on the task and its sub-tasks (`status`, `status_id`, `resolution_id`,
 `key_number`), are audited in `task.fields`.
+
+#### 4.6.10 Work logs and time estimates (WM-16b, ADR-906 §9)
+
+Everything here belongs to the feature `work_management` (§4.6, ADR-906 §11): while it is off the three routes of the
+work logs answer like an unknown path, the two fields are refused at their pointer, a task row carries no `time` and an
+answer no `reader`; stored logs and estimates stay as they are, and the trigger of a log stays on. The tables are
+02-data-model.md §2.4.8, the contracts `contracts/changes/WM-16b.md`.
+
+- **Units are presentation.** The hub holds seconds: a log 60–604800, an estimate 0–999999999
+  (`agent_hub.worklogs.store.ESTIMATE_MAX`, the same bound in the CHECKs, the contracts and the agent tool). Both
+  clients read and write `2w 3d 4h 30m` with a day of 8 hours and a week of 5 days.
+- **Estimates.** `PUT /v1/tasks/{task}/fields` takes `estimate_seconds` (the original estimate) and
+  `remaining_seconds`, each an integer 0–999999999 or null (anything else `400 request_invalid` at the field); the route
+  writes the value as it is - setting the original estimate does not set the remaining one -, audits it in
+  `task.fields` and tells the watchers `task.changed`.
+- **The remaining estimate follows a log** by `adjust`: `auto` lowers it by the logged seconds, not below zero - from
+  the remaining estimate, or from the original one while the task has none, and not at all while it has neither; for an
+  edit (`replaces_id`) by the difference between the new and the replaced log, never above 999999999 -; `set` sets it,
+  `leave` leaves it. A void leaves it unless it names `remaining_seconds`. Every change of it is in the audit row
+  (`remaining_before`, `remaining_after`) and its old value in the history (`task_history_time`).
+- **The time spent** is the sum of the live logs of a task; a voided or replaced log counts nowhere, its replacement
+  once. `task_row.time {original, remaining, spent}` (every route that answers task rows, and the task frames). The
+  hub sends the task's frame after every log, edit and void.
+- **The per-reader object** gains `time_children {original, remaining, spent}` - the sums over the task's direct
+  children (estimates over the children that hold one, null when none does; the time spent over their live logs) - and
+  `time_total`, the task's own figures plus those, so no client adds them (ADR-906 §12 invariant 7). A tree lives in one
+  workgroup, so the sums are the same for every reader of the task.
+- **Who.** A person who may write the task logs their own work and corrects and voids their own logs; another
+  person's work needs an admin of the organization who may write the task. The person of a log is an active member with
+  access to the task's workgroup: a support person logs nothing (ADR-906 §12 invariant 16).
+- **Concurrency.** Every write of the time takes the task's row lock first (step 3 of
+  `agent_hub.workitems.store.LOCK_ORDER`) and the audit lock last; no lock is added. Logs, edits, voids and the fields
+  route's write of the estimates of one task run one after the other: no log is counted twice, voided twice or replaced
+  twice, and no change of the remaining estimate is lost.
+- **Watchers** (§4.9): a log, an edit and a void tell the task's watchers `task.changed` with the fields `worklogs`,
+  and `remaining_seconds` when the remaining estimate changed; a change of an estimate through the fields route tells
+  `task.changed` with the field's name.
+- **The note** of a log is the sealed workgroup event `task.worklog` `{note}` (1–500 characters), header `task` the task
+  and `ref` the log's ID, written by a person with write access to the workgroup (`POST /v1/events`); the newest
+  verified event of a ref is the note. The hub never sees it.
+- **The query** (ADR-906 §6, WM-10): the hub fields `original_estimate` (alias `originalestimate`),
+  `remaining_estimate` (alias `remainingestimate`) - both empty without an estimate, the list is ordered by them - and
+  `time_spent` (alias `timespent`; derived from the live logs, never empty, no order), each a number of seconds; the
+  rows carry all three (`time.original`, `time.remaining`, `time.spent`).
 
 ### 4.7 Operations (read-only for browsers)
 

@@ -292,6 +292,9 @@ ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
 # an event of a task; the read comes from INDEX.json.
 WM16A_AUDIT = "task.watch task.unwatch task.mention"
+# ADR-906 section 9 (contracts/changes/WM-16b.md): work was logged on a task (also an edit, which voids the log it
+# replaces), a work log was voided; the read comes from INDEX.json.
+WM16B_AUDIT = "task.worklog task.worklog_void"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -403,6 +406,8 @@ SPEC_EVENT_MATRIX = [
     # ADR-906 section 2 (contracts/changes/WM-03.md)
     ("type.profile", "org", "user", "org_admin"),
     ("topic.key", "org", "user", "org_admin"),
+    # ADR-906 section 9 (contracts/changes/WM-16b.md)
+    ("task.worklog", "wg", "user", "wg_write"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -464,6 +469,7 @@ SPEC_EVENT_KINDS = (
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
+    " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
 )
 
 

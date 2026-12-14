@@ -285,6 +285,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the subject of the one hold of a send before its insert, also for an insert of the previous hub code (ADR-904
     # stages S2a and S2b, migration 20261212090949_hold_subjects)
     expected.append(("vault_send", "vault_send_subject", "O", 1 | 2 | 4, "vault_send_subject"))
+    # and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,
+    # migration 20261214072516_work_logs; 8 = delete, 16 = update)
+    expected.append(("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"))
     assert sorted(rows) == sorted(expected)
 
 

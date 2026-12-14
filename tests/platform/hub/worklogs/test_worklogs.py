@@ -6,12 +6,16 @@ every stored change is checked against its audit row (invariant 5)."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.errors import HubError
 from agent_hub.orgs import logs
 from agent_hub.platform import log as platform_log
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks.links import readable_task
 from agent_hub.worklogs import store
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.support.test_support import release
@@ -456,6 +460,28 @@ def test_a_support_person_logs_no_work(board: Board) -> None:
     task = capture(board, scene.writer)
     assert person.browser.get(f"/v1/tasks/{task}/worklogs").status_code == 200
     assert _refusal(logged(person, task))[:2] == (403, "forbidden")
+    assert spent(board, task) == 0
+
+
+def test_the_store_refuses_a_caller_who_is_no_member_of_the_workgroup(board: Board) -> None:
+    """Whoever reaches the store with the right to write a task but without membership of its workgroup - a right a
+    support release or a later path could give - logs nothing for themselves (`403 forbidden`, invariant 16)."""
+    scene = board.scene
+    task = capture(board, scene.writer)
+    entry = store.Entry(id=UUID(new_id()), user_id=UUID(scene.stranger.id), started_at=store.started(START), seconds=60)
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        row = readable_task(connection, UUID(scene.writer.id), UUID(task))
+        with pytest.raises(HubError) as refused:
+            store.log_work(
+                connection,
+                scene.world.hub.config.features,
+                row,
+                UUID(scene.stranger.id),
+                entry,
+                now=scene.world.hub.clock(),
+                effects=Effects(),
+            )
+    assert refused.value.code == "forbidden"
     assert spent(board, task) == 0
 
 

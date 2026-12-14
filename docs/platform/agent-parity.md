@@ -298,6 +298,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-watchers | – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a) | `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add` | done |
 | task-mentions | – (agent only until the web package WM-17 builds the mention picker: name to the hub whom a text of a task mentions – a prompt sent with the command, or a prompt or whiteboard entry written before –, so that the person watches the task and is notified; work management, behind its switch; ADR-906 §9, work package WM-16a) | `task mention --task --user --text\|--event` | done |
 | notification-preferences | – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a) | `notifications settings --set` | done |
+| task-time | – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b) | `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining` | done |
 | task-import | – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7) | `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map` | done |
 | task-query | – (agent only until the web client's query field of work package WM-11: find tasks with a query of the query language - the hub part as the filter `query` of the task list and the counters with `tz`, the rest evaluated over the rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6) | `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter` | done |
 
@@ -399,6 +400,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/tasks/{task}/watchers` | task-watchers |
 | `POST /v1/tasks/{task}/watchers` | task-watchers |
 | `POST /v1/tasks/{task}/mentions` | task-mentions |
+| `GET /v1/tasks/{task}/worklogs` | task-time |
+| `POST /v1/tasks/{task}/worklogs` | task-time |
+| `POST /v1/tasks/{task}/worklogs/{worklog}/void` | task-time |
 | `PUT /v1/tasks/{task}/pin` | session-starts |
 | `DELETE /v1/tasks/{task}/pin` | session-starts |
 | `GET /v1/orgs/{org}/repo-overview` | repo-overview |

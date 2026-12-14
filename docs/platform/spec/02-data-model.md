@@ -366,6 +366,27 @@ switch says (ADR-906 §12, invariants 6 and 10):
 The history triggers `issue_type_history`, `topic_type_history`, `task_key_history` and `task_history_tree` (watching
 `issue_type`, `type_id`, `parent_id`, `color`, `topic_id` of `task`) keep every overwritten value (§2.10).
 
+#### 2.4.8 Work logs and time estimates (WM-16b, ADR-906 §9)
+
+Migration `20261214072516_work_logs` (`-- requires: 20261212172315_issue_types`). IDs, numbers of seconds and times
+only; the note of a work log is the sealed workgroup event `task.worklog` (`ref` = the log's ID, 04-crypto.md §7). An
+organization, task or user ID has no foreign key (as in §2.4.6). Nothing is deleted: the writer role has `SELECT`,
+`INSERT`, `UPDATE` on `work_log`, and its trigger allows only the void.
+
+| Table | Columns | Notes |
+|---|---|---|
+| `work_log` | `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `task_id` uuid NOT NULL, `user_id` uuid NOT NULL (whose work), `started_at` timestamptz NOT NULL, `seconds` integer NOT NULL CHECK `work_log_seconds` 60 to 604800, `created_at` timestamptz NOT NULL, `created_by` uuid NOT NULL, `voided_at` timestamptz NULL, `voided_by` uuid NULL, `replaces_id` uuid NULL FK `work_log`; CHECK `work_log_voided` (`voided_at` and `voided_by` set together), CHECK `work_log_void_after` (`voided_at` ≥ `created_at`), CHECK `work_log_not_itself` (`replaces_id` ≠ `id`); index `work_log_list` (`task_id`, `created_at` DESC, `id` DESC); index `work_log_live` (`task_id`) INCLUDE (`seconds`) WHERE `voided_at` IS NULL; unique index `work_log_replaces` (`replaces_id`) WHERE NOT NULL | a log of work on a task: who, from when, how long, written by whom and when. Never changed and never deleted: a correction voids it (`voided_at`, `voided_by`, once), an edit adds the log that names it in `replaces_id` (at most one per log); the trigger `work_log_kept` (BEFORE UPDATE OR DELETE, `ENABLE ALWAYS`) refuses every other change, for every writer. No workgroup column: a log belongs to its task, whose workgroup never changes (ADR-906 §12 invariant 3). The time spent on a task is the sum of its live logs (`voided_at` IS NULL), computed when it is read. At most 2000 live logs per task (the route, under the task's row lock) |
+
+`task` gains two columns: `estimate_seconds` integer NULL CHECK `task_estimate_seconds` 0 to 999999999 (the original
+estimate) and `remaining_seconds` integer NULL CHECK `task_remaining_seconds` 0 to 999999999 (the remaining estimate);
+NULL is no estimate, which every existing task takes without a rewrite of its row. 999999999 is
+`agent_hub.worklogs.store.ESTIMATE_MAX`, the one bound of the route, the contract `estimate_seconds` and the agent
+tool. Sums cannot overflow: a task's time spent is at most 2000 × 604800 = 1209600000 seconds, the sums over the at
+most 500 children of a parent stay below 2^53, and PostgreSQL sums an integer column as bigint. The history trigger
+`task_history_time` (watching `estimate_seconds`, `remaining_seconds`) keeps every overwritten estimate (§2.10),
+whichever writer overwrites it - the fields route, a work log that lowers the remaining estimate or a void that sets
+it. The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
+
 ### 2.5 Operations
 
 | Table | Columns | Notes |

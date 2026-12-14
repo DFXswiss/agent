@@ -1290,6 +1290,69 @@ routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §
 - **Not built here, with the owner named by the package list:** the action of a rule that adds a watcher is WM-14's,
   which calls `agent_hub.watchers.store.add` with the source `rule`.
 
+#### Built by WM-16b
+
+Work package WM-16b built time logging and estimates - the hub with its contracts, its migration and the agent tool's
+side. The contracts are `contracts/changes/WM-16b.md`; the routes and rules are 03-api.md §4.6 (the three routes) and
+§4.6.10; the tables 02-data-model.md §2.4.8. What it settled beyond the decision above:
+
+- **Work logs** (`hub.work_log`, `agent_hub.worklogs.store`). Routes: `GET /v1/tasks/{task}/worklogs` (`task:read`,
+  every log, live and voided, newest first, paged, with the task's `time`), `POST /v1/tasks/{task}/worklogs`
+  (`task:write`, a log with a client-chosen ID, a repetition changes nothing) and `POST …/worklogs/{worklog}/void`
+  (`task:write`). A log is 60 to 604800 seconds and starts in the years 1900 to 2999. **A log is never changed and
+  never deleted:** a void sets `voided_at` and `voided_by` once, and an edit is a new log that names the log it
+  replaces (`replaces_id`), which the same transaction voids; a log is replaced at most once, and a voided log is
+  neither voided nor replaced again (`409 conflict`, `voided`). The trigger `work_log_kept` refuses every other change
+  for every writer, also with the switch off (invariant 10). At most 2000 live logs per task (`413 quota_exceeded`,
+  scope `task`); an edit adds none.
+- **The time spent** is the sum of a task's live logs, computed when it is read: a voided or replaced log counts
+  nowhere. `task_row.time {original, remaining, spent}`; the hub sends the task's frame after every log, edit and
+  void. A log is no activity of the task: `last_activity_at` stays (the one rule of the Context).
+- **Estimates** are `task.estimate_seconds` and `task.remaining_seconds`, 0 to 999999999 seconds or null
+  (`agent_hub.worklogs.store.ESTIMATE_MAX`, one value in the CHECKs, the contract `estimate_seconds`, the fields route
+  and the agent tool; a test compares them), written by the fields route as they are - the original estimate does not
+  set the remaining one. **The remaining estimate follows a log** (`adjust`): `auto` lowers it by the logged seconds,
+  not below zero, from the remaining estimate or, while the task has none, from the original one, and not at all while
+  it has neither; an edit moves it by the difference between the new and the replaced log, never above the bound;
+  `set` sets it; `leave` leaves it. A void leaves it unless it names `remaining_seconds` (the working draft's rule, built
+  as written; the difference rule of an edit keeps an edit from lowering it twice). *Why the bound:* nine digits stay
+  within a 32-bit integer for every client and the database, and with the bounds of a log and of the live logs every sum
+  stays below 2^53, so no sum overflows (a task's time spent is at most 1209600000, the sums over the 500 children of a
+  parent below 6.1 × 10^11).
+- **Who** (open decision D-906-2, built by its recommendation: what is more than one's own is an admin's): a person who
+  may write the task logs their own work and corrects and voids their own logs; logging for another person and
+  correcting or voiding another person's log need an admin of the organization who may write the task (`403
+  forbidden`). The person of a log is an active member with access to the task's workgroup (`400 request_invalid` at
+  `/user_id` for anybody else): a support person logs nothing and is logged for by nobody (invariant 16).
+- **Sums of the children** stand in the per-reader object (section 11): `time_children {original, remaining, spent}`
+  over the direct children, as the progress `children` of WM-03 counts them - the estimates summed over the children
+  that hold one (null when none does), the time spent over their live logs -, and `time_total`, the task's own figures
+  plus those, so no client adds them up (invariant 7). The sums join only children of the parent's own workgroup.
+- **Concurrency.** Every write of the time takes the task's row lock first, after the right is checked without a lock
+  (step 3 of the one order of `agent_hub.workitems.store.LOCK_ORDER`), and the audit lock last; WM-16b adds no lock.
+  Logs, edits, voids and the fields route's write of the estimates of one task therefore run one after the other
+  (`tests/platform/hub/worklogs/test_concurrency.py`: two voids, two edits, a void beside an edit, two logs that lower
+  the remaining estimate, a log beside the fields route).
+- **Audit and history** (invariant 5): `task.worklog {worklog_id, user_id, started_at, seconds, replaces_id?,
+  replaced_seconds?, remaining_before, remaining_after}` and `task.worklog_void {worklog_id, user_id, seconds,
+  remaining_before, remaining_after}`; `task.fields` names the two estimates; the history trigger `task_history_time`
+  keeps every overwritten estimate, whichever writer overwrites it.
+- **Watchers** (section 9's "watchers are notified of the task's changes", WM-16a's mechanism): the two estimate
+  fields are `notifies` without a `notify_kind` (`task.changed` with the field's name); a log, an edit and a void tell
+  the watchers `task.changed` with the field names `worklogs`, and `remaining_seconds` when the remaining estimate
+  changed. No kind is added.
+- **The note** is the sealed workgroup event `task.worklog` `{note}` (1 to 500 characters; header `task` the task,
+  `ref` the log's ID; written by a person with write access to the workgroup), entered in every list of kinds and at
+  the switch gate (`KIND_FEATURES`). The newest verified event of a ref is the note; the hub never sees it.
+- **The query** (section 6): the hub fields `original_estimate`, `remaining_estimate` (the list is ordered by both) and
+  `time_spent` (derived from the live logs, no order), each a number of seconds; the rows carry all three. A client
+  turns a written unit into seconds before it sends a tree (units are presentation).
+- **The agent tool** (`agent_platform.worklogs`): `task log-work`, `task worklogs [--void]`, `task estimate`; it reads
+  and writes `2w 3d 4h 30m` with a day of 8 hours and a week of 5 days and seals the note on its computer.
+- **Not built here, with the owner named by the package list:** time tracking and estimates on the task page (WM-17),
+  the unit `time` of a board (WM-07, which reads the remaining estimate, else the original one), the reports in time
+  (WM-12), the table columns, groups and import columns of the fields (WM-25).
+
 ### 10. Navigation and visual design
 
 **Decision.** Layout and flow are those a Jira user knows; brand, name, logo, icons, font and artwork of Atlassian

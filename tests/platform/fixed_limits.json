@@ -1972,6 +1972,12 @@
   "src/agent_runner/github/overview.py": {
    "PAGES_MAX": "page",
    "REPORT_MAX": "answer"
+  },
+  "src/agent_hub/worklogs/store.py": {
+   "ESTIMATE_MAX": "integer",
+   "LIST_MAX": "page",
+   "LIVE_MAX": "open",
+   "LOG_MAX": "time"
   }
  },
  "slices": {
@@ -2546,7 +2552,11 @@
    "/$defs/topic_keys/properties/adopted/maximum": "answer",
    "/$defs/topic_types/properties/hidden/maximum": "open",
    "/$defs/topic_types/properties/offered/maximum": "open",
-   "/$defs/topic_types/properties/types/maxItems": "open"
+   "/$defs/topic_types/properties/types/maxItems": "open",
+   "/$defs/task_time/properties/spent/maximum": "integer",
+   "/$defs/task_time_sums/properties/original/anyOf/0/maximum": "integer",
+   "/$defs/task_time_sums/properties/remaining/anyOf/0/maximum": "integer",
+   "/$defs/task_time_sums/properties/spent/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -2984,7 +2994,9 @@
    "/$defs/vault_ssh_keys/maxItems": "answer",
    "/$defs/vault_vm_items/maxItems": "answer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
-   "/$defs/vm_upgrade/properties/sessions/maxItems": "answer"
+   "/$defs/vm_upgrade/properties/sessions/maxItems": "answer",
+   "/$defs/estimate_seconds/maximum": "integer",
+   "/$defs/work_seconds/maximum": "time"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -3761,6 +3773,9 @@
   "contracts/guest/session-context-export.request.json": {
    "/properties/trees/maxItems": "answer",
    "/properties/trees/items/properties/files/maxProperties": "answer"
+  },
+  "contracts/api/task-worklogs.response.json": {
+   "/properties/worklogs/maxItems": "page"
   }
  }
 }

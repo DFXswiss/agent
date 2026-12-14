@@ -397,6 +397,12 @@ class Estate:
                 (new_id(), org, self.task, new_id(), writer.id, writer.id, now),
             ),
             (
+                # the writer logged an hour of work on the task (ADR-906 section 9)
+                "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by)"
+                " VALUES (%s, %s, %s, %s, %s, 3600, %s, %s)",
+                (new_id(), org, self.task, writer.id, now, now, writer.id),
+            ),
+            (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
                 " VALUES (%s, 1, 'working', %s, %s, %s)",
                 (self.session, now, now, device.id),
