@@ -28,7 +28,7 @@
         "equivalent",
         "rank"
       ],
-      "description": "list order (KOR-32): created = created_at DESC (default), activity = last_activity_at DESC, urgency = the most urgent first, then last_activity_at DESC (ADR-108 section 2); tokens, value, core_time, memory_peak, runtime, equivalent = the largest consumption figure first, then the task ID DESC, each row with its consumption (ADR-477 sections 4 and 7); rank = the one order of the task's organization, ascending by task_row.rank (ADR-906 section 3; a value only while the hub serves work management: an older hub and a hub with the feature off refuse it like an unknown value); the cursor of next_before follows the order"
+      "description": "list order (KOR-32): created = created_at DESC (default), activity = last_activity_at DESC, urgency = the most urgent first, then last_activity_at DESC (ADR-108 section 2); tokens, value, core_time, memory_peak, runtime, equivalent = the largest consumption figure first, then the task ID DESC, each row with its consumption (ADR-477 sections 4 and 7); rank = the one order of the task's organization, ascending by the hub-internal rank, which no answer names (ADR-906 section 3; its cursor names the page's last task, never a rank; a value only while the hub serves work management: an older hub and a hub with the feature off refuse it like an unknown value); the cursor of next_before follows the order"
     },
     "status": {
       "$ref": "../common.json#/$defs/task_status",
