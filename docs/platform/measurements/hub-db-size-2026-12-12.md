@@ -121,7 +121,9 @@ Root cause of the live table, with evidence:
 - The rule of one checkpoint per task holds; the live table is not too many checkpoints.
 - The file is the high-water mark of the churn before the faster vacuum (`0107_context_chunk_autovacuum`, ADR-111 addendum of 2026-12-08) and before the 32 MiB limit and the file-history change (E-67): 78 GB of file for 43 GB of live chunks on 2026-12-08.
   Later that day an operator measured about 19.5 GB of live chunks (ADR-111 addendum "a refused checkpoint stores nothing").
-  Hypothesis to confirm: a large part of the 28 GB is TOAST slack, about 8.5 GB if the live chunks are still the 19.5 GB of 2026-12-08 and up to about 25 GB if they shrank to about 3 GB; the check is the file size against `sum(pg_column_size(ct))` of the live chunks (query 2 of the confirmation set on #1016).
+  Hypothesis to confirm: a large part of the 28 GB is TOAST slack, about 8.5 GB if the live chunks are still the 19.5 GB of 2026-12-08.
+  It is up to about 25 GB if they shrank to an assumed floor of 3 GB (no measurement or source; a figure chosen to bound the range).
+  The check is the file size against `sum(pg_column_size(ct))` of the live chunks (query 2 of the confirmation set on #1016).
 - Old large checkpoints of closed tasks stay live for 30 days after the close (`AGENT_HUB_CONTEXT_CLOSED_DAYS`, ADR-111 section 1); they shrink as tasks take reduced checkpoints or reach the 30 days.
 - Workspace copies are never pruned: `src/agent_hub/contexts/store.py:474-475` (`pruned = []` for `WORKSPACE`).
   Open pull request #1046 (another task, "The hub stores no workspace copies and no full logs") removes them at the source.
@@ -315,7 +317,7 @@ A dropped archive (b) and a dropped index (g) free their files at once.
 
 | Part | Less | Condition |
 |---|---|---|
-| TOAST slack of `context_chunk` (i) | about 8.5 to 25 GB | 28 GB file less live chunks of 19.5 GB (measured 2026-12-08) down to about 3 GB |
+| TOAST slack of `context_chunk` (i) | about 8.5 to 25 GB | 28 GB file less live chunks of 19.5 GB (measured 2026-12-08) down to an assumed 3 GB |
 | terminal recordings left from before E-46 (j) | 0 to about 8 GB | only if they remain, and only with a reclaim of `event` |
 | browser pictures removed on 2026-12-12 (f) | about 1.1 GB | only with a reclaim of `event` |
 | dead space of `event` | unknown | only with a reclaim of `event` |
@@ -325,9 +327,10 @@ A reclaim of `event` is not part of decision i; it needs a maintenance window of
 **Expected size, with its conditions:**
 
 - With only the classes of step 1: about 57 GB or more.
-- With the slack of `context_chunk` confirmed and reclaimed (i): about 32 to 49 GB (57 − 25 to 57 − 8.5).
-- With in addition the pictures (1.1 GB) and the terminal leftovers (0 to 8 GB) removed and `event` reclaimed: about 23 to 48 GB (32 − 9.1 to 49 − 1.1).
-- What stays in every case is information under E-66: `event` about 11 to 19 GB (20 − 1.1 − 0 to 8), `audit` about 7 GB, the live checkpoints 3 to 19.5 GB, about 1 to 2 GB of the checkpoint archive and about 1.5 GB of other tables.
+- With the slack of `context_chunk` confirmed and reclaimed (i): about 32 to 49 GB or more (57 − 25 to 57 − 8.5).
+- With in addition the pictures (1.1 GB) and the terminal leftovers (0 to 8 GB) removed and `event` reclaimed: about 23 to 48 GB or more (32 − 9.1 to 49 − 1.1).
+- Both ranges assume that decision a removes its full upper bound of 28.3 GB; each GB of the archive whose successor is another session stays and raises both ranges by that GB, so they are lower bounds.
+- What stays in every case is information under E-66: `event` about 11 to 19 GB (20 − 1.1 − 0 to 8), `audit` about 7 GB, the live checkpoints from an assumed 3 GB to 19.5 GB, 0.7 GB or more of the checkpoint archive (29 − 28.3) and about 1.5 GB of other tables.
   A size of 15 GB or less is not reachable while `event` and `audit` keep their rows.
 
 **Expected growth after the fixes:**
