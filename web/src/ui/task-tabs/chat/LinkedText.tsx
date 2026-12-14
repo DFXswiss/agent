@@ -11,8 +11,21 @@ import { KeyedText, useKeyScope } from '../../work/KeyText';
 
 export const HTTPS_ONLY: ReadonlySet<string> = new Set(['https:']);
 
-export function LinkedText({ text, schemes }: { readonly text: string; readonly schemes?: Iterable<string> }) {
-  const scope = useKeyScope();
+export function LinkedText({
+  text,
+  schemes,
+  keys = true,
+}: {
+  readonly text: string;
+  readonly schemes?: Iterable<string>;
+  /**
+   * Whether a key is a link (`false`: the text shown only while the Markdown chunk loads, which the Markdown replaces
+   * a moment later - a key link there would be mounted twice, and the focus and a press on it lost with the first).
+   */
+  readonly keys?: boolean;
+}) {
+  const found = useKeyScope();
+  const scope = keys ? found : null;
   return (
     <>
       {linkParts(text, schemes === undefined ? undefined : new Set(schemes)).map((part, index) =>

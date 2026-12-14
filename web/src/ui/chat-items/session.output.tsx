@@ -22,17 +22,19 @@ function Output({ item }: ChatItemProps) {
   const { t } = useI18n();
   const full = isRecord(body) && typeof body.text === 'string' ? body.text : '';
   const { shown: text, more } = useClipped(full, { controls: 'chat' });
-  const plain = (
+  // the plain text where the chunk cannot be loaded; while it loads, its keys stay text (the Markdown links them a
+  // moment later, so each key link is mounted once - WM-06)
+  const plain = (keys: boolean) => (
     <p className="whitespace-pre-wrap break-words">
-      <LinkedText text={text} />
+      <LinkedText text={text} keys={keys} />
     </p>
   );
   return (
     <div className="flex max-w-full flex-col gap-1" data-testid="chat.output">
       <EventTime at={at} />
       <Near text={text}>
-        <ChunkBoundary fallback={plain}>
-          <Suspense fallback={plain}>
+        <ChunkBoundary fallback={plain(true)}>
+          <Suspense fallback={plain(false)}>
             <Markdown text={text} />
           </Suspense>
         </ChunkBoundary>

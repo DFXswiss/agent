@@ -97,18 +97,25 @@ export function KeyRef({
   );
 }
 
-/** Plain text with the keys of `scope` as links (the pieces joined are the text). */
+/**
+ * Plain text with the keys of `scope` as links (the pieces joined are the text). Each piece is keyed by where it starts
+ * in the text, not by its index: when the names are read again and another key becomes a link, the links after it keep
+ * their element - their focus and an answer they show (WM-06).
+ */
 export function KeyedText({ text, scope }: { readonly text: string; readonly scope: KeyScope }) {
   const pieces = keyPieces(text, (prefix) => knownPrefix(scope.names, prefix));
+  const starts = [0];
+  for (const { text: part } of pieces) starts.push(starts.at(-1)! + part.length);
   return (
     <>
-      {pieces.map((piece, index) =>
-        piece.kind === 'text' ? (
-          <Fragment key={index}>{piece.text}</Fragment>
+      {pieces.map((piece, index) => {
+        const start = starts[index]!;
+        return piece.kind === 'text' ? (
+          <Fragment key={`t${start}`}>{piece.text}</Fragment>
         ) : (
-          <KeyRef key={index} scope={scope} text={piece.text} prefix={piece.prefix} number={piece.number} />
-        ),
-      )}
+          <KeyRef key={`k${start}`} scope={scope} text={piece.text} prefix={piece.prefix} number={piece.number} />
+        );
+      })}
     </>
   );
 }

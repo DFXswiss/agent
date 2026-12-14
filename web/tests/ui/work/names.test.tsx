@@ -30,6 +30,12 @@ function Words({ task, title }: { readonly task: string; readonly title: string 
   );
 }
 
+/** `KeyedText` in the key scope of the page, as a description renders it. */
+function KeyedTextOfPage({ text }: { readonly text: string }) {
+  const scope = useKeyScope();
+  return scope === null ? <>{text}</> : <KeyedText text={text} scope={scope} />;
+}
+
 function Labeler({ org, row }: { readonly org: string; readonly row: TaskRow }) {
   const labelOf = useLabeler(org);
   const label = labelOf(row);
@@ -215,6 +221,49 @@ describe('the key link in sealed text', () => {
     expect(screen.getByTestId('work.keyref')).toBe(link);
     expect(document.activeElement).toBe(link);
     expect(screen.getByText('(SEC-1 names no task you can read)')).toBeInTheDocument();
+  });
+
+  it('keeps a key link of plain text, its message and the focus when an earlier key becomes a link', async () => {
+    const t = await workWorld();
+    scoped(t);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/1`, () => {
+      throw new HubError('not_found', 404);
+    });
+    mountWork(t, <KeyedTextOfPage text="See NEW-4, then SEC-1." />);
+    const link = screen.getByTestId('work.keyref');
+    expect(link).toHaveTextContent('SEC-1');
+    link.focus();
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getByText('(SEC-1 names no task you can read)')).toBeInTheDocument());
+    // a later prefix: "NEW-4" before it becomes a link - the pieces after it keep their elements
+    act(() =>
+      putSealed(t.store, t.org, [sealed(t.org, 11, 'topic.key', OTHER_TOPIC, { key: 'NEW', former_keys: [] })]),
+    );
+    expect(screen.getAllByTestId('work.keyref').map((node) => node.textContent)).toEqual(['NEW-4', 'SEC-1']);
+    expect(screen.getAllByTestId('work.keyref')[1]).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(screen.getByText('(SEC-1 names no task you can read)')).toBeInTheDocument();
+  });
+
+  it('links no key in the text shown while the Markdown chunk loads, which the Markdown replaces', async () => {
+    const t = await workWorld();
+    scoped(t);
+    mountWork(
+      t,
+      <>
+        <p data-testid="loading">
+          <LinkedText text="See SEC-1 and https://example.com/." keys={false} />
+        </p>
+        <p data-testid="final">
+          <LinkedText text="See SEC-1." />
+        </p>
+      </>,
+    );
+    // while it loads: the text and its address link, but no key link that the Markdown would mount anew
+    expect(screen.getByTestId('loading')).toHaveTextContent('See SEC-1 and https://example.com/.');
+    expect(screen.getByTestId('loading').querySelector('[data-testid="work.keyref"]')).toBeNull();
+    expect(screen.getByRole('link', { name: 'https://example.com/' })).toBeInTheDocument();
+    expect(screen.getByTestId('final').querySelector('[data-testid="work.keyref"]')).not.toBeNull();
   });
 
   it('links no key inside an address: path, query or fragment', async () => {
