@@ -829,6 +829,17 @@ From then on the retention jobs that already exist delete again, each with its n
   - Retention of the live table, unchanged: 600 s, the replay window (`request_nonce.purge` and every insert)
   - Why nothing needs it: the replay check reads only the live table, and a nonce outside the window is never checked again
 
+**What the change deletes as well.**
+For three classes the reasons above do not say everything the migration deletes:
+
+- `context_chunk_removed`: the chunks of every removed checkpoint are deleted, not only those a newer checkpoint of the same session supersedes.
+  This includes the last checkpoint of a session (a closed task after 30 days, a session replaced by another, a refused or expired upload), the only full copy of that session's transcript with its tool results.
+- `outbox_receipt_removed`: a receipt holds the hub's acknowledgment of an item (device, `seq`, kind, hash, status, time), never the item.
+  For `dfx_key_state` a repeated announcement only moves `dfx_issuer.announced_at`, a bump column, so the receipt was the only record of the repeated announcements; joining and leaving stay in `row_history`.
+- `metric_sample_removed`: most raw samples are summed up in their 5-minute rollup, but the samples of a work VM that did not run and a late sample of a bucket past the raw retention reach no rollup (`agent_hub.monitoring.rollup`, `WORKVM_RAN` and the condition of `ROLLUP`) and are deleted without a trace.
+
+Whether these three classes go is open: the owner asked on 2026-12-14 to examine first why they are deleted and whether that is sensible („erst tiefer untersuchen, warum werden die gelöscht und ist das sinnvoll?“); until the owner decides, the migration does not go to production.
+
 **Kept.**
 `context_object_removed` and `attachment_object_removed` stay: the metadata of what existed (IDs, owner, state, sizes, digest, times), no content, small.
 `hub.audit`, the platform log, `hub.event`, `hub.row_history` and the rows of every live table are not touched, and they stay under E-66.

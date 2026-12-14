@@ -516,10 +516,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
         "context_chunk": (
             "deleted",
-            f"{_OWNER_DECISION}: the sealed chunks of a checkpoint, log or upload the retention removed (one checkpoint"
-            " per task at the commit of its successor, closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS 30, uploads"
-            " without a chunk for 6 h); no session restores from a removed checkpoint (context_missing), and"
-            " context_object_removed keeps what existed",
+            f"{_OWNER_DECISION}: the sealed chunks of every checkpoint, log or upload the retention removed (one"
+            " checkpoint per task at the commit of its successor, closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS 30,"
+            " uploads without a chunk for 6 h), not only those a newer checkpoint of the same session supersedes: also"
+            " the last checkpoint of a session (a closed task after 30 days, a session replaced by another, a refused"
+            " or expired upload), the only full copy of that session's transcript with its tool results; no session"
+            " restores from a removed checkpoint (context_missing), and context_object_removed keeps what existed;"
+            " whether this class goes is open (ADR-111 addendum 2026-12-14)",
         ),
         "attachment_chunk": (
             "deleted",
@@ -529,12 +532,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": (
             "deleted",
             f"{_OWNER_DECISION}: a receipt 1 h below its device's position (outbox.prune_receipts); the resend check"
-            " reads only the live table, the item's effect is in its own rows",
+            " reads only the live table; a receipt holds the hub's acknowledgment of an item (device, seq, kind, hash,"
+            " status, time), never the item; for dfx_key_state a repeated announcement only moves"
+            " dfx_issuer.announced_at, a bump column, so the receipt was the only record of the repeated"
+            " announcements (joining and leaving stay in row_history); whether this class goes is open (ADR-111"
+            " addendum 2026-12-14)",
         ),
         "metric_sample": (
             "deleted",
-            f"{_OWNER_DECISION}: a raw sample older than 7 h (monitoring rollup pass), summed up in its 5-minute rollup"
-            " and, for a session or work VM, in metric_total before it goes",
+            f"{_OWNER_DECISION}: a raw sample older than 7 h (monitoring rollup pass); most are summed up in their"
+            " 5-minute rollup and, for a session or work VM, in metric_total before they go, but the samples of a"
+            " work VM that did not run (rollup.RAN) and a late sample of a bucket past the raw retention reach no"
+            " rollup and are deleted without a trace; whether this class goes is open (ADR-111 addendum 2026-12-14)",
         ),
         "metric_rollup": (
             "deleted",

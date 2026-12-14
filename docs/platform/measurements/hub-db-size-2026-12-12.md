@@ -247,10 +247,10 @@ The two are reconciled as follows:
 
 Decisions a to j as they were put to the owner on 2026-12-14, and decision k; the recommendation for each is yes.
 
-**Note of 2026-12-14:** decisions a, b, c and k are no longer open.
-The owner decided on 2026-12-14, verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
-On that decision #1133 dropped the six archives whole, without the exceptions of a and b (no archived chunks of any checkpoint, no archived `dfx_key_state` receipts), and amended E-66 ([ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)).
-#1129 is closed.
+**Note of 2026-12-14:** decisions a, b, c and k are replaced by the owner's decision of 2026-12-14, verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
+On that decision #1133 dropped the six archives whole and amended E-66 ([ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)); #1129 is closed.
+The drop goes further than the exceptions of a, b and c: it deletes the chunks of every removed checkpoint, including the last checkpoint of a session, the archived `dfx_key_state` receipts and the raw samples that reach no rollup.
+Whether these three classes go is open: the owner asked on 2026-12-14 to examine first why they are deleted and whether that is sensible („erst tiefer untersuchen, warum werden die gelöscht und ist das sinnvoll?“); until the owner decides, the migration does not go to production.
 The list below is the state before #1133.
 
 - **a. Superseded checkpoints.**
