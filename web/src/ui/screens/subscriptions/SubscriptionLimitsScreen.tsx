@@ -170,12 +170,18 @@ function useLimits(id: string): LimitsState {
   }, [app, id, key]);
   const current = found !== null && found.key === key ? found : null;
   const next = current?.next ?? null;
-  // called by "Load more" only, which the list shows while the hub has a further page and disables while one loads
+  // called by "Load more" only, which the list shows while the hub has a further page and disables while one loads; a
+  // page that answers after "Reload" belongs to the older read and is dropped, a page that arrives clears the failure
+  // of an earlier "Load more"
   const loadMore = useCallback(() => {
     setLoading(true);
     loadLimits(app.tasks, id, next).then(
       (page) => {
-        setFound((before) => ({ key, limits: [...before!.limits, ...page.limits], next: page.nextCursor }));
+        // "Load more" is shown only once a page is read, so a page is always there
+        setFound((before) =>
+          before!.key === key ? { key, limits: [...before!.limits, ...page.limits], next: page.nextCursor } : before,
+        );
+        setError((before) => (before?.key === key ? null : before));
         setLoading(false);
       },
       (failure: unknown) => {
