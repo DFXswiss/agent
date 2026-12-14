@@ -19,6 +19,9 @@ become clear next steps (`refusal`): `not_found` (a task that never had the mode
 with the reason `monitor_or_task`, `409 conflict` with `detail.reason` `monitor_off` (the mode is off or the task is
 closed) is `hub_refused` with the reason `monitor_off`, `403 forbidden` with `detail.reason` `paused_only` (the hosted
 orchestrator's agent set more than `paused`, ADR-940 section 7) is `hub_refused` with the reason `paused_only`.
+
+Every monitor of the list and every answer about one carries the task's link `url`, from the organization the hub's
+record names (`agent_platform.weblinks`).
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, cast
 
+from agent_platform import weblinks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -140,7 +144,11 @@ def monitor_list(account: Account) -> dict[str, Any]:
         or not isinstance(truncated, bool)
     ):
         raise PlatformError("hub_refused", reason="response_invalid")
-    monitors = [row for row in rows if isinstance(row, dict) and isinstance(row.get("task_id"), str)]
+    monitors = [
+        {**row, **weblinks.linked(account, row.get("org_id"), row)}
+        for row in rows
+        if isinstance(row, dict) and isinstance(row.get("task_id"), str)
+    ]
     lines = [figures_line(cast(int, total), by_state), *(monitor_line(row) for row in monitors)]
     if truncated:
         lines.append(CUT_LINE)
@@ -157,7 +165,12 @@ def monitor_show(account: Account, task: str) -> dict[str, Any]:
     row = _record(answer, task)
     hits = row.get("open_hits")
     listed = [hit for hit in hits if isinstance(hit, dict)] if isinstance(hits, list) else []
-    return {"task_id": task, "monitor": row, "lines": [monitor_line(row), *(hit_line(hit) for hit in listed)]}
+    return {
+        "task_id": task,
+        **weblinks.linked(account, row.get("org_id"), row),
+        "monitor": row,
+        "lines": [monitor_line(row), *(hit_line(hit) for hit in listed)],
+    }
 
 
 def monitor_change(account: Account, task: str, change: dict[str, object]) -> dict[str, Any]:
@@ -168,7 +181,8 @@ def monitor_change(account: Account, task: str, change: dict[str, object]) -> di
     except PlatformError as error:
         raise refusal(error) from None
     row = _record(answer, task)
-    return {"task_id": task, "monitor": row, "line": monitor_line(row)}
+    named = {"task_id": task, **weblinks.linked(account, row.get("org_id"), row)}
+    return {**named, "monitor": row, "line": monitor_line(row)}
 
 
 def set_paused(account: Account, task: str, paused: bool) -> dict[str, Any]:

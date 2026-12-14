@@ -719,7 +719,7 @@ New audit actions: `auth.method_add`,
   - Right: task:write
   - Request → Response: `{chunks,size,digest}` → `{completed_at,replayed}`: the caller's upload of the workgroup (`404 not_found` for another workgroup or none, `403 forbidden` for another uploader) becomes `complete` when `chunks` is the number of stored chunks with the indexes `0..chunks-1`,
     `size` their sealed bytes and `digest` the digest over their SHA-256 in index order (`400 request_invalid` at the field); audit `attachment.stored {chunks,size}`; the same values again `replayed: true`, other values after the commit `409 id_conflict`.
-    An upload without a chunk for 6 h is removed (job `attachments.expire`; the object moves to `attachment_object_removed`, E-66; its chunks are deleted without a copy since 2026-12-14, ADR-111 addendum 2026-12-14)
+    An upload without a chunk for 6 h is removed (job `attachments.expire`; its rows move to `attachment_object_removed` / `attachment_chunk_removed`, E-66)
 - Endpoint: `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` **(new, ATT-01)**
   - Right: wg:read
   - Request → Response: → `{ct}` of a chunk of a **complete** attachment of the workgroup; read log `read.workgroup.attachment.chunk`; an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`.
@@ -3609,7 +3609,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
     `chunks`/`size`/`digest` equal the stored chunks `0..chunks-1` (`400` at the field).
     Atomically `complete`; the same manifest and signature again `replayed`, anything else afterwards `409 id_conflict`.
-    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables: the objects move to `context_object_removed` (E-66), their chunks are deleted without a copy (since 2026-12-14, ADR-111 addendum 2026-12-14); audit `session.context_saved {chunks,size,pruned}`
+    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables and move to `context_object_removed` / `context_chunk_removed` (E-66); audit `session.context_saved {chunks,size,pruned}`
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`
@@ -5287,7 +5287,7 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)
   - Value: chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 32 MiB (ADR-111 addendum 2026-12-08), 1 per task in the live tables (`AGENT_HUB_CONTEXT_KEEP`) and 30 days after the task closed, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); no log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12; `AGENT_HUB_LOG_*` bound nothing);
-    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal moves the object into `context_object_removed`; its chunks are deleted without a copy since 2026-12-14 (ADR-111 addendum 2026-12-14)
+    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal is a move into the archives `context_*_removed`
 - Item: List reads (ADR-086 §2)
   - Value: pages: events and logs ≤ 1000 (default 200), lists ≤ 200 (default 50); hard caps without paging: whiteboard history 10 000 events, invitations 1 000, device lists 10 000, the log of `GET /v1/platform/enrollments` 10 000 entries, monitoring overview 2 000 sessions; UI health read 10 000 rows
 - Item: UI health report

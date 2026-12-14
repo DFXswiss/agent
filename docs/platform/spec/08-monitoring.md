@@ -415,9 +415,9 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`
   (raw, 7 h since HOT-37) → 5-minute `metric_rollup` (avg/max, 90 days) built by a hub background task every 5 min.
-  These spans bound what is stored: since 2026-12-14 older raw samples and rollups are deleted without a copy
-  ([E-66](../KONZEPT.md#e-66) amendment, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14; until then
-  they moved into `metric_sample_removed` and `metric_rollup_removed`, which no API read).
+  These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
+  [ADR-111](../adr/111-bounded-hub-storage.md) §7): older raw samples move into `metric_sample_removed`, older rollups
+  into `metric_rollup_removed` (`02-data-model.md` §2.10), which no API reads.
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
   entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples leave the live
   table only up to what was folded, none before the first fold (ADR-477 §2 and §7).

@@ -139,9 +139,11 @@ removed it until the pin moved); its pull requests need no author report, and th
   job leaves after its setup.
   GitHub's runners also differ in speed: on 9 December they took between about 0.48 and
   0.745 s per measured worker-second, and nine of nineteen shards of 675 worker-seconds ran out.
+  On 14 December they took about 0.87 to 1.0 s, and thirty-three of thirty-nine shards of 484 worker-seconds ran out
+  (run 49291998056), most of them past 95 % of their tests, after 87 to 144 s of setup.
   The platform suite
-  therefore runs in the fewest shards that keep each within 490 measured worker-seconds, about 365 s on the slowest
-  runner seen, 6 % below the 390 s a 9-minute job leaves after 2.5 minutes of setup (`SHARD_SECONDS` of
+  therefore runs in the fewest shards that keep each within 360 measured worker-seconds, about 360 s on the slowest
+  runner seen, 504 s with the longest setup seen and 7 % below the 9 minutes (`SHARD_SECONDS` of
   `scripts/affected_tests.py`).
   The job `plan` computes that count from the committed table on every run, for the whole suite as for a pull request's
   selection, a file the table lacks at the shard plugin's default of 12 s, so a new test file raises the count instead
@@ -151,7 +153,7 @@ removed it until the pin moved); its pull requests need no author report, and th
   The count is capped at `MAX_SHARDS` (128, half of the 256 jobs GitHub allows in one matrix); a suite that needs more
   runs in 128 shards, and the log of `plan` says so.
   A test file that alone holds more than `SHARD_SECONDS` runs in a shard of its own, because no shard count can split
-  a file and the limit keeps about 6 % to the 9 minutes on the slowest runner seen, so a file a little above it still
+  a file and the limit keeps about 7 % to the 9 minutes on the slowest runner seen, so a file a little above it still
   passes; the log of `plan` names the file, which is split before it runs out of time.
   Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
