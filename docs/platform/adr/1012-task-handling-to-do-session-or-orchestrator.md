@@ -12,7 +12,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
   the platform's built-in profile `task_orchestrator` refuses every operation and tool that writes or runs code and keeps coordination – subagents, reviews, comments, pull-request reads, merge under the existing merge rule, questions).
   The task stores the choice (`hub.task.handling`), shows it and filters by it.
   The models of the three roles (orchestrator, executor, single session) and the preselected handling of a new task are a setting of the organization (`hub.org_task_handling`, an admin's page); without a row the defaults are DFX's: orchestrator `claude-fable-5-2`, executor and single session `claude-opus-5-5`, handling `session`.
-  Everything new is behind the feature switch `task_handling` (on in `dev` and `local`).
+  Everything new is behind the feature switch `task_handling` (`src/agent_hub/features.json`).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -250,8 +250,8 @@ orchestrator session delegates to a subagent.
 
 ### 6. Behind the feature switch `task_handling`
 
-The repository's mechanism is the versioned file `src/agent_hub/features.json` (ADR-906 §11): `task_handling` is on in
-`dev` and `local`, off in `stg` and `prd`; switching it on in an environment is a one-line change of that file in a pull
+The repository's mechanism is the versioned file `src/agent_hub/features.json` (ADR-906 §11): `task_handling` has
+one line per environment there; switching it on in an environment is a one-line change of that file in a pull
 request, and the release pull requests carry it along `develop` → `staging` → `main` (ADR-758).
 While it is off:
 

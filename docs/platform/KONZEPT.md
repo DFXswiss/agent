@@ -3550,7 +3550,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md); baut auf [ADR-107](adr/107-captured-tasks.md)
   (Erfassen), [ADR-094](adr/094-rights-profiles-and-agent-roles.md) (Rechteprofile) und
   [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
-- **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11), an in `dev`.
+- **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
   mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
