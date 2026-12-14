@@ -148,7 +148,8 @@ view, and a figure that is not of a workgroup cannot be bound to the read scope.
   values integers, booleans, null or strings of `[A-Za-z0-9_.:/+=-]` (at most 64 characters); anything else is
   dropped, a `target_id` outside the token alphabet becomes null, an action of more than 64 characters or 4 segments
   drops the row – a hub cannot hand sentences to the model through the audit (single words remain possible, as in
-  every metadata field).
+  every metadata field). Of a longer detail the keys `event`, `reason`, `code`, `attempt` and `state` stay first, then
+  the key the value of `reason` names when the detail has it (ADR-695 §10 point 6), then the others by key order.
   Nothing is cut silently: an unknown error code becomes null, dropped or cut groups set
   `truncated`.
 - **Audit.**

@@ -604,6 +604,12 @@ def test_audit_rows_of_a_hostile_hub_are_dropped_or_reduced_to_tokens(rig: Rig) 
             "error": "unavailable",
             "message": "The platform answered with more than this read asked for.",
         }
+        # what a row is about stays when the detail has more keys than kept, then the rest by key order
+        rich = {**many, "state": "open", "event": "waiting", "reason": "key_s", "code": None}
+        hub.raw["audit"] = (200, {"rows": [audit_row(2, detail=rich)], "next_before": None})
+        found = await k.ok(sid, "list_audit")
+        kept = {"state": "open", "event": "waiting", "reason": "key_s", "code": None, "key_s": 18}
+        assert found["rows"][0]["detail"] == {**kept, **{f"key_{chr(97 + n)}": n for n in range(11)}}
         # groups: malformed ones dropped, more than 200 cut and truncated, a hub's truncated taken unless false
         group = {"action": "operation.received", "result": "ok", "count": 2}
         groups: list[Any] = [group, {**group, "result": "maybe"}, {**group, "count": -1}, "g"]
@@ -618,9 +624,40 @@ def test_audit_rows_of_a_hostile_hub_are_dropped_or_reduced_to_tokens(rig: Rig) 
         hub.raw["audit"] = (200, {"groups": [group], "truncated": False})
         assert await k.ok(sid, "list_audit", {"group_by": "action"}) == {"groups": [group], "truncated": False}
         counts = [d["result_count"] for _a, _r, d in await audits_of(k)]
-        assert counts == [2, 1, 1, 0, 1, 200, 1, 1]
+        assert counts == [2, 1, 1, 0, 1, 1, 200, 1, 1]
 
     analysis(rig, body)
+
+
+AUTO_MERGE_FIXTURES = Path(__file__).parents[4] / "contracts" / "fixtures" / "audit" / "pr.auto_merge" / "valid"
+
+
+def auto_merge_row(detail: Json) -> Json | None:
+    row = audit_row(3, action="pr.auto_merge", actor_kind="device", target_kind="pr_link", detail=detail)
+    return analysis_api.audit_row(row, ORG, WG)
+
+
+def test_a_waiting_auto_merge_row_keeps_its_reason_and_the_fact_it_names() -> None:
+    """ADR-695 section 10 point 6: a session learns from `list_audit` why auto-merge waits. The row of the contract's
+    fixture has 24 detail keys; `reason` and the fact it names (`guard`) come after the first 16 by key order."""
+    detail = json.loads((AUTO_MERGE_FIXTURES / "waiting.json").read_text(encoding="utf-8"))
+    assert len(detail) > analysis_api.MAX_DETAIL_KEYS
+    row = auto_merge_row(detail)
+    assert row is not None
+    kept = row["detail"]
+    assert len(kept) <= analysis_api.MAX_DETAIL_KEYS
+    assert (kept["event"], kept["reason"], kept["guard"]) == ("waiting", "guard", "missing")
+    assert (kept["code"], kept["attempt"]) == (None, None)
+    assert all(kept[key] == detail[key] for key in kept)
+
+
+def test_an_unread_auto_merge_row_keeps_its_reason() -> None:
+    """A waiting row whose facts became unread carries no facts (reason `unread`, no key of that name)."""
+    detail = {"epoch": 1, "event": "waiting", "attempt": None, "reason": "unread", "code": None}
+    row = auto_merge_row(detail)
+    assert row is not None
+    assert row["detail"] == detail
+    assert list(row["detail"])[:3] == ["event", "reason", "code"]
 
 
 def test_operations_and_metrics_of_a_hostile_hub(rig: Rig) -> None:
