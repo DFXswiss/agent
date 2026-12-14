@@ -170,7 +170,7 @@ Parts:
    The runbook records that `agent-hub storage-cleanup --phase browser` removed 19,155 stored `browser.action` events (1.13 GB) from the production hub on 2026-12-12 ([runbook](../runbooks/hub-storage.md) section 3).
    Decision f covers whatever the dry run still finds; the space returns to the disk only with a reclaim of `event`, which decision i does not include, and is otherwise reused by new events.
 2. **Terminal recordings, if the E-46 cleanup never ran (leftover; owner decision j).**
-   Rule E-46 orders that every stored `session.terminal` event goes, through one run of `agent-hub storage-cleanup --phase terminal` ([ADR-111](../adr/111-bounded-hub-storage.md) section 2).
+   Rule E-46 orders that every stored `session.terminal` event goes, through one run of `agent-hub storage-cleanup --apply --class terminal` (formerly `--phase terminal`, which without `--apply` now only counts; [ADR-111](../adr/111-bounded-hub-storage.md) section 2).
    No run on production is recorded in the repository; on 2026-12-01 there were about 4.35 million such events, about 8 GB with their indexes.
    Whether any remain is the figure `SELECT count(*), sum(size) FROM hub.event WHERE kind = 'session.terminal'`, part of `--measure`.
 3. **Operation results and run outputs (decided and built for new events).**
