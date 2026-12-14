@@ -837,7 +837,7 @@ agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
 agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]   # the action record
-agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]   # watch live
+agent-platform browser frames --session <session_id> --output live [--seconds 60]   # watch live (--kbps sets the rate)
 ```
 
 **Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else

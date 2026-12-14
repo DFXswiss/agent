@@ -4455,6 +4455,8 @@ Later packages took it to 225.2 KiB (the texts of the calm task pages,
 with develop 9698eee3); the area `recover`, which only the lazily loaded recovery screen uses, is lazily added as
 well, and the link to it on the sign-in page stays in the first load as the area `recover-shell`, which brings it to
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
+Staging 4c98927e, which does not hold #1062, measured 231.5 KiB with `npm run build:check`.
+Develop 25797c82, which holds #1062, measured 219.6 KiB with `npm run build:check`, so no further area moved.
 
 ### 12.3 Accessibility
 
