@@ -1,5 +1,5 @@
 {
-  "description": "Endpoint of the package SUB-LIMITS: the history of the limits of an own subscription record, the sub-page \"Limits\" of a subscription on \"My subscriptions\" and `agent-platform subscriptions history`.",
+  "description": "Endpoint of the package SUB-LIMITS: the history of the limits of an own subscription record, the page \"Refusals and limits\" of a subscription on \"My subscriptions\" and `agent-platform subscriptions limits`.",
   "rights": [
     "user"
   ],
