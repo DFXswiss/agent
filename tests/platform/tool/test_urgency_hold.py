@@ -176,8 +176,8 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
             },
         ],
     }
-    # the lines of the categories stay as they were
-    assert [line.split(":")[0] for line in found["lines"]] == ["DFX Workspace", "View only"]
+    # the lines of the summary stay as they were: the categories' and "Action needed" of the shared fixture
+    assert [line.split(":")[0] for line in found["lines"]] == ["DFX Workspace", "View only", "Action needed"]
 
 
 def test_the_summary_prints_nothing_without_the_holds(tool: Tool, hub: HubFake, account: User) -> None:
