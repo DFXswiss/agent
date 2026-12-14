@@ -27,12 +27,13 @@ device's desired state").
   contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses `not_ready`
   (not known yet). The controller audits and counts an `error` end at once, but the retry decision of a light check
   waits until the answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule",
-  at most 300 s (`UNJUDGED_KEEP_S`), then it is judged as without a schedule. A person's new command that names such
-  a check runs it again under its next key; a newer head or a closed pull request drops the waiting decision and
-  cancels nothing; a draft without the label `ci` leaves it to the schedule (a retry it queues waits paused, the
-  label alone starts nothing). The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock
-  time of the end), so a restarted controller judges it for the rest of its 300 s instead of starting the check
-  afresh. An older runner answers `unknown_op`; the controller then repeats nothing.
+  at most 300 s (`UNJUDGED_KEEP_S`), then it is judged as without a schedule.
+  A person's new command that names such a check runs it again under its next key.
+  A newer head or a closed pull request drops the waiting decision and cancels nothing; a newer head posts `error` "superseded by a newer head" on the old head's statuses.
+  A draft without the label `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts nothing.
+  The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock time of the end), so a restarted controller judges it for the rest of its 300 s instead of starting the check afresh.
+  It follows the pull request for that also when it is a draft without the label `ci` now; when the pull request has a newer head now, the old head gets `error` "superseded by a newer head", and a closed one gets no further status.
+  An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
   status; after the last run its `error` names the attempts ("... after M attempts"). The ledger keeps the count of
   each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the contract's 3600 s from a

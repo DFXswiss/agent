@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -890,6 +891,65 @@ def test_a_held_error_end_survives_a_restart_of_the_controller(tmp_path: Path) -
     _tick(restarted, poll=False)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
     assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "last"),
+    [(SCHEDULE, ("pending", PAUSED)), (None, ("error", "error (vm_lost)"))],
+    ids=["listed", "none"],
+)
+def test_after_a_restart_a_draft_with_a_waiting_decision_is_followed_and_judged(
+    tmp_path: Path, schedule: dict[str, Any] | None, last: tuple[str, str]
+) -> None:
+    """Review 1 of #1181: the controller restarts while `unit`'s retry decision waits, and the pull request is a draft
+    without the label `ci` now - no pending command, no live orphan. The restarted controller follows it for the
+    waiting decision (`_orphaned`, `_waits`), restores it (`_new_run`) and judges it (`_judge`): a listed reason is
+    retried, paused on the draft; without a schedule it stays `error`. Neither `agent/unit` nor `agent/ci` keeps the
+    waiting status."""
+    _control, held, _github, clock, _logs = _held(tmp_path)
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, schedule)
+    link2 = ScheduleLink(schedule)
+    link2.results, link2.next_check = held.results, 10
+    restarted.link = link2
+    github2.open = [Pull(7, SHA, "develop", draft=True)]
+    clock2[0] = clock[0]
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert _statuses(github2, "agent/unit")[-1] == last
+    assert _statuses(github2, "agent/ci")[-1][1] != "ended (vm_lost), waiting for the retry schedule"
+    assert link2.ops("check") == []  # a draft without the label starts nothing
+    ended = [audit for audit in link2.audits if audit["detail"]["stage"] == "ended"]
+    assert ended == []  # audited once, before the restart
+
+
+def _of(github: FakeGitHub, sha: str, context: str) -> list[tuple[str, str]]:
+    """`(state, description)` of one head's context, the description without the digest of the definition."""
+    return [
+        (state, re.sub(r"^\[[0-9a-f]{12}\] ", "", text))
+        for at, ctx, state, text, _url in github.statuses
+        if (at, ctx) == (sha, context)
+    ]
+
+
+@pytest.mark.parametrize("ending", ["newer_head", "closed"])
+def test_after_a_restart_a_waiting_decision_of_an_older_head_gets_the_last_word(tmp_path: Path, ending: str) -> None:
+    """Review 1 of #1181: the controller restarts while `unit`'s retry decision waits, and the pull request has a newer
+    head now, or it closed. The restarted controller forgets the pending entry (`_prune_ended`) with the last word
+    `_end_head` gives such a check without a restart: for a newer head `error` "superseded by a newer head" on
+    `agent/unit` and `agent/ci` of the old head; for a closed pull request none."""
+    _control, held, _github, clock, _logs = _held(tmp_path)
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2.results, link2.next_check = held.results, 10
+    github2.open = [Pull(7, NEW, "develop")] if ending == "newer_head" else []
+    clock2[0] = clock[0]
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert restarted.ended_runs == {}
+    expected = [("error", "superseded by a newer head")] if ending == "newer_head" else []
+    assert _of(github2, SHA, "agent/unit") == expected
+    assert _of(github2, SHA, "agent/ci") == expected
 
 
 @pytest.mark.parametrize(
