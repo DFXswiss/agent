@@ -240,12 +240,17 @@ export interface Variant {
 export interface Summary {
   /** Unix ms of the hub's clock the figures are computed at. */
   readonly at: number;
-  readonly general: Variant;
-  readonly fable: Variant;
+  /** Null only when the read asked for the other variant (`VariantName`, SUB-VARIANT). */
+  readonly general: Variant | null;
+  readonly fable: Variant | null;
   /** How many tasks the pause by urgency holds now per organization, with its thresholds (`urgency_holds`, ADR-1148
    *  section 7.3, `core/urgency/hold.ts`); null while the feature is off (the hub names none) or malformed. */
   readonly urgencyHolds: UrgencyHolds | null;
 }
+
+/** The one variant of the switch "Fable" a read asks for (SUB-VARIANT): the page shows one at a time, and the hub then
+ *  computes and sends only that one (06-web.md section 12.2a); null asks for both. */
+export type VariantName = 'general' | 'fable';
 
 // --- the query ---
 
@@ -264,6 +269,7 @@ export async function summaryTarget(
   window: HistoryWindow | null,
   withNames: boolean,
   ahead: number | null = null,
+  only: VariantName | null = null,
 ): Promise<string> {
   const records = rows.filter((row) => row.source === 'record');
   const named = withNames ? records.filter((row) => !unverifiable(row) && !unloaded(row) && row.name !== null) : [];
@@ -276,6 +282,7 @@ export async function summaryTarget(
     query.set('step', String(window.step));
     if (ahead !== null) query.set('ahead', String(ahead));
   }
+  if (only !== null) query.set('variant', only);
   const text = query.toString();
   return text === '' ? SUMMARY : `${SUMMARY}?${text}`;
 }
@@ -293,14 +300,19 @@ export async function loadSummary(
   rows: readonly SubscriptionRow[],
   range: HistoryRange | null,
   now: number,
+  only: VariantName | null = null,
 ): Promise<Summary> {
   const target = await summaryTarget(
     rows,
     range === null ? null : historyWindow(leadRange(range), now),
     operatorOrgs(context).length > 0,
     range === null ? null : range.seconds,
+    only,
   );
-  return parseSummary(await context.client.request('GET', target));
+  const found = parseSummary(await context.client.request('GET', target));
+  // the variant asked for must be there (the other one is null only when one was asked for)
+  if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
+  return found;
 }
 
 // --- the answer ---
@@ -555,8 +567,8 @@ export function parseSummary(body: unknown): Summary {
   if (!isRecord(body) || at === null) return unavailable();
   return {
     at,
-    general: variant(body.general),
-    fable: variant(body.fable),
+    general: body.general === null ? null : variant(body.general),
+    fable: body.fable === null ? null : variant(body.fable),
     urgencyHolds: urgencyHolds(body.urgency_holds),
   };
 }
@@ -584,7 +596,7 @@ export function entries(rows: readonly SubscriptionRow[], variant: Variant): Map
 /** The own records and the token files of the summary (`operatorRow`, with the switch "Fable" off: the entries are
  *  the same in both variants): every subscription that may need its owner ("Needs your decision" of the home page). */
 export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | null): SubscriptionRow[] {
-  const files = (summary?.general.accounts ?? []).flatMap((account) =>
+  const files = (summary?.general?.accounts ?? []).flatMap((account) =>
     account.entry === null ? [] : [operatorRow(account.entry)],
   );
   return [...rows, ...files];

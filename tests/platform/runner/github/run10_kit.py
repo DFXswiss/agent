@@ -164,6 +164,11 @@ class PublicHost(httpx.AsyncBaseTransport):
         return await self.inner.handle_async_request(request)
 
     async def aclose(self) -> None:
+        """Nothing: every client of the rig shares this transport (unlike the daemon, where each client has its own), so
+        one client that ends must not close the connections another client's request is using - two rounds of the
+        watch read at the same time (#1156). The rig closes it at its end (`close`)."""
+
+    async def close(self) -> None:
         await self.inner.aclose()
 
 
@@ -239,7 +244,8 @@ def run10(
             config.github_api_url = github.url
             config.github_web_url = PUBLIC
             config.tmp_dir = root / "tmp"
-            env.context.github_options = GitHubOptions(wall=github.clock, transport=PublicHost(github.url))
+            transport = PublicHost(github.url)
+            env.context.github_options = GitHubOptions(wall=github.clock, transport=transport)
             found = await setup(env, executors=EXECUTORS, prechecks=PRECHECKS, guest=guest)
             install(env.context, found.pipeline)
             if allowed is not None:  # None: no settings event at all (the defaults)
@@ -247,7 +253,10 @@ def run10(
             async with session(env.pool) as conn:
                 await _store(conn, ALICE, "github", 1, make_record({**github_body(token=token), **(extra or {})}))
                 await store_scope_key(conn, env.sync.storage_key, ("cred", ALICE, 1), ck(), source="wrap")
-            await body(R10(found, guest, github, root / "tmp"))
+            try:
+                await body(R10(found, guest, github, root / "tmp"))
+            finally:
+                await transport.close()
 
     asyncio.run(main())
     assert github.failures() == []
