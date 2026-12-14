@@ -1,0 +1,70 @@
+# ADR-1153: A merge never waives Review 2 or its fixes
+
+Status: Accepted (2026-12-14, decision of the owner).
+Extends [ADR-094](094-reviews-and-merge-criteria.md) (the checks of `github.merge`), [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the conditions of auto-merge) and the system's completion of a task (HOT-53, `agent_hub.tasks.completion`); it weakens no rule of them.
+
+- [KONZEPT](../KONZEPT.md): none
+- Deviates from DESIGN.md: no
+- Summary: Every merge needs Review 1 and Review 2 of exactly the merged head, and Review 2 without any defect.
+  Where the approval policy names a model for Review 2 of a base, a Review 2 of another model does not count.
+  `github.merge` and auto-merge refuse every other head with a code that names what is missing.
+  A merge outside the platform leaves an obligation on the task that opened the pull request, which the platform instructs and which keeps the task open until the reviews are posted and every fix is merged.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner, 2026-12-14, verbatim:
+
+> dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?
+
+> stelle sicher dass dieser fehler nicht nochmals passiert! sowohl auf agent ebene wie auch auf deinem persönlichen harness ebene
+
+Pull requests of this repository were merged with no Review 2 at all (#1016, #1046, #1105, #1108, #1133, #1142), with reviews of an older head (#947, #1137), with a Review 2 of another model than the one asked for (#1087), and with an open Review 2 defect that a later pull request fixed (#1103, fixed by #1124).
+
+Why they passed:
+
+- `github.merge` checked the workgroup's merge criteria (platform verdicts, separate duties, GitHub approvals, checks), the text of the pull request and the migrations, but it never read the A38 review comments on the pull request.
+- The approval gate (`agent/approval`, ADR-871) judges the A38 review rule, but it lets a Review 2 with defects that do not block the merge pass, does not know a model of Review 2, and the merges of the platform did not read its verdict.
+- Auto-merge required a clean Review 2 (`review2`), but no model.
+- A person's merge on GitHub passes no check of the platform at all.
+
+## Decision
+
+1. **The review rule of every merge** (`agent_runner.github.review_rule`).
+   On a base of a repository the shipped approval policy serves whose rule asks for `a38` reviews, a merge needs, at exactly the head that is merged:
+   Review 1 (the A38 guard's choice of the first run), Review 2 (the guard's choice of the newest second run) with `defects` 0, and, where the base names `review2_model`, that model number on every pass lane of Review 2.
+   A review of an older head counts only where the A38 rule keeps it (every later change is a `.md` file).
+   One review is enough only for an opener listed in `one_review_authors` of the trusted `.github/pr-guard.json` of the default branch.
+   The comments are read with the guard's own selection and parser (`agent_cli.a38_review`), never a second parser.
+2. **Refusals.**
+   `github.merge` (its pre-check and its executor right before the merge call) and the attempt of auto-merge refuse with `rights_denied` and `review_rule=<code>`, the first that holds:
+   `review_unreadable`, `review1_missing`, `review_head_mismatch` (a review of an older head with code changes after it, or of a head that is not this pull request), `review2_missing`, `review2_defects`, `review2_model`.
+   Auto-merge's fact `review2` is `missing` for a Review 2 of another model, so the hub orders no such merge.
+   The release pull requests (bases whose reviews are `none`) keep their own rules, and a repository the policy does not serve has none of these.
+3. **The model.**
+   The approval policy names the model per base (`bases.<base>.review2_model`, only beside `reviews: a38`); a repository's override may not change it.
+   The shipped policy names `claude-fable-5-2` for `develop`.
+4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
+   The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reads, for a merged one, the review facts at its merged head with the same rule and reports two words (`review1`, `review2`), never a comment.
+   The hub decides: a merged link whose facts are not complete and clean opens an obligation, whoever merged; a merge the platform allowed has complete and clean facts and opens none.
+   Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, a later pull request of the same task merged.
+   The obligation and every change of it are append-only rows (E-66); nothing is removed.
+5. **The instruction.**
+   The hub's answer orders the instruction once; the device hands the task's newest main session the platform's instruction (sender line `PLATFORM_OBLIGATION`) through the branch keeper's way of handing a notice: run the missing reviews at the merged head, post them on the merged pull request, fix every defect in a follow-up pull request into the base branch.
+   The device names the obligation `instructed` in its next report.
+6. **Not done while open.**
+   A task with an open obligation is not booked as completed by the system (waiting `obligation`), and its own `task.complete` does not close it.
+7. **Visible.**
+   `GET /v1/workgroups/{wg}/pr-links` shows each link's obligation (state, opening time, fix pull request), and `?state=obligation` lists the open ones.
+8. **No feature switch.**
+   This is a fix of the enforcement of an existing rule.
+
+## Consequences
+
+- A merge refused by the rule names the missing review and the fix; the session posts the review for the head and asks again.
+- A person who merges on GitHub without the reviews does not lose them: the task stays open and is instructed.
+- The approval gate's own judgment stays as it is; a person who merges on GitHub reads this rule in CONTRIBUTING.md ("A merge never waives Review 2 or any fix").
+- An obligation is only noticed for pull requests a task opened through the platform; a pull request of a core repository without a task has nobody to instruct.
+  Once the hub keeps every pull request of the core repositories (ADR-1137), the same facts can open an obligation there.
+- A task whose main session is not on the reporting device, or not running and not resumable, gets the instruction once a session of it runs there; the obligation is shown and blocks the completion meanwhile.

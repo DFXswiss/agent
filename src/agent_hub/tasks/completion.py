@@ -62,10 +62,18 @@ A report that waits (a link, a captured task still open) is checked again by `at
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
 audited `task.close {by: "agent", reason: "agent_done", operation}`.
 
-The answer is `{items: [{epoch, tag, found, task?}]}` in the order asked; `task` (only for `found`) is `{task_id,
-state}` with `state` `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` (the
-rule's step that did not hold: `pulls_open`, `agent` or `reopened`). The device asks again for a task that stays open:
-the evaluation repeats at no cost of GitHub.
+**Obligations** (ADR-1153, `agent_hub.tasks.obligations`): a merge never waives Review 2 or its fixes. An item
+`merged` carries the review facts at the merged head (`reviews {review1, review2}`); a merged link whose reviews were
+not complete and clean opens an obligation, whoever merged it, and a later pull request of the task that merged is the
+fix it waits for. A task with an open obligation is not booked by the rule above (step 2 holds, then `obligation`) nor
+by its agent's report (`agent_done`). An item may name the obligation whose instruction the device handed to the task's
+session (`instructed`).
+
+The answer is `{items: [{epoch, tag, found, task?, obligation?}]}` in the order asked; `task` (only for `found`) is
+`{task_id, state}` with `state` `completed` (booked by this request), `closed` (already closed) or `open` with `waiting`
+(the rule's step that did not hold: `pulls_open`, `obligation`, `agent` or `reopened`); `obligation` (only for a link
+that has one) is `{id, state, instruct}` (`obligations.answer`). The device asks again for a task that stays open: the
+evaluation repeats at no cost of GitHub.
 """
 
 from __future__ import annotations
@@ -94,6 +102,7 @@ from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import CLOSED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, close_task, lock_task
+from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
 MAX_ITEMS = 50
@@ -121,7 +130,7 @@ AGENT_REASON = "agent_done"
 REPORTED = ("accepted", "executing", "succeeded")
 """States of a `task.complete` the hub accepted and that was not refused afterwards."""
 IDLE = "idle"
-PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
+PULLS_OPEN, AGENT, REOPENED, OBLIGATION = "pulls_open", "agent", "reopened", "obligation"
 
 
 @dataclass(frozen=True)
@@ -133,6 +142,10 @@ class Item:
     tag: str
     outcome: str
     at: datetime
+    reviews: obligations.Facts | None = None
+    """The review facts at the merged head (`merged` only; module docstring, "Obligations")."""
+    instructed: UUID | None = None
+    """The obligation whose instruction the device handed to the task's session."""
 
 
 @dataclass(frozen=True)
@@ -268,6 +281,8 @@ def complete_if_done(connection: Connection, task_id: UUID, now: datetime, effec
     pulls = _pulls(connection, task.id)
     if not pulls or any(row[2] not in FINAL_OUTCOMES for row in pulls):
         return Verdict(OPEN, PULLS_OPEN)
+    if obligations.open_for(connection, task.id):  # ADR-1153: a merge never waives Review 2 or its fixes
+        return Verdict(OPEN, OBLIGATION)
     if _busy(connection, task):
         return Verdict(OPEN, AGENT)
     reopened = _reopened_at(connection, task.id)
@@ -362,7 +377,9 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
         return None
     if _unanswered(connection, task.id) or _link_pending(connection, task.id):
         return None
-    if any(row[2] not in FINAL_OUTCOMES for row in _pulls(connection, task.id)):
+    pulls = _pulls(connection, task.id)
+    # ADR-1153: an open obligation of a merge is no done task either
+    if any(row[2] not in FINAL_OUTCOMES for row in pulls) or obligations.open_for(connection, task.id):
         return None
     category = connection.execute(
         "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)
@@ -402,8 +419,12 @@ def report(
     for task_id in tasks:  # one lock order for every request: by task ID
         lock_task(connection, task_id)
         for item, scope in zip(items, scopes, strict=True):
-            if scope is not None and scope[2] == task_id and _record(connection, device, item, scope, now):
-                moved.add(task_id)
+            if scope is not None and scope[2] == task_id:
+                if _record(connection, device, item, scope, now):
+                    moved.add(task_id)
+                if _oblige(connection, item, scope, now):
+                    moved.add(task_id)
+        obligations.settle(connection, task_id, now)  # a fix pull request that merged closes what it fixed
     verdicts = {task_id: complete_if_done(connection, task_id, now, effects) for task_id in tasks}
     for task_id in sorted(moved):  # new link counts and maybe the "no PR" mark (PR-LINKS); a completed task framed
         if verdicts[task_id].state != COMPLETED:
@@ -415,8 +436,24 @@ def report(
         answer: dict[str, Any] = {"epoch": item.epoch, "tag": item.tag, "found": scope is not None}
         if scope is not None:
             answer["task"] = verdicts[scope[2]].json(scope[2])
+            found = obligations.answer(obligations.find(connection, scope[1], item.epoch, item.tag))
+            if found is not None:
+                answer["obligation"] = found
         answers.append(answer)
     return {"items": answers}
+
+
+def _oblige(connection: Connection, item: Item, scope: tuple[UUID, UUID, UUID], now: datetime) -> bool:
+    """The obligation of the item's link (module docstring, "Obligations"; its task is locked): the review facts of a
+    merged link (`obligations.observe`) and the instruction the device handed (`obligations.instructed`); True when the
+    link's obligation opened."""
+    link = obligations.Link(*scope, item.epoch, item.tag)
+    before = obligations.find(connection, scope[1], item.epoch, item.tag)
+    if item.outcome == "merged":
+        obligations.observe(connection, link, item.reviews, now)
+    if item.instructed is not None:
+        obligations.instructed(connection, link, item.instructed, now)
+    return before is None and obligations.find(connection, scope[1], item.epoch, item.tag) is not None
 
 
 _WATCHED = (

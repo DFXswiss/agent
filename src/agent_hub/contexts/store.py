@@ -127,6 +127,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.read import stored_json
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import obligations
 
 Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
@@ -778,6 +779,7 @@ def list_links(
     now: datetime,
     online_seconds: int,
     open_only: bool = False,
+    obligation_only: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
@@ -786,7 +788,10 @@ def list_links(
     that lists the open pull requests reads one page instead of every link the workgroup ever had. A task's list also
     holds the links of closed tasks that the task is the watching task of (ADR-608, "Adopted links": the conflict, its
     `untold` and the task's `blocked/conflict_untold` belong to that task), each marked `watching_task_id` (the task):
-    its body stays bound to the task that opened it."""
+    its body stays bound to the task that opened it. Every row shows what its merge left open (`obligation`, ADR-1153:
+    `obligations.views`), and `obligation_only` keeps only the links whose obligation is open
+    (`obligations.OPEN_FILTER`, `GET .../pr-links?state=obligation`): the owner's list of "merged, review pending" and
+    "merged, fix pending"."""
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
@@ -798,6 +803,8 @@ def list_links(
         params = [*params, task_id, wg_id, task_id, task_id]
     if open_only:
         where += OPEN_FILTER
+    if obligation_only:
+        where += obligations.OPEN_FILTER
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
@@ -809,6 +816,7 @@ def list_links(
     found = watch.watches(connection, wg_id, keys, now=now)
     untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
     merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
+    owed = obligations.views(connection, wg_id, keys)  # ADR-1153
     return {
         "items": [
             {
@@ -816,6 +824,7 @@ def list_links(
                 "watch": found.get((row[0], row[1])),
                 "untold": untold.get((row[0], row[1])),
                 "auto_merge": merges[(row[0], row[1])],
+                "obligation": owed[(row[0], row[1])],
                 **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
             }
             for row in rows[:limit]

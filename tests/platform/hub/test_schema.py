@@ -1339,6 +1339,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_at", TS),
         ("ended_by", U),
     ],
+    "merge_obligation": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("opened_at", TS),
+    ],
+    "merge_obligation_step": [
+        ("obligation_id", U),
+        ("seq", INT),
+        ("at", TS),
+        ("kind", T),
+        ("review1", T),
+        ("review2", T),
+        ("fix_epoch", INT),
+        ("fix_tag", T),
+    ],
     "milestone_transition": [
         ("milestone_id", U),
         ("seq", INT),
@@ -2061,6 +2080,9 @@ APPEND_ONLY = (
     "milestone_transition",
     # the kept answer of a session's link to a milestone (ADR-1049 section 8, migration 20261212151830_milestones)
     "milestone_operation",
+    # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
+    "merge_obligation",
+    "merge_obligation_step",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2109,6 +2131,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "monitor_tell": ("wake_id", "hit_id"),  # ADR-940, migration 20261211141501_monitor
     "milestone_transition": ("milestone_id", "seq"),  # ADR-1049, migration 20261212151830_milestones
     "milestone_operation": ("operation_id",),  # ADR-1049, migration 20261212151830_milestones
+    "merge_obligation": ("id",),  # ADR-1153, migration 20261214132141_merge_obligation
+    "merge_obligation_step": ("obligation_id", "seq"),  # ADR-1153, migration 20261214132141_merge_obligation
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),

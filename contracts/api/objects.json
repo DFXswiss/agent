@@ -4790,6 +4790,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -4856,6 +4859,9 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
+            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -4914,6 +4920,9 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "obligation": {
+              "$ref": "#/$defs/pr_link_obligation"
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -7032,6 +7041,59 @@
         "quiet_minutes"
       ],
       "additionalProperties": false
+    },
+    "pr_link_obligation": {
+      "description": "ADR-1153: what a merge of the link's pull request left open - review (merged, review pending: Review 1 or Review 2 of the merged head is missing), fix (merged, fix pending: Review 2 found a defect and no fix pull request of the task merged yet) or met - with the time the hub opened it and the link of the fix pull request; null for a link without one (its reviews were complete and clean at the merge, or it did not merge)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "review",
+                "fix",
+                "met"
+              ]
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "fix": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "tag": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    }
+                  },
+                  "required": [
+                    "epoch",
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "opened_at",
+            "fix"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "pr_link_auto_merge": {
       "type": "object",

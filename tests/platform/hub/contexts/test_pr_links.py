@@ -142,7 +142,8 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         # `titles`: the listed task has no title event yet (PR-LIST-OPEN)
         assert error(client.get(links(checkpoints))) == (
             200,
-            {"items": [row], "next_cursor": None, "titles": {task: None}},
+            # the list adds what a merge left open (ADR-1153), null for a link without an obligation
+            {"items": [{**row, "obligation": None}], "next_cursor": None, "titles": {task: None}},
         )
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
         assert error(client.get(links(checkpoints))) == (404, {"error": "not_found"})
@@ -507,7 +508,8 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     # `auto_merge` (ADR-695 section 10 point 7)
     watched = [{**item, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
-    assert (status, page) == (200, {"items": watched, "next_cursor": None, "titles": {task: None}})
+    listed = [{**item, "obligation": None} for item in watched]  # the list adds `obligation` (ADR-1153)
+    assert (status, page) == (200, {"items": listed, "next_cursor": None, "titles": {task: None}})
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
     found = error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}"))
     assert found == (200, {**merged, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE})

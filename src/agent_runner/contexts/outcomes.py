@@ -19,18 +19,25 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). The reads are
    background work of type `outcomes` (ADR-798: they never use the last 30 % of the account's budget; below it the read
    fails `rate_limited` and is retried). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
-   failed read is retried after `RECHECK` (logged with its kind, never with repository or number);
+   failed read is retried after `RECHECK` (logged with its kind, never with repository or number); then the **review
+   facts** (ADR-1153, `obligations`) of a merged pull request, with the same identity: the A38 review facts at its
+   merged head, while the hub has not answered about it in this run of the daemon or answers that its obligation is
+   open (`obligations.wanted`), at most `READS_PER_ROUND` per round; a read that fails keeps what was read before;
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
    pull request of the task in the work (`task_state`, `waiting`): `completed` and `closed` end the reports of the
    task, `open` repeats them next round (the agent may stop working) at no cost of GitHub; a pull request the hub
    never finds is `unknown` and not reported again. A hub that cannot be reached or refuses is retried next round.
+   A merged item carries the review facts (`reviews`) and the obligation whose instruction reached the session
+   (`instructed`); the hub's answer names the link's obligation, which the device keeps (`obligations.remember`);
+4. **instruction**: the instruction of every obligation the hub orders goes to the task's main session
+   (`obligations.instruct`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -38,11 +45,12 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
+from agent_runner.contexts import obligations
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import app, identity, ops, quota
-from agent_runner.github.client import GitHubError
+from agent_runner.github import app, identity, merge, ops, quota
+from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 from agent_runner.orgs.keys import load_scope_key
@@ -137,6 +145,31 @@ def state_of(pull: dict[str, Any]) -> tuple[str, datetime | None]:
 
 async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     """The state of one pull request at GitHub (module docstring, step 2); `Unread` when it cannot be read."""
+
+    async def state(client: GitHubClient) -> tuple[str, datetime | None]:
+        answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
+        return state_of(ops.obj(answer.data))
+
+    # `GET /pulls/{n}` alone: pull requests read
+    return await _with_client(env, pull, ops.READ_PULLS, (), state)
+
+
+async def _reviews(env: ContextEnv, pull: Pull) -> None:
+    """The review facts at the merged head of a pull request (module docstring, step 2b; `obligations.read`);
+    `Unread` when they cannot be read."""
+
+    async def read(client: GitHubClient) -> None:
+        await obligations.read(env, pull.operation_id, client, pull.repo, pull.number)
+
+    # the review rule's reads: the pull request, its files, commits and comments, `REVIEW.md` and the trusted files
+    await _with_client(env, pull, ops.READ_CONTENTS, tuple(merge.REVIEW_READS), read)
+
+
+async def _with_client[T](
+    env: ContextEnv, pull: Pull, scope: str, reads: tuple[str, ...], work: Callable[[GitHubClient], Awaitable[T]]
+) -> T:
+    """`work` with the client of the identity the task's operations use (module docstring, step 2), scoped to the
+    pull request's repository (`scope`, and `reads` beyond it); `Unread` when there is none or GitHub refuses."""
     sessions = env.sessions
     async with sessions.transaction() as conn:
         session = await records.get(conn, pull.session_id)
@@ -153,10 +186,10 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
     try:
         found = await identity.resolve(PrecheckRequest(sessions.context, operation, session, settings, {}))
         # one repository's client: a company account's App reads with a token of exactly it (ADR-681 section 2)
-        scoped = ops.on_repo(operation, pull.repo, ops.READ_PULLS)  # `GET /pulls/{n}` alone: pull requests read
-        async with ops.identity_client(sessions.context, scoped, found.data()) as client:
-            answer = await client.request("GET", f"/repos/{pull.repo}/pulls/{pull.number}")
-            return state_of(ops.obj(answer.data))
+        scoped = ops.on_repo(operation, pull.repo, scope)
+        with app.reading(*reads):
+            async with ops.identity_client(sessions.context, scoped, found.data()) as client:
+                return await work(client)
     except CheckFailed as failed:
         raise Unread(f"identity_{failed.code}") from None
     except (HubTransportError, ops.NotConnected):
@@ -185,7 +218,8 @@ async def _store_read(env: ContextEnv, pull: Pull, outcome: str | None, at: date
 
 
 async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
-    """Step 2 of the module docstring: the work with the states read this round."""
+    """Step 2 of the module docstring: the work with the states read this round, and the review facts of the merged
+    pull requests that are due (step 2b)."""
     found = {pull.operation_id: pull for pull in pulls}
     for pull in due(pulls, env.now()):
         try:
@@ -196,6 +230,12 @@ async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
             continue
         await _store_read(env, pull, outcome, at)
         found[pull.operation_id] = replace(pull, outcome=outcome, outcome_at=at)
+    merged = [pull for pull in found.values() if pull.outcome == "merged"]
+    for pull in [pull for pull in merged if obligations.wanted(env, pull.operation_id)][:READS_PER_ROUND]:
+        try:
+            await _reviews(env, pull)
+        except Unread as unread:  # the facts kept stay; the hub keeps what it has
+            env.line(f"pr_reviews_unread operation_id={pull.operation_id} reason={unread}")
     return list(found.values())
 
 
@@ -230,6 +270,8 @@ async def _items(env: ContextEnv, pulls: Sequence[Pull]) -> list[tuple[Pull, dic
                 "outcome": pull.outcome,
                 "at": utc_time(pull.outcome_at),
             }
+            if pull.outcome == "merged":  # the review facts and the instruction handed (ADR-1153)
+                body.update(obligations.item_fields(env, pull.operation_id))
             items.append((pull, body))
     return items
 
@@ -256,6 +298,7 @@ async def _store_answer(
         if not isinstance(task, dict) or task.get("state") not in (*DONE_STATES, "open"):
             raise ValueError("answer")
         matched[pull.operation_id] = (int(body["epoch"]), str(body["tag"]))
+        obligations.remember(env, pull.operation_id, item)
         waiting = task.get("waiting")
         tasks[pull.task_id] = (str(task["state"]), waiting if isinstance(waiting, str) else None)
     reported = {pull.operation_id for pull, _body in sent}
@@ -303,4 +346,10 @@ async def round(env: ContextEnv) -> int:
         pulls = await work(conn)
     if not pulls:
         return 0
-    return await report(env, await read_due(env, pulls))
+    from agent_runner.prompts.deliver import deliverer_for  # noqa: PLC0415 - the deliverer imports the session area
+
+    found = await read_due(env, pulls)
+    sent = await report(env, found)
+    # step 4: the instruction of every obligation the hub orders (ADR-1153)
+    await obligations.instruct(env, lambda: deliverer_for(env.sessions.context), found)
+    return sent

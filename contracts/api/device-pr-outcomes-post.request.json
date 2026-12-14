@@ -31,6 +31,42 @@
           },
           "at": {
             "$ref": "../common.json#/$defs/time"
+          },
+          "reviews": {
+            "description": "ADR-1153: the A38 review facts at the merged head (only with merged): Review 1 and Review 2 as the review rule of every merge reads them, two words, never a comment",
+            "type": "object",
+            "properties": {
+              "review1": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "missing",
+                  "stale",
+                  "unread"
+                ]
+              },
+              "review2": {
+                "type": "string",
+                "enum": [
+                  "clean",
+                  "defects",
+                  "missing",
+                  "stale",
+                  "waived",
+                  "model",
+                  "unread"
+                ]
+              }
+            },
+            "required": [
+              "review1",
+              "review2"
+            ],
+            "additionalProperties": false
+          },
+          "instructed": {
+            "description": "ADR-1153: the obligation of this link whose instruction the device handed to the task's session",
+            "$ref": "../common.json#/$defs/uuid"
           }
         },
         "required": [

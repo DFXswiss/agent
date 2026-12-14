@@ -52,10 +52,15 @@ def _link(ops: Ops, session: str) -> None:
     assert response.status_code == 200, response.text
 
 
-def _outcome(ops: Ops, session: str, outcome: str = "merged") -> dict[str, Any]:
+def _outcome(
+    ops: Ops, session: str, outcome: str = "merged", reviews: dict[str, str] | None = None
+) -> dict[str, Any]:
     ops.hub.clock.advance(1)
     at = format_time(ops.hub.clock())
-    body = {"items": [{"session_id": session, "epoch": 1, "tag": TAG, "outcome": outcome, "at": at}]}
+    found: dict[str, Any] = {"session_id": session, "epoch": 1, "tag": TAG, "outcome": outcome, "at": at}
+    if reviews is not None:
+        found["reviews"] = reviews
+    body = {"items": [found]}
     response = ops.fleet.client(ops.device).post("/v1/device/pr-outcomes", json=body)
     assert response.status_code == 200, response.text
     return dict(response.json()["items"][0]["task"])
@@ -96,6 +101,25 @@ def test_a_pull_request_waiting_for_the_merge_keeps_the_task_open(ops: Ops) -> N
     assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
     assert _task(ops, task) == ("closed", "completed", "system")
     assert [row[3]["reason"] for row in _closes(ops, task)] == ["pulls_done"]
+
+
+def test_an_open_merge_obligation_keeps_the_task_open_against_its_own_report(ops: Ops) -> None:
+    """ADR-1153: a merge without Review 2 at the merged head leaves an obligation; the agent's `task.complete` books
+    nothing while it is open, and the task is booked once Review 2 of the merged head is there."""
+    task, session = ops.session()
+    _link(ops, session)
+    missing = {"review1": "ok", "review2": "missing"}
+    assert _outcome(ops, session, reviews=missing) == {"task_id": task, "state": "open", "waiting": "obligation"}
+    operation, _answer = ops.decide(session, COMPLETE)
+    ops.finish(operation)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "idle"  # its own report does not close it
+    assert _closes(ops, task) == []
+    assert _outcome(ops, session, reviews={"review1": "ok", "review2": "clean"}) == {
+        "task_id": task,
+        "state": "completed",
+    }
+    assert _task(ops, task) == ("closed", "completed", "system")
 
 
 def test_a_question_of_the_same_turn_keeps_the_task_open(ops: Ops) -> None:

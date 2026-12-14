@@ -15,7 +15,9 @@ task list filters by them. While the feature `work_management` is on (ADR-906 se
 answers the caller's `reader` beside the row and `GET /v1/workgroups/{wg}/tasks` the `readers` of its rows
 (`agent_hub.tasks.reader`).
 `POST /v1/device/pr-outcomes` (`device:session`, HOT-53): the device reports what became of the pull requests its
-sessions opened, and the system books a task whose pull requests all ended as completed (`agent_hub.tasks.completion`).
+sessions opened, and the system books a task whose pull requests all ended as completed (`agent_hub.tasks.completion`);
+with `merged` it reports the review facts at the merged head, which may open an obligation (ADR-1153,
+`agent_hub.tasks.obligations`).
 Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links` and
 `DELETE /v1/tasks/{task}/links/{link}` (`agent_hub.tasks.links`); a captured task may come from a bulk import
 (`imported`, ADR-455 section 7). The counters of the task
@@ -64,7 +66,7 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, days, fields, links, people, queue, read, reader, service
+from agent_hub.tasks import completion, days, fields, links, obligations, people, queue, read, reader, service
 from agent_hub.tasks import query as task_query
 from agent_hub.workgroups.routes import path_id
 
@@ -154,6 +156,14 @@ class WithdrawRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ReviewFacts(BaseModel):
+    """The review facts at a merged head (ADR-1153, `agent_hub.tasks.obligations`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    review1: Literal["ok", "missing", "stale", "unread"]
+    review2: Literal["clean", "defects", "missing", "stale", "waived", "model", "unread"]
+
+
 class Outcome(BaseModel):
     """One pull request of `POST /v1/device/pr-outcomes` (HOT-53, `agent_hub.tasks.completion`)."""
 
@@ -163,6 +173,8 @@ class Outcome(BaseModel):
     tag: Tag
     outcome: Literal["merged", "closed", "open"]
     at: str
+    reviews: ReviewFacts | None = None
+    instructed: Uuid7 | None = None
 
 
 class OutcomesRequest(BaseModel):
@@ -711,7 +723,15 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
 @router.post("/v1/device/pr-outcomes", auth="device", right="device:session")
 async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: OutcomesRequest) -> dict[str, Any]:
     items = [
-        completion.Item(item.session_id, item.epoch, item.tag, item.outcome, _outcome_time(item.at, index))
+        completion.Item(
+            item.session_id,
+            item.epoch,
+            item.tag,
+            item.outcome,
+            _outcome_time(item.at, index),
+            None if item.reviews is None else obligations.Facts(item.reviews.review1, item.reviews.review2),
+            None if item.instructed is None else body_id(item.instructed, f"/items/{index}/instructed"),
+        )
         for index, item in enumerate(body.items)
     ]
     return await asyncio.to_thread(_outcomes, context, device_id(principal), items)
