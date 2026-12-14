@@ -115,6 +115,7 @@ code (`search no_device`) also gives that error's next step.
 
 The hub allows an agent 600 requests a minute, all commands of this computer together (a `task wait` alone reads
 about 60 a minute).
+While it waits for the last message of a turn, a `task wait` reads about 150 a minute, for at most 300 s.
 The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
 the request again; only after that does a command fail with `hub_error` `rate_limited`.
 `task create`, `task capture`,
@@ -354,6 +355,16 @@ hub ("net x% free", "usable now: x of y", the next release, when each category i
 subscriptions that do not recover without an action - "not recovering without an action (left out of the preview):
 3 refused by the provider (a new login), 1 not usable without a known end", as data `not_recovering` - and every
 subscription with its own figure).
+Where the hub names the subscriptions behind a reason, the line names them in brackets, for example "2 refused by the
+provider (a new login: Team, seat-b), 1 not usable without a known end (Review)".
+In `not_recovering` such a reason has `subscriptions` beside `reason` and `count`, each with `id` and `name`.
+One of them also has `next`, the command that logs it in again, exactly when its entry of `subscriptions list` has
+that command as `next`.
+`subscriptions history --preview` names them the same way in `held`.
+The last line of `lines`, "Action needed: 2 (seat-a, Team)", is the figure "Action needed" of the page: the subscriptions that wait for your login or check, as data `owner_requests` with `count` and `subscriptions`, each with `id`, `name` and `next` as above.
+An older hub sends no such line and no `owner_requests`.
+These names and that command are the tool's own: the page's sentence below the chart gives the count per reason, and
+every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
@@ -440,6 +451,9 @@ agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, prompt_pending, next_after;
 # an idle task with a prompt still in its queue is waited for; prompt_pending true: the answer is an older one
+# the answer is a main session's output, never a subagent's
+# an idle task is waited for up to 300 s more until the main session's final message of its last turn reached the hub
+# timed_out true: the answer may be an older one
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
@@ -2206,8 +2220,18 @@ You cannot change them.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
-`relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
-its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`.
+`relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
+`check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
+`login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
+An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
+measuring device stored a need of its own.
+An own subscription whose quota the provider refuses to show is `login_needed` as well (cause `unreadable`, `since`
+that reading), unless the measuring device stored a need of its own or the provider refuses the subscription
+(`provider_refused`).
+An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
+No status is `not_readable`.
+For the primary one no status gives a login command as `next`: log it in with `claude login`.
+A primary one marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62

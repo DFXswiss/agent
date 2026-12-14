@@ -476,10 +476,22 @@ Visible summary: at most four sentences of English, then at most four sentences 
 
 Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is not Markdown-only, each once and at most six sentences or lines.
 The check accepts exactly these headings, in either order: `Production impact`, and `Depends on` or `Depends on / conflicts with`; as a Markdown heading (`## Production impact`), in bold, or as the name followed by `:` and its text.
-A section must have text; write `none` and the reason when there is nothing to say.
+A section must have text.
 No other heading may be visible after the first section.
 
+Required lines: each section answers the lines of the pull request template [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), whose names are those of the team's pull request template.
+Lines of `Production impact`: `Running processes`, `Customers and partners`, `Data changes`, `Deploy concerns`, `Who has to act after the merge`.
+Lines of `Depends on`: `Companion PRs`, `PRs touching the same files or functions`, `Merge order`.
+Each line is a list item `- <name>: <answer>` in its section (`-`, `*` or `+`; the name may be in bold or in `_..._`), shown exactly once there, with its answer after the colon on the same line.
+When nothing follows the colon, the answer may follow as the item's sub-item or continuation lines, up to the next item at the same level.
+Only such an item of a required line counts no line of the section's limit; its sub-items count instead, and every other item that ends in a colon counts as before.
+No answer: nothing after the colon, an HTML comment (the template's placeholder), another tag, only punctuation, `TODO`, `TBD`, `TBA` or `n/a`; an autolink such as `<https://github.com/o/r/pull/12>` is an answer.
+An answer that starts with a bare negative - `none`, `nope`, `no`, `nothing`, `nobody`, `not applicable`, `not needed`, `nein`, `kein`, `keine`, `keiner` or `nichts`, also behind punctuation, emphasis or inside inline code (`(none)`, `_none_`, `- none`, `` `none` ``) - gives its reason in at least three more words, for example `none - no process reads the table`.
+Further lines may follow the required ones within the limit of six sentences or lines per section.
+The refusal codes are `section_line_missing`, `section_line_repeated`, `section_line_empty` and `section_line_none_reason`, each naming every line it concerns.
+
 Markdown-only: a pull request whose changed files all end with `.md` shows the single line `Production impact: none — docs only` after the summary instead (`-` or `–` in place of `—` is accepted); `Depends on` is optional there.
+The docs-only line stands for the lines of `Production impact`; a `Depends on` that a Markdown-only pull request shows answers its lines like any other.
 The changed files are those of the pull request on GitHub (for a new pull request GitHub's comparison of its base with its head branch); a pull request without a changed file, or with a file list GitHub cut, is not Markdown-only.
 A pull request with 500 or more changed files is not Markdown-only either and shows both sections (the guard's ceiling of a file list it trusts).
 A pull request that changes any other file must not claim `none — docs only`.

@@ -13,20 +13,28 @@ import { cachedSelector } from '../../hooks/cachedSelector';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { useWorkTasksOf } from '../../work/hooks';
 
-/** Pulls the names `rows` refer to (profiles, device labels, task titles). */
+/** Pulls the names `rows` refer to (profiles, device labels, task titles, and the key prefixes of work management). */
 export function useNames(rows: readonly NotificationRow[]): void {
   const { app } = useAppEnv();
   useEffect(() => {
     if (rows.length > 0) void pullNames(app.tasks, rows);
   }, [app, rows]);
+  // a notification names its task by its key while work management is on (ADR-906 section 2; WM-06): the names and
+  // the rows of its tasks, also of a task no list has loaded
+  useWorkTasksOf(
+    rows.flatMap((row) =>
+      row.task_id !== null && row.org_id !== null ? [{ org: row.org_id, task: row.task_id }] : [],
+    ),
+  );
 }
 
 /** Notification ID → the names of its text for every row; recomputed only when the `events`, `agents` or `support`
- *  slice changed. */
+ *  slice, the task rows, the hub's configuration (the switch) or the organizations' logs changed. */
 export function namesSelector(rows: readonly NotificationRow[]): Selector<ReadonlyMap<string, Names>> {
   return cachedSelector(
-    (state) => [state.events, state.agents, state.support],
+    (state) => [state.events, state.agents, state.support, state.tasks.tasks, state.config, state.orgs],
     (state) => new Map(rows.map((row) => [row.notification_id, notificationNames(state, row)])),
   );
 }

@@ -315,6 +315,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
     # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
     TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
+    # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
+    # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
+    # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
+    TableRule("mac_booking", ORG_ROWS),
+    TableRule("mac_booking_holder", TASK_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)

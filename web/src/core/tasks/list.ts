@@ -27,6 +27,7 @@ import type { TasksContext } from './pull';
 import { selectTitle, TITLE_KIND } from './directory';
 import { filterParams } from './filters';
 import { sendErrorCode } from './send';
+import { putListReaders } from '../work/reader';
 
 /** Rows per page (the hub's default list size, 03-api.md section 1). */
 export const PAGE_SIZE = 50;
@@ -104,6 +105,12 @@ export async function loadTasks(
       );
     }
     listPage(store, { wg, state: filter, rows, nextBefore: body.next_before as string | null, first: !more, refresh });
+    // the per-reader object of each row (work management, ADR-906 section 11; absent while the switch is off)
+    putListReaders(
+      store,
+      body,
+      rows.map((row) => row.task_id),
+    );
     return rows;
   } catch (error) {
     if (store.generation === generation && !refresh) listFailed(store, wg, filter, sendErrorCode(error));
