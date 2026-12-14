@@ -159,6 +159,15 @@ export const PALETTE_TOKENS: readonly PaletteToken[] = [
   border('orange-300', 'orange-border', '#7a3f17'),
 ];
 
+/** A surface and the text on it as two own tokens `<name>-surface` and `<name>-text`: light surface, light text, dark
+ *  surface, dark text. */
+function workPairs(pairs: readonly (readonly [string, string, string, string, string])[]): OwnToken[] {
+  return pairs.flatMap(([name, lightSurface, lightText, darkSurface, darkText]) => [
+    { name: `${name}-surface`, light: lightSurface, dark: darkSurface },
+    { name: `${name}-text`, light: lightText, dark: darkText },
+  ]);
+}
+
 export const OWN_TOKENS: readonly OwnToken[] = [
   // the mark of a closed task (`ui/screens/tasks/StatusMark.tsx`): a filled disc with a check
   { name: 'mark-closed', light: '#0b1426', dark: '#c9d3e1' },
@@ -180,6 +189,36 @@ export const OWN_TOKENS: readonly OwnToken[] = [
   // uPlot's own defaults in the light theme, so its axes are drawn as before
   { name: 'chart-axis', light: '#000', dark: '#c9d3e1', raw: true },
   { name: 'chart-grid', light: 'rgba(0,0,0,0.07)', dark: 'rgba(255,255,255,0.12)', raw: true },
+  // the shared parts of work management (ADR-906 section 10; WM-06, `ui/work/`). Every text pair has at least 4.5:1
+  // and every icon colour at least 3:1 on the surface, in both themes (`tests/ui/work/tokens.test.ts`).
+  // the lozenge of a status in the colour of its category: to do, in progress, completed
+  ...workPairs([
+    ['work-todo', '#dde5f0', '#1d2a3d', '#3b4658', '#eef3fa'],
+    ['work-progress', '#d4e5ff', '#0a4080', '#0a4080', '#d4e5ff'],
+    ['work-done', '#dcfce7', '#166534', '#14532d', '#dcfce7'],
+  ]),
+  // the type icons of the five built-in types, the platform's own pairing of shape and colour
+  { name: 'work-type-epic', light: '#4f46e5', dark: '#a5b4fc' },
+  { name: 'work-type-story', light: '#0b57cf', dark: '#7db3ff' },
+  { name: 'work-type-task', light: '#566174', dark: '#a9b5c7' },
+  { name: 'work-type-bug', light: '#dc2626', dark: '#f87171' },
+  { name: 'work-type-subtask', light: '#5f6b7a', dark: '#97a4b8' },
+  // the priority signal: the lit bars, the fourth level, the unlit bars
+  { name: 'work-priority', light: '#566174', dark: '#a9b5c7' },
+  { name: 'work-priority-urgent', light: '#dc2626', dark: '#f87171' },
+  { name: 'work-priority-off', light: '#c5d0de', dark: '#3a4a63' },
+  // the eight colour names of labels (ADR-455 section 3) for avatars, epic badges and own types: a surface and the text
+  // on it; the text is also the stroke of an own type's icon
+  ...workPairs([
+    ['work-gray', '#e5e9f0', '#374151', '#2a3a55', '#e3eaf4'],
+    ['work-red', '#fee2e2', '#991b1b', '#5c1f24', '#fecaca'],
+    ['work-orange', '#ffedd5', '#9a3412', '#5a2a0e', '#fed7aa'],
+    ['work-yellow', '#fef9c3', '#854d0e', '#4a3d0b', '#fef08a'],
+    ['work-green', '#dcfce7', '#166534', '#14532d', '#bbf7d0'],
+    ['work-blue', '#dbeafe', '#1e40af', '#1d3a6e', '#bfdbfe'],
+    ['work-purple', '#f3e8ff', '#6b21a8', '#3b1d5e', '#e9d5ff'],
+    ['work-pink', '#fce7f3', '#9d174d', '#5a1a3a', '#fbcfe8'],
+  ]),
 ];
 
 const SOLID = 'a solid fill under white text or a mark in a status colour';
