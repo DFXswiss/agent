@@ -942,9 +942,12 @@ ends when a later checkpoint is complete (the session commits and pushes) or the
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
 and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
-`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, or an export the guest refused as too
-large with them (`size_exceeded`, taken again without them) - and a walk the kernel broke off; for a checkpoint
-sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
+large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
+learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it) -,
+a walk the kernel broke off, and an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`
+(`omitted_too_large`); for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries
+left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
@@ -1397,7 +1400,8 @@ file, a file of another owner, an unreadable file or directory) is `unread` with
 `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), which no session writes, are not counted. A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
-`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, and when it asks again
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, when the tree of a
+repository's commit is unknown to it (`gittree.record_unknown`), and when it asks again
 without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
 causes is `workspace_incomplete` in §3.6. The guest answers it with zero counts and no `unsaved`: not counted, never the complete `empty`. The stage and the restore still take the `work/` of a checkpoint sealed
 before (execute bits, empty directories, links inside it). A staged context lives in

@@ -269,14 +269,19 @@ entries) against a conversation of 21 MB.
 
 1. The guest no longer exports it (`agent_guest.contexts`); `context.json` `transcript_files` no longer names it.
 2. The runner leaves `transcript/file-history/**` out of every archive before it seals it (`gitpart.HISTORY`), so the
-   archives of guests that still export it - every VM until its golden is replaced - lose it too. Every archive
-   therefore passes `gitpart.reduce`, also one without a git base (before, only archives with a base did); an archive
-   without a base gets no `git.json`, as before. The log line `checkpoint_taken` names `history_files` and
-   `history_bytes`.
+   archives of guests that still export it - every VM until its golden is replaced - lose it too. (Until the addendum
+   of 2026-12-12; since then every archive passes `gitpart.strip` instead, which leaves out the file history and every
+   `work/` member and writes `git.json` v2 whenever the session has a repository, point 2 of that addendum.) Every
+   archive therefore passes
+   `gitpart.reduce`, also one without a git base (before, only archives with a base did); an archive without a base
+   gets no `git.json`, as before. The log line `checkpoint_taken` names `history_files` and `history_bytes`.
 3. A stage still accepts the file history in an older archive, and a restore from such a checkpoint puts it back as
    before. A session restored from a newer checkpoint has no file history of its earlier turns: Claude Code's rewind
-   of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete,
-   except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum 2026-12-08, point C).
+   of files reaches back only to the restore. (Until the addendum of 2026-12-12; since then a checkpoint holds no
+   workspace - the restored workspace starts empty, the session checks its repositories out from git and the note
+   names what git did not hold, points 3 and 4 of that addendum.) The conversation, its tool results, todos and the workspace
+   are complete, except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum
+   2026-12-08, point C).
 4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
    checkpoint of their task replaces them under the rules of §6 that apply today.
 
@@ -307,7 +312,8 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    switch: from the runner's release on, no checkpoint of any VM holds a workspace. Nothing goes into the device's blob
    store any more (`gitpart.Blobs`); it only ages out. A guest with the change that gets no trees (an older runner; more
    than `TREE_DIRS_MAX` repository directories; more than `TREE_FILES_MAX` paths in all; a request body over
-   `TREE_REQUEST_BYTES`; the export asked again without them after the guest refused the request with them as too
+   `TREE_REQUEST_BYTES`; a repository whose commit's tree the runner does not know, `gittree.record_unknown`; the
+   export asked again without them after the guest refused the request with them as too
    large, `413 size_exceeded` - the list of 05-runner.md §3.6, `workspace_incomplete`) writes `workspace: "omitted_too_large"` with zero counts and without
    `unsaved`: nothing was counted. An older runner then names the workspace as not restored and holds a switch of the
    VM to a new golden; this release records the checkpoint as `git_unsaved`, not counted. Never `empty`, which an older
