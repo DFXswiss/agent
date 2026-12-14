@@ -238,22 +238,20 @@ the export as `row_history` rows and are restored with it.
   session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
   the limit at the hub, restart the runners, or those sessions' larger checkpoints stay local.
 
-## 8. Operator step of 2026-12-14: before the release that carries #1133 to production
+## 8. The drop of #1133 and production: no operator step
 
-**Required** for the production release that carries #1133: the owner decided that production never runs the full drop (R2, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
-That release must not run without this step.
-Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged: it drops six archives with all their rows wherever `agent-hub migrate` runs it.
+The owner decided that production never runs the full drop (R2, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged: it drops six archives with all their rows wherever its text runs.
 DEV and STG ran it.
-Without this step the production release would run the full drop as well: about 49 GB of archive rows lost, and `20261214151831_restore_archives` would only create the six archives again empty.
-This step marks the drop as applied on production without running it, so `agent-hub migrate` skips it and `20261214151831_restore_archives` changes nothing there: every archive row stays.
+`agent-hub migrate` of every commit that carries #1224 never runs it where `20261214151831_restore_archives` is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`): it stores the drop's row with its version, name and checksum in the same transaction as the other pending migrations and runs nothing of it, so the restore changes nothing on production and every archive row stays.
+The release therefore needs no step by hand, also through `agent-hub-release.service` (`auto-release.sh` of DFXServer/dfxstuff), which has no place for one between `stop` and `migrate`.
+A release from a commit with #1133 but without #1224 would still run the drop: release production only from a commit that carries #1224.
 
-When: during that release ([platform-release.md](platform-release.md) §0), after step 3 (the restore point) and step 4 (the previous hub stopped), right before step 5 (`agent-hub migrate` of the new image).
-Not earlier: the previous release knows no file of this version, so its `agent-hub migrate` (and `--plan`) would refuse the database (`failed checksum`) while the row exists.
-A way back through the restore point (step 6, or step 5 after an applied migration) takes the row back as well: do this step again before the next attempt, after that attempt's restore point and stop, before its `agent-hub migrate`.
-A red step 5 that rolled back without the restore point (the previous image started, no restore) leaves the row in place: then the INSERT of the next attempt ends with a duplicate key error of `schema_version_pkey`, which means the step is already done; check it with `agent-hub migrate --plan --list` (no `20261214104832` in the list) and go on.
-Never delete the row: without it the next migrate runs the full drop.
+Do not insert the row by hand before the release: the previous release knows no file of this version, so its `agent-hub migrate` (and `--plan`) refuses the database (`failed checksum`) while the row exists, and compose starts its hub only after that migrate.
+Then the way back of `auto-release.sh` (`docker compose up -d` of the previous commit) and every restart of the running hub, for example after a reboot, leave the hub down.
+A red `agent-hub migrate` rolls back the row of the drop with everything else, so the previous release accepts the database again.
 
-As the owner role (`AGENT_HUB_OWNER_DATABASE`), in one transaction:
+The former operator step, kept for a release of a commit without #1224 only: as the owner role (`AGENT_HUB_OWNER_DATABASE`), after the previous hub stopped and right before `agent-hub migrate` of the new image; a duplicate key error of `schema_version_pkey` means the row is already there; never delete the row.
 
 ```sql
 BEGIN;
@@ -265,8 +263,6 @@ COMMIT;
 
 - `742180100` is the advisory lock of `agent-hub migrate` (`agent_hub.db.migrate.MIGRATE_LOCK`): no run migrates meanwhile.
 - `version` is the ID of the file name, `name` the part after it (as `agent-hub migrate` stores it), `checksum` the hex SHA-256 of the file's bytes on develop (`agent_hub.db.migration_files.read_file`; `sha256sum src/agent_hub/db/migrations/20261214104832_drop_unneeded_archives.sql`).
-- Check before the migration: `agent-hub migrate --plan --list` of the new image no longer lists `20261214104832` and lists `20261214151831` as pending.
-- This plan, taken after the INSERT, replaces the pending set of step 2 of [platform-release.md](platform-release.md) §0 for the comparison of a red step 5: compare the second plan of step 5 with it, not with the plan of step 2, which still listed `20261214104832`.
-- It lists every pending version below `20261214104832` with ` late`, since it is older than the inserted row: that is expected, and `agent-hub migrate` applies them like any other pending migration (ADR-504 section 3).
-  On 2026-12-14 these were `20261214072516`, `20261214090514`, `20261214091252` and `20261214104512`; every older ID that `main` gains before the release joins them.
-- Check after it: `SELECT count(*) FROM hub.context_chunk_removed;` (and the other five archives) shows the rows of before; `tests/platform/hub/storage/test_restored_archives.py` runs the same path.
+- After the INSERT, `agent-hub migrate --plan --list` of the new image no longer lists `20261214104832` and lists every pending version below it with ` late`, which `agent-hub migrate` applies like any other (ADR-504 section 3).
+
+Check after the release: `SELECT count(*) FROM hub.context_chunk_removed;` (and the other five archives) shows the rows of before, and `hub.schema_version` holds `20261214104832` with the checksum above; `tests/platform/hub/storage/test_restored_archives.py` runs the same paths.

@@ -785,8 +785,8 @@ The owner's words, verbatim: „der hub speichert alles was der hub bekommt, nic
 The drop is not retired: migration `20261214104832_drop_unneeded_archives` is on develop and stays as merged, since a merged migration never changes.
 It drops the six archives with their rows wherever it runs; DEV and STG ran it and lost the archive rows of before.
 Migration `20261214151831_restore_archives` creates the six archives again with their AFTER DELETE triggers wherever they are missing, and changes nothing where they exist; from then on the retention of the six live tables moves its rows into them as before (section 7, E-66).
-The owner decided that production never runs the full drop (R2): the release that carries #1133 to production must not run without the required operator step, which marks the drop as applied without running it ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8).
-Without the step that release would run the full drop, and about 49 GB of archive rows would be lost.
+The owner decided that production never runs the full drop (R2): `agent-hub migrate` records the drop without running it wherever the restore migration is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`, #1224), so the release needs no step by hand ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8).
+A release from a commit with #1133 but without #1224 would run the full drop, and about 49 GB of archive rows would be lost.
 An export file written while the drop stood has no archive rows and restores as it is.
 The narrower cleanup follows in its own pull request.
 The rest of this addendum describes the change as #1133 made it and the measurement it was based on; its code beyond the migration is reverted.
