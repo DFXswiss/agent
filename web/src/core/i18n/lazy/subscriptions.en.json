@@ -101,6 +101,7 @@
   "cause.token_expired": "the login has ended",
   "cause.token_refused": "the provider refuses the login",
   "cause.renewal_failed": "the renewal failed",
+  "cause.provider_refused": "the provider refused the subscription",
   "cause.unreadable": "the provider does not show the quota",
   "blocker.mailbox_missing": "no mailbox stored for an automatic login",
   "blocker.human_check": "the provider asks for a check for humans",

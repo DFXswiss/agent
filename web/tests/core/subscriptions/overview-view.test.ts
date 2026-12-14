@@ -41,6 +41,8 @@ function page() {
     row('windows'),
     row('new', 'logged_in'),
     row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, primary: true }),
+    row('refused', 'login_needed', { need: { ...NEED, cause: 'provider_refused' } }),
+    row('renewed', 'renewing', { need: { ...NEED, blocker: null } }),
   ];
   const subs = [
     account('usable', { figure: figure(60, true, NOW) }),
@@ -52,6 +54,8 @@ function page() {
     account('windows', { factors: [factor('five_hour', 10, NOW, 90)] }),
     account('new'),
     account('checked', { figure: figure(30, true) }),
+    account('refused', { figure: figure(40, true) }),
+    account('renewed', { figure: figure(50, true) }),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
   ];
@@ -87,6 +91,8 @@ describe('the rows of the overview', () => {
       'asking',
       'broken',
       'new',
+      'refused',
+      'renewed',
       'renewing',
       'windows',
     ]);
@@ -101,7 +107,12 @@ describe('the rows of the overview', () => {
     // never usable, whatever the hub's figure says
     expect(state('broken')).toBe('unverifiable');
     expect(state('asking')).toBe('needs');
+    // one that asks its owner says what it needs, also with the hub's figure (one the provider refused keeps it)
+    expect(state('checked')).toBe('needs');
+    expect(state('refused')).toBe('needs');
     expect(state('renewing')).toBe('needs');
+    // the platform at work with a figure: what is left is what it says
+    expect(state('renewed')).toBe('usable');
     expect(state('windows')).toBe('no-data');
     expect(state('new')).toBe('not-measured');
   });
@@ -125,11 +136,11 @@ describe('the figures of the overview', () => {
   it("are the hub's totals of DFX Workspace, the listed subscriptions and who asks the owner to act", () => {
     const { found, variant: general } = page();
     const counts = overviewCounts(found, general);
-    expect(counts.all).toBe(9);
+    expect(counts.all).toBe(11);
     expect(counts.workspace).toMatchObject({ counted: 6, usable: 2, headline: { freePercent: 41.5 } });
     // one only to look at is listed; the one the browser has not listed yet is not counted
     expect(counts.view).toBe(1);
-    expect(counts.asking).toBe(2);
+    expect(counts.asking).toBe(3);
   });
 
   it('has neither a total nor a count without the sections', () => {

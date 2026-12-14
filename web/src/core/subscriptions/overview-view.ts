@@ -11,15 +11,17 @@ export function leastFreeFirst(entries: ReadonlyMap<string, Entry>, variant: Var
 }
 
 /**
- * What a subscription says about its use in one word: `unverifiable` (never usable, ADR-082 section 9.14), `view`
- * (only to look at: never "usable", it shows what is left), `needs` (no figure, and it needs a login, a check or the
- * platform's renewal), `no-data` or `not-measured` (no figure otherwise: with counted windows, or none yet), else
- * `usable` or `unusable` by the hub's figure.
+ * What a subscription says about its use in one word: `unverifiable` (never usable, ADR-082 section 9.14), `needs`
+ * (it asks its owner for a login or a check – by the hub's `need`, also with a figure: one the provider refused keeps
+ * its figure until a new login –, or it has no figure and the platform renews its login), `view` (only to look at:
+ * never "usable", it shows what is left), `no-data` or `not-measured` (no figure otherwise: with counted windows, or
+ * none yet), else `usable` or `unusable` by the hub's figure.
  */
 export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'not-measured' | 'usable' | 'unusable';
 
 export function rowState({ row, account }: Entry): RowState {
   if (unverifiable(row)) return 'unverifiable';
+  if (asksOwner(row.status)) return 'needs';
   if (account.figure === null) {
     if (row.need !== null) return 'needs';
     return account.factors.length > 0 ? 'no-data' : 'not-measured';

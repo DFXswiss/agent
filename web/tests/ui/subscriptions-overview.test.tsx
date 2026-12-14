@@ -378,9 +378,13 @@ describe('My subscriptions: the landing page', () => {
     expect(state(3)).toHaveTextContent(/^Login needed$/);
     expect(state(3)).toHaveAttribute('data-tone', 'bad');
     expect(within(row(id(3))).queryByTestId('subscriptions.row.bar')).toBeNull();
-    expect(within(row(id(3))).getByTestId('subscriptions.row.when')).toBeEmptyDOMElement();
+    // why, in place of the time: the cause of the hub's `need`
+    expect(within(row(id(3))).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login has ended$/);
     expect(state(4)).toHaveTextContent(/^Login being renewed$/);
     expect(state(4)).toHaveAttribute('data-tone', 'busy');
+    expect(within(row(id(4))).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^the provider refuses the login$/,
+    );
     expect(state(5)).toHaveTextContent(/^no data$/);
     expect(state(6)).toHaveTextContent(/^not measured yet$/);
     expect(state(7)).toHaveTextContent(/^not measured yet$/);

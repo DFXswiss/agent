@@ -1739,6 +1739,111 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
   });
+
+  /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`), which
+   *  keeps the hub's figure of its last reading; the own subscription, refused as well; Fine: nothing needed. */
+  async function refusedWorld(): Promise<CredWorld> {
+    const t = await world();
+    const need = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 2 * H) };
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, { reading: measured(), need }),
+        item(2, { primary: true, need }),
+        item(3, { reading: measured() }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Refused', use: POOL });
+    t.client.on(`GET /v1/subscriptions/${id(2)}`, async () => ({
+      owner_id: t.me.id,
+      primary: true,
+      record: await storedRecord(t, KIND, SUBSCRIPTION, { id: id(2) }),
+    }));
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Fine', use: POOL });
+    const subs = [
+      sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(40, true, NOW + H) }),
+      sub(id(2)),
+      sub(id(3), { measured_at: iso(FRESH), state: 'usable', figure: figure(70, true, NOW + 3 * H) }),
+    ];
+    const parts = [part(id(1), 40), part(id(2), null, 'unmeasured'), part(id(3), 70)];
+    const counts = { headline: headline(55, 2, FRESH), counted: 3, usable: 2 };
+    summary(t, answer(NOW, variant(NOW, subs, { sections: [section('workspace', parts, counts)] })));
+    return t;
+  }
+
+  it('lists a subscription the provider refused under the ones waiting for a login, with why and its login', async () => {
+    const t = await refusedWorld();
+    const { router } = mount(
+      t,
+      [...ALL, { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> }],
+      '/subscriptions',
+    );
+    const acting = await screen.findByTestId('subscriptions.acting.list');
+    await opened();
+    const shown = [...acting.querySelectorAll<HTMLElement>('[data-calm-item]')].map((node) => node.dataset.key);
+    expect(new Set(shown)).toEqual(new Set([id(1), id(2)]));
+    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent('Action needed2');
+    const refused = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(1)}"]`)!;
+    expect(refused).toHaveTextContent('Refused');
+    expect(refused).toHaveAttribute('data-status', 'login_needed');
+    // what it needs and why, by the hub's `need` – not "usable" by the figure of its last reading
+    expect(within(refused).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
+    expect(within(refused).getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'bad');
+    expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^the provider refused the subscription$/,
+    );
+    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent('net 40% free');
+    // the one that needs nothing stays in the closed list
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (1)');
+    // its login opens on the page; the own one's in its credentials
+    fireEvent.click(within(refused).getByTestId('subscriptions.row.login'));
+    const flow = await screen.findByTestId('subscriptions.login');
+    expect(flow).toHaveAttribute('data-key', id(1));
+    expect(flow).toHaveAttribute('data-mode', 'manual');
+    const own = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(2)}"]`)!;
+    expect(within(own).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      'the provider refused the subscription',
+    );
+    fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
+    expect(await screen.findByTestId('settings')).toBeVisible();
+    expect(router.state.location.hash).toBe('#settings-credentials');
+  });
+
+  it('says on the full list that the provider refused it, with its login', async () => {
+    const t = await refusedWorld();
+    mount(t, ALL, '/subscriptions/all');
+    toggle(await openedSection(), true);
+    const need = within(account(id(1))).getByTestId('subscriptions.need');
+    expect(need).toHaveAttribute('data-status', 'login_needed');
+    expect(within(need).getByTestId('subscriptions.need.status')).toHaveTextContent('Login needed');
+    expect(within(need).getByTestId('subscriptions.need.action')).toHaveTextContent('log in now');
+    expect(within(need).getByTestId('subscriptions.need.why')).toHaveTextContent(
+      /^the provider refused the subscription · this subscription is logged in your own way$/,
+    );
+    fireEvent.click(within(need).getByTestId('subscriptions.need.action'));
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
+  });
+
+  it('says so in German as well', async () => {
+    const t = await refusedWorld();
+    mount(t, ALL, '/subscriptions', 'de');
+    const acting = await screen.findByTestId('subscriptions.acting');
+    await opened();
+    expect(within(acting).getByRole('heading', { level: 2 })).toHaveTextContent(
+      'Warten auf deine Anmeldung oder Prüfung',
+    );
+    const refused = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(1)}"]`)!;
+    expect(within(refused).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Anmeldung nötig$/);
+    expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^der Anbieter hat das Abo abgewiesen$/,
+    );
+    expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Jetzt anmelden');
+    cleanup();
+    mount(t, ALL, '/subscriptions/all', 'de');
+    toggle(await openedSection(), true);
+    expect(within(account(id(1))).getByTestId('subscriptions.need.why')).toHaveTextContent(
+      /^der Anbieter hat das Abo abgewiesen · dieses Abo meldest du auf deinem eigenen Weg an$/,
+    );
+  });
 });
 
 describe('the (i) of every figure (2026-12-02), with the numbers of the hub', () => {

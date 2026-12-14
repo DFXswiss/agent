@@ -414,6 +414,18 @@ describe('the answer', () => {
     expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([]);
   });
 
+  it('reads the held subscriptions with and without the keys the hub names (the page lists them by their need)', () => {
+    const body = copy();
+    const keys = [id(1), id(2)];
+    body.general.preview.lines[0].held = [{ reason: 'blocked', count: 2, subscriptions: keys }];
+    body.general.ahead = structuredClone(body.general.preview);
+    const found = parseSummary(body).general;
+    expect(found.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 2 }]);
+    expect(found.ahead!.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 2 }]);
+    body.general.preview.lines[0].held = [{ reason: 'blocked', count: 2 }];
+    expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 2 }]);
+  });
+
   it('leaves a malformed subscription out', () => {
     const good_ = account(id(1), {
       measured_at: iso(NOW),
