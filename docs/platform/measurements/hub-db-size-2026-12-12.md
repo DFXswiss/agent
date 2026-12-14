@@ -36,16 +36,18 @@ Bytes are sampled from the `size` of a sample of `session.context_saved` rows an
 
 Checkpoint commits of the workgroup DFX (`session.context_saved`):
 
-| Day | Rows | Archived checkpoint bytes (estimate) |
-|---|---|---|
-| 2026-12-08 | 8,609 | 5.8 GB |
-| 2026-12-09 | 7,490 | 7.9 GB |
-| 2026-12-10 | 6,254 | 6.2 GB |
-| 2026-12-11 | 8,316 | 13.1 GB |
-| 2026-12-12 | 7,529 | 13.9 GB |
+| Day | Rows | Superseded checkpoint bytes (estimate) | What happened to them |
+|---|---|---|---|
+| 2026-12-08 | 8,609 | 5.8 GB | deleted |
+| 2026-12-09 | 7,490 | 7.9 GB | deleted |
+| 2026-12-10 | 6,254 | 6.2 GB | archived from the deployment of the archive on |
+| 2026-12-11 | 8,316 | 13.1 GB | archived |
+| 2026-12-12 | 7,529 | 13.9 GB | archived |
 
-- 151 of 155 sampled commits name `pruned` 1: almost every commit moves the previous checkpoint of its task into the archive.
-- Estimated archived checkpoint bytes from 2026-12-08 to 2026-12-14: about 53 GB in this workgroup alone.
+- The archive exists only since migration `20261210092541_removed_archives` (2026-12-10); before, the commit deleted a superseded checkpoint.
+- Archived in the workgroup DFX from 2026-12-10 to 2026-12-12: at most 6.2 + 13.1 + 13.9 = 33.2 GB (estimate, ±50 %); the bound is high because 2026-12-10 counts whole although the archive started during that day, and 2026-12-12 counts whole although the measurement of section 1 was taken at 10:30.
+  The measured archive of all workgroups was 29 GB at that time, within that range.
+- 151 of 155 sampled commits name `pruned` 1: almost every commit removes the previous checkpoint of its task.
 - Consecutive checkpoints of one session differ by 0.01 to 2 % in size.
 - Session `01a26adf`: 14 commits of about 30 MB in 5 hours, 421 MB archived, for 10 to 80 KB of new content each.
 - Session `01a26b63`: the commits come in pairs 15 to 64 s apart at each end of a turn, two nearly identical copies of 5 MB.
@@ -87,14 +89,16 @@ The classes used below:
 ### 2.1 `hub.context_chunk_removed` (29 GB) and `hub.context_chunk` (28 GB): checkpoints (finding A)
 
 - Bytes: 29 GB in the archive, 28 GB live; almost all of it is TOAST (2 MB and 6 MB heap).
-- What the bytes are: sealed chunks of context checkpoints, workspace copies and logs (2 MiB per checkpoint chunk, 256 KiB per log chunk).
+- What the bytes are: sealed chunks of context checkpoints (with a workspace part until 2026-12-12), workspace copies and logs (2 MiB per checkpoint chunk, 256 KiB per log chunk).
 - Classification: archive mostly **bug** (copies superseded within the same session, owner decision a); live table mostly **file slack** plus old large checkpoints of closed tasks; workspace copies unbounded (#1046).
 
 Root cause of the archive, with evidence:
 
-1. The runner uploads the whole session archive (transcript plus what git does not hold) at every end of a turn and every 600 s while the session works.
+1. The runner uploads a whole checkpoint at every end of a turn and every 600 s while the session works.
    Evidence: `src/agent_runner/contexts/checkpoint.py:4-5` (a checkpoint is due when the guest reports `idle`, `suspended`, `stopped` or `failed`, and every `interval_s` while `working`), `src/agent_runner/contexts/env.py:49` and `src/agent_runner/config.py:264` (600 s), `src/agent_runner/contexts/store.py:128` (`mark_periodic`).
-   Every upload is a full copy: each checkpoint is sealed under a key of its own and deltas were rejected ([ADR-111](../adr/111-bounded-hub-storage.md) section 1, "Incremental checkpoints").
+   Content: since 2026-12-12 a checkpoint holds no workspace, only `context.json`, the transcript and `git.json` v2 (repository, branch, the newest pushed commit and an unpushed commit after it; no file content) ([ADR-111](../adr/111-bounded-hub-storage.md) section 1, E-67 as sharpened on 2026-12-12).
+   Until then it held the transcript plus what git did not hold; the bullet "Incremental checkpoints" of ADR-111 section 1 describes only those older checkpoints.
+   Every upload is still a full copy of the transcript: each checkpoint is sealed under a key of its own, with no delta to the one before, so finding A stands for the checkpoints of today as well.
 2. The commit of a new checkpoint prunes the previous checkpoint of the task (`AGENT_HUB_CONTEXT_KEEP` 1).
    Evidence: `src/agent_hub/contexts/store.py:470` (`DELETE FROM hub.context_object ... OFFSET keep`).
 3. Since migration `20261210092541_removed_archives` (commit `48d1f22e6`, 2026-12-10, rule E-66) the trigger `context_chunk_removed` copies every deleted chunk into the archive.
@@ -102,7 +106,7 @@ Root cause of the archive, with evidence:
 4. So every superseded checkpoint is kept for ever, although its transcript is a prefix of its successor's in the same session.
    Evidence from the production audit (`session.context_saved`, 2026-12-12): one session saved six copies of about 1.6 MB in 8 minutes for about 22 KB of new content.
    Rate: about 14 GB a day into the archive; 29 GB in the two days since the migration.
-   The audit of the workgroup DFX alone confirms the order of magnitude (section 1.1): 6,000 to 8,600 commits a day, 151 of 155 sampled with `pruned` 1, and an estimated 5.8 to 13.9 GB archived a day.
+   The audit of the workgroup DFX alone confirms the order of magnitude (section 1.1): 6,000 to 8,600 commits a day, 151 of 155 sampled with `pruned` 1, and an estimated 6.2 to 13.9 GB a day of superseded checkpoints archived since 2026-12-10.
    Consecutive checkpoints of a session are 0.01 to 2 % apart in size, and one session archived 421 MB in 5 hours for 10 to 80 KB of new content per commit.
    This conflicts with E-67 ("nichts doppelt").
 5. **Checkpoint cadence: a double commit at the end of a turn.**
@@ -116,7 +120,8 @@ Root cause of the live table, with evidence:
 
 - The rule of one checkpoint per task holds; the live table is not too many checkpoints.
 - The file is the high-water mark of the churn before the faster vacuum (`0107_context_chunk_autovacuum`, ADR-111 addendum of 2026-12-08) and before the 32 MiB limit and the file-history change (E-67): 78 GB of file for 43 GB of live chunks on 2026-12-08.
-  Hypothesis to confirm: most of the 28 GB is TOAST slack; the check is the file size against `sum(pg_column_size(ct))` of the live chunks (query 2 of the confirmation set on #1016).
+  Later that day an operator measured about 19.5 GB of live chunks (ADR-111 addendum "a refused checkpoint stores nothing").
+  Hypothesis to confirm: a large part of the 28 GB is TOAST slack, about 8.5 GB if the live chunks are still the 19.5 GB of 2026-12-08 and up to about 25 GB if they shrank to about 3 GB; the check is the file size against `sum(pg_column_size(ct))` of the live chunks (query 2 of the confirmation set on #1016).
 - Old large checkpoints of closed tasks stay live for 30 days after the close (`AGENT_HUB_CONTEXT_CLOSED_DAYS`, ADR-111 section 1); they shrink as tasks take reduced checkpoints or reach the 30 days.
 - Workspace copies are never pruned: `src/agent_hub/contexts/store.py:474-475` (`pruned = []` for `WORKSPACE`).
   Open pull request #1046 (another task, "The hub stores no workspace copies and no full logs") removes them at the source.
@@ -146,9 +151,11 @@ Parts:
    Rule E-46 orders that every stored `session.terminal` event goes, through one run of `agent-hub storage-cleanup --phase terminal` ([ADR-111](../adr/111-bounded-hub-storage.md) section 2).
    No run on production is recorded in the repository; on 2026-12-01 there were about 4.35 million such events, about 8 GB with their indexes.
    Whether any remain is the figure `SELECT count(*), sum(size) FROM hub.event WHERE kind = 'session.terminal'`, part of `--measure`.
-3. **`operation.result` without a cap (no decision asked yet).**
-   The result of an operation is stored whole up to the event limit of 256 KiB (`src/agent_runner/operations/pipeline.py:91`, step "Result"), although the same text is in the session's transcript and its first 8192 characters again in `session.tool`.
-   Its share is not measured; if `--measure` shows a material share, a cap that keeps what a duplicate answer needs is a later proposal.
+3. **Operation results and run outputs (decided and built for new events).**
+   Until 2026-12-12 an `operation.result` event held the whole result, up to the event limit of 256 KiB, and `workvm.run` and `test.run` held the head and tail of the output.
+   Since the owner's decision of 2026-12-12 ("agent hub soll keine code kopieren speichern, das macht git") stored operations carry no file contents ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-12).
+   `operation.params` and `operation.result` hold a stored form with contents by size and SHA-256 (`src/agent_runner/operations/pipeline.py:91-93`), and `workvm.run` and `test.run` carry no output, only its size.
+   Only the events stored before 2026-12-12 still hold such contents; they are sealed and kept under E-66, and their share is part of `--measure`.
 4. **Index candidates (owner decision g).**
    `event_received (received_at)` (`0001_hub.sql:311`): no query filters or sorts `hub.event` by `received_at` alone; decision g drops it if `idx_scan` is 0.
    `event_kind_ref (kind, ref)` (`0001_hub.sql:310`): every query passes a non-empty `ref`, while most rows are session events with an empty `ref`; making it partial (`WHERE ref <> ''`) is a later proposal, not part of the decisions.
@@ -218,11 +225,18 @@ The cleanup is `agent-hub storage-cleanup` of #1127 (branch `feat/hub-storage-cl
 - Disk comes back only with `agent-hub storage-reclaim` afterwards ([runbook](../runbooks/hub-storage.md) section 4); the reclaim of `context_chunk` and `event` needs a maintenance window with the hub stopped.
 - The runbook gets the steps of the command with its merge.
 
+**The conflict with E-67.**
+[E-67](../KONZEPT.md#e-67) says: „Code, der Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.“
+The owner's task order of 2026-12-12 asks for "a reviewed, idempotent migration or operator command with a dry run" and for the owner's approval of the dry-run figures before any run on production.
+The two are reconciled as follows:
+
+- The command of #1127 is no job of the hub: it runs only by hand, by the operator, per named class, after the owner's "ja"; this is the manual cleanup E-67 allows, made reviewable and repeatable.
+- #1129 and decisions b and c are different: they make the hub's code stop archiving rows that leave a live table, a change of what E-66 and E-67 keep.
+  They need the owner's explicit exception to E-66 and E-67, which is decision k.
+
 ## 4. Owner decisions
 
-Each with the recommendation first.
-
-The decisions as they were put to the owner on 2026-12-14; the recommendation for each is yes.
+Decisions a to j as they were put to the owner on 2026-12-14, and decision k; the recommendation for each is yes.
 
 - **a. Superseded checkpoints.**
   Stop archiving the chunks of checkpoints that a newer complete checkpoint of the same session supersedes, keeping their metadata (#1129), and delete the existing ones after the dry run.
@@ -244,6 +258,10 @@ The decisions as they were put to the owner on 2026-12-14; the recommendation fo
   Run `storage-reclaim` (`VACUUM FULL`) of `context_chunk`, `outbox_receipt` and `metric_sample` in a maintenance window.
 - **j. Terminal recordings.**
   Run `storage-cleanup --phase terminal` if terminal events remain.
+- **k. Exception to E-66 and E-67 for a, b and c.**
+  Recommendation: yes; the owner's order of 2026-12-12 is that exception.
+  The hub's code stops archiving superseded same-session checkpoints (a), request nonces and outbox receipts (b) and raw samples that have a rollup (c); when the owner confirms, the exception is recorded in KONZEPT E-67 as an addendum.
+  Decision k was not part of the list sent on 2026-12-14; it follows from Review 1 of this report.
 
 ## 4a. Fix pull requests at a glance
 
@@ -258,8 +276,8 @@ The decisions as they were put to the owner on 2026-12-14; the recommendation fo
 No session of the platform can read the production database; the figures below come from `agent-hub storage-cleanup --measure` (#1127) once it runs on the hub, or from the read-only queries posted on #1016.
 
 - The live bytes of `context_chunk` against its file (the slack) and the bytes of workspace copies, logs and checkpoints of closed tasks.
-- The bytes of the archive that a newer complete checkpoint of the same session supersedes (the 27 GB of decision a are an estimate from the audit).
-- The stored `session.terminal` events, and the bytes per event kind and per day (the share of `operation.result` and what makes the growth of `event`).
+- The bytes of the archive that a newer complete checkpoint of the same session supersedes (the up to 28.3 GB of decision a are an upper bound from the audit sample, section 6).
+- The stored `session.terminal` events, and the bytes per event kind and per day (the share of the operation results and run outputs stored before 2026-12-12, and what makes the growth of `event`).
 - The audit rows per action of the rows without a workgroup (the 60 % of feed polls are inferred from the code and the visible 40 %).
 - `idx_scan` of the indexes of `event` and `audit`, with the time of the last reset of the statistics.
 - The versions of `row_history` per table, and those of `device.capacity` that differ only in the measured memory.
@@ -275,12 +293,20 @@ Starting from 90 GB:
 
 | Class | Less | Basis |
 |---|---|---|
-| superseded checkpoint archive (a) | about 27 GB | estimate from the audit, within the measured 29 GB |
+| superseded checkpoint archive (a) | up to about 28 GB | 151/155 × 29 GB measured = 28.3 GB; same-session share unknown |
 | nonce and receipt archives (b) | about 1.15 GB | 0.7 + 0.45 GB measured, less the unmeasured `dfx_key_state` receipts |
 | archived raw samples with a rollup (c) | up to 0.8 GB | 0.8 GB measured, less the unmeasured samples without a rollup |
 | slack of the live receipts and samples (i) | about 1.2 GB | 0.9 + 0.4 GB measured, less about 0.08 GB of live rows |
-| unused indexes (g) | about 1.1 GB | estimated from the row counts, only if `idx_scan` is 0 |
-| result | about 59 GB (57 to 61 GB) | – |
+| unused indexes (g) | about 1.1 to 1.3 GB | estimate below, only if `idx_scan` is 0 |
+| result | about 57 GB or more | 90 − 28.3 − 1.15 − 0.8 − 1.2 − 1.2 |
+
+How the estimates of step 1 are made:
+
+- Decision a: 151 of 155 sampled commits removed a checkpoint, so up to 151/155 × 29 GB = 28.3 GB of the archive are superseded checkpoints.
+  Decision a takes only those whose successor is a checkpoint of the same session; the share whose successor is the first checkpoint of a later session of the task is not measured (query 4 on #1016, part of `--measure`), so 28.3 GB is an upper bound and the result a lower bound.
+- Decision g: an entry of `UNIQUE(hash)` holds a 64-character text (65 B, aligned to 72 B), an index tuple header of 8 B and a line pointer of 4 B, about 84 B; at a fill of 70 to 90 % of the pages that is about 95 to 120 B a row, × 9.7 M rows = about 0.9 to 1.2 GB.
+  An entry of `event_received` holds a `timestamptz` (8 B), 8 B of header and 4 B of line pointer, about 20 B; at about 90 % fill (rows arrive in time order) about 22 B a row, × 5.77 M rows = about 0.13 GB.
+  Together about 1.1 to 1.3 GB; the real sizes are in `pg_relation_size` of the indexes, part of `--measure`.
 
 Condition: a and c delete rows of an archive, which frees the disk only with a reclaim of that archive (`context_chunk_removed`, `metric_sample_removed`); decision i does not name them, so they have to join the maintenance window (quick, because little remains in them).
 A dropped archive (b) and a dropped index (g) free their files at once.
@@ -289,7 +315,7 @@ A dropped archive (b) and a dropped index (g) free their files at once.
 
 | Part | Less | Condition |
 |---|---|---|
-| TOAST slack of `context_chunk` (i) | about 14 to 25 GB | live chunks between 3 GB and the 14.3 GB of 2026-12-08 (ADR-111 addendum); unmeasured since |
+| TOAST slack of `context_chunk` (i) | about 8.5 to 25 GB | 28 GB file less live chunks of 19.5 GB (measured 2026-12-08) down to about 3 GB |
 | terminal recordings left from before E-46 (j) | 0 to about 8 GB | only if they remain, and only with a reclaim of `event` |
 | browser pictures removed on 2026-12-12 (f) | about 1.1 GB | only with a reclaim of `event` |
 | dead space of `event` | unknown | only with a reclaim of `event` |
@@ -298,15 +324,15 @@ A reclaim of `event` is not part of decision i; it needs a maintenance window of
 
 **Expected size, with its conditions:**
 
-- With only the classes of step 1: about 57 to 61 GB.
-- With the slack of `context_chunk` confirmed and reclaimed (i): about 34 to 45 GB.
-- With in addition the terminal leftovers and pictures removed and `event` reclaimed: about 25 to 36 GB.
-- What stays in every case is information under E-66: `event` about 11 GB or more, `audit` about 7 GB, the live checkpoints 3 to 14 GB, about 2 GB of the checkpoint archive and about 1.5 GB of other tables.
+- With only the classes of step 1: about 57 GB or more.
+- With the slack of `context_chunk` confirmed and reclaimed (i): about 32 to 49 GB (57 − 25 to 57 − 8.5).
+- With in addition the pictures (1.1 GB) and the terminal leftovers (0 to 8 GB) removed and `event` reclaimed: about 23 to 48 GB (32 − 9.1 to 49 − 1.1).
+- What stays in every case is information under E-66: `event` about 11 to 19 GB (20 − 1.1 − 0 to 8), `audit` about 7 GB, the live checkpoints 3 to 19.5 GB, about 1 to 2 GB of the checkpoint archive and about 1.5 GB of other tables.
   A size of 15 GB or less is not reachable while `event` and `audit` keep their rows.
 
 **Expected growth after the fixes:**
 
-- Checkpoint archive: before, an estimated 5.8 to 13.9 GB a day in the workgroup DFX alone (section 1.1, ±50 %).
+- Checkpoint archive: before, an estimated 6.2 to 13.9 GB a day archived in the workgroup DFX alone since 2026-12-10 (section 1.1, ±50 %).
   After a and #1135 only a checkpoint that a later session of its task supersedes, or that leaves the live table 30 days after the task closed, enters the archive.
   At the average of about 1.8 MB per checkpoint (13.9 GB for 7,529 commits on 2026-12-12, an estimate) that is about 0.2 GB a day per 100 such sessions; the count of sessions a day is not measured.
 - Nonce, receipt and sample archives: before about 1 GB a day (0.7 + 0.45 + 0.8 GB in about two days, measured); after b and c almost nothing (the `dfx_key_state` receipts and the samples without a rollup); the rollups add about 12 to 16 MB a day from day 90 (ADR-111 section 7).
@@ -314,6 +340,7 @@ A reclaim of `event` is not part of decision i; it needs a maintenance window of
   After d (feed polls, about 60 % of the rows, inferred) and e (157k `event.append` rows a day in the workgroup DFX alone) an estimated 0.35 to 0.45 M rows, about 0.3 to 0.4 GB a day.
 - `row_history`: small after #1021, #1022 and h; not measured.
 - `event`: 14 GB on 2026-12-08 and 20 GB on 2026-12-12 (measured), about 1.5 GB a day, of unmeasured composition; the browser pictures (1.13 GB in all) explain little of it.
+  Since 2026-12-12 operation results and run outputs carry no contents and `session.file` no patch (ADR-111 addendum 2026-12-12 and section 3), so the growth is expected to fall; how far is not measured.
   `--measure` gives its bytes per kind and day.
 - In total: about 0.5 GB a day plus the growth of `event` plus the archived checkpoints of the sessions of a day.
   Under 1 GB a day holds only if `event` grows by less than about 0.3 GB a day; until `--measure` shows its kinds, `event` is the open part of the growth.
