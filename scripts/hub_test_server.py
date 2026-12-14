@@ -77,7 +77,7 @@ LAUNCH = (
 def admin_params(environ: dict[str, str]) -> dict[str, Any]:
     value = environ.get(TEST_POSTGRES)
     if not value:
-        raise SystemExit(f"{TEST_POSTGRES} is not set (tools/wp/testpg.sh)")
+        raise SystemExit(f"{TEST_POSTGRES} is not set (docs/platform/runbooks/local-development-and-tests.md)")
     params = conninfo_to_dict(value)
     if not params.get("host") or str(params["host"]).startswith("/"):
         raise SystemExit(f"{TEST_POSTGRES} must name a TCP host")

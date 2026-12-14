@@ -287,7 +287,8 @@ def test_create_with_modes_and_show_them(
 def test_set_task_mode_through_the_mcp_server(tool: Tool, hub: HubFake, account: User) -> None:
     seen = mode_routes(hub, account.id)
     task = uuid7()
-    assert [item["name"] for item in connector.TOOLS] == ["search", "run", "set_task_mode"]
+    # the whole list of the server's tools is pinned by `test_mcp.py`; here only that this tool is one of them
+    assert "set_task_mode" in [item["name"] for item in connector.TOOLS]
     switched = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": True}, tool.env)
     assert switched == {"ok": True, "task_id": task, "modes": [task_mode("test", account.id)]}
     off = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": False}, tool.env)
