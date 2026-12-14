@@ -270,6 +270,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/monitoring/unassigned`
   - Screen: monitoring entries not assigned to a listed device or VM (§9.1)
   - Right: org:member
+- Route: `/o/:org/monitoring/runner-usage`
+  - Screen: the full list of "Who used how much" of the monitoring page, only while the hub has `device_capacity_charts` on (§9.1, `08-monitoring.md` §6.3)
+  - Right: org:member (only sessions of readable workgroups count)
 - Route: `/o/:org/audit`
   - Screen: audit (§9.2)
   - Right: org:member (scope per `03-api.md` §4.11)
