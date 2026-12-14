@@ -37,6 +37,7 @@
   "overview.list.working": "Läuft",
   "overview.list.done": "Heute fertig",
   "overview.list.scope": "{here} hier, {other} in anderen Organizations – zusammen {total} wie in der Kachel",
+  "overview.list.split": "{here} hier, {other} in anderen Organizations – zusammen {total}",
   "overview.empty.answer": "Keine Frage oder Freigabe wartet.",
   "overview.empty.person": "Kein Task wartet auf eine Person.",
   "overview.empty.merge": "Kein Pull Request wartet auf den Merge.",

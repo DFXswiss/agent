@@ -6,7 +6,7 @@ import { chromium, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from './fixtures/test.ts';
+import { expect, startNetFreeSwitch, test } from './fixtures/test.ts';
 import { addAuthenticator, type VirtualAuthenticator } from './helpers/authenticator.ts';
 import { directorOrigin } from './fixtures/env.ts';
 import { onboard } from './helpers/onboard.ts';
@@ -125,16 +125,23 @@ test('signed in, a reload, a new tab and a closed and reopened tab open unlocked
   await expect(reopened.getByTestId('passkeys.browser.forget')).toHaveText('Forget on this browser');
 });
 
-test('a restarted browser with its stored state opens unlocked without the passkey', async ({ baseURL }) => {
+test('a restarted browser with its stored state opens unlocked without the passkey', async ({
+  baseURL,
+  startNetFree,
+}) => {
   const profile = mkdtempSync(join(tmpdir(), 'agent-stay-'));
   try {
+    // persistent contexts come from no fixture: each gets the switch of the start page of net free as the spec's
+    // (ADR-1189, `startNetFreeSwitch`)
     const first = await chromium.launchPersistentContext(profile, { baseURL: baseURL! });
+    await startNetFreeSwitch(first, () => startNetFree);
     const page = first.pages()[0] ?? (await first.newPage());
     await addAuthenticator(page);
     const done = await onboard(page, { origin: baseURL!, code: false });
     await first.close();
     // the same profile again: a new browser process with the stored IndexedDB, no authenticator
     const second = await chromium.launchPersistentContext(profile, { baseURL: baseURL! });
+    await startNetFreeSwitch(second, () => startNetFree);
     const again = second.pages()[0] ?? (await second.newPage());
     await again.goto('/app');
     await expectUnlocked(again, done.org);

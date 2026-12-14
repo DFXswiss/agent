@@ -37,6 +37,7 @@
   "overview.list.working": "Running",
   "overview.list.done": "Finished today",
   "overview.list.scope": "{here} here, {other} in other organizations – {total} together, as in the tile",
+  "overview.list.split": "{here} here, {other} in other organizations – {total} together",
   "overview.empty.answer": "No question or approval waits.",
   "overview.empty.person": "No task waits for a person.",
   "overview.empty.merge": "No pull request waits for the merge.",

@@ -2,12 +2,19 @@
 // - V8 coverage of every page, added to the monocart cache with the build's source maps;
 // - a CSP listener: every `securitypolicyviolation` of any page fails the test (06-web.md section 10.2);
 // - the lane of the worker's project (`lane`): the helpers call that lane's device double;
-// - "Stay signed in" (rule E-40) off unless a spec asks for the default (`staySignedIn`).
-// Both apply to the default `context` and to every context created with the `newContext` fixture; specs that need
-// more contexts (other locales, several users) use `newContext` instead of `browser.newContext`.
+// - "Stay signed in" (rule E-40) off unless a spec asks for the default (`staySignedIn`);
+// - the start page of net free (ADR-1189) off unless a spec asks for it (`startNetFree`), in every context the spec's
+//   browser opens: the default `context`, the `newContext` fixture and `browser.newContext` / `browser.newPage` of
+//   the `browser` fixture, also in a helper the spec hands its `browser` to (`switchedBrowser` of `switch.ts`); the
+//   platform E2E suite (`e2e/platform/fixtures/test.ts`) extends these fixtures and so has the same switch.
+// The first two apply to the default `context` and to every context created with the `newContext` fixture; specs that
+// need more contexts (other locales, several users) use `newContext` instead of `browser.newContext`.
 import { test as base, expect, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
 import { CoverageReport } from 'monocart-coverage-reports';
 import { e2eCoverage } from './coverage-options.ts';
+import { startNetFreeSwitch, switchedBrowser } from './switch.ts';
+
+export { startNetFreeSwitch, switchedBrowser };
 import { withSourceMaps } from './coverage.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { laneError } from '../volume/completeness.ts';
@@ -54,6 +61,21 @@ interface Fixtures {
    * browsers carry the user's choice "off" (the same `localStorage` entry the sign-in page writes).
    */
   staySignedIn: boolean;
+  /**
+   * The start page of net free (ADR-1189). Off for every spec unless it sets `test.use({ startNetFree: true })`: the
+   * specs written before it read the start page of before – the situation view and its composer, where many of them
+   * send their first prompt (`helpers/tasks.ts`, `e2e/platform/fixtures/platform.ts`) –, so their browsers read the
+   * hub's configuration with the switch off (`startNetFreeSwitch`), as `staySignedIn` keeps the choice of before.
+   */
+  startNetFree: boolean;
+  /** Hands the test's `startNetFree` to the worker's `browser` (`switchedBrowser`) while the test runs (automatic). */
+  startNetFreeOfTest: void;
+}
+
+interface WorkerFixtures {
+  lane: string;
+  /** The switch the contexts of the worker's `browser` read: the running test's `startNetFree`, else off. */
+  startNetFreeNow: { on: boolean };
 }
 
 /** The choice "Stay signed in: off" of the sign-in page (`core/account/prefs.ts`), set before the app starts. */
@@ -102,7 +124,7 @@ export async function enterLane(project: string): Promise<string> {
   return lane;
 }
 
-export const test = base.extend<Fixtures, { lane: string }>({
+export const test = base.extend<Fixtures, WorkerFixtures>({
   // entered before any test or `beforeAll` of the worker (`browserName` only gives the required destructuring pattern)
   lane: [
     async ({ browserName: _browserName }, use, info) => {
@@ -118,15 +140,35 @@ export const test = base.extend<Fixtures, { lane: string }>({
     expect(violations, 'Content-Security-Policy violations').toEqual([]);
   },
   staySignedIn: [false, { option: true }],
-  context: async ({ context, cspViolations, staySignedIn }, use) => {
+  startNetFree: [false, { option: true }],
+  // `browserName` only gives the required destructuring pattern
+  startNetFreeNow: [async ({ browserName: _browserName }, use) => use({ on: false }), { scope: 'worker' }],
+  // every context of the worker's browser reads the switch of the running test, off outside a test (`beforeAll`)
+  browser: [
+    async ({ browser, startNetFreeNow }, use) => use(switchedBrowser(browser, () => startNetFreeNow.on)),
+    { scope: 'worker' },
+  ],
+  startNetFreeOfTest: [
+    async ({ startNetFree, startNetFreeNow }, use) => {
+      startNetFreeNow.on = startNetFree;
+      await use();
+      startNetFreeNow.on = false;
+    },
+    { auto: true },
+  ],
+  context: async ({ context, cspViolations, staySignedIn, startNetFree }, use) => {
     const finish = await instrument(context, cspViolations);
     if (!staySignedIn) await stayOff(context);
+    // the default context comes from the switched `browser`; set here too for Playwright's reused context
+    // (`reuseContext`), which does not
+    await startNetFreeSwitch(context, () => startNetFree);
     await use(context);
     await finish();
   },
   newContext: async ({ browser, cspViolations, staySignedIn }, use) => {
     const opened: [BrowserContext, () => Promise<void>][] = [];
     await use(async (options) => {
+      // the switched `browser`: the context reads the test's `startNetFree`
       const context = await browser.newContext(options);
       opened.push([context, await instrument(context, cspViolations)]);
       if (!staySignedIn) await stayOff(context);

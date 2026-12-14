@@ -113,6 +113,22 @@ export function writableWorkgroups(state: OrgState | null, userId: string | null
     .sort((a, b) => Number(b === state.defaultWg) - Number(a === state.defaultWg) || Number(a > b) - Number(a < b));
 }
 
+/**
+ * "New task" while the start page of net free is on (ADR-1189), whose page has no composer: the workgroup the start
+ * page's composer preselected – the default workgroup when the user may write it, else the first one they may write
+ * (`writableWorkgroups`) – and the address of its page with "New task" open (`?new=1`); null for a user who may write
+ * no workgroup. The start page's address `?new=1` and the empty state of the landing page of the tasks lead there.
+ */
+export function newTaskTarget(
+  org: string,
+  state: OrgState | null,
+  userId: string | null,
+): { readonly wg: string; readonly to: string } | null {
+  const wg = writableWorkgroups(state, userId)[0];
+  if (wg === undefined) return null;
+  return { wg, to: `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}?new=1` };
+}
+
 /** A prompt the composer may send: not only whitespace and at most `PROMPT_MAX` characters. */
 export function sendable(prompt: string): boolean {
   return deriveTitle(prompt) !== '' && prompt.length <= PROMPT_MAX;

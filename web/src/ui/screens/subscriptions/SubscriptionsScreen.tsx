@@ -51,14 +51,12 @@
 // (ADR-103) is the page `/subscriptions/usage`, linked below the heading; these pages do not read that overview
 // (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { formatPercent } from '../../../core/monitoring/units';
 import { leastFreeFirst, overviewCounts, waiting } from '../../../core/subscriptions/overview-view';
 import { LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
-  entries,
   type Entry,
   historyRange,
   SORT_ORDERS,
@@ -72,19 +70,14 @@ import { FullListPage, type ListView, type SortChoice } from '../../calm/FullLis
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
-import { useNow } from '../../countdown/useNow';
 import { WindowedList } from '../../lists/WindowedList';
-import { useStore } from '../../hooks/useStore';
-import { useAppEnv } from '../../shell/context';
-import { loginTarget } from '../../shell/guard';
-import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
+import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, shownEntries, useOwnerNames } from '../../subscriptions/ProviderList';
 import { overviewAttributes, type OverviewEntry, overviewKey, OverviewRow } from '../../subscriptions/SubscriptionRows';
-import { OwnerNames, TICK_MS, useTexts } from '../../subscriptions/texts';
+import { OwnerNames, useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
-import { useNamedSummary, useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
 
@@ -102,35 +95,14 @@ const WAITING_KEY = 'waiting';
 /** What both pages share: the user's subscriptions with the hub's figures in the variant of the switch "Fable", and
  *  the login that runs on the page. `rangeId`: the range of the chart the summary is read with (null: no course). */
 function useSubscriptionsPage(rangeId: string | null) {
-  const { app } = useAppEnv();
-  const location = useLocation();
-  const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed -
-  // at once for the holder of the role `operator`, whose figures need the names of the opened records
-  const named = useNamedSummary();
-  const [figured, setFigured] = useState(false);
-  const { rows, error, reload } = useSubscriptions(!named && !figured);
-  const now = useNow(true, TICK_MS);
   // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
   const [fableValue, setFableValue] = useQueryParam(FABLE_KEY);
   const fable = fableValue === '1';
   const setFable = useCallback((on: boolean) => setFableValue(on ? '1' : null), [setFableValue]);
-  // only the variant the switch shows is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
-  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general');
-  if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
-  const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
-  // the subscriptions that ask their owner to act, as the hub names them (the same in both variants)
-  const asking = read.summary?.asking ?? null;
-  // the list joined with the figures of the variant of the switch "Fable", once both are there
-  const page = useMemo(
-    () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant), asking }),
-    [rows, variant, asking],
-  );
-  // the page lists subscriptions: also while the variant just switched to is read (its figures follow), so the switch,
-  // the search and the order stay where they are
-  // (judged from the variant the newest read holds: an operator's token files are in the figures, not in the rows)
-  const held = read.summary === null ? null : fable ? read.summary.general : read.summary.fable;
-  const listed = page !== null ? page.entries.size > 0 : held !== null && rows !== null && entries(rows, held).size > 0;
+  // the reads the start page of net free shares (`NetFree.tsx`), in the variant of the switch "Fable": only that
+  // variant is read (SUB-VARIANT), `page.asking` names the subscriptions that ask their owner to act, as the hub names
+  // them, and `listed` holds while a variant just switched to is read
+  const { locked, rows, listed, now, page, read, load, reload } = useSubscriptionsRead(rangeId, fable);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -173,7 +145,7 @@ function useSubscriptionsPage(rangeId: string | null) {
     if (own !== null) void navigate(loginPath(own));
   }, [own, navigate]);
   return {
-    locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash),
+    locked,
     rows,
     listed,
     now,
@@ -181,12 +153,7 @@ function useSubscriptionsPage(rangeId: string | null) {
     setFable,
     page,
     read,
-    // the list and its figures: loading until both are there, a failure of either with "Reload"
-    load: {
-      rows: page === null ? null : rows,
-      error: error ?? read.error,
-      reload: error !== null ? reload : read.reload,
-    },
+    load,
     onLogin,
     login,
     round,
@@ -269,10 +236,10 @@ function Figures({
   readonly asking: readonly string[] | null;
 }) {
   const { t, locale } = useTexts();
+  const free = useFreeFigure();
   const { now } = state;
   const counts = overviewCounts(found, variant, asking);
   const { workspace } = counts;
-  const headline = workspace?.headline ?? null;
   const release = workspace?.nextRelease ?? null;
   const count = (value: number) => formatNumber(value, locale);
   const figures: Figure[] = [
@@ -287,11 +254,8 @@ function Figures({
       ...(workspace !== null &&
         workspace.counted > 0 && { tone: workspace.usable === 0 ? ('bad' as const) : ('good' as const) }),
     },
-    {
-      id: 'free',
-      label: t('subscriptions.figure.free'),
-      value: headline === null ? '–' : formatPercent(headline.freePercent / 100, locale),
-    },
+    // the one figure the start page of net free shows as well (`NetFree.tsx`)
+    free(workspace),
     {
       id: 'asking',
       label: t('subscriptions.figure.asking'),
@@ -461,33 +425,30 @@ function Charts({
   readonly onForesee: (on: boolean) => void;
 }) {
   const { t } = useTexts();
-  const range = historyRange(rangeId);
-  const course = useCourse(variant, state.read.range === rangeId, foresee);
   return (
-    // each chart carries its own title (`Chart`): the section is named, not headed twice
-    <section
-      className="flex min-w-0 flex-col gap-4"
-      aria-label={t('subscriptions.charts')}
-      data-testid="subscriptions.charts"
-    >
-      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />
-      <FreeChart
-        variant={variant}
-        course={course}
-        range={range}
-        foresee={foresee}
-        fable={state.fable}
-        now={state.now}
-      />
-      {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-      <TokenUseChart
-        range={range}
-        course={variant.history?.series.map((series) => series.metric)}
-        axis={course.axis}
-        hours={use.hours}
-        workspace={use.workspace}
-      />
-    </section>
+    // the course with its controls as the start page of net free shows it (`NetFree.tsx`), the token use below it
+    <NetFreeChart
+      variant={variant}
+      ready={state.read.range === rangeId}
+      rangeId={rangeId}
+      onRange={onRange}
+      foresee={foresee}
+      onForesee={onForesee}
+      now={state.now}
+      fable={state.fable}
+      label={t('subscriptions.charts')}
+      testId="subscriptions.charts"
+      below={(course, range) => (
+        // the bars in the positions and colours of the course's lines (ADR-896)
+        <TokenUseChart
+          range={range}
+          course={variant.history?.series.map((series) => series.metric)}
+          axis={course.axis}
+          hours={use.hours}
+          workspace={use.workspace}
+        />
+      )}
+    />
   );
 }
 
