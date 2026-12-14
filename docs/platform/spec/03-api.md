@@ -194,11 +194,13 @@ The hub is operated as exactly one process
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**
   - Right: anon
-  - Request → Response: `?agent_ram_gib=&agents=` (both or none) → `{vm_class:"M6",currency:"USD",per_package_hour_usd,vm_billing_granularity:"millisecond",charged,price_list_valid_from,mac_per_hour_usd,mac_minimum_hours,mac_minimum_charge_usd,offers:[{cores,memory_gib,disk_gib,price_per_hour_usd}],estimate?:{packages_per_agent,cores,memory_gib,disk_gib,packages_total,cost_per_hour_usd,cost_per_day_usd,cost_per_month_usd,hours_per_month:730}}` (`agent_hub.offers.routes`).
+  - Request → Response: `?agent_ram_gib=&agents=` (both or none) → `{vm_class:"M6",currency:"USD",per_package_hour_usd,vm_billing_granularity:"millisecond",charged,price_list_valid_from,mac_per_hour_usd,mac_minimum_hours,mac_minimum_charge_usd,offers,estimate?}` (`agent_hub.offers.routes`).
+    `offers` are `[{cores,memory_gib,disk_gib,price_per_hour_usd}]`; `estimate` is `{packages_per_agent,cores,memory_gib,disk_gib,packages_total,cost_per_hour_usd,cost_per_day_usd,cost_per_month_usd,hours_per_month:730}`.
     The twelve offers of class M6, the only class sold (owner decision of 2026-12-14): class M5 never appears.
     The figures are those of the price list in force when it names `per_package_hour` (`charged` true, `price_list_valid_from` its start), else those of the price list of 2026-12-14 (`12-billing.md` §2; `charged` false and `price_list_valid_from` null while billing is off).
     The Mac hour is `mac_packages` × `per_package_hour` and its minimum charge `mac_minimum_hours` × that hour, both derived; a VM is charged by its held milliseconds (`vm_billing_granularity`).
-    The estimate of the calculator, not a request, puts each agent in a VM of its own of `packages_per_agent` packages, the smallest N with 2N GiB ≥ `agent_ram_gib` (1 to 24), names that VM's cores, RAM and disk, and counts `agents` (1 to 1000) of them per hour, day (24 h) and month (730 h); one parameter without the other or a value outside its range is `400 request_invalid` with the pointer of the parameter.
+    The estimate of the calculator, not a request, puts each agent in a VM of its own of `packages_per_agent` packages, the smallest N with 2N GiB ≥ `agent_ram_gib` (1 to 24), names that VM's cores, RAM and disk, and counts `agents` (1 to 1000) of them per hour, day (24 h) and month (730 h).
+    One parameter without the other or a value outside its range is `400 request_invalid` with the pointer of the parameter.
     The hub computes every figure; the page shows them (rule E-58).
 - Endpoint: `POST /v1/invites/lookup`
   - Right: anon

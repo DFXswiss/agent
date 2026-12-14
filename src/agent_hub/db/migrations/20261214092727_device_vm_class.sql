@@ -2,8 +2,8 @@
 -- requires: 20261214082227_session_vm_cpus
 --
 -- Owner decision of 2026-12-14: VM capacity is sold only as class M6 (2 GiB RAM and 15 GiB disk per core); class M5
--- devices stay the operator's own workspace devices with their own ratio (6 GiB RAM and 25 GiB disk per core), never
--- sold and never charged (contracts/vm/packages.json). The class is a property of the device kept on the hub and set by
+-- devices stay the operator's own workspace devices, never sold and never charged, for the time being with the interim
+-- ratio of 2 GiB RAM and 15 GiB disk per core (configured in contracts/vm/packages.json). The class is a property of the device kept on the hub and set by
 -- a platform operator (the route `vm-class` of a platform device, `agent_hub.platform.vm_class`).
 --
 -- Every existing device and every new one gets M6: the hub stores no verified chip of a device (only `name_hint`, an
