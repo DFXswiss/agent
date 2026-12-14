@@ -585,8 +585,8 @@ Added, each because nothing does its job:
   `:68`, `:89`; `CreateDialog` and the hook, `web/src/ui/screens/workgroups/WorkgroupsScreen.tsx:127`, `:661`).
 - The admins' notice of the owed removal: `RetiredNotices` (`web/src/ui/screens/devices/DevicesScreen.tsx:233`, shown
   at `:357`) with "Remove from the organization" (`:270`, the existing "Unpair") and `RETIRED_SHOWN` (`:228`); its
-  sentences `devices.retired.*` (`web/src/core/i18n/catalog/devices.en.json:101-106`,
-  `web/src/core/i18n/catalog/devices.de.json:101-106`).
+  sentences `devices.retired.*` (`web/src/core/i18n/lazy/devices.en.json:100-105`,
+  `web/src/core/i18n/lazy/devices.de.json:100-105`).
 
 ## Consequences
 
