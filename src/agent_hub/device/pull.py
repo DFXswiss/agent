@@ -8,7 +8,8 @@ known or not, is `404 not_found`. Without a cursor the pull covers every scope t
 What a scope returns:
 
 - workgroup scope: every kind except the watched kinds (`agent_hub.events.watched`: the browser record is read only
-  by browsers, ADR-085), `support.info` (ADR-096), `ci.check` (ADR-691) and `task.fields` (ADR-455);
+  by browsers, ADR-085), `support.info` (ADR-096), `ci.check` (ADR-691), `task.fields` (ADR-455) and
+  `milestone.profile` and `milestone.item` (ADR-1049);
 - org scope: `org.profile`, `wg.profile`, `member.profile`, `device.profile`, the org-level whiteboard kinds and
   `settings.skills` (the skill sources the runner keeps for every session start, ADR-433 section 1).
 
@@ -79,11 +80,12 @@ PAGE_MAX = 1000
 WG_KINDS = (
     frozenset(rule.kind for rule in KIND_RULES if rule.scope != ORG)
     - watched.KINDS
-    - {"support.info", "ci.check", "task.fields"}
+    - {"support.info", "ci.check", "task.fields", "milestone.profile", "milestone.item"}
 )
 """Every workgroup kind but the watched ones, `support.info` (names for support persons only, ADR-096), `ci.check`
-(the CI page of the web reads it; no device needs it, and a device of an older version knows no such kind, ADR-691)
-and `task.fields` (custom field values of captured tasks: sessions never need them, ADR-455)."""
+(the CI page of the web reads it; no device needs it, and a device of an older version knows no such kind, ADR-691),
+`task.fields` (custom field values of captured tasks: sessions never need them, ADR-455) and `milestone.profile` and
+`milestone.item` (the web and the hub read them, they are not delivered to devices, ADR-1049)."""
 ORG_KINDS = frozenset(
     {
         "org.profile",
