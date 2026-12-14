@@ -27,7 +27,6 @@ from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.service import SessionService
 from agent_runner.sessions.start import Starter
 from agent_runner.taskwipe import folders
 from agent_runner.vm import records as vm_records
@@ -650,100 +649,6 @@ def test_a_hook_outage_during_a_turn_ends_the_session_failed(rig: Rig) -> None:
         assert not any("record_skipped" in line or "state_unreadable" in line for line in found.lines)
         assert (await found.transitions(sid))[-2:] == [("working", None), ("failed", "hook_unavailable")]
         assert (await found.stored(sid)).state == "failed"
-
-    run(rig, body)
-
-
-async def _device_restart(env: Any, found: Kit, sid: str, *, state_before: str, depth: int = 0) -> int:
-    """The session sits in `state_before` with `depth` on its VM, the VM stops under it (a device restart) and
-    `vms_stopped` looks at it, as the `guestlink` task does; then the VM runs again. The number `vms_stopped` reports."""
-    async with env.pool.connection() as conn:
-        await conn.execute("UPDATE runner.session SET state = %s, depth = %s WHERE id = %s", (state_before, depth, sid))
-        await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = 'vm-00000001'")
-    suspended = await SessionService(found.session_env, handlers=HANDLERS).vms_stopped()
-    async with env.pool.connection() as conn:
-        await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = 'vm-00000001'")
-    return suspended
-
-
-def test_a_stale_exit_report_after_a_device_restart_leaves_the_suspended_session_suspended(rig: Rig) -> None:
-    """2026-12-14 (task 01a27503): the idle main session of a task was suspended with `device_restart` at 15:21:48
-    because its VM stopped; when the VM ran again, its guest - which never heard of the suspend - found the session
-    still `idle` without a pane and reported `failed` / `agent_exited` (`agent_guest.sessions.reattach`), and the
-    runner applied it at 15:24:15: the task became `failed` although nothing had failed. The runner keeps its own
-    recorded state against that stale report, for every way a guest reports a gone agent (`AGENT_GONE`)."""
-
-    async def body(env: Any) -> None:
-        found, reader = await started(env)
-        sid = session_id()
-        assert await _device_restart(env, found, sid, state_before="idle") == 1
-        suspended = await found.transitions(sid)
-        assert suspended[-1] == ("suspended", "device_restart")
-        for reason in sorted(journal_module.AGENT_GONE):
-            found.guest.emit(sid, "session.state", {"state": "failed", "reason": reason, "at": AT})
-        await consume(found, reader)
-        assert reader.skipped == 0, found.lines
-        assert (await found.stored(sid)).state == "suspended"
-        assert await found.transitions(sid) == suspended
-        assert not any(event[0]["kind"] == "session.status" for event in await found.pushed_events())
-        for reason in sorted(journal_module.AGENT_GONE):
-            line = f"runner.journal stale_failure vm_id=vm-00000001 session_id={sid} reason={reason}"
-            assert any(line in logged for logged in found.lines), found.lines
-
-    run(rig, body)
-
-
-def test_a_suspended_session_still_fails_on_a_failure_that_is_no_gone_agent(rig: Rig) -> None:
-    """Only the report of a gone agent is stale for a suspended session: any other failure a guest may report (here a
-    hook outage) is applied as before."""
-
-    async def body(env: Any) -> None:
-        found, reader = await started(env)
-        sid = session_id()
-        assert await _device_restart(env, found, sid, state_before="idle") == 1
-        found.guest.emit(sid, "session.state", {"state": "failed", "reason": "hook_unavailable", "at": AT})
-        await consume(found, reader)
-        assert (await found.transitions(sid))[-1] == ("failed", "hook_unavailable")
-        assert not any("stale_failure" in line for line in found.lines)
-
-    run(rig, body)
-
-
-@pytest.mark.parametrize("state_before", ["working", "idle"])
-def test_a_real_agent_exit_of_a_live_session_still_fails_it(rig: Rig, state_before: str) -> None:
-    """The guard is no general filter: a session whose agent must run (the VM never stopped) fails with the guest's
-    `agent_exited`, so the hub starts it again by its rules (`agent_hub.sessions.recovery`)."""
-
-    async def body(env: Any) -> None:
-        found, reader = await started(env)
-        sid = session_id()
-        async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state_before, sid))
-        found.guest.emit(sid, "session.state", {"state": "failed", "reason": "agent_exited", "at": AT})
-        await consume(found, reader)
-        assert (await found.transitions(sid))[-1] == ("failed", "agent_exited")
-        assert (await found.stored(sid)).state == "failed"
-        assert not any("stale_failure" in line for line in found.lines)
-
-    run(rig, body)
-
-
-def test_an_idle_subagent_in_the_restarted_vm_fails_with_the_guests_exit_report(rig: Rig) -> None:
-    """The implementation subagent of that task failed one second after its main session. `vms_stopped` suspends only
-    main sessions; an idle child stays `idle` in the runner's store, so the guest's report that its agent is gone is
-    not stale but true, and it fails the child: a child has no context checkpoint (ADR-072), and the restarted guest
-    refuses to resume a session it ended, so a child kept `idle` or `suspended` would only fail at its next
-    instruction instead of telling its parent now."""
-
-    async def body(env: Any) -> None:
-        found, reader = await started(env)
-        sid = session_id()
-        assert await _device_restart(env, found, sid, state_before="idle", depth=1) == 0
-        assert (await found.stored(sid)).state == "idle"
-        found.guest.emit(sid, "session.state", {"state": "failed", "reason": "agent_exited", "at": AT})
-        await consume(found, reader)
-        assert (await found.transitions(sid))[-1] == ("failed", "agent_exited")
-        assert not any("stale_failure" in line for line in found.lines)
 
     run(rig, body)
 

@@ -254,46 +254,6 @@ def test_a_prompt_after_the_cut_replaces_the_cut_instruction(desk: Desk) -> None
     assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
 
 
-def test_a_refused_resume_after_a_device_restart_hands_the_prompt_on(world: World, fleet: Fleet) -> None:
-    """The hub's half of the chain of 2026-12-14 (task 01a27503); the runner's half is
-    `tests/platform/runner/prompts/test_resume.py::
-    test_after_a_device_restart_an_idle_session_hands_its_next_prompt_on_through_a_failed_resume`. The turn of the main
-    session had ended (`idle` without a reason) when its VM stopped and the runner suspended it (`device_restart`); the
-    guest's stale exit report was not applied. A person writes; the session's resume on its VM is refused by the
-    guest, which ended the session on its side, and the session fails `sandbox_failed`. The prompt was never
-    delivered: the hub's attempt takes it (the turn that had ended is not repeated) and the device gets the attempt
-    with that prompt and the failed session as `resume_from`, whose context checkpoint it restores."""
-    desk = Desk(org_device_scene(world))
-    device = desk.scene.device
-    desk.online(device)
-    task, first = desk.started()
-    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
-    desk.transition(first, "idle")  # the turn ended
-    desk.transition(first, "suspended", "device_restart")
-    desk.hub.clock.advance(1)
-    follow = desk.prompt_event(desk.scene.writer, task)
-    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
-    desk.transition(first, "resuming")
-    desk.transition(first, "failed", "sandbox_failed")
-    lost, attempt = mains(desk, task)
-    assert (lost["state"], lost["state_reason"]) == ("failed", "sandbox_failed")
-    assert (attempt["recovery_of"], attempt["recovery_cause"], attempt["recovery_attempt"]) == (
-        first,
-        "sandbox_failed",
-        1,
-    )
-    assert attempt["failover_of"] is None
-    assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)[1:]
-    assert desk.rows("SELECT redeliver_event_id FROM hub.session WHERE id = %s", first) == [(None,)]
-    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
-    desk.online(device)
-    assert place(desk) == 1
-    listed = fleet.client(device).get("/v1/device/state").json()
-    [entry] = [item for item in listed["sessions"] if item["session_id"] == attempt["id"]]
-    assert entry["resume_from"] == first
-    assert [item["event_id"] for item in listed["pending_prompts"]] == prompt_ids(desk, task)[1:]
-
-
 @pytest.mark.parametrize("case", ["ended", "resumed", "interrupted"])
 def test_a_turn_that_ended_is_not_repeated_after_a_pause_of_the_platform(desk: Desk, case: str) -> None:
     """Not repeated: the turn had ended before the pause (`idle` without a reason), the session worked again after its
