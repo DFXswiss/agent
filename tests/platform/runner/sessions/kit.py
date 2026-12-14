@@ -265,6 +265,8 @@ class FakeVms:
     """The task each placement named for the VM start queue (VM-QUEUE)."""
     cpus: list[int | None] = field(default_factory=list)
     """The cores of a new VM each placement named (the hub's `vm_cpus`, `agent_runner.vm_size`)."""
+    named: list[bool] = field(default_factory=list)
+    """Whether each placement had a size the hub named (`size_named`; the fake chooses as before either way)."""
 
     async def ensure_vm(
         self,
@@ -278,8 +280,10 @@ class FakeVms:
         avoid: Sequence[str] = (),
         task_id: str | None = None,
         cpus: int | None = None,
+        size_named: bool = True,
     ) -> VmRow:
         self.bonds.append(bond)
+        self.named.append(size_named)
         self.tasks.append(task_id)
         self.cpus.append(cpus)
         if bond is not None and (bond.depth == 0 or bond.new_child):

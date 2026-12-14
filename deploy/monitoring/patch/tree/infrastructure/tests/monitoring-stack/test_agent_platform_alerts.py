@@ -61,6 +61,7 @@ UIDS = [
     "agent-hub-github-budget-person-held",
     "agent-hub-github-app-events-missing",
     "agent-hub-github-hook-silent",
+    "agent-hub-github-handoff-failed",
 ]
 
 
