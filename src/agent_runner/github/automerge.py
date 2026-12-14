@@ -131,7 +131,8 @@ the facts again, and only when the head key and the facts key are the ones the h
 locked one (`same`) does it run `github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no
 session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
 duties, agent CI's merge gate, the text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and
-its light checks (`checks_rule.refusal`) - and the migration check against the current tip of the base (`merge.migration_refusal`).
+its light checks (`checks_rule.refusal`) - and the migration check against the current tip of the base
+(`merge.migration_refusal`).
 A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
 call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`, with the merge account

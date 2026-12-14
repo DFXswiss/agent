@@ -57,14 +57,16 @@ class Client:
         if path.endswith("/actions/runs"):
             assert query == {"head_sha": HEAD}
             return self.workflows
-        assert path.endswith(f"/commits/{HEAD}/check-runs") and query == {"filter": "all"}
+        assert path.endswith(f"/commits/{HEAD}/check-runs")
+        assert query == {"filter": "all"}
         return self.runs
 
 
 def wf(path: str, conclusion: str | None, ident: int, event: str = "workflow_dispatch") -> dict[str, Any]:
     status = "completed" if conclusion else "in_progress"
     created = f"2026-12-14T10:00:{ident:02d}Z"
-    return {"id": ident, "path": path, "status": status, "conclusion": conclusion, "created_at": created, "event": event}
+    found = {"id": ident, "path": path, "status": status, "conclusion": conclusion}
+    return {**found, "created_at": created, "event": event}
 
 
 def cr(name: str, conclusion: str | None, ident: int) -> dict[str, Any]:
@@ -72,21 +74,27 @@ def cr(name: str, conclusion: str | None, ident: int) -> dict[str, Any]:
     return {"id": ident, "name": name, "status": status, "conclusion": conclusion}
 
 
+CODES: list[str] = []
+"""The operation error codes of the refusals (`Refused`): always `rights_denied`."""
+
+
 class Refused(Exception):
     def __init__(self, code: str, *, message: str = "") -> None:
         super().__init__(message)
-        self.code = code
+        CODES.append(code)
 
 
-def judged(config: Any, workflows: list[dict[str, Any]], runs: list[dict[str, Any]]) -> str | None:
-    """The refusal message of the rule, None when it lets the head merge."""
+def judged(config: Any, workflows: list[dict[str, Any]], runs: list[dict[str, Any]]) -> str:
+    """The refusal message of the rule, empty when it lets the head merge."""
     client = Client(config, workflows, runs)
     try:
         asyncio.run(checks_rule.refusal(client, REPO, 7, head=HEAD, failure=Refused))  # type: ignore[arg-type]
     except Refused as refused:
-        assert refused.code == "rights_denied"
-        return str(refused)
-    return None
+        found = str(refused)
+    else:
+        found = ""
+    assert set(CODES) <= {"rights_denied"}
+    return found
 
 
 def test_the_light_checks_come_from_the_trusted_file() -> None:
@@ -113,8 +121,12 @@ GREEN = [wf(PR_CHECK, "success", 1)], [cr("check", "success", 2)]
         ([wf(PR_CHECK, "failure", 1)], [cr("check", "failure", 2)], "light_failed"),
         # a cancelled run a newer run of the same name replaced on the head is no result: the newest decides
         (
-            [wf(PR_CHECK, "cancelled", 1), wf(STATIC, "cancelled", 2)]
-            + [wf(PR_CHECK, "success", 3), wf(STATIC, "success", 4)],
+            [
+                wf(PR_CHECK, "cancelled", 1),
+                wf(STATIC, "cancelled", 2),
+                wf(PR_CHECK, "success", 3),
+                wf(STATIC, "success", 4),
+            ],
             [cr("check", "cancelled", 5), cr("check", "success", 6)],
             None,
         ),
@@ -129,25 +141,23 @@ def test_the_newest_run_of_each_light_check_on_the_head_decides(
     workflows: list[dict[str, Any]], runs: list[dict[str, Any]], code: str | None
 ) -> None:
     found = judged(TRUSTED, workflows, runs)
-    if code is None:
-        assert found is None
-    else:
-        assert found is not None and found.startswith(f"checks_rule={code}: "), found
+    assert found.split(":", 1)[0] == ("" if code is None else f"checks_rule={code}"), found
 
 
 def test_a_refusal_names_the_checks_and_the_failure_comes_first() -> None:
     found = judged(TRUSTED, [wf(STATIC, "failure", 1)], [])
     assert found == checks_rule.refusal_text("light_failed", [STATIC])
-    assert STATIC in found and "head_sha" in found
+    assert STATIC in found
+    assert "head_sha" in found
 
 
 def test_a_repository_without_light_checks_and_a_file_out_of_form() -> None:
-    assert judged(None, [], []) is None  # no trusted file: no light checks known
-    assert judged({"schema": "pr-guard/v1", "a38": TRUSTED["a38"]}, [], []) is None
-    found = judged("{", [], [])
-    assert found is not None and found.startswith("checks_rule=light_unreadable: ")
+    assert not judged(None, [], [])  # no trusted file: no light checks known
+    assert not judged({"schema": "pr-guard/v1", "a38": TRUSTED["a38"]}, [], [])
+    assert judged("{", [], []).startswith("checks_rule=light_unreadable: ")
 
 
 def test_the_merge_reads_what_the_rule_needs() -> None:
     """Every merge reads the head's check runs and workflow runs (a company account's App, ADR-681 section 2)."""
-    assert merge.LIGHT_READS <= merge.gate_reads(WorkgroupSettings(frozenset(), (), False), None, REPO)
+    reads = merge.gate_reads(WorkgroupSettings(frozenset(), (), False), None, REPO)
+    assert reads >= merge.LIGHT_READS

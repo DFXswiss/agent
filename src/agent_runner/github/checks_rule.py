@@ -159,7 +159,9 @@ async def light_for(client: GitHubClient, repo: str, number: int) -> Light | Non
     return light_of(config, base_ref, automerge._labels(pull))
 
 
-async def refusal(client: GitHubClient, repo: str, number: int, *, head: str, failure: Callable[..., Exception]) -> None:
+async def refusal(
+    client: GitHubClient, repo: str, number: int, *, head: str, failure: Callable[..., Exception]
+) -> None:
     """The light-check rule of a merge: raises `failure("rights_denied", message=...)` with `refusal_text` unless every
     light check of the pull request passed on exactly `head` (module docstring); nothing for a repository without light
     checks. A list that does not read raises its `GitHubError` (no merge without the check)."""

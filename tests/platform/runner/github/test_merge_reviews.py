@@ -240,7 +240,9 @@ required, `static` of `platform-static` judged when it ran."""
 
 
 def light(github: Any) -> None:
-    """The trusted file with the light checks on the default branch."""
+    """The trusted file with the light checks on the default branch; the platform's App reads the runs of GitHub
+    Actions (its permission `actions`, as `github.get_job_logs` of ADR-552 needs it)."""
+    github.double.world.installations[31].permissions["actions"] = "read"
     github.double.world.add_commit(
         {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": json.dumps(LIGHT)}}}
     )
@@ -262,8 +264,9 @@ def ran(
 
 def light_code(op: Any) -> str:
     """The code of the light-check rule the refusal names (`checks_rule=<code>: ...`)."""
-    text = message(op)
+    assert op.answer is not None, (op.state, op.error_code, getattr(op, "result", None))
     assert refused(op) == "rights_denied", op.answer
+    text = message(op)
     assert text.startswith("checks_rule="), text
     return text.split(":", 1)[0].removeprefix("checks_rule=")
 
@@ -284,7 +287,7 @@ def test_a_merge_needs_the_light_checks_of_the_head_with_the_default_criteria(
         sid = await r.session()
         op = await r.run(sid, "github.merge", merge(head))
         assert light_code(op) == "light_missing"
-        assert PR_CHECK in message(op) and "check" in message(op)
+        assert f"{PR_CHECK}, check " in message(op)
         ran(github, head, PR_CHECK, "check", "success", at=1)
         ran(github, head, STATIC, "static", "failure", at=2)
         op = await r.run(sid, "github.merge", merge(head), key="failed")
