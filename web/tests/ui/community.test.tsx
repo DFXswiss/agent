@@ -88,7 +88,7 @@ function world(options: { phase?: 'unlocked' | 'locked'; landing?: string | null
   const spies = {
     start: vi.spyOn(engine, 'start').mockResolvedValue(),
     refresh: vi.spyOn(engine, 'refresh').mockResolvedValue(),
-    readShown: vi.spyOn(engine, 'readShown').mockResolvedValue(),
+    readLatest: vi.spyOn(engine, 'readLatest').mockResolvedValue(),
     markRead: vi.spyOn(engine, 'markRead').mockResolvedValue(),
     post: vi.spyOn(engine, 'post').mockResolvedValue(),
     remove: vi.spyOn(engine, 'remove').mockResolvedValue(),
@@ -184,7 +184,7 @@ describe('community screen states', () => {
     await waitFor(() => expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'true'));
     expect(w.spies.start).toHaveBeenCalledTimes(1);
     expect(w.spies.refresh).not.toHaveBeenCalled();
-    expect(w.spies.readShown).not.toHaveBeenCalled();
+    expect(w.spies.readLatest).not.toHaveBeenCalled();
   });
 
   it('does not mark a failed start read', async () => {
@@ -204,15 +204,15 @@ describe('community screen states', () => {
     expect(screen.queryByTestId('community.error')).toBeNull();
   });
 
-  it('reads the state and the shown messages again at every visit of a running client, showing what it holds meanwhile', async () => {
+  it('reads the state and the newest page again at every visit of a running client, showing what it holds meanwhile', async () => {
     const w = world();
     ready(w.store, { messages: [message(1)] });
     let back: () => void = () => undefined;
-    w.spies.readShown.mockImplementation(() => new Promise<void>((resolve) => (back = resolve)));
+    w.spies.readLatest.mockImplementation(() => new Promise<void>((resolve) => (back = resolve)));
     mount(w);
     expect(w.spies.start).not.toHaveBeenCalled();
     expect(w.spies.refresh).toHaveBeenCalledTimes(1);
-    expect(w.spies.readShown).toHaveBeenCalledTimes(1);
+    expect(w.spies.readLatest).toHaveBeenCalledTimes(1);
     // what the store holds shows while the read of the visit runs; the screen is marked read once it is back
     expect(screen.getByTestId('community.message')).toHaveTextContent('hello 1');
     expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'false');
@@ -234,7 +234,7 @@ describe('community screen states', () => {
     expect(screen.queryByTestId('community.read-error')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'true'));
     expect(w.spies.refresh).toHaveBeenCalledTimes(2);
-    expect(w.spies.readShown).toHaveBeenCalledTimes(2);
+    expect(w.spies.readLatest).toHaveBeenCalledTimes(2);
   });
 
   it('lets a late answer of an earlier read change nothing', async () => {

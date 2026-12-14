@@ -1,8 +1,8 @@
 // The community screen (14-community.md sections 4.2 and 6), route `/community`: one group chat of every user of the
 // platform, independent of the org in view. The screen starts the community client of this sign-in if the background
 // job has not (`Community.start` runs once) and keeps a live channel open (the landing org's, if no org is active), so
-// new messages, removals and mutes arrive without a reload. Every visit of a running client reads the state, the shown
-// messages and every newer one again (`useVisitRead`); `data-read` marks the screen once that read is back (06-web.md section 12.2a).
+// new messages, removals and mutes arrive without a reload. Every visit of a running client reads the state and the
+// newest page again (`useVisitRead`); `data-read` marks the screen once that read is back (06-web.md section 12.2a).
 //
 // States: loading; a hub without the community; errors through the error catalog with "Try again"; waiting for the
 // key ("Community is being unlocked …", after two minutes "… as soon as another user is online"); a failed key; empty;
@@ -178,8 +178,8 @@ type VisitRead = 'reading' | 'read' | { readonly code: string };
 
 /**
  * The read of this visit (06-web.md section 12.2a, CONTRIBUTING.md "The frontend shows what the database holds"): a
- * client that already runs reads `GET /v1/community` and the shown messages with every newer one again
- * (`readShown`), a new one starts (which reads both); what the store holds shows meanwhile. The visit is read once
+ * client that already runs reads `GET /v1/community` and the newest page again (`readLatest`), side by side, a new one
+ * starts (which reads both); what the store holds shows meanwhile. The visit is read once
  * that is back and the client is ready (a failed start shows the start error); a failed read is shown with "Try
  * again". An answer of an earlier attempt or of a left screen changes nothing.
  */
@@ -194,7 +194,7 @@ function useVisitRead(engine: Community, unlocked: boolean): { readonly read: Vi
       if (live) setRead(next);
     };
     const running = app.store.getState().community.phase === 'ready';
-    const reading = running ? Promise.all([engine.refresh(), engine.readShown()]) : engine.start();
+    const reading = running ? Promise.all([engine.refresh(), engine.readLatest()]) : engine.start();
     reading.then(
       () => done(app.store.getState().community.phase === 'ready' ? 'read' : 'reading'),
       (caught: unknown) => done({ code: codeOf(caught) }),

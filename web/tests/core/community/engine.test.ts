@@ -24,7 +24,7 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { bodyJson } from '../../../src/core/encoding/json';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { frames } from '../../../src/core/store/slices/community';
+import { frames, putMessages } from '../../../src/core/store/slices/community';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
@@ -377,67 +377,79 @@ describe('reading', () => {
     expect(hub.calls).toEqual(['GET /v1/community/messages?after=0&limit=100']);
   });
 
-  it('reads the shown messages again from the oldest one on, and like a pull without one (a visit)', async () => {
+  it('reads the newest page at a visit and shows it, however far the reader went back', async () => {
     const hub = new CommunityHub();
     const a = await hub.user();
     await seedKey(hub, a, random(32));
     const A = connect(hub, a);
-    await A.engine.readShown();
-    expect(hub.calls).toEqual(['GET /v1/community/messages?after=0&limit=100']);
-    for (let i = 0; i < 60; i += 1) hub.insert(a.id, null);
-    await A.engine.start();
-    expect(state(A).messages[0]!.seq).toBe(11);
-    // the shown window from its oldest message on, newer ones included
-    hub.insert(a.id, null);
-    hub.calls.length = 0;
-    await A.engine.readShown();
-    expect(hub.calls).toEqual(['GET /v1/community/messages?after=10&limit=100']);
-    expect(state(A).messages.map((m) => m.seq)).toEqual(Array.from({ length: 51 }, (_, index) => 11 + index));
-  });
-
-  it('asks for every page of the shown window side by side, and pulls on after a full last page', async () => {
-    const hub = new CommunityHub();
-    const a = await hub.user();
-    await seedKey(hub, a, random(32));
+    // an empty community: one page, nothing shown
+    await A.engine.readLatest();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(A)).toMatchObject({ messages: [], loaded: true, older: false });
     for (let i = 0; i < 260; i += 1) hub.insert(a.id, null);
-    const A = connect(hub, a);
     await A.engine.start();
     for (let i = 0; i < 4; i += 1) await A.engine.loadOlder();
-    expect(state(A).messages.map((m) => m.seq)).toEqual(Array.from({ length: 250 }, (_, index) => 11 + index));
-    // no answer before every page was asked for
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    hub.answer.set('GET /v1/community/messages', (result) => held.then(() => result));
+    expect(state(A).messages).toHaveLength(250);
+    hub.insert(a.id, null);
     hub.calls.length = 0;
-    const reading = A.engine.readShown();
-    await until(() => hub.calls.length === 3);
-    expect(hub.calls).toEqual([
-      'GET /v1/community/messages?after=10&limit=100',
-      'GET /v1/community/messages?after=110&limit=100',
-      'GET /v1/community/messages?after=210&limit=100',
-    ]);
-    release();
-    await reading;
-    // 150 newer ones: the last window is full, so the read pulls on from its end
-    hub.answer.delete('GET /v1/community/messages');
-    for (let i = 0; i < 150; i += 1) hub.insert(a.id, null);
-    hub.calls.length = 0;
-    await A.engine.readShown();
-    expect(hub.calls.slice(3)).toEqual([
-      'GET /v1/community/messages?after=310&limit=100',
-      'GET /v1/community/messages?after=410&limit=100',
-    ]);
-    expect(state(A).messages.at(-1)!.seq).toBe(410);
+    await A.engine.readLatest();
+    // one request; the window is the newest page again, the older pages are dropped
+    expect(hub.calls).toEqual(['GET /v1/community/messages?limit=50']);
+    expect(state(A).messages.map((m) => m.seq)).toEqual(Array.from({ length: 50 }, (_, index) => 212 + index));
+    expect(state(A)).toMatchObject({ loaded: true, older: true, head: 261 });
   });
 
-  it('shows a removal another browser made while no frame arrived once the shown messages are read again', async () => {
+  it('keeps the messages a pull brought that are newer than the page of a visit', async () => {
+    const hub = new CommunityHub();
+    const a = await hub.user();
+    await seedKey(hub, a, random(32));
+    for (let i = 0; i < 3; i += 1) hub.insert(a.id, null);
+    const A = connect(hub, a);
+    await A.engine.start();
+    // the visit's page is the one of its time; before it is applied a newer message arrived through a frame's pull
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      hub.answer.delete('GET /v1/community/messages');
+      const late = hub.insert(a.id, null);
+      putMessages(a.store, [{ ...state(A).messages[0]!, seq: late.seq, id: late.id }]);
+      return result;
+    });
+    await A.engine.readLatest();
+    expect(state(A).messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('shows a removal another browser made while no frame arrived once a visit reads the page again', async () => {
     const { hub, a, A, raw } = await withHolder();
     const row = await hub.sealed(a, raw, body('Anna', 'x'));
     await A.engine.pullNew();
     expect(state(A).messages[0]).toMatchObject({ removed: false, text: 'x' });
+    // a pull that failed before does not stop the visit's read, which comes after it
+    hub.failWith('GET /v1/community/messages', new HubError('unavailable', 503));
+    const failed = A.engine.pullNew();
     row.deleted = 'moderator';
-    await A.engine.readShown();
+    await A.engine.readLatest();
+    expect(await failure(() => failed)).toBe('unavailable');
     expect(state(A).messages[0]).toMatchObject({ removed: true, text: null });
+  });
+
+  it('opens a message once: a row read again under the same signature keeps the text it was opened with', async () => {
+    const { hub, a, A, raw } = await withHolder();
+    const row = await hub.sealed(a, raw, body('Anna', 'x'));
+    const signed = row.message as { sig: string; ct: string };
+    await A.engine.pullNew();
+    // the same signature again, with bytes that would not open: the text opened before, not a second check; the
+    // moderator mark and the actions are the new row's
+    hub.moderators.add(a.id);
+    row.message = { ...signed, ct: 'AAAA' };
+    await A.engine.readLatest();
+    expect(state(A).messages[0]).toMatchObject({ status: 'verified', text: 'x', moderator: true, actions: ['delete'] });
+    // another signature under the same ID is checked again, and refused
+    row.message = { ...signed, sig: signed.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) };
+    await A.engine.readLatest();
+    expect(state(A).messages[0]).toMatchObject({ status: 'unverifiable', text: null });
+    // the signed bytes it was opened from: verified with their text again
+    row.message = signed;
+    await A.engine.readLatest();
+    expect(state(A).messages[0]).toMatchObject({ status: 'verified', text: 'x' });
   });
 
   it('pins author keys on first sight and refuses a changed key', async () => {
@@ -991,6 +1003,15 @@ describe('start, tick and failures', () => {
     });
     expect(await failure(() => C.engine.post('Anna', 'x'))).toBe('community_muted');
     expect(state(C)).toMatchObject({ phase: 'idle', muted: false });
+    // the page of a visit that arrives after a sign-out writes nothing
+    const { hub: third, a: d, A: D } = await withHolder();
+    third.insert(d.id, null);
+    third.answer.set('GET /v1/community/messages', (result) => {
+      d.store.reset();
+      return result;
+    });
+    await D.engine.readLatest();
+    expect(state(D)).toMatchObject({ phase: 'idle', messages: [], loaded: false });
   });
 
   it('stops serving and polling after a sign-out', async () => {

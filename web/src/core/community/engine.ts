@@ -42,6 +42,7 @@ import {
   putMessages,
   type ReaderFigures,
   removeMessage,
+  showLatest,
 } from '../store/slices/community';
 import type { Store } from '../store/store';
 import { selectDirectory } from '../tasks/directory';
@@ -115,6 +116,15 @@ interface Kept {
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string';
+
+/**
+ * What a row was opened from (`Community.#opened`): its signature, which covers its header and ciphertext, the author's
+ * signing key and agent certificate, and the epoch of the key. A row without a signature never matches: only a row that
+ * passed the check, and so has one, is kept.
+ */
+function proofOf(row: Row, author: Author, epoch: number): string {
+  return JSON.stringify([(row.message as { readonly sig?: unknown }).sig, author.sig_pub, author.agent, epoch]);
+}
 const count = (value: unknown, fallback: number): number =>
   Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : fallback;
 
@@ -257,6 +267,15 @@ export class Community {
   #kept: Kept | null = null;
   /** The loaded rows carry the actions of a moderator role the reader no longer has (`#refresh`). */
   #stale = false;
+  /**
+   * The text of every message opened by this client, by row ID, with the signed bytes, the author's key and agent
+   * certificate and the epoch it was opened under (`proofOf`). The row itself is read from the hub every time; only the
+   * check of unchanged bytes is not repeated, and removals, actions and the moderator mark come from the new row.
+   */
+  readonly #opened = new Map<
+    string,
+    { readonly proof: string; readonly name: string; readonly text: string; readonly agent: boolean }
+  >();
 
   constructor(deps: CommunityDeps) {
     this.#deps = deps;
@@ -556,6 +575,12 @@ export class Community {
     if (row.deleted !== null || row.message === null) return { ...base, removed: true, status: 'verified' };
     const failed = { ...base, removed: false, status: 'unverifiable' } as const;
     if (author === undefined) return failed;
+    // a row read again with the bytes it was opened from shows what they hold without a second check (a visit)
+    const proof = this.#key === null ? null : proofOf(row, author, this.#key.epoch);
+    const known = proof === null ? undefined : this.#opened.get(row.id);
+    if (known !== undefined && known.proof === proof) {
+      return { ...base, removed: false, status: 'verified', name: known.name, text: known.text, agent: known.agent };
+    }
     let header: Record<string, unknown>;
     let sigPublic: Uint8Array;
     try {
@@ -577,6 +602,7 @@ export class Community {
     if (header.epoch !== key.epoch) return failed;
     try {
       const body = await C.openMessage(key.secret, row.message, sigPublic);
+      this.#opened.set(row.id, { proof: proofOf(row, author, key.epoch), name: body.name, text: body.text, agent });
       return { ...base, removed: false, status: 'verified', name: body.name, text: body.text, agent };
     } catch {
       return failed;
@@ -623,27 +649,22 @@ export class Community {
   }
 
   /**
-   * Reads the shown messages again from the oldest one on, and every newer one (a visit of the screen, 06-web.md
-   * section 12.2a: removals, actions and figures as the hub holds them now; after the reader's moderator role changed,
-   * the hub's `actions` of every row). The pages of the shown window are asked for side by side (the `seq` of the
-   * community is gapless, so `after=` steps of `PULL` cover it); a full last page pulls on from its end. Without a
-   * shown message, like `pullNew`; one read at a time, like the pulls.
+   * The read of a visit of the screen (06-web.md section 12.2a): the newest page again, as the start reads it, with the
+   * removals, actions and figures the hub holds now. The shown window becomes that page and what is newer than it; the
+   * older pages loaded before are dropped ("Load older messages" reads them again), so a visit reads one page however
+   * far the reader went back. One read at a time, like the pulls.
    */
-  readShown(): Promise<void> {
-    this.#pull = this.#pull.catch(() => undefined).then(() => this.#readShown());
+  readLatest(): Promise<void> {
+    this.#pull = this.#pull.catch(() => undefined).then(() => this.#readLatest());
     return this.#pull;
   }
 
-  async #readShown(): Promise<void> {
-    const shown = this.#state.messages;
-    if (shown.length === 0) return this.#pullFrom(this.#newest());
-    const newest = shown[shown.length - 1]!.seq;
-    const starts: number[] = [];
-    // every window of the shown messages, and the one after the newest when the last window ends with it
-    for (let after = shown[0]!.seq - 1; after <= newest; after += PULL) starts.push(after);
-    const pages = await Promise.all(starts.map((after) => this.#page(`after=${after}&limit=${PULL}`, () => ({}))));
-    const last = pages[pages.length - 1]!;
-    if (last.length === PULL) await this.#pullFrom(last[last.length - 1]!.seq);
+  async #readLatest(): Promise<void> {
+    const page = parsePage(await this.#call('GET', `/v1/community/messages?limit=${PAGE}`));
+    const messages = await this.#ingest(page);
+    if (!this.#current) return;
+    showLatest(this.#store, messages, { loaded: true, older: page.nextBefore !== null });
+    this.#figures(page.figures);
   }
 
   /** The `seq` after which new messages start: the newest one known, before the first page the hub's head. */
@@ -652,9 +673,12 @@ export class Community {
     return Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
   }
 
-  /** The loaded messages again, so every row carries the hub's current `actions` (`readShown`). */
+  /**
+   * Reads the loaded messages again from the oldest one on, so every row carries the hub's current `actions` (after
+   * the reader's moderator role changed; one pull at a time, like `pullNew`).
+   */
   #reload(): Promise<void> {
-    return this.readShown();
+    return this.#pulling(() => (this.#state.messages[0]?.seq ?? 1) - 1);
   }
 
   #pulling(from: () => number): Promise<void> {
