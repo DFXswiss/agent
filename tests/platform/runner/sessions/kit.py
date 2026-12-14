@@ -100,6 +100,7 @@ def desired(n: int = 1, **overrides: Any) -> Desired:
         "owner_id": OWNER,
         "model_access_pref": "auto",
         "model_id_pref": None,
+        "vm_cpus": 4,  # the workgroup's `session_vm_cpus` the hub sends (`agent_runner.vm_size`)
     }
     fields.update(overrides)
     # the order the hub of the kit sends for the session, unless the test names one (or none: `access=None`)
@@ -262,6 +263,8 @@ class FakeVms:
     `test_subagent_placement.py`)."""
     tasks: list[str | None] = field(default_factory=list)
     """The task each placement named for the VM start queue (VM-QUEUE)."""
+    cpus: list[int | None] = field(default_factory=list)
+    """The cores of a new VM each placement named (the hub's `vm_cpus`, `agent_runner.vm_size`)."""
 
     async def ensure_vm(
         self,
@@ -274,9 +277,11 @@ class FakeVms:
         bond: Bond | None = None,
         avoid: Sequence[str] = (),
         task_id: str | None = None,
+        cpus: int | None = None,
     ) -> VmRow:
         self.bonds.append(bond)
         self.tasks.append(task_id)
+        self.cpus.append(cpus)
         if bond is not None and (bond.depth == 0 or bond.new_child):
             prefer = [vm_id for vm_id in prefer if vm_id not in self.full]
         call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}

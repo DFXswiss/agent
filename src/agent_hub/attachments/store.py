@@ -193,9 +193,8 @@ def device_chunk(connection: Connection, view: DeviceView, object_id: UUID, inde
 
 
 def expire(connection: Connection, now: datetime) -> int:
-    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move to
-    `hub.attachment_object_removed` (rule E-66); their chunks are deleted without a copy (owner's decision of
-    2026-12-14)."""
+    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move with their
+    chunks to `hub.attachment_object_removed` and `hub.attachment_chunk_removed` (rule E-66)."""
     removed = connection.execute(
         "DELETE FROM hub.attachment_object WHERE state = 'uploading' AND updated_at < %s RETURNING id",
         (now - STALE_UPLOAD,),

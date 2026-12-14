@@ -163,7 +163,7 @@ def test_events_without_a_known_session_go_as_well(store: Store) -> None:
 
 def test_no_job_keeps_deleting(hub: HubHarness) -> None:
     """E-46: the hub refuses the kind, so nothing new arrives; the stored events go with one cleanup run, which the
-    operator starts (`storage-cleanup --phase terminal`), not a job at the deployment."""
+    operator starts (`storage-cleanup --apply --class terminal`), not a job at the deployment."""
     found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
     assert "storage.terminal_retention" not in found
     assert found["storage.context_retention"].interval_seconds == 3600

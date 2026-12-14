@@ -234,8 +234,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
     recovery code to `recover`."""
     ada, ada_id = alone(real, "Ada")
     bob, bob_id = alone(real, "Bob")
-    org = str(run_ok(ada, "org", "create", "--name", "Acme")["org_id"])
-    wg = str(run_ok(ada, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(run_ok(ada, "org", "create", "--session-vm-cpus", "4", "--name", "Acme")["org_id"])
+    wg = str(run_ok(ada, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     device, _seq = real.fleet.platform_device()
     real.fleet.platform.post({"type": "org_platform_access", "org": org, "granted": True})
     run_ok(ada, "device", "assign", "--wg", wg)

@@ -74,6 +74,9 @@ def test_an_agent_loop_request_outside_a_confirmed_turn_is_refused(
     assert errors(context) == [{"code": "turn_unconfirmed"}]
     usage = [body for session_id, body in journal_bodies(context, "usage") if session_id == SESSION_ID]
     assert [record["status"] for record in usage] == [403]
+    # the gateway's own refusal, before a credential was chosen: no answer of the provider about any access
+    assert [record.get("gateway_refusal") for record in usage] == [True]
+    assert started.client.journal() == []
 
 
 def test_the_same_request_in_a_confirmed_turn_is_forwarded(

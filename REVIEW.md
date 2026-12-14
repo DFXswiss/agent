@@ -157,14 +157,6 @@ All data
 the hub receives that is informative or useful in any way is under a complete deletion ban.
 A change that makes the hub
 delete such data is a defect.
-The one exception is the owner's decision of 2026-12-14 ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), amendment
-of 2026-12-14; [ADR-111 addendum 2026-12-14](docs/platform/adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)):
-deleting the rows of the six dropped archives (`context_chunk_removed`, `attachment_chunk_removed`,
-`outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed`, `request_nonce_removed`) and their copy
-triggers, so that the retention of their live tables deletes without a copy (`agent_hub.storage.history`, class
-`deleted`), is no defect.
-Every other deletion of data the hub receives stays a defect; the audit, the platform log, the events and the row
-history stay under E-66.
 
 ## The hub stores no copies of code (E-67)
 
@@ -294,9 +286,15 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   The key a
   device signs in with is none, as long as it opens nothing and can be re-issued without loss, nor are keys that are created inside a VM and
   end with it (A25).
-- A change offers a VM larger than fits on an M6 Mac mini with 32 GB of RAM, adds a fixed size in place of freely
-  chosen CPU cores and RAM, or lets a customer choose the hardware (E-79, [KONZEPT](docs/platform/KONZEPT.md#e-79)).
-- A change records an exception to E-62, E-76, E-78 or E-79, weakens their text, adds an entry to `SERVICES` or
+- A change offers a VM size other than the sizes of the class table (class M6, the class sold: 1, 2, 4, 8 or 12 CPU cores,
+  2 GiB RAM per core and all the device's VM memory at 12; class M5: 1, 2, 4, 8 or 16), keeps a list of sizes outside `contracts/vm/packages.json`, takes
+  a size input other than the number of cores (a size name, a free RAM or disk value, a rounding, fallback or default
+  for a request), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
+  32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
+  [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
+  names.
+- A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
   changes these rules.

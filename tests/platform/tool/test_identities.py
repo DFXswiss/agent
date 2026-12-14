@@ -398,6 +398,7 @@ def test_defaults_and_task_identity(tool: Tool, hub: HubFake, account: User) -> 
     assert tool.run("task", "github-identity", "--task", task, "--identity", shared)[1] == {
         "ok": True,
         "task_id": task,
+        "url": f"{hub.origin}/o/{org}/t/{task}",  # the task's page (`agent_platform.weblinks`)
         "github_identity": shared,
     }
     assert tool.run("task", "github-identity", "--task", task, "--none")[1]["github_identity"] is None

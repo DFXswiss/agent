@@ -824,6 +824,11 @@
     "body": "The virtual machine of this workgroup would not start again and was set aside for DFX; a new one could not be made yet.",
     "action": "Retry the task: the next attempt makes a new VM and continues from the last checkpoint."
   },
+  "vm_size_invalid": {
+    "title": "VM size not on offer",
+    "body": "A VM size is a number of CPU cores from the list of sizes on offer; RAM and disk follow from the cores.",
+    "action": "Choose one of the sizes the form offers and save again."
+  },
   "vm_start_failed": {
     "title": "VM did not start",
     "body": "The virtual machine for this workgroup could not be started.",

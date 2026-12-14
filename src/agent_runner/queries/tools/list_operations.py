@@ -60,6 +60,7 @@ ERROR_CODES = frozenset(
         "host_offline",
         "label_forbidden",
         "review_duplicate",
+        "vm_size_invalid",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""

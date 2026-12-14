@@ -44,9 +44,10 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "task.complete": ({"result"}, set()),
     # ADR-098 (KOR-75)
     "task.mode": ({"mode", "on"}, {"quote"}),
-    "workvm.request": (set(), {"size", "scope", "command", "cwd"}),
+    # VM packages (owner rules of 2026-12-14): the only size input is `cpus`, a size of the catalogue
+    "workvm.request": (set(), {"cpus", "scope", "command", "cwd"}),
     "workvm.release": (set(), {"scope"}),
-    "test.run": ({"kind", "command"}, {"cwd", "timeout_seconds", "size", "vault"}),
+    "test.run": ({"kind", "command"}, {"cpus", "cwd", "timeout_seconds", "vault"}),
     # ADR-085 (KOR-44)
     "browser.open": (set(), {"url", "idle_seconds"}),
     "browser.close": (set(), set()),
@@ -168,9 +169,16 @@ MANDATORY = [
     "You run nothing in your own sandbox.",
     "this is the platform's controlled interface",
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
-    # ADR-390: the size comes from the script; agents put a declaration into every script they write
-    "The size of the VM comes from the script you run.",
-    "`agent-resources: cpus=8 memory=16GiB`",
+    # ADR-390 and the VM packages (owner rules of 2026-12-14): the size is a number of cores of the catalogue's
+    # `sizes`, from the script's declaration or the request's `cpus`; agents put a declaration into every script
+    "A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of",
+    "1, 2, 4, 8 or 12;",
+    "so a VM of 12 cores has 24 GiB RAM.",
+    "The sizes depend on the class of the device the VM runs on",
+    "a refused size names the device's class and its sizes.",
+    "as is any other number of cores (3, for example)",
+    "`agent-resources: cpus=8`",
+    "A start of a VM with neither is refused with `vm_size_invalid`",
     "type `workvm.request` only with `scope` `session` when you are",
     "a subagent that needs its own VM",
     "The work VM is temporary",
@@ -608,6 +616,17 @@ def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str)
     assert text.index("\n## Hosted orchestrator\n") < text.index("\n## Orchestrator session\n")
     assert "Orchestrator session" not in orchestrator_section(text)
     assert text.count("\n## Orchestrator session\n") == 1
+
+
+def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
+    """The sizes the rules name are the size table of the class sold in `contracts/vm/packages.json` (owner decision of
+    2026-12-14)."""
+    catalogue = json.loads((REPO_ROOT / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8"))
+    [sold] = [found for found in catalogue["classes"].values() if found["sold"]]
+    sizes = [str(size["cpus"]) for size in sold["sizes"]]
+    listed = f"{', '.join(sizes[:-1])} or {sizes[-1]}"
+    flat = " ".join(text.split())
+    assert flat.count(listed) >= 4, listed
 
 
 def test_the_guide_of_the_agent_tool_says_the_same() -> None:

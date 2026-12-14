@@ -94,11 +94,11 @@ Check every step first, then install:
 ```sh
 sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json install \
   --source <release commit> \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard' \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>' \
   --task-url 'https://agent.dfx.swiss/o/<org id>/t/{task_id}' --poll-seconds 60 --dry-run
 sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json install \
   --source <release commit> \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard' \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>' \
   --task-url 'https://agent.dfx.swiss/o/<org id>/t/{task_id}' --poll-seconds 60
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
@@ -145,6 +145,27 @@ The same holds for
 another runner home as `runner_home_changed`, with another program directory as `program_dir_changed`; to move one,
 uninstall first, then install.
 
+### VM sizes of the checks and builds
+
+A VM size is the number of CPU cores, a size of the table of the class of the device that runs the check; the sizes
+with their RAM and disk are those of the package catalogue `contracts/vm/packages.json` (spec 16 §7.2), which the
+runner reads through `src/agent_runner/vm_size.py`.
+The configuration names no size for the checks: every check of the repository's `.agent/ci.json` names its own `cpus`.
+The controller and the merge gate take a size of any class; the runner that starts the check refuses one its device's
+class does not offer.
+During the transition (ADR-1085 D10) a check may still name a former size `size` alone: the runner reads it by the
+`legacy_names` of its device's class (on M5 `xlarge` is 16 cores, on M6 12), and the controller logs
+`ci.definition_deprecated` for it.
+A check without either, with `size` next to `cpus` or with another name fails with `vm_size_invalid` on `agent/ci`.
+This repository's checks keep their names until pull request #1173 names `cpus` (`platform` 16 on its M5 device).
+The former option `size=` of `--repository` is refused with `vm_size_invalid`.
+A configuration written by an earlier install keeps running: the controller ignores an entry's `size` and reads a
+`build_size` as the cores the catalogue gives its old name, and logs `agent-ci: warning: configuration ...` for
+each at its start.
+A second install with `--repository` writes the entry anew without them (`build_cpus=` for the build rules).
+Update the runner before the controller: the runner's CI area reads the size names of a controller not updated yet as
+cores, while a runner of an earlier version refuses the controller's `cpus`.
+
 ### Release rule (the release pull request and its CI)
 
 Without a rule a release pull request `develop` → `main` that a person opened on GitHub is not checked (it was created
@@ -156,7 +177,7 @@ of the pair from the repository's own branch is checked:
 
 ```sh
 sudo <program> --config /var/agent-ci/config.json install \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>main' \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,release=develop>main' \
   --start
 ```
 
@@ -168,7 +189,7 @@ steps:
 
 ```sh
 sudo <program> --config /var/agent-ci/config.json install \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>staging,release=staging>main'
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,release=develop>staging,release=staging>main'
 ```
 
 In the configuration this is `"releases": [{"head": "develop", "base": "staging"}, {"head": "staging", "base":
@@ -254,16 +275,19 @@ Do not put it on any device.
 
    ```sh
    sudo <program> --config /var/agent-ci/config.json install \
-     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>staging,release=staging>main,build=develop><namespace>/<image>:beta,build=staging><namespace>/<image>:stg'
+     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,release=develop>staging,release=staging>main,build=develop><namespace>/<image>:beta,build=staging><namespace>/<image>:stg,build_cpus=8'
    ```
+
+   `build_cpus=` is required with `build=`: the CPU cores of the build's VM, a size of the package catalogue;
+   without it install refuses with `vm_size_invalid`.
 
    Install adds `images/` (the runner's, group of the controller, 0770) and `registry/` (the controller's, 0700) below
    `/var/agent-ci`, `images` to the runner's `area.json` (restart the runner: `sudo launchctl kickstart -k
    system/swiss.dfx.agent-runner`) and the entry `registries.registry-1.docker.io` (`credential_file`
    `/var/agent-ci/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`) to the configuration.
    Optional
-   keys of the repository's entry in the configuration, set by hand: `build_size` (default `large`),
-   `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600).
+   keys of the repository's entry in the configuration, set by hand: `build_max_bytes` (default 8 GiB) and
+   `build_timeout_seconds` (default 3600).
 3. **Write the token** for the controller, from standard input (never as an argument, so it is in no shell history or
    process list):
 
@@ -662,7 +686,7 @@ After that decision:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
    `checks`) and the release rules of the repository:
-   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`.
+   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,statuses=aggregate,release=develop>staging,release=staging>main`.
 2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
    `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
    Review 1 comment, and the page of the head shows their logs.

@@ -1,6 +1,11 @@
-"""The sections `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
-`GET /v1/device/state`
+"""The sections `vm_class`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and
+`restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
+
+- `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
+  set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
+  (`contracts/vm/packages.json`); null for a device without a class, which gets no new VM; every session also
+  names it next to `vm_cpus`.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -74,8 +79,10 @@
   (a chosen VM would be shared);
 - per session, always: `github_identity` / `task_github_identity`, the GitHub identities chosen for the session and its
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
-  (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
-  consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
+  (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), `model_consent`, the task's
+  consent to DFX access (ADR-081 sections 1 and 5, KOR-50), and `vm_cpus`, the size of the session VM of the session's
+  workgroup in packages of 1 core and 2 GiB (`hub.wg.session_vm_cpus`, 13-work-vm.md section 2): a new workgroup VM
+  gets exactly that size, a running one keeps its size and its sessions until it is replaced;
 - per session, only when the hub decided it: `access`, the access order of the session (KONZEPT E-73, ADR-818 section
   5; `agent_hub.models.access.orders`): the model access the hub chose for it - `{seq, kind, source, subscription_id |
   file, wait, cause}` -, which a runner that announced `model.access_order` carries out; an older runner reads past it.
@@ -105,8 +112,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
+from agent_hub import vm_size
 from agent_hub.agents import hosted, programs
 from agent_hub.capacity import marks
 from agent_hub.central import relay
@@ -243,6 +251,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         "task_github_identity": None if row[12] is None else str(row[12]),
         "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
         "model_consent": row[16],
+        "vm_cpus": row[26],  # the workgroup's session VM in packages (13-work-vm.md section 2)
+        "vm_class": row[27],  # the class of the device: the RAM and disk per core of a new VM
     }
     if row[19]:
         # the requested or the task's model (ADR-641 section 2, ADR-818 section 5), or the model of the owner's
@@ -298,7 +308,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
         " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
-        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id"
+        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id,"
+        " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
+        f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -336,7 +348,15 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         )
     ids = [item["event_id"] for item in pending]
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
+    # the requesting device's row exists: the signature gate admitted it
+    device_class = cast(
+        tuple[str | None],
+        request.connection.execute(
+            f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s", (request.device_id,)
+        ).fetchone(),
+    )
     return {
+        "vm_class": device_class[0],
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -350,6 +370,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 
 SECTION = Section(
     fields=(
+        "vm_class",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

@@ -87,6 +87,10 @@ session runs on (`main_session.model_id`).
 ADR-1012: `task create --handling session|orchestrator` sends the task's handling (`handling` of `POST /v1/tasks`,
 also in the answer; checked and behind the hub's switch `task_handling`, `agent_platform.handling`). The rows of `task
 list` and `task show` name the task's `handling` while the hub has the switch on (`handling.Shown`).
+
+The link of the task: the answers of `task create`, `task prompt` (also `--cancel`), `task follow` and `task wait`, the
+task of `task show` and every row of `task list` carry `url` beside `task_id`, the task's page in the web client
+(`agent_platform.weblinks`).
 """
 
 from __future__ import annotations
@@ -116,6 +120,7 @@ from agent_platform.reader import newest_events, scope_events, scope_pages, scop
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
 from agent_platform.taskkeys import Keys
 from agent_platform.waiting import annotate
+from agent_platform.weblinks import linked, of_task, task_url
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.attachment import MAX_ATTACHMENTS
 from agent_runner.crypto.encoding import parse_time
@@ -322,6 +327,7 @@ def task_create(
         "org_id": org,
         "wg_id": wg,
         "task_id": task,
+        "url": task_url(account, org, task),
         "title": fixed,
         "session_id": session.get("session_id") if isinstance(session, dict) else None,
         "placement": placement,
@@ -338,10 +344,12 @@ def existing_task(account: Account, wg: str, task: str) -> dict[str, Any]:
     row = _task_row(account, task)
     if row["wg_id"] != wg:
         raise PlatformError("hub_refused", hub_error="id_conflict", status=409, task_id=task)
+    org = find_org(account, wg)
     return {
-        "org_id": find_org(account, wg),
+        "org_id": org,
         "wg_id": wg,
         "task_id": task,
+        "url": task_url(account, org, task),
         "state": row.get("state"),
         "session_id": row.get("main_session_id"),
         "existing": True,
@@ -500,7 +508,12 @@ def send_prompt(
         # under the task's locks (`409 orchestrator_unavailable`, reason `not_running`; ADR-706)
         request["running_only"] = True
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", request)
-    found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    found = {
+        "task_id": task,
+        "url": task_url(account, org, task),
+        "scope_seq": answer.get("scope_seq"),
+        "session_id": answer.get("session_id"),
+    }
     listed = [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]
     return str(cast(dict[str, Any], event["header"])["id"]), {**found, "attachments": listed}
 
@@ -517,7 +530,11 @@ def task_attachment(account: Account, task: str, object_id: str, output: str) ->
     refs = [ref for event in prompts for ref in event.get("body", {}).get("attachments", [])]
     for ref in refs:
         if ref.get("object") == _id(object_id):
-            return {"task_id": task, **attachments.download(account, (org, wg), ref, output)}
+            return {
+                "task_id": task,
+                "url": task_url(account, org, task),
+                **attachments.download(account, (org, wg), ref, output),
+            }
     raise PlatformError("not_found")
 
 
@@ -641,6 +658,12 @@ def undelivered(value: object) -> dict[str, str] | None:
 
 
 def task_queue(account: Account, task: str) -> dict[str, Any]:
+    """`task queue`: `queued` with the task's link (`weblinks.of_task`)."""
+    queue = queued(account, task)
+    return {"task_id": task, **of_task(account, task), "prompts": queue["prompts"], "withdrawals": queue["withdrawals"]}
+
+
+def queued(account: Account, task: str) -> dict[str, Any]:
     """The task's waiting prompts in delivery order and its withdrawals (module docstring)."""
     answer = account.call("GET", f"/v1/tasks/{segment(_id(task))}/queue")
     if not isinstance(answer.get("prompts"), list):
@@ -658,12 +681,14 @@ def task_queue(account: Account, task: str) -> dict[str, Any]:
 
 
 def prompt_withdraw(account: Account, task: str, event: str) -> dict[str, Any]:
-    """Withdraws the waiting prompt `event` of the task (only its author may)."""
+    """Withdraws the waiting prompt `event` of the task (only its author may); the task's row is read first, for the
+    link of the answer, so a failed read sends nothing."""
     path = f"/v1/tasks/{segment(_id(task))}/prompts/{segment(_id(event))}/withdraw"
+    org = find_org(account, str(_task_row(account, task)["wg_id"]))
     state = account.call("POST", path, {}).get("state")
     if state not in WITHDRAW_STATES:
         raise PlatformError("hub_refused", reason="response_invalid")
-    return {"task_id": task, "event_id": event, "state": state}
+    return {"task_id": task, "url": task_url(account, org, task), "event_id": event, "state": state}
 
 
 def _open(account: Account, org: str, wg: str, item: object, ring: KeyRing) -> dict[str, Any] | None:
@@ -733,6 +758,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     return {
         "task": {
             **{key: row.get(key) for key in keys},
+            "url": task_url(account, org, task),
             "model_id": model_of(row.get("model_id")),
             **Shown(account).of(row),
             **combination_of(row),
@@ -850,6 +876,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
     tasks = [
         {
             "task_id": row.get("task_id"),
+            **linked(account, org, row),
             "org_id": org,
             "wg_id": wg,
             "state": row.get("state"),
@@ -915,6 +942,7 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
     chat = annotate(account, (org, wg, task), events, None)
     return {
         "task_id": task,
+        "url": task_url(account, org, task),
         "state": now.get("state"),
         "next": task_next(now),
         "events": chat,
@@ -993,7 +1021,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         row = _task_row(account, task)
         pending = False
         if row.get("state") in WAITING_FOR_ANSWER:
-            waiting = bool(task_queue(account, task)["prompts"])
+            waiting = bool(queued(account, task)["prompts"])
             # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
             # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
             row = _task_row(account, task)
@@ -1004,7 +1032,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
             break
         time.sleep(min(FOLLOW_POLL_S, remaining))
     answer = next((text for event in task_outputs(account, place) if (text := _text(event)) is not None), None)
-    result: dict[str, Any] = {"task_id": task, "state": row.get("state")}
+    result: dict[str, Any] = {"task_id": task, "url": task_url(account, org, task), "state": row.get("state")}
     reason = row.get("state_reason")
     if isinstance(reason, str) and reason:
         result["reason"] = reason

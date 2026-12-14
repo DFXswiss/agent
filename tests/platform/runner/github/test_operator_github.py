@@ -474,17 +474,18 @@ def test_connect_then_read_and_write_a_pull_request_with_the_operators_token(
         assert env.hub.bodies(await connect(env)) == [
             {"step": "done", "login": "op-account", "scopes": ["repo"], "source": "operator", "identity_id": ANY}
         ]
-        # each with parameters its contract allows: a comment always has its body (`params_github_comment`)
-        for op_type, extra in (
-            ("github.get_pull_request", {"number": 1}),
-            ("github.create_branch", {"branch": "agent-x", "from": "main"}),
-            ("github.comment", {"number": 1, "body": "Ready."}),
-        ):
-            await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO, **extra}))
+        # each pre-check gets parameters its formal check (`checks.check`, run before every pre-check) lets through
+        prechecked: dict[str, dict[str, Any]] = {
+            "github.get_pull_request": {"repo": REPO, "number": 1},
+            "github.create_branch": {"repo": REPO, "branch": "agent-x", "from": "main"},
+            "github.comment": {"repo": REPO, "number": 1, "body": "Ready."},
+        }
+        for op_type, op_params in prechecked.items():
+            await PRECHECKS[op_type](precheck_request(env, op_type, op_params))
         # the repository exists, but the account is no collaborator of it: not accessible, as for an App user token
-        hidden_params = {"repo": "octo-org/second", "number": 1, "body": "Ready."}
+        second = {"repo": "octo-org/second", "number": 1, "body": "Ready."}
         with pytest.raises(CheckFailed) as hidden:
-            await PRECHECKS["github.comment"](precheck_request(env, "github.comment", hidden_params))
+            await PRECHECKS["github.comment"](precheck_request(env, "github.comment", second))
         assert hidden.value.code == "repo_not_accessible"
         pull = await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": REPO, "number": 1, "brief": False}))
         assert SCHEMAS.errors("ops/github.get_pull_request.result.json", pull) == []

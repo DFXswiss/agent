@@ -1150,7 +1150,10 @@
         "large",
         "xlarge"
       ],
-      "description": "standard 4 CPU/8 GiB/50 GiB, large 8/16/100, xlarge 16/32/200 (13-work-vm.md section 2)"
+      "description": "a size name of a stored record written before the VM packages (standard 4 CPU/8 GiB/50 GiB, large 8/16/100, xlarge 16/32/200): readable history only, never an input and never written into a new record; a request that names a size is refused with vm_size_invalid (13-work-vm.md section 2)"
+    },
+    "vm_cpus": {
+      "$ref": "../common.json#/$defs/vm_cpus"
     },
     "workvm_scope": {
       "type": "string",
@@ -1208,7 +1211,7 @@
     },
     "workvm_resources": {
       "type": "object",
-      "description": "the size a work VM job got and why (13-work-vm.md section 2.1, ADR-390): the declared need (null: no declaration), the chosen size, the reason (declared: the declaration chose it; not_declared: no declaration, standard or the VM the job ran on; enlarged: a smaller VM or requested size was replaced) and the sentence shown for it",
+      "description": "the size a work VM job got and why (13-work-vm.md section 2.1, ADR-390): the declared need (null: no declaration), the chosen number of packages cpus (a record names cpus; one written before the VM packages names a size instead: history only), the reason (requested: the request's cpus chose it; declared: the declaration chose it, the larger of both when both name one; enlarged: a smaller VM was replaced; not_declared: history only) and the sentence shown for it",
       "properties": {
         "declared": {
           "anyOf": [
@@ -1220,12 +1223,16 @@
             }
           ]
         },
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
+        },
         "size": {
           "$ref": "#/$defs/workvm_size"
         },
         "reason": {
           "type": "string",
           "enum": [
+            "requested",
             "declared",
             "not_declared",
             "enlarged"
@@ -1240,7 +1247,6 @@
       },
       "required": [
         "declared",
-        "size",
         "reason",
         "message"
       ],
@@ -1248,9 +1254,10 @@
     },
     "params_workvm_request": {
       "type": "object",
+      "description": "cpus is required unless command carries a resource declaration with cpus; with both the larger number is taken (13-work-vm.md section 2.1); the runner refuses a missing or invalid size and a request that names size with vm_size_invalid before any other check",
       "properties": {
-        "size": {
-          "$ref": "#/$defs/workvm_size"
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"
@@ -1281,6 +1288,7 @@
     },
     "result_workvm_request": {
       "type": "object",
+      "description": "the VM's capacity is cpus, memory_mib (2048 per core) and disk_gib; size names the size of a result written before the VM packages (history only, absent from a new result)",
       "properties": {
         "workvm_id": {
           "$ref": "#/$defs/workvm_id"
@@ -1327,7 +1335,6 @@
         "workvm_id",
         "state",
         "scope",
-        "size",
         "cpus",
         "memory_mib",
         "disk_gib",
@@ -1675,8 +1682,9 @@
           "minimum": 1,
           "maximum": 86400
         },
-        "size": {
-          "$ref": "#/$defs/workvm_size"
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus",
+          "description": "required unless command carries a resource declaration with cpus; with both the larger number is taken; the runner refuses a missing or invalid size and a request that names size with vm_size_invalid before any other check"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
@@ -6729,8 +6737,12 @@
           "minimum": 1,
           "maximum": 86400
         },
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
+        },
         "size": {
-          "$ref": "#/$defs/workvm_size"
+          "$ref": "#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
         },
         "vault": {
           "$ref": "../common.json#/$defs/vault_vm_items"
@@ -6826,8 +6838,12 @@
     "stored_params_workvm_request": {
       "type": "object",
       "properties": {
+        "cpus": {
+          "$ref": "#/$defs/vm_cpus"
+        },
         "size": {
-          "$ref": "#/$defs/workvm_size"
+          "$ref": "#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"

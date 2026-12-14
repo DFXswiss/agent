@@ -1,7 +1,7 @@
 """The direct message commands against the real hub (ADR-1050 C7): two members of an organization write, read, reply
 and mark as read end to end, a third member and a stranger get nothing, all checked by the hub's own code; the forms of
-an answer the hub must not give (out of contract, a switched-off feature, a changed reader set) are simulated on top of
-the real hub's answers."""
+an answer the hub must not give (a switched-off feature, a changed reader set; out of contract in
+`test_messages_answers_realhub.py`) are simulated on top of the real hub's answers."""
 
 from __future__ import annotations
 
@@ -19,35 +19,12 @@ from agent_runner.crypto import directmessage
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.ids import uuid7
 
+from .messages_support import Call, answering, three_members
 from .support import RealHub, pair, person, run_ok
-
-Call = Callable[..., dict[str, Any]]
-
-
-def answering(monkeypatch: pytest.MonkeyPatch, change: Callable[[str, str, Call, Account, Any], Any]) -> None:
-    """Every hub call of an account goes through `change(method, path, real_call, account, body)`."""
-    real_call = Account.call
-
-    def call(self: Account, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-        result: dict[str, Any] = change(method, path, lambda: real_call(self, method, path, body), self, body)
-        return result
-
-    monkeypatch.setattr(Account, "call", call)
-
-
-def _org(real: RealHub) -> tuple[Any, Any, Any, str]:
-    ada, bob, carol = person(real, "Ada"), person(real, "Bob"), person(real, "Carol")
-    for who in (ada, bob, carol):
-        pair(real, who)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    for who, name in ((bob, "Bob"), (carol, "Carol")):
-        invited = run_ok(ada.tool, "org", "invite", "--org", org)
-        run_ok(who.tool, "org", "join", "--display-name", name, stdin=invited["invite_link"])
-    return ada, bob, carol, org
 
 
 def test_two_members_write_and_a_third_reads_nothing(real: RealHub) -> None:
-    ada, bob, carol, org = _org(real)
+    ada, bob, carol, org = three_members(real)
     sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "Hallo Bob,\nwie geht's?")
     assert (sent["org"], sent["to"], sent["replayed"]) == (org, bob.id, False)
     listed = run_ok(bob.tool, "message", "list", "--org", org)
@@ -79,10 +56,10 @@ def test_two_members_write_and_a_third_reads_nothing(real: RealHub) -> None:
 
 
 def test_a_stranger_cannot_write_into_the_org(real: RealHub) -> None:
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     dave = person(real, "Dave")
     pair(real, dave)
-    run_ok(dave.tool, "org", "create", "--name", "Other", "--display-name", "Dave")
+    run_ok(dave.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Other", "--display-name", "Dave")
     code, refused = dave.tool.run("message", "send", "--org", org, "--to", bob.id, "--text", "spam")
     assert code == 1
     assert refused["error"] in ("hub_refused", "not_found")
@@ -93,7 +70,7 @@ def test_a_stranger_cannot_write_into_the_org(real: RealHub) -> None:
 
 
 def test_arguments_are_checked_before_the_hub_is_asked(real: RealHub) -> None:
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     for argv, reason in (
         (("send", "--org", "x", "--to", bob.id, "--text", "t"), "org"),
         (("send", "--org", org, "--to", "x", "--text", "t"), "to"),
@@ -110,7 +87,7 @@ def test_arguments_are_checked_before_the_hub_is_asked(real: RealHub) -> None:
 
 
 def test_switched_off_every_command_ends_before_the_route(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     asked: list[str] = []
 
     def off(method: str, path: str, real_call: Call, _account: Account, _body: Any) -> Any:
@@ -132,7 +109,7 @@ def test_switched_off_every_command_ends_before_the_route(real: RealHub, monkeyp
 
 
 def test_a_changed_reader_set_is_sealed_once_more(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     posts: list[Any] = []
 
     def stale(method: str, path: str, real_call: Call, _account: Account, body: Any) -> Any:
@@ -179,7 +156,7 @@ def _tool_call(env: dict[str, str], arguments: dict[str, Any]) -> dict[str, Any]
 
 
 def test_the_mcp_tool_sends_and_replies(real: RealHub) -> None:
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     assert "send_direct_message" in [tool["name"] for tool in connector.TOOLS]
     sent = _tool_call(ada.tool.env, {"org": org, "to": bob.id, "text": "über MCP"})
     assert (sent["ok"], sent["to"]) == (True, bob.id)
@@ -214,7 +191,7 @@ ROW_CHANGES: tuple[tuple[str, Callable[[dict[str, Any]], Any], str | None], ...]
 
 
 def test_a_message_that_fails_a_check_carries_no_text(real: RealHub) -> None:
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "geheim")
     account = Account.open(Home.from_env(bob.tool.env))
     try:
@@ -255,7 +232,7 @@ def _signed_row(author: Account, row: dict[str, Any], readers: list[str]) -> dic
 
 
 def test_the_reader_set_and_the_pair_are_checked(real: RealHub) -> None:
-    ada, bob, carol, org = _org(real)
+    ada, bob, carol, org = three_members(real)
     sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "nur wir")
     run_ok(ada.tool, "message", "send", "--org", org, "--to", carol.id, "--text", "an Carol")
     writer, reader = Account.open(Home.from_env(ada.tool.env)), Account.open(Home.from_env(bob.tool.env))
@@ -279,7 +256,7 @@ def test_the_reader_set_and_the_pair_are_checked(real: RealHub) -> None:
 def test_a_conversation_answered_with_rows_of_another_pair_carries_no_text(
     real: RealHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ada, bob, carol, org = _org(real)
+    ada, bob, carol, org = three_members(real)
     run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "an Bob")
     run_ok(ada.tool, "message", "send", "--org", org, "--to", carol.id, "--text", "an Carol")
 
@@ -299,9 +276,11 @@ def test_a_conversation_answered_with_rows_of_another_pair_carries_no_text(
 def test_a_conversation_answered_with_a_message_of_another_shared_org_carries_no_text(
     real: RealHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     # Ada and Bob share a second organization; the message there is genuine, signed and sealed for both of them
-    other = str(run_ok(ada.tool, "org", "create", "--name", "Beta", "--display-name", "Ada")["org_id"])
+    other = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Beta", "--display-name", "Ada")["org_id"]
+    )
     invited = run_ok(ada.tool, "org", "invite", "--org", other)
     run_ok(bob.tool, "org", "join", "--display-name", "Bob", stdin=invited["invite_link"])
     run_ok(ada.tool, "message", "send", "--org", other, "--to", bob.id, "--text", "in Beta")
@@ -336,7 +315,7 @@ def test_a_log_that_cannot_be_read_ends_the_command(
 ) -> None:
     """A failure to read the organization's log says nothing about a message: `list --with`, `reply` and the MCP tool
     end with that failure - no message is `verified: false`, nothing is sent."""
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "echt")
     posts: list[Any] = []
 
@@ -361,7 +340,7 @@ def test_a_log_served_that_does_not_verify_leaves_the_messages_unverified(
 ) -> None:
     """The log the hub served for the organization does not verify: that is the messages' own failure, each one is
     `verified: false` with `log_unverifiable`, and the command ends ok; a reply to such a message sends nothing."""
-    ada, bob, _carol, org = _org(real)
+    ada, bob, _carol, org = three_members(real)
     sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "echt")
 
     def broken(self: Account, asked: str) -> Any:
@@ -398,7 +377,7 @@ FORGED_ROWS: tuple[tuple[str, Callable[[dict[str, Any], Any, Any], Any]], ...] =
 def test_a_reply_to_a_forged_row_is_refused_and_sends_nothing(
     real: RealHub, monkeypatch: pytest.MonkeyPatch, name: str, forge: Callable[[dict[str, Any], Any, Any], Any]
 ) -> None:
-    ada, bob, carol, org = _org(real)
+    ada, bob, carol, org = three_members(real)
     sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "echt")
     posts: list[Any] = []
 
@@ -426,7 +405,7 @@ def test_a_reply_to_a_forged_row_is_refused_and_sends_nothing(
 
 
 def test_a_reply_to_a_message_of_others_is_refused(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    ada, bob, carol, org = _org(real)
+    ada, bob, carol, org = three_members(real)
     sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "nicht für Carol")
     stolen = _caller(Account.call, bob)(f"{messages.ROUTE}/{sent['id']}")
 
@@ -440,7 +419,7 @@ def test_a_reply_to_a_message_of_others_is_refused(real: RealHub, monkeypatch: p
 
 
 def test_the_conversations_are_paged_with_their_total(real: RealHub) -> None:
-    ada, bob, carol, org = _org(real)
+    ada, bob, carol, org = three_members(real)
     run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "an Bob")
     run_ok(ada.tool, "message", "send", "--org", org, "--to", carol.id, "--text", "an Carol")
     first = run_ok(ada.tool, "message", "list", "--org", org)
@@ -451,90 +430,3 @@ def test_the_conversations_are_paged_with_their_total(real: RealHub) -> None:
     assert ([c["with"] for c in second["conversations"]], second["total"]) == ([bob.id], 2)
     code, refused = ada.tool.run("message", "list", "--org", org, "--before", uuid7())
     assert (code, refused["error"]) == (1, "hub_refused")
-
-
-def _first(change: dict[str, Any]) -> Callable[[dict[str, Any]], Any]:
-    """The answer with its first conversation row updated by `change` (a key of `change` is set, never dropped)."""
-    return lambda answer: {**answer, "conversations": [{**answer["conversations"][0], **change}]}
-
-
-def _without(key: str) -> Callable[[dict[str, Any]], Any]:
-    return lambda answer: {name: value for name, value in answer.items() if name != key}
-
-
-CONVERSATIONS_CHANGES: tuple[Callable[[dict[str, Any]], Any], ...] = (
-    # the answer: its key set, unread, complete against next_before, the page bound
-    lambda answer: {**answer, "extra": 1},
-    _without("complete"),
-    lambda answer: {**answer, "unread": -1},
-    lambda answer: {**answer, "unread": True},
-    lambda answer: {**answer, "complete": "yes"},
-    lambda answer: {**answer, "complete": True, "next_before": answer["conversations"][0]["with"]},
-    lambda answer: {**answer, "complete": False, "next_before": None},
-    lambda answer: {**answer, "complete": False, "next_before": "x"},
-    lambda answer: {**answer, "conversations": answer["conversations"] * 101},
-    # a row: no object, extra or missing keys, IDs, time, counts
-    lambda answer: {**answer, "conversations": ["x"]},
-    _first({"text": "x"}),
-    lambda answer: {
-        **answer,
-        "conversations": [{k: v for k, v in answer["conversations"][0].items() if k != "unread"}],
-    },
-    _first({"with": "x"}),
-    _first({"last_id": None}),
-    _first({"last_at": 5}),
-    _first({"unread": -1}),
-    _first({"messages": 0}),
-    _first({"messages": "1"}),
-)
-
-
-ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any]], ...] = (
-    (("send", "--to", "{bob}", "--text", "t"), "POST", lambda answer: {**answer, "thread": "x"}),
-    (("list",), "GET", lambda answer: {**answer, "conversations": None}),
-    (("list",), "GET", lambda answer: {**answer, "org": uuid7()}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "messages": None}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "with": uuid7()}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "messages": [{"id": "x"}]}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "total": -1}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "total": "2"}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "total": True}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {k: v for k, v in answer.items() if k != "total"}),
-    (("list",), "GET", lambda answer: {**answer, "total": -1}),
-    (("list",), "GET", lambda answer: {**answer, "total": None}),
-    *((("list",), "GET", change) for change in CONVERSATIONS_CHANGES),
-    # one conversation: unread a count, next_before an ID or null, at most 100 rows
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "unread": -1}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "unread": None}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "next_before": "x"}),
-    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "messages": answer["messages"] * 101}),
-    # the read mark: marked and unread counts
-    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": -1}),
-    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "unread": -1}),
-    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "unread": True}),
-    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "extra": 1}),
-    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": None}),
-    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "org": uuid7()}),
-)
-
-
-@pytest.mark.parametrize(("argv", "method", "change"), ANSWER_CHANGES)
-def test_an_answer_out_of_contract_is_not_taken(
-    real: RealHub,
-    monkeypatch: pytest.MonkeyPatch,
-    argv: tuple[str, ...],
-    method: str,
-    change: Callable[[dict[str, Any]], Any],
-) -> None:
-    ada, bob, _carol, org = _org(real)
-    run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "erste")
-    sent = run_ok(bob.tool, "message", "send", "--org", org, "--to", ada.id, "--text", "zweite")
-
-    def broken(seen: str, path: str, real_call: Call, _account: Account, _body: Any) -> Any:
-        answer = real_call()
-        return change(answer) if seen == method and path.startswith(messages.ROUTE) else answer
-
-    answering(monkeypatch, broken)
-    words = [word.format(bob=bob.id, message=sent["id"]) for word in argv]
-    code, refused = ada.tool.run("message", words[0], "--org", org, *words[1:])
-    assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "response_invalid")

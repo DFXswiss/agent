@@ -78,7 +78,7 @@ def test_an_agent_alone_registers_works_moves_and_hands_over(real: RealHub, monk
     # 2. it invites a person's account and a second agent registers alone through an org invitation and joins
     ada = person(real, "Ada")
     pair(real, ada)
-    team = run_ok(bot, "org", "create", "--name", "Robots")["org_id"]
+    team = run_ok(bot, "org", "create", "--session-vm-cpus", "4", "--name", "Robots")["org_id"]
     invited = run_ok(bot, "org", "invite", "--org", team)["invite_link"]
     _second, joined = register_alone(real, "Bot Two", invited)
     assert (joined["scope"], joined["org_id"], joined["role"]) == ("org", team, "member")
