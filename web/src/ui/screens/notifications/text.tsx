@@ -1,7 +1,8 @@
 // The sentence of a notification for the center and the toasts: kind + decrypted names (`core/notifications/text.ts`),
 // neutral fallbacks while a name is not read yet; the names are pulled once per row set. The center reads the names
 // of all its rows with one selector (`namesSelector`), a toast with its own (`NotificationText`). A model switch
-// names its access kinds and the release time in the user's zone (ADR-081 section 5).
+// names its access kinds and the release time in the user's zone (ADR-081 section 5), and a notice that no model access
+// is usable names its release the same way.
 import { useEffect } from 'react';
 import { formatClock, localTimeZone } from '../../../core/i18n';
 import { pullNames } from '../../../core/notifications/actions';
@@ -70,6 +71,9 @@ export function NotificationMessage({ row, names }: { readonly row: Notification
         time: formatClock(switched.until, { locale, timeZone: localTimeZone(), now }),
       }),
     };
+  }
+  if (message.until !== undefined) {
+    params = { ...params, time: formatClock(message.until, { locale, timeZone: localTimeZone(), now }) };
   }
   return <span data-testid="notifications.text">{t(message.key, params)}</span>;
 }

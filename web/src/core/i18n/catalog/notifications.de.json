@@ -51,6 +51,8 @@
   "text.subscription.check": "Ein Abo braucht eine Prüfung für Menschen – jetzt prüfen",
   "text.model.switched.to": "Task „{task}“: Modell gewechselt: {from} → {to}",
   "text.model.switched.until": "Task „{task}“: Modell gewechselt: {from} → {to} ({from} erschöpft bis {time})",
+  "text.model.access_none": "Kein Modellzugang von „{org}“ ist gerade nutzbar – ihre Sessions warten",
+  "text.model.access_none.until": "Kein Modellzugang von „{org}“ ist bis {time} nutzbar – ihre Sessions warten",
   "access.subscription": "eigenes Abo",
   "access.operator": "Abo der Organisation",
   "access.api_key": "API-Key",

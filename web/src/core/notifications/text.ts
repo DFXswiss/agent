@@ -39,6 +39,8 @@
 // | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
 //   `{operation}` |
 // | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
+// | `model.access_none` | "No model access of X is usable until 21:40 – its sessions wait" (to its admins, once per
+//   outage; without a detail: "… is usable for now") | `{until}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -107,6 +109,18 @@ export interface Message {
   readonly reason?: string;
   /** The access kinds of a `model.switched` the UI names as `from` and `to`, and the release it formats as `time`. */
   readonly switched?: ModelSwitched;
+  /** Unix ms of the release a `model.access_none` names, which the UI formats as `time`. */
+  readonly until?: number;
+}
+
+/** No model access of the organization is usable until the release (to its admins, once per outage); the hub's detail
+ *  is `{until}` and its target the organization's home. */
+export const ACCESS_NONE_KIND = 'model.access_none';
+
+/** The release a `model.access_none` row names (its detail), null without one. */
+export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
+  const at = Date.parse(detailText(row, 'until'));
+  return Number.isFinite(at) ? at : null;
 }
 
 /** The access kinds a switch names: those of `model_access` and `operator` (an operator subscription, ADR-081). */
@@ -254,6 +268,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const key =
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
+    }
+    case ACCESS_NONE_KIND: {
+      const until = accessNoneUntil(row);
+      if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
+      return { key: 'notifications.text.model.access_none.until', params: { org }, until };
     }
     case MONITOR_KIND: {
       const event = detailText(row, 'event');

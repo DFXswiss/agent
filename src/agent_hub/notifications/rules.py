@@ -63,6 +63,12 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   operation (an operation is admitted once) and not again for the same task while an earlier one is unread, only
   while the owner reads the task's workgroup. It names no command, path
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
+- `model.access_none` (`no_access_rule`, 2026-12-14): to every admin of an organization when the hub's access decision
+  finds no access of a session's family free and orders it a wait (`agent_hub.models.access.decide`) - the platform
+  has no usable model access for the organization until the release `ref` (the earliest release, or the time of the
+  next try of an access whose release nobody knows). Once per outage: not again for an admin while an earlier row of
+  the organization names a release that has not passed, so many waiting sessions notify once; written in the
+  deciding transaction and sent after its commit (also as a push notification).
 - `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
   transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
@@ -500,6 +506,30 @@ def host_waiting_rule(
     if unread is not None:
         return []
     return _write(connection, owner, HOST_WAITING, now, org_id=org, wg_id=wg, task_id=task, ref=str(operation))
+
+
+MODEL_ACCESS_NONE = "model.access_none"
+_ADMINS = (
+    "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'"
+    " AND removed_seq IS NULL ORDER BY principal_id"
+)
+_TOLD = (
+    "SELECT 1 FROM hub.notification WHERE recipient_id = %(admin)s AND kind = %(kind)s AND org_id = %(org)s"
+    " AND ref > %(now)s"
+)
+"""An earlier notice of the same outage: its release (`ref`, the hub's time text, whose order is that of the times)
+has not passed yet."""
+
+
+def no_access_rule(connection: Connection, org_id: UUID, until: datetime, now: datetime) -> list[Notification]:
+    """`model.access_none` to every admin of the organization (module docstring): once per outage - not while an
+    earlier one of the organization names a release that has not passed, read or not; `ref` the release `until`."""
+    written: list[Notification] = []
+    for (admin,) in connection.execute(_ADMINS, (org_id,)).fetchall():
+        told = {"admin": admin, "kind": MODEL_ACCESS_NONE, "org": org_id, "now": format_time(now)}
+        if connection.execute(_TOLD, told).fetchone() is None:
+            written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=format_time(until))
+    return written
 
 
 TASK_REPLY = "task.reply"

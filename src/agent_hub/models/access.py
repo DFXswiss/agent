@@ -108,7 +108,11 @@ on the skipped access with the earliest release, a child session not at all (`mo
 release time, or when only an own record that does not open could be waited for, the session gets no access
 (`model_access_unavailable`). A subscription that serves the session but is used up, blocked or refused by the
 runner for a time nobody knows (`HELD`) has a release time for this rule: the time of its next try after
-`limits.PROBE` (`pool`, `own_step`), so such a session - a child as well - waits and is never failed for it.
+`limits.PROBE` (`pool`, `own_step`), so such a session - a child as well - waits and is never failed for it. Every
+wait is moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one
+after the other; the release an order names for the access it leaves stays the true one. With such a wait the admins
+of the organization are told once per outage that no model access is usable until the release
+(`agent_hub.notifications.rules.no_access_rule`).
 
 **Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
@@ -138,9 +142,10 @@ rows, so the order of the two never differs between two transactions.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -161,6 +166,7 @@ from agent_hub.features import OFF
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
+from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
@@ -250,6 +256,11 @@ START_SHARE = 10.0
 next reading (ADR-818 section 4; measured for ADR-081 section 3)."""
 RECHECK = timedelta(seconds=300)
 """An own record the device cannot open is tried again after this time (the runner's `limits.RECHECK_S`)."""
+SPREAD = timedelta(seconds=120)
+"""The longest offset of a session's wait past the release it waits for (`spread`, 2026-12-14: the sessions on one
+used-up subscription all resumed at its release and ran into its limit again together). Two minutes spread a whole
+task's subagents over many request rounds and are small against the windows of a subscription (five hours, a week)
+and the time of the next try of an access whose release nobody knows (`limits.PROBE`, 15 minutes)."""
 ACCESS_LOCK = 742180111
 """The advisory lock around reading the candidates, choosing and recording the placement (ADR-818 section 4)."""
 
@@ -442,6 +453,23 @@ class Order:
         if self.wait_until is None:
             return None
         return {"until": format_time(self.wait_until), "dfx_choice": self.dfx_choice}
+
+
+def offset(session: UUID | str) -> timedelta:
+    """The session's own offset past the release it waits for: 0 to `SPREAD`, derived from its ID alone, so every
+    decision for the session gives the same one and the order stays as it is (`spread`)."""
+    digest = hashlib.sha256(str(session).encode("ascii")).digest()
+    return timedelta(milliseconds=int.from_bytes(digest[:8], "big") % (SPREAD // timedelta(milliseconds=1) + 1))
+
+
+def spread(session: UUID | str, order: Order) -> Order:
+    """The order with its wait moved by the session's `offset`: the sessions of one account that wait for the same
+    release resume within `SPREAD` after it, not at one moment, so they do not run into the provider's limit again
+    together. Only the time the session waits until moves; the release an order names for the access it leaves
+    (`cause.former`) and the candidates of the log keep the true release. An order without a wait stays as it is."""
+    if order.wait_until is None:
+        return order
+    return replace(order, wait_until=order.wait_until + offset(session))
 
 
 def order_of(out: Outcome, *, depth: int, credit_exhausted: bool, binds: bool = False) -> Order:
@@ -988,7 +1016,8 @@ def facts_of(
         running=row[13],
         family=row[14] if pinned is None else pinned.family,
         bound=bool(row[15]),
-        waiting=None if row[16] is None else parse_time(row[16]),
+        # the time the order waits for, without the session's offset (`spread`): a time of the next try keeps to it
+        waiting=None if row[16] is None else parse_time(row[16]) - offset(session_id),
         logs=bool(row[17]),
         pinned=pinned,
         unavailable=held.unavailable or limited,
@@ -1383,6 +1412,10 @@ def decide(
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
+        if order.wait_until is not None:
+            # nothing of the session's family is free: the admins learn it once per outage, with the true release
+            release = order.wait_until - offset(facts.session)
+            found += rules.no_access_rule(connection, facts.org, release, facts.now)
         if notices is not None:
             notices.extend(found)
         if again and effects is not None:
@@ -1429,7 +1462,7 @@ def _judge(
         locked=locked,
         gateway=_gateway(connection, facts),
     )
-    order = _fixed(facts) or _walked(connection, facts, reader, hosted, runs)
+    order = _fixed(facts) or spread(facts.session, _walked(connection, facts, reader, hosted, runs))
     if current is not None and _holds(current, order, reader):
         return Judged(order, reader, since, holds=True, changed=False)
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
