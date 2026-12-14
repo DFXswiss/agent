@@ -1,0 +1,103 @@
+// What the two pull-request pages of a workgroup share (KOR-48, ADR-084; calm pages WP-6): the landing page
+// `/o/:org/pulls` (`/o/:org/w/:wg/pulls`) and its full list `/o/:org/pulls/all` (`/o/:org/w/:wg/pulls/all`).
+//
+// - `usePullsScope`: the route's organization and workgroup (the default workgroup without `:wg`), whether the user may
+//   read it (a workgroup the user cannot read is "not found": existence is not revealed, 03-api.md section 1), whether
+//   the user may write in it (link, unlink, "Fix conflicts"), the workgroups the user reads (the default workgroup
+//   first, the others by ID) with their decrypted names, and the addresses of both pages of a workgroup.
+// - `Levels`: the workgroups as the level bar (one link per workgroup to the same page of that workgroup), shown when
+//   the user reads more than one.
+// - `ScopeGate`: the loading and "not found" states of the pages.
+import type { ReactNode } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { WG } from '../../../core/log/state';
+import { levelCurrent } from '../../../core/pulls/view';
+import { useI18n } from '../../i18n';
+import { useDirectory, useOrgView } from '../tasks/hooks';
+import '../../../core/i18n/lazy/pulls';
+
+export interface PullsScope {
+  readonly org: string;
+  readonly wg: string;
+  readonly writer: boolean;
+  readonly workgroups: readonly string[];
+  readonly wgName: (id: string) => string;
+  /** The landing page of a workgroup, or its full list with `all`. */
+  readonly path: (wg: string, all?: boolean) => string;
+}
+
+export type ScopeState =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'not-found' }
+  | { readonly kind: 'ready'; readonly scope: PullsScope };
+
+/** The scope of the route (module comment). */
+export function usePullsScope(): ScopeState {
+  const { org, wg: param } = useParams() as { readonly org: string; readonly wg?: string };
+  const { t } = useI18n();
+  const { state, userId } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  if (state === null || userId === null) return { kind: 'loading' };
+  const wg = param ?? state.defaultWg;
+  if (!state.canRead(userId, WG, wg)) return { kind: 'not-found' };
+  // every member reads the default workgroup; it comes first, the others by ID
+  const others = state
+    .readableScopes(userId)
+    .filter(([scope, id]) => scope === WG && id !== state.defaultWg)
+    .map(([, id]) => id);
+  const base = `/o/${encodeURIComponent(org)}`;
+  return {
+    kind: 'ready',
+    scope: {
+      org,
+      wg,
+      writer: state.canWriteWg(userId, wg),
+      workgroups: [state.defaultWg, ...others.sort()],
+      wgName: (id) => directory.workgroups.get(id) ?? t('pulls.wg.unnamed'),
+      path: (id, all = false) => `${base}/w/${encodeURIComponent(id)}/pulls${all ? '/all' : ''}`,
+    },
+  };
+}
+
+/** The loading and "not found" states, else the page of the scope. */
+export function ScopeGate({ children }: { readonly children: (scope: PullsScope) => ReactNode }) {
+  const { t } = useI18n();
+  const found = usePullsScope();
+  if (found.kind === 'loading') {
+    return (
+      <p className="p-4" data-testid="pulls.screen.loading">
+        {t('pulls.screen.loading')}
+      </p>
+    );
+  }
+  if (found.kind === 'not-found') {
+    return (
+      <p className="p-4" data-testid="pulls.not-found">
+        {t('pulls.not-found')}
+      </p>
+    );
+  }
+  return children(found.scope);
+}
+
+/** The workgroups the user reads as the level bar of a page (`all`: the full lists). */
+export function Levels({ scope, all = false }: { readonly scope: PullsScope; readonly all?: boolean }) {
+  const { t } = useI18n();
+  if (scope.workgroups.length < 2) return null;
+  return (
+    <nav aria-label={t('pulls.levels')} className="flex min-w-0 flex-wrap gap-1" data-testid="pulls.levels">
+      {scope.workgroups.map((id) => (
+        <Link
+          key={id}
+          to={scope.path(id, all)}
+          aria-current={levelCurrent(id, scope.wg)}
+          className="flex min-h-11 min-w-0 items-center rounded-full border border-gray-200 px-3 text-sm text-gray-800 [overflow-wrap:anywhere] aria-[current=page]:border-blue-700 aria-[current=page]:bg-blue-50 aria-[current=page]:font-medium aria-[current=page]:text-blue-800"
+          data-testid="pulls.level"
+          data-wg={id}
+        >
+          {scope.wgName(id)}
+        </Link>
+      ))}
+    </nav>
+  );
+}

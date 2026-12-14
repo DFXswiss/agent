@@ -31,7 +31,7 @@ export const VIEW_PATTERNS = {
   devices: ['/o/:org/devices'],
   github: ['/o/:org/github'],
   workgroups: ['/o/:org/workgroups'],
-  pulls: ['/o/:org/pulls', '/o/:org/w/:wg/pulls'],
+  pulls: ['/o/:org/pulls', '/o/:org/w/:wg/pulls', '/o/:org/pulls/all', '/o/:org/w/:wg/pulls/all'],
   starts: ['/o/:org/starts'],
   'wg-settings': ['/o/:org/w/:wg/settings'],
   monitoring: ['/o/:org/monitoring'],

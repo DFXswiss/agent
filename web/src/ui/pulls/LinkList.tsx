@@ -1,11 +1,12 @@
-// The linked pull requests of a workgroup or of one task (KOR-48): loaded newest first (`core/pulls/links.ts`), one
-// `PullRow` each, the load error with "Try again", the empty text, and "Load more" while the hub has further pages.
-// Shared by the workgroup's "Pull requests" view and the task's panel. The rows are a `WindowedList` (ADR-086 section
-// 1, lists `pulls` and `task.pulls`): at most `MAX_ROWS` rendered – and only the rendered rows read their state from
-// the device – over the hub's cursor pages.
+// The linked pull requests of a workgroup or of one task (KOR-48): loaded newest first (`core/pulls/links.ts`) by
+// `useLinks`, which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab share, and shown by
+// `LinkList` in the task's tab: one `PullRow` each, the load state (`LinkState`: the load error with "Try again", the
+// loading and the empty text), and "Load more" while the hub has further pages. The rows are a `WindowedList` (ADR-086
+// section 1, list `task.pulls`): at most `MAX_ROWS` rendered – and only the rendered rows read their state from the
+// device – over the hub's cursor pages.
 import { useCallback, useEffect, useMemo } from 'react';
 import { loadLinks } from '../../core/pulls/links';
-import { linkList, listKey, type PullLink } from '../../core/pulls/state';
+import { type LinkList as LinkListState, linkList, listKey, type PullLink } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -15,6 +16,7 @@ import { useAppEnv } from '../shell/context';
 import { PullRow } from './PullRow';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-300 px-4';
+const ROW = 'min-w-0 px-3 py-2 [&:has([role=menu])]:[content-visibility:visible]';
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
 export function selectLinks(key: string) {
@@ -29,57 +31,39 @@ export function selectLinks(key: string) {
   };
 }
 
-/** What a row shows. */
-interface LinkEntry {
-  readonly org: string;
-  readonly link: PullLink;
-  readonly writer: boolean;
-  readonly showTask: boolean;
+/** A loaded list of links with what reads it again. */
+export interface Links {
+  readonly list: LinkListState;
+  readonly items: readonly PullLink[];
+  /** The next page of the hub (nothing while a page loads or none is left). */
+  readonly more: () => void;
+  /** The first page again ("Try again"). */
+  readonly reload: () => void;
 }
 
-function LinkRow({ item }: { readonly item: LinkEntry }) {
-  return <PullRow org={item.org} link={item.link} writer={item.writer} showTask={item.showTask} />;
-}
-
-const linkKey = (entry: LinkEntry) => `${entry.link.epoch} ${entry.link.tag}`;
-
-export function LinkList({
-  org,
-  wg,
-  task,
-  writer,
-}: {
-  readonly org: string;
-  readonly wg: string;
-  /** Only the links of this task (the task's panel). */
-  readonly task: string | null;
-  readonly writer: boolean;
-}) {
+/** The links of `wg` (of one task with `task`), the first page loaded when the list is shown (module comment). */
+export function useLinks(org: string, wg: string, task: string | null): Links {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
   const key = listKey(wg, task);
   const list = useStore((state) => linkList(state.pulls, key), app.store);
   const select = useMemo(() => selectLinks(key), [key]);
   const items = useStore(select, app.store);
-  const entries = useMemo(
-    () => items.map((link): LinkEntry => ({ org, link, writer, showTask: task === null })),
-    [items, org, writer, task],
-  );
   const more = useCallback(() => void loadLinks(app.tasks, org, wg, task, true), [app, org, wg, task]);
-  useEffect(() => {
-    void loadLinks(app.tasks, org, wg, task);
-  }, [app, org, wg, task]);
+  const reload = useCallback(() => void loadLinks(app.tasks, org, wg, task), [app, org, wg, task]);
+  useEffect(() => reload(), [reload]);
+  return { list, items, more, reload };
+}
+
+/** The load error with "Try again", the loading text before the first page, and the empty text of a read list. */
+export function LinkState({ links, empty }: { readonly links: Links; readonly empty: string }) {
+  const { t, error } = useI18n();
+  const { list, items } = links;
   return (
-    <div className="flex flex-col gap-2">
+    <>
       {list.status === 'error' && (
         <div className="flex flex-col gap-2" role="alert" data-testid="pulls.error.list" data-code={list.code!}>
           <p className="text-sm text-red-800">{t('pulls.load-failed', { reason: error(list.code!).title })}</p>
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => void loadLinks(app.tasks, org, wg, task)}
-            data-testid="pulls.reload"
-          >
+          <button type="button" className={BUTTON} onClick={links.reload} data-testid="pulls.reload">
             {t('pulls.reload')}
           </button>
         </div>
@@ -91,11 +75,51 @@ export function LinkList({
       )}
       {list.status === 'ready' && items.length === 0 && (
         <p className="text-sm text-gray-700" data-testid="pulls.empty">
-          {t(task === null ? 'pulls.empty' : 'pulls.empty.task')}
+          {empty}
         </p>
       )}
+    </>
+  );
+}
+
+/** What a row shows. */
+export interface LinkEntry {
+  readonly org: string;
+  readonly link: PullLink;
+  readonly writer: boolean;
+  readonly showTask: boolean;
+}
+
+export function LinkRow({ item }: { readonly item: LinkEntry }) {
+  return <PullRow org={item.org} link={item.link} writer={item.writer} showTask={item.showTask} />;
+}
+
+export const linkKey = (entry: LinkEntry) => `${entry.link.epoch} ${entry.link.tag}`;
+
+/** The links of one task (the task's tab "Pull requests"). */
+export function LinkList({
+  org,
+  wg,
+  task,
+  writer,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly task: string;
+  readonly writer: boolean;
+}) {
+  const { t } = useI18n();
+  const links = useLinks(org, wg, task);
+  const { list, items } = links;
+  const entries = useMemo(
+    () => items.map((link): LinkEntry => ({ org, link, writer, showTask: false })),
+    [items, org, writer],
+  );
+  return (
+    <div className="flex flex-col gap-2">
+      <LinkState links={links} empty={t('pulls.empty.task')} />
       <WindowedList
-        listId={task === null ? 'pulls' : 'task.pulls'}
+        listId="task.pulls"
         items={entries}
         getKey={linkKey}
         Row={LinkRow}
@@ -105,11 +129,13 @@ export function LinkList({
         maxRows={MAX_ROWS}
         testId="pulls.list"
         testIds={{ loadMore: 'pulls.more' }}
-        className="flex flex-col"
-        rowHeight="lg"
+        className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+        rowHeight="md"
+        // a row whose action menu is open (`ActionGroup`) paints beyond its own box (as in `FullListPage`)
+        rowClassName={ROW}
         hasMore={list.nextCursor !== null}
         loading={list.status === 'loading'}
-        onLoadMore={more}
+        onLoadMore={links.more}
       />
     </div>
   );

@@ -1,23 +1,32 @@
-// One linked pull request (KOR-48, ADR-084; the workgroup's "Pull requests" view and the task's panel): the pull
-// request (`owner/name#n` and its title, or "details unavailable" for a link whose body is missing or does not open),
-// which GitHub account opened it ("Opened by <login>": the task owner's own account or a company account, ADR-113,
-// ADR-636), its state (open, draft, merged, closed - for a link the hub knows as merged or closed its outcome, without
-// a device read, contracts/changes/PR-LINKS.md) and for an open one the conflict state ("Conflict", "Being
-// checked" – never "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the
-// task it is linked to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54, ADR-504:
-// "Not mergeable" with what to rename, the new migrations, late IDs, other pull requests taking the same number or ID),
-// the task's newest review verdict with its head (marked when the head has moved on since), and the controls:
+// One linked pull request (KOR-48, ADR-084; the workgroup's "Pull requests" pages and the task's tab), a calm row
+// (ADR-796, calm pages WP-6): what a person needs to see at once on two short lines, the rest behind "Details".
+//
+// The first line: the state in words with its tone (open, draft, merged, closed - for a link the hub knows as merged or
+// closed its outcome, without a device read, contracts/changes/PR-LINKS.md - or what keeps it from being known: being
+// read, not readable, the reason of a failed read), for an open one the conflict state ("Conflict", "Being checked" –
+// never "No conflict" before GitHub computed it – or "No conflict"), the pull request `owner/name#n` as the link to
+// GitHub (https only; "details unavailable" for a link whose body is missing or does not open) and its title, and the
+// actions (`ActionGroup`, C13):
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
 //   prompts to the task; a fork's pull request says that the button is not available there;
-// - "Check again" reads the state once more;
-// - a request the device refused with `github_not_connected` offers "Connect GitHub" right in the row (E-05), then
-//   reads again;
-// - "Unlink" for a link a person made (users with write access to the workgroup);
-// - "Who worked on it" (ADR-650, `Involved`): every task and session that took part in the pull request;
-// - the auto-merge line as the hub decided it and, for writers, "Auto-merge settings" (ADR-695, `AutoMerge.tsx`).
+// - "Check again" (reads the state once more) in the quiet menu, and "Unlink" for a link a person made (users with
+//   write access to the workgroup) apart in it, in the danger tone.
 //
-// Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The row stacks on a phone.
+// The second line: the task it is linked to (the workgroup's pages), the migration check in one sentence (HOT-54,
+// ADR-504: "Not mergeable" or the new migrations), the task's newest review verdict with its head (marked when the head
+// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), and "Details".
+//
+// "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
+// account or a company account, ADR-113, ADR-636), the migration check in full (what to rename, the new migrations,
+// late IDs, other pull requests taking the same number or ID), the auto-merge settings for writers, and "Who worked on
+// it" (ADR-650, `Involved`).
+//
+// What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
+// sentence for a fork, "Connect GitHub" right in the row for a read the device refused with `github_not_connected`
+// (E-05, then it reads again), and the feedback of an action.
+//
+// Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { pullLabel } from '../../core/pulls/address';
@@ -26,9 +35,13 @@ import { linkErrorCode, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
 import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
 import type { MigrationCheck } from '../../core/pulls/checks';
-import { canFix, endedOf, isMigrationId, migrationNumber, stateOf } from '../../core/pulls/view';
+import { canFix, endedOf, isMigrationId, migrationNumber, type PullDisplay, stateOf } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
+import { type Action as RowAction, ActionGroup } from '../calm/ActionGroup';
+import { Disclosure } from '../calm/Disclosure';
+import { StateLabel } from '../calm/StateLabel';
+import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useReason } from '../settings/sections/github/reason';
@@ -37,24 +50,22 @@ import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { Involved } from './Involved';
 
-const BUTTON = 'min-h-11 rounded px-4 disabled:opacity-50';
-const PRIMARY = `${BUTTON} bg-blue-700 text-white`;
-const SECONDARY = `${BUTTON} border border-gray-300`;
-
-const STATE_BADGE: Readonly<Record<string, string>> = {
-  open: 'bg-green-100 text-green-900',
-  draft: 'bg-gray-200 text-gray-800',
-  merged: 'bg-purple-100 text-purple-900',
-  closed: 'bg-red-100 text-red-900',
+/** The tone of a state word: what is fine is green, what needs a person red, what is not known yet neutral. */
+const STATE_TONE: Readonly<Record<string, Tone>> = {
+  open: 'neutral',
+  draft: 'neutral',
+  merged: 'good',
+  closed: 'neutral',
+  checking: 'busy',
+  failed: 'bad',
+  missing: 'warn',
 };
 
-const CONFLICT_BADGE: Readonly<Record<string, string>> = {
-  conflict: 'bg-red-100 text-red-900',
-  checking: 'bg-amber-100 text-amber-900',
-  clean: 'bg-green-100 text-green-900',
-};
+const CONFLICT_TONE: Readonly<Record<string, Tone>> = { conflict: 'bad', checking: 'warn', clean: 'good' };
 
 type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
+
+const LINK = 'inline-flex min-h-11 min-w-0 items-center break-words text-blue-800 underline';
 
 function TaskLink({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();
@@ -67,7 +78,7 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
         : t('pulls.task.unverifiable', { code: title.code });
   return (
     <Link
-      className="inline-flex min-h-11 items-center break-words text-blue-800 underline"
+      className={`-my-3 ${LINK}`}
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
@@ -84,13 +95,32 @@ const findingText = (code: string, free: number | null): string => {
   return isMigrationId(free) ? `${code}-id` : code;
 };
 
-/** The migration check of an open pull request (HOT-54, ADR-504 section 6): "not mergeable" with the findings, or
- * its new migrations (a late one with the ID it applies after on existing databases), and the other pull requests that
- * take one of its numbers or IDs. A finding with a suggested ID and an overlap on an ID have their own texts. */
+/** Whether the migration check of a pull request says anything: blocked, or new migrations. */
+const shownCheck = (check: MigrationCheck | null): check is MigrationCheck =>
+  check !== null && (check.blocked || check.added.length > 0);
+
+const numbersOf = (check: MigrationCheck): string =>
+  check.added.map((item) => `${item.series} ${migrationNumber(item.version)}`).join(', ');
+
+/** The migration check in one sentence on the row's second line: "not mergeable", or its new migrations. */
+function MigrationSummary({ check }: { readonly check: MigrationCheck }) {
+  const { t } = useI18n();
+  return check.blocked ? (
+    <span data-testid="pulls.migrations.summary" data-blocked="yes">
+      <StateLabel label={t('pulls.migrations.blocked')} tone="bad" code="blocked" testId="pulls.migrations.state" />
+    </span>
+  ) : (
+    <span data-testid="pulls.migrations.summary" data-blocked="no">
+      {t('pulls.migrations.ok', { numbers: numbersOf(check) })}
+    </span>
+  );
+}
+
+/** The migration check in full (HOT-54, ADR-504 section 6), in the row's details: "not mergeable" with the findings,
+ * or its new migrations (a late one with the ID it applies after on existing databases), and the other pull requests
+ * that take one of its numbers or IDs. A finding with a suggested ID and an overlap on an ID have their own texts. */
 function MigrationLines({ check }: { readonly check: MigrationCheck }) {
   const { t } = useI18n();
-  if (!check.blocked && check.added.length === 0) return null;
-  const numbers = check.added.map((item) => `${item.series} ${migrationNumber(item.version)}`).join(', ');
   const late = check.added.flatMap(({ series, version, late: after }) =>
     after === undefined ? [] : [{ series, version, after }],
   );
@@ -100,11 +130,9 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
       data-testid="pulls.migrations"
       data-blocked={check.blocked ? 'yes' : 'no'}
     >
-      {check.blocked ? (
-        <span className="self-start rounded bg-red-100 px-2 text-red-900">{t('pulls.migrations.blocked')}</span>
-      ) : (
-        <span className="text-gray-700">{t('pulls.migrations.ok', { numbers })}</span>
-      )}
+      <span className={check.blocked ? 'font-medium text-red-800' : 'text-gray-700'}>
+        {check.blocked ? t('pulls.migrations.blocked') : t('pulls.migrations.ok', { numbers: numbersOf(check) })}
+      </span>
       {!check.blocked &&
         late.map((item) => (
           <p key={`late/${item.series}/${item.version}`} className="text-gray-700" data-testid="pulls.migrations.late">
@@ -131,7 +159,7 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
       {check.overlaps.map((item) => (
         <p
           key={`${item.number}/${item.series}/${item.version}`}
-          className="text-amber-900"
+          className="text-yellow-800"
           data-testid="pulls.migrations.overlap"
         >
           {t(isMigrationId(item.version) ? 'pulls.migrations.overlap-id' : 'pulls.migrations.overlap', {
@@ -149,16 +177,82 @@ function MigrationLines({ check }: { readonly check: MigrationCheck }) {
 function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly applies: boolean | null }) {
   const { t } = useI18n();
   return (
-    <p
-      className={`text-sm ${verdict.outcome === 'passed' ? 'text-green-800' : 'text-red-800'}`}
+    <span
+      className="inline-flex min-w-0 flex-wrap items-center gap-x-2"
       data-testid="pulls.verdict"
       data-outcome={verdict.outcome}
       data-head={verdict.head}
       data-applies={applies === null ? '' : applies ? 'yes' : 'no'}
     >
-      {t(`pulls.verdict.${verdict.outcome}`, { head: verdict.head.slice(0, 7) })}
-      {applies === false && <span className="block text-gray-700">{t('pulls.verdict.outdated')}</span>}
-    </p>
+      <StateLabel
+        label={t(`pulls.verdict.${verdict.outcome}`, { head: verdict.head.slice(0, 7) })}
+        tone={applies === false ? 'neutral' : verdict.outcome === 'passed' ? 'good' : 'bad'}
+        code={verdict.outcome}
+        testId="pulls.verdict.state"
+      />
+      {applies === false && <span className="text-gray-700">{t('pulls.verdict.outdated')}</span>}
+    </span>
+  );
+}
+
+/** The state in words with its tone (module comment); `data-at` is the hub's time of an outcome. */
+function StateWord({ display }: { readonly display: PullDisplay }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  const state = stateOf(display);
+  return (
+    <span
+      className="inline-flex shrink-0"
+      data-testid="pulls.state"
+      data-state={state}
+      data-at={display.kind === 'ended' ? display.at : undefined}
+    >
+      <StateLabel
+        label={
+          display.kind === 'failed'
+            ? t('pulls.state.failed', { reason: reason(display.code) })
+            : t(`pulls.state.${state}`)
+        }
+        tone={STATE_TONE[state] ?? 'neutral'}
+        code={state}
+        testId="pulls.state.label"
+      />
+    </span>
+  );
+}
+
+/** The pull request: `owner/name#n` as the link to GitHub where its address is known, and its title once read. */
+function PullName({ link, display }: { readonly link: PullLink; readonly display: PullDisplay }) {
+  const { t } = useI18n();
+  const { pull } = link;
+  const url = display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
+  const name = (
+    <span className="break-all font-mono text-sm" data-testid="pulls.name">
+      {pull === null ? t('pulls.unavailable') : pullLabel(pull)}
+    </span>
+  );
+  return (
+    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3">
+      {url === null ? (
+        name
+      ) : (
+        <a
+          className={`-my-3 ${LINK}`}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t('pulls.github.named', { name: pullLabel(pull!) })}
+          data-testid="pulls.github"
+        >
+          {name}
+        </a>
+      )}
+      {display.kind === 'found' && (
+        <span className="min-w-0 break-words font-medium" data-testid="pulls.title">
+          {display.title}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -172,7 +266,7 @@ export function PullRow({
   readonly link: PullLink;
   /** The user may write in the link's workgroup (prompts to the task, link and unlink). */
   readonly writer: boolean;
-  /** Name the linked task (the workgroup's view; not inside the task's own panel). */
+  /** Name the linked task (the workgroup's pages; not inside the task's own tab). */
   readonly showTask: boolean;
 }) {
   const { app } = useAppEnv();
@@ -195,10 +289,39 @@ export function PullRow({
   };
   const state = stateOf(display);
   const conflict = display.kind === 'found' || display.kind === 'kept' ? display.conflict : null;
-  const url = display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
+  const migrations = display.kind === 'found' ? display.migrations : null;
+  const primary: RowAction | undefined = canFix(display, writer)
+    ? {
+        id: 'fix',
+        label: t('pulls.fix'),
+        disabled: busy,
+        onSelect: () =>
+          void run(() => fixConflicts(app.tasks, task, pull!, { org, wg }), sendErrorCode, { kind: 'sent' }),
+        testId: 'pulls.fix',
+      }
+    : undefined;
+  const more: RowAction[] =
+    pull !== null && display.kind !== 'checking'
+      ? [{ id: 'recheck', label: t('pulls.recheck'), onSelect: recheck, testId: 'pulls.recheck' }]
+      : [];
+  const destructive: RowAction[] =
+    writer && link.linkedBy !== null
+      ? [
+          {
+            id: 'unlink',
+            label: t('pulls.unlink'),
+            disabled: busy,
+            onSelect: () => void run(() => unlinkPull(app.tasks, link), linkErrorCode, { kind: 'idle' }),
+            testId: 'pulls.unlink',
+          },
+        ]
+      : [];
+  const notConnected =
+    (display.kind === 'failed' && display.code === 'github_not_connected') ||
+    (display.kind === 'kept' && display.failed === 'github_not_connected');
   return (
     <div
-      className="flex min-w-0 flex-col gap-2 border-b border-gray-100 px-2 py-3"
+      className="flex min-w-0 flex-col gap-1"
       data-testid="pulls.item"
       data-pull={pull === null ? '' : pullLabel(pull)}
       data-task={task}
@@ -206,133 +329,83 @@ export function PullRow({
       data-conflict={conflict ?? ''}
       data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'device' : ''}
     >
-      <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-        <span className="break-all font-mono" data-testid="pulls.name">
-          {pull === null ? t('pulls.unavailable') : pullLabel(pull)}
-        </span>
-        {display.kind === 'found' && (
-          <span className="break-words" data-testid="pulls.title">
-            {display.title}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        {pull !== null && <StateWord display={display} />}
+        {conflict !== null && (
+          <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
+            <StateLabel
+              label={t(`pulls.conflict.${conflict}`)}
+              tone={CONFLICT_TONE[conflict]!}
+              code={conflict}
+              testId="pulls.conflict.label"
+            />
           </span>
         )}
+        <PullName link={link} display={display} />
+        {(primary !== undefined || more.length + destructive.length > 0) && (
+          <ActionGroup
+            {...(primary !== undefined && { primary })}
+            more={more}
+            destructive={destructive}
+            label={t('pulls.actions', { name: pull === null ? t('pulls.unavailable') : pullLabel(pull) })}
+            testId="pulls.actions"
+          />
+        )}
       </div>
-      {display.kind === 'found' && display.openedBy !== null && (
-        <p className="break-all text-sm text-gray-700" data-testid="pulls.opened-by">
-          {t('pulls.opened-by', { login: display.openedBy })}
-        </p>
-      )}
-      {pull === null && (
-        <p className="text-sm text-gray-700" data-testid="pulls.unavailable" data-code={link.code!}>
-          {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}
-        </p>
-      )}
-      {pull !== null && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span
-            className={`rounded px-2 ${STATE_BADGE[state] ?? 'bg-gray-100 text-gray-800'}`}
-            data-testid="pulls.state"
-            data-state={state}
-            data-at={display.kind === 'ended' ? display.at : undefined}
-          >
-            {display.kind === 'failed'
-              ? t('pulls.state.failed', { reason: reason(display.code) })
-              : t(`pulls.state.${state}`)}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
+        {display.kind === 'kept' && !display.current && display.failed === null && (
+          <span data-testid="pulls.kept-updating" data-at={display.at}>
+            {t('pulls.kept.updating')}
           </span>
-          {display.kind === 'kept' && !display.current && display.failed === null && (
-            <span className="text-gray-700" data-testid="pulls.kept-updating" data-at={display.at}>
-              {t('pulls.kept.updating')}
-            </span>
-          )}
-          {display.kind === 'kept' && display.failed !== null && (
-            <span className="text-gray-700" data-testid="pulls.kept-failed" data-code={display.failed}>
-              {t('pulls.state.failed', { reason: reason(display.failed) })}
-            </span>
-          )}
-          {display.kind === 'missing' && (
-            <span className="text-gray-700" data-testid="pulls.missing" data-code={display.code}>
-              {t(`pulls.missing.${display.code}`)}
-            </span>
-          )}
-          {conflict !== null && (
-            <span
-              className={`rounded px-2 ${CONFLICT_BADGE[conflict]}`}
-              data-testid="pulls.conflict"
-              data-conflict={conflict}
-            >
-              {t(`pulls.conflict.${conflict}`)}
-            </span>
-          )}
-          {url !== null && (
-            <a
-              className="inline-flex min-h-11 items-center text-blue-800 underline"
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="pulls.github"
-            >
-              {t('pulls.github')}
-            </a>
-          )}
-          {showTask && <TaskLink org={org} task={task} />}
-        </div>
-      )}
-      {pull === null && showTask && (
-        <div className="text-sm">
-          <TaskLink org={org} task={task} />
-        </div>
-      )}
+        )}
+        {display.kind === 'kept' && display.failed !== null && (
+          <span data-testid="pulls.kept-failed" data-code={display.failed}>
+            {t('pulls.state.failed', { reason: reason(display.failed) })}
+          </span>
+        )}
+        {display.kind === 'missing' && (
+          <span data-testid="pulls.missing" data-code={display.code}>
+            {t(`pulls.missing.${display.code}`)}
+          </span>
+        )}
+        {pull === null && (
+          <span data-testid="pulls.unavailable" data-code={link.code!}>
+            {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}
+          </span>
+        )}
+        {showTask && <TaskLink org={org} task={task} />}
+        {shownCheck(migrations) && <MigrationSummary check={migrations} />}
+        {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
+        <AutoMergeBlock link={link} writer={writer} part="line" />
+        <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
+          <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
+            {display.kind === 'found' && display.openedBy !== null && (
+              <p className="break-all text-gray-700" data-testid="pulls.opened-by">
+                {t('pulls.opened-by', { login: display.openedBy })}
+              </p>
+            )}
+            {shownCheck(migrations) && <MigrationLines check={migrations} />}
+            <AutoMergeBlock link={link} writer={writer} part="settings" />
+            <Involved org={org} link={link} />
+          </div>
+        </Disclosure>
+      </div>
       {fixed !== null && (
         <p role="status" className="text-sm text-green-800" data-testid="pulls.fixed" data-commit={fixed.commit}>
           {t('pulls.fixed', { commit: fixed.commit.slice(0, 7) })}
         </p>
       )}
-      {display.kind === 'found' && display.migrations !== null && <MigrationLines check={display.migrations} />}
-      {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
-      <AutoMergeBlock link={link} writer={writer} />
       {display.kind === 'found' && display.conflict === 'conflict' && display.fork && (
         <p className="text-sm text-gray-700" data-testid="pulls.fork">
           {t('pulls.fork')}
         </p>
       )}
-      {((display.kind === 'failed' && display.code === 'github_not_connected') ||
-        (display.kind === 'kept' && display.failed === 'github_not_connected')) && (
+      {notConnected && (
         <div className="flex flex-col gap-2" data-testid="pulls.connect">
           <p className="text-sm">{t('pulls.connect')}</p>
           <GithubConnect onConnected={recheck} />
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        {canFix(display, writer) && (
-          <button
-            type="button"
-            className={PRIMARY}
-            disabled={busy}
-            onClick={() =>
-              void run(() => fixConflicts(app.tasks, task, pull!, { org, wg }), sendErrorCode, { kind: 'sent' })
-            }
-            data-testid="pulls.fix"
-          >
-            {t('pulls.fix')}
-          </button>
-        )}
-        {pull !== null && display.kind !== 'checking' && (
-          <button type="button" className={SECONDARY} onClick={recheck} data-testid="pulls.recheck">
-            {t('pulls.recheck')}
-          </button>
-        )}
-        {writer && link.linkedBy !== null && (
-          <button
-            type="button"
-            className={SECONDARY}
-            disabled={busy}
-            onClick={() => void run(() => unlinkPull(app.tasks, link), linkErrorCode, { kind: 'idle' })}
-            data-testid="pulls.unlink"
-          >
-            {t('pulls.unlink')}
-          </button>
-        )}
-      </div>
-      <Involved org={org} link={link} />
       {action.kind === 'sent' && (
         <p role="status" className="text-sm text-green-800" data-testid="pulls.fix.sent">
           {t('pulls.fix.sent')}
