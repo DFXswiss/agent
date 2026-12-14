@@ -47,7 +47,14 @@ import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
-import { idOf } from '../core/log/world';
+import { actor, idOf, T0 } from '../core/log/world';
+import {
+  asked,
+  account as hubRow,
+  answer as hubAnswer,
+  SUMMARY as HUB_SUMMARY,
+  variant,
+} from '../core/subscriptions/answer';
 import { at, record } from '../core/attention/rows';
 import { sealedRow } from '../core/pulls/rows';
 import { WEB_DIR } from '../helpers';
@@ -471,6 +478,8 @@ describe('situation view', () => {
         subscription_requests: count,
       }));
     };
+    // on purpose without `GET /v1/me/subscriptions/summary`: the fallback, the list follows the browser statuses (the
+    // hub's set `owner_requests` is the next test's)
     // only the subscription asks: the list is not empty, the tile counts it (0 tasks of the summary + the hub's 1), the
     // sum of the open tasks does not (it is no task)
     const t = await world();
@@ -548,6 +557,86 @@ describe('situation view', () => {
     cleanupAll();
     mount(differs, `/o/${differs.org}?show=decision`);
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
+  });
+
+  it('lists in "Needs a decision" exactly the subscriptions the hub names in `owner_requests` of its summary', async () => {
+    const [NAMED, UNNAMED] = ['0190f000-0000-7000-8000-0000000006c1', '0190f000-0000-7000-8000-0000000006c2'];
+    const since = (hours: number) => new Date(T0 - hours * 3_600_000).toISOString();
+    /** Two records whose needs name a blocker, seen differently by the browser and by the hub, as the hub can send
+     *  them: `NAMED` does not verify in the browser (an author that is no writer), so its status asks nobody, but the
+     *  hub verifies and names it; `UNNAMED` opens with a check needed, but the hub does not verify it, so it names it
+     *  not. `named`: false for an older hub whose summary has no `owner_requests`. */
+    const apart = async (named: boolean) => {
+      const w = await world();
+      w.client.on('GET /v1/me/subscriptions', () => ({
+        subscriptions: [NAMED, UNNAMED].map((id, index) => ({
+          id,
+          owner_id: 'x',
+          primary: false,
+          version: 1,
+          epoch: 1,
+          created_at: since(48),
+          updated_at: since(48),
+          reading: null,
+          need: { cause: 'provider_refused', blocker: index === 0 ? 'manual' : 'human_check', since: since(index + 1) },
+        })),
+      }));
+      w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: since(48) }] }));
+      const stranger = await actor('no writer');
+      for (const [id, author] of [
+        [NAMED, stranger],
+        [UNNAMED, w.me],
+      ] as const) {
+        const sealed = await storedRecord(
+          w as unknown as CredWorld,
+          'claude_subscription',
+          { kind: 'setup_token', email: null },
+          { id, author },
+        );
+        w.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
+      }
+      // the hub's rows: both own records, in its order; it names only the one it verifies
+      const general = variant(T0, [hubRow(NAMED), hubRow(UNNAMED, { verdict: 'unverifiable' })]);
+      // the summary answers once the test lets it (`release`), so the list is seen first without it
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      w.client.on(HUB_SUMMARY, async () => {
+        await gate;
+        return named ? asked(T0, [NAMED], general) : hubAnswer(T0, general);
+      });
+      const across = w.client.routes.get('GET /v1/me/attention/summary')!;
+      w.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+        ...((await across(body, target)) as object),
+        subscription_requests: named ? 1 : 0,
+      }));
+      cleanupAll();
+      mount(w, `/o/${w.org}?show=decision`);
+      // before the summary: both records opened, the list follows the browser statuses (the fallback): only `UNNAMED`
+      await waitFor(() => expect(w.client.of(HUB_SUMMARY)).toHaveLength(1));
+      await waitFor(() => expect(shown()).toEqual([UNNAMED]));
+      return { w, release };
+    };
+    const shown = () =>
+      within(screen.getByTestId('attention.subscriptions'))
+        .getAllByTestId('attention.subscription')
+        .map((node) => node.dataset.key);
+
+    // the hub names `NAMED`: it is listed although its status in the browser asks nobody, and `UNNAMED`, whose status
+    // asks, is left out - the list holds exactly the hub's keys, beside the tile's number of the hub
+    const hub = await apart(true);
+    hub.release();
+    await waitFor(() => expect(shown()).toEqual([NAMED]));
+    await waitFor(() => expect(screen.getByTestId('overview.count.decision')).toHaveAttribute('data-count', '1'));
+    expect(shown()).toEqual([NAMED]);
+
+    // the fallback, and only it: an older hub whose summary has no `owner_requests` keeps the rows whose browser
+    // status asks
+    const older = await apart(false);
+    older.release();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(shown()).toEqual([UNNAMED]);
   });
 
   it('shows at most three subscriptions above the tasks of "Needs a decision" and counts only tasks in "Show all"', async () => {

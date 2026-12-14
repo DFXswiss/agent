@@ -139,8 +139,9 @@ export function HomeScreen() {
   const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);
   // the hub's number of the list's tasks in this organization: what "Show all {n}" names and its sub-page lists
   const tasks = tileSplit(show, org, across)?.here ?? null;
-  // the subscriptions that need their owner, the longest waiting first: the first ones stand above the tasks - the
-  // ones the hub names in `owner_requests` of its summary, by the rule its tile's number follows (`ownerAsks`)
+  // the subscriptions that need their owner, the longest waiting first: the first ones stand above the tasks
+  // the list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`)
+  // the tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names
   const named = summary.summary?.asking ?? null;
   const asking = owned === null ? [] : ownerRequests(owned, named);
   // below the heading of the list: what the shown situation means (its hint), and the split where it differs

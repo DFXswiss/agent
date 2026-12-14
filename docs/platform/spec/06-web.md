@@ -1032,7 +1032,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
      they are no task; at most three of them there, then the link "Show all {n} subscriptions that need you" to this
      page with the hub's number, `attention.subscriptions.all`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
-     They are the rows whose key the hub names in `owner_requests` of its summary, the rule of the tile's number (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
+     The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
+     The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
      The page is the
      overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
      subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
