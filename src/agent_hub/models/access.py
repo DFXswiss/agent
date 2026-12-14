@@ -41,6 +41,18 @@ on, why it leaves it and until when that is used up (`Reader.former`, `cause.for
 renders the continuation sentence from. A decision made again locks the task rows before the lock of the audit
 chain (`decide_again`).
 
+**The hold by urgency** (ADR-1148, feature `urgency_quota_pause`; `agent_hub.urgency`). After the walk the rule
+`urgency.rule.judge` is asked (`_over`), with the session as it judges it (`_subject`: its task's urgency,
+`Facts.urgency`; the source of the walk's order and whether that waits of its own; the hosted orchestrator; the variant
+of the figure by the model it runs on a subscription; the verified platform state for the organization's figure,
+`Facts.verified`). A held order keeps the walk's access (kind, source, key) and waits until the hub's next look
+(`urgency.rule.HOLD_NEXT`, kept while it lies ahead, `recheck`) without the choice of DFX access, with the reason
+`urgency_hold`: a hold never moves a session to another access, and the runner carries it out as every wait. A decision
+whose verdict begins or ends a hold is recorded (`Judged.changed`), and the hold is written in the transaction that
+records the order, under the task's row lock and before the wait of the session (`_held`, `urgency.store.record`). The
+look of the periodic review (`changes`) judges the same, without a lock. While the feature is off nothing is held and
+every order is the walk's (an open hold ends at the next decision, cause `switch_off`).
+
 **The order between the kinds** (ADR-818 section 2; moved from `agent_runner.model.access.plan`, `_steps` and
 `selection.order`, unchanged): `plan(preference)` - `auto` walks the own subscription, the own API key, the
 organization's subscriptions (`operator`) and DFX access (`platform`), `subscription` the own subscription and the
@@ -171,6 +183,8 @@ from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Shared, released_in
 from agent_hub.subscriptions.store import reading_of
+from agent_hub.urgency import rule as urgency
+from agent_hub.urgency import store as urgency_store
 from agent_hub.usage.binding import online_window
 
 Connection = psycopg.Connection[Any]
@@ -807,6 +821,13 @@ class Facts:
     relay_served: bool = False
     """For a task pinned to a relayed family: the central model relay serves the session now (`relay.deployed`); False
     for every other session."""
+    urgency: str = "normal"
+    """The urgency of the session's task (`hub.task.urgency`): the threshold of the hold by urgency (ADR-1148,
+    `urgency.rule.THRESHOLDS`)."""
+    verified: Verified | None = field(default=None, repr=False, compare=False)
+    """How the verified platform state is read for the figure of the organization (`urgency.rule.judge`) - for every
+    device, because the figure counts the operator's token files of a granted organization whatever device the session
+    is on; read only when the rule needs a figure. None: no platform state (no token files in the figure)."""
 
 
 LOGS_READ = (
@@ -877,7 +898,7 @@ SESSION = (
     " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
     " " + LOGS_READ + ", c.agent_program, c.provider_family, c.access_kind,"
     " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
-    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL"
+    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL, t.urgency"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
@@ -972,6 +993,8 @@ def facts_of(
         unavailable=held.unavailable or limited,
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
         relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
+        urgency=row[23],
+        verified=read,
     )
 
 
@@ -1356,6 +1379,8 @@ def decide(
         former = reader.former(current)
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
+        # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
+        _held(connection, task, judged)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
         if notices is not None:
             notices.extend(found)
@@ -1375,6 +1400,74 @@ class Judged:
     since: datetime | None
     holds: bool
     changed: bool
+    subject: urgency.Subject | None = None
+    """The session as the rule of the hold by urgency judged it (None for an order that holds as it is)."""
+    verdict: urgency.Verdict | None = None
+    """The rule's verdict (`urgency.rule.judge`): `differs` when a hold begins or ends with this order."""
+
+
+def _held(connection: Connection, task: TaskRow | None, judged: Judged) -> None:
+    """Write the hold by urgency that begins or ends with the recorded order (ADR-1148 section 6 point 4), in the
+    transaction that records it and under the task's row lock: the row the decision made again locked (`task`), else
+    - a placement - the row its caller holds already (`agent_hub.sessions.lifecycle`: every caller of `place` holds
+    the task row or has just created it), which `lock_task` takes again without waiting, so no lock is taken after the
+    lock of the audit chain that another transaction could hold the other way round."""
+    if judged.verdict is None or judged.subject is None or not judged.verdict.differs:
+        return
+    held = task or lock_task(connection, judged.subject.task)
+    assert held is not None  # the session's task exists (`SESSION` joins it)
+    urgency_store.record(connection, held, judged.subject, judged.verdict)
+
+
+def _orchestrator(connection: Connection, facts: Facts) -> bool:
+    """The session's effective rights profile is the built-in `orchestrator`, the hosted orchestrator's (ADR-320) -
+    also while no organization's subscriptions serve it (`pool_org` None). Asked for a session of any depth: the rule
+    never holds a subagent anyway."""
+    profile = effective(connection, facts.session)
+    return profile is not None and profile.name == ORCHESTRATOR
+
+
+def _subject(
+    connection: Connection, facts: Facts, reader: Reader, hosted: UUID | None, order: Order
+) -> urgency.Subject:
+    """The session as the rule of the hold by urgency judges it (ADR-1148 section 2), with the order the walk gave
+    it: its source, whether it waits of its own, and the variant of the figure by the model it runs on a subscription
+    (`Reader.model`, as `Scope.family` ranks the candidates). Whether it is the hosted orchestrator is asked only for an
+    order on the organization's subscriptions, the only one the rule could hold."""
+    assert facts.task is not None  # `SESSION` joins the task
+    model = reader.model()
+    pooled = order.source in urgency.POOLED
+    return urgency.Subject(
+        session=facts.session,
+        task=facts.task,
+        org=reader.org,
+        depth=facts.depth,
+        hosted=hosted is not None or (pooled and _orchestrator(connection, facts)),
+        obeys=facts.obeys,
+        urgency=facts.urgency,
+        fable=model is not None and quotas.model_family(model) == quotas.FABLE,
+        source=order.source,
+        waits=order.wait_until is not None,
+        now=facts.now,
+        waiting=facts.waiting,
+    )
+
+
+def _no_platform(_connection: Connection) -> PlatformState | None:
+    return None
+
+
+def _over(
+    connection: Connection, facts: Facts, subject: urgency.Subject, order: Order
+) -> tuple[Order, urgency.Verdict]:
+    """The rule of the hold by urgency laid over the walk's order (ADR-1148 section 4 point 1): a held order keeps the
+    walk's access (kind, source, key) and waits until the hub's next look, without the choice of DFX access - a hold
+    never moves a session to another access; every other order stays as the walk gave it. While the feature is off
+    nothing is held (an open hold ends, `switch_off`)."""
+    verdict = urgency.judge(connection, subject, on=urgency.enabled(), platform=facts.verified or _no_platform)
+    if not verdict.hold:
+        return order, verdict
+    return Order(order.kind, order.source, order.key, wait_until=verdict.until, reason=urgency.REASON), verdict
 
 
 def _judge(
@@ -1403,11 +1496,14 @@ def _judge(
         locked=locked,
         gateway=_gateway(connection, facts),
     )
-    order = _fixed(facts) or _walked(connection, facts, reader, hosted, runs)
+    walked = _fixed(facts) or _walked(connection, facts, reader, hosted, runs)
+    subject = _subject(connection, facts, reader, hosted, walked)
+    order, verdict = _over(connection, facts, subject, walked)
     if current is not None and _holds(current, order, reader):
         return Judged(order, reader, since, holds=True, changed=False)
     decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
-    return Judged(order, reader, since, holds=False, changed=current is None or tuple(current) != decided)
+    changed = current is None or tuple(current) != decided or verdict.differs
+    return Judged(order, reader, since, holds=False, changed=changed, subject=subject, verdict=verdict)
 
 
 def _fixed(facts: Facts) -> Order | None:

@@ -1,0 +1,393 @@
+"""U-HUB-models (ADR-1148 section 4): the decision of a session's access lays the hold by urgency over the walk.
+
+A held order keeps the walk's access with the wait of the hub's next look and the reason `urgency_hold`, never the
+choice of DFX access; its `until` stands while it lies ahead; the hold is written with the order (no second row, no
+second audit for an unchanged hold); a release restores the walk's order; a real quota wait wins; a raise of the urgency
+through the task route releases at once; the periodic review releases a recovered figure; switched off, every order is
+the walk's."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.config import HubConfig
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.features import Switches
+from agent_hub.models import access, occasions
+from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.scheduler import settings
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import lock_task
+from agent_hub.urgency import rule
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import (
+    FABLE,
+    OPUS,
+    _child,
+    _current,
+    _file,
+    _files,
+    _further,
+    _read,
+    _session,
+    _settings,
+    _task,
+)
+from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.usage.support import window
+
+NEXT = rule.HOLD_NEXT
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _now(keys: Keys) -> datetime:
+    found: datetime = keys.hub.clock()
+    return found
+
+
+def _later(keys: Keys, minutes: float) -> datetime:
+    keys.hub.clock.advance(minutes * 60)
+    return _now(keys)
+
+
+def _used(keys: Keys, record: str, used: float) -> None:
+    """A new reading of the further subscription `record`: its five-hour window `used` percent full."""
+    resets = format_time(_now(keys) + timedelta(hours=3))
+    _read(keys, record, keys.bill.scene.writer.id, [window("five_hour", used, resets)], _now(keys))
+
+
+def _low(keys: Keys, used: float = 95.0) -> str:
+    """The organization's only further subscription, `used` percent of its five hours used: the figure is 5 % by
+    default, below the threshold of `normal` (6 %)."""
+    record = _further(keys, keys.bill.scene.writer.id)
+    _used(keys, record, used)
+    return record
+
+
+def _obeying(keys: Keys, device: Actor | None = None, **columns: Any) -> str:
+    """A main session of a new task on `device` (default: the scene's) whose runner carries out the access orders."""
+    session = _session(keys, device, **columns)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [MODEL_ACCESS_ORDER],
+        session,
+    )
+    return session
+
+
+def _placed(keys: Keys, session: str) -> Order | None:
+    """The placement's decision (`decide_placed`, as `agent_hub.sessions.lifecycle.place`), under the task row the
+    caller of a placement holds."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        task = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
+        assert lock_task(connection, task) is not None
+        return access.decide_placed(connection, session, _now(keys), trigger=access.START)
+
+
+def _again(keys: Keys, session: str, trigger: str = access.TIMER) -> Effects:
+    effects = Effects()
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access.decide_again(connection, [session], _now(keys), trigger=trigger, effects=effects)  # type: ignore[list-item]
+    return effects
+
+
+def _holds(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(urgency, released_at, release_cause)` of every hold of the session, oldest first."""
+    return keys.rows(
+        "SELECT urgency, released_at, release_cause FROM hub.urgency_hold WHERE session_id = %s ORDER BY held_at, id",
+        session,
+    )
+
+
+def _audits(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    return keys.rows(
+        "SELECT action, detail FROM hub.audit WHERE session_id = %s AND action LIKE 'session.urgency_%%' ORDER BY seq",
+        session,
+    )
+
+
+def _decisions(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(trigger, reason, wait)` of every logged decision of the session."""
+    return keys.rows(
+        "SELECT trigger, reason, wait FROM hub.access_decision WHERE session_id = %s ORDER BY seq", session
+    )
+
+
+def _waits(keys: Keys, session: str) -> tuple[Any, ...]:
+    """`(wait_until, dfx_choice)` of the session's row."""
+    return tuple(keys.rows("SELECT wait_until, dfx_choice FROM hub.session WHERE id = %s", session)[0])
+
+
+def _off(keys: Keys) -> None:
+    config: HubConfig = keys.hub.config
+    settings.bind(replace(config, features=Switches("stg")))
+
+
+def test_a_placement_is_held_from_its_start_on_the_walks_access(keys: Keys) -> None:
+    """The held order keeps the walk's access (kind, source, key), waits until the hub's next look, offers no DFX
+    access and names the reason; the hold, its audit and the session's wait are written with the order."""
+    record = _low(keys)
+    session = _obeying(keys)
+    now = _now(keys)
+    order = _placed(keys, session)
+    assert order == Order("subscription", SHARED, record, now + NEXT, False, rule.REASON)
+    current = _current(keys, session)
+    assert current[:5] == (1, "subscription", SHARED, record, {"until": format_time(now + NEXT), "dfx_choice": False})
+    assert current[5] == {"trigger": access.START, "reason": rule.REASON}
+    assert current[6] is True  # a placement that counts: the session is on the subscription, waiting
+    assert _decisions(keys, session) == [
+        (access.START, rule.REASON, {"until": format_time(now + NEXT), "dfx_choice": False})
+    ]
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert [action for action, _detail in _audits(keys, session)] == ["session.urgency_held"]
+    assert _waits(keys, session) == (now + NEXT, False)
+    # the order on the wire, as the runner reads it
+    with keys.hub.pool.connection() as connection:
+        wire = access.orders(connection, [session])[session]
+    assert (wire["kind"], wire["source"], wire["subscription_id"], wire["wait"]) == (
+        "subscription",
+        SHARED,
+        record,
+        {"until": format_time(now + NEXT), "dfx_choice": False},
+    )
+    assert wire["cause"]["reason"] == rule.REASON
+
+
+def test_an_unchanged_hold_records_nothing_and_its_until_stands(keys: Keys) -> None:
+    record = _low(keys)
+    session = _obeying(keys)
+    held_at = _now(keys)
+    _placed(keys, session)
+    # the review within the time of the next look: the same order, nothing recorded, nothing announced
+    _later(keys, 5)
+    with keys.hub.pool.connection() as connection:
+        assert not access.changes(connection, session, _now(keys))
+    effects = _again(keys, session)
+    assert effects.frames == []
+    assert _current(keys, session)[0] == 1
+    assert len(_decisions(keys, session)) == 1
+    # the next look is due: a new time of the next look, the same hold (no second row, no second audit)
+    due = _later(keys, 11)
+    _again(keys, session)
+    assert _current(keys, session)[:5] == (
+        2,
+        "subscription",
+        SHARED,
+        record,
+        {"until": format_time(due + NEXT), "dfx_choice": False},
+    )
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert len(_audits(keys, session)) == 1
+    assert _waits(keys, session) == (due + NEXT, False)
+    assert held_at < due
+
+
+def test_a_release_restores_the_walks_order(keys: Keys) -> None:
+    record = _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    # the figure is back, but the hold has not lasted 15 minutes: it stands
+    _used(keys, record, 50.0)
+    _later(keys, 5)
+    _again(keys, session)
+    assert _current(keys, session)[4] is not None
+    # then the periodic review releases it: the walk's order without a wait, the session's wait cleared
+    released_at = _later(keys, 10)
+    assert occasions.review(keys.hub) >= 1
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    assert _current(keys, session)[5]["reason"] is None
+    assert _holds(keys, session) == [("normal", released_at, "figure")]
+    assert _audits(keys, session)[-1] == (
+        "session.urgency_released",
+        {"cause": "figure", "free_percent": "50.00", "held_seconds": 900},
+    )
+    assert _waits(keys, session) == (None, False)
+    # nothing further: the next review keeps the order
+    assert occasions.review(keys.hub) >= 1
+    assert len(_holds(keys, session)) == 1
+
+
+def test_the_task_derived_with_the_order_sees_the_hold(keys: Keys) -> None:
+    """The hold is written before the wait of the session: the derivation of the task that a decision made again runs
+    with its order (`_written`) reads the hold as it is now - held, then released (ADR-1148 section 7 point 1)."""
+    record = _low(keys, 50.0)
+    session = _obeying(keys)
+    _placed(keys, session)
+    task = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
+
+    def attention() -> tuple[Any, ...]:
+        return tuple(keys.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)[0])
+
+    _used(keys, record, 95.0)
+    _later(keys, 1)
+    assert occasions.review(keys.hub) >= 1
+    assert attention() == ("blocked", "urgency_hold")
+    _used(keys, record, 50.0)
+    _later(keys, 15)
+    assert occasions.review(keys.hub) >= 1
+    assert _holds(keys, session)[0][2] == "figure"
+    assert attention()[1] != "urgency_hold"
+
+
+def test_a_real_quota_wait_wins(keys: Keys) -> None:
+    """The subscription is used up: the walk's own wait for its release takes over, the hold ends (`quota_wait`)."""
+    record = _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    _used(keys, record, 100.0)
+    _later(keys, 1)
+    _again(keys, session)
+    current = _current(keys, session)
+    assert current[1:4] == ("subscription", SHARED, record)
+    assert current[4] is not None
+    assert current[4]["until"] != format_time(_now(keys) + NEXT)  # the release of the subscription, not the next look
+    assert current[5]["reason"] is None
+    assert _holds(keys, session)[0][2] == "quota_wait"
+
+
+def test_a_hold_that_takes_over_the_time_of_a_quota_wait_is_recorded(keys: Keys) -> None:
+    """The session waits for the release of its used-up subscription, ten minutes ahead. A new reading frees it, but
+    the figure stays below the threshold: the hold begins, and its time of the next look is the time the order waits
+    for already (`recheck`). The order compares equal - kind, source, key, wait - and the hold alone records it."""
+    record = _further(keys, keys.bill.scene.writer.id)
+    resets = format_time(_now(keys) + timedelta(minutes=10))
+    writer = keys.bill.scene.writer.id
+    _read(keys, record, writer, [window("five_hour", 100.0, resets)], _now(keys))
+    session = _obeying(keys)
+    waited = _placed(keys, session)
+    assert waited is not None
+    assert (waited.wait_until, waited.reason) == (_now(keys) + timedelta(minutes=10), None)
+    _later(keys, 1)
+    _read(keys, record, writer, [window("five_hour", 95.0, resets)], _now(keys))
+    _again(keys, session)
+    assert _current(keys, session)[0] == 2
+    assert _current(keys, session)[4] == {"until": resets, "dfx_choice": False}
+    assert _current(keys, session)[5]["reason"] == rule.REASON
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert [action for action, _detail in _audits(keys, session)] == ["session.urgency_held"]
+
+
+def test_a_raised_urgency_releases_at_once_through_the_task_route(keys: Keys) -> None:
+    record = _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    task = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
+    _later(keys, 1)
+    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "high"})
+    assert response.status_code == 200, response.text
+    # 5 % reaches the threshold of `high` (3 %): released at once, by the trigger of the urgency
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+    assert _decisions(keys, session)[-1][:2] == (rule.TRIGGER, None)
+    assert _holds(keys, session)[0][2] == "urgency"
+    assert _waits(keys, session) == (None, False)
+    # lowered again: held at once by the same trigger
+    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "low"})
+    assert response.status_code == 200, response.text
+    cause = _current(keys, session)[5]
+    assert (cause["trigger"], cause["reason"]) == (rule.TRIGGER, rule.REASON)
+    # what it ran on: the same subscription, released - the hold moves it nowhere
+    assert cause["former"] == {"access": "operator", "why": "released", "until": None}
+    assert [row[0] for row in _holds(keys, session)] == ["normal", "low"]
+
+
+def test_switched_off_nothing_is_held_and_an_open_hold_ends(keys: Keys) -> None:
+    record = _low(keys)
+    held = _obeying(keys)
+    _placed(keys, held)
+    _off(keys)
+    # a new session gets exactly the walk's order, as without the rule
+    plain = _obeying(keys)
+    assert _placed(keys, plain) == Order("subscription", SHARED, record)
+    assert _holds(keys, plain) == []
+    assert _audits(keys, plain) == []
+    # the open hold ends at the next look, and the order is the walk's
+    released_at = _later(keys, 1)
+    _again(keys, held)
+    assert _current(keys, held)[1:5] == ("subscription", SHARED, record, None)
+    assert _holds(keys, held) == [("normal", released_at, "switch_off")]
+    assert _audits(keys, held)[-1][1]["free_percent"] is None
+
+
+def test_sessions_the_rule_never_holds(keys: Keys) -> None:
+    """A subagent, the hosted orchestrator (also without an organization whose subscriptions serve it), a runner
+    that does not obey and an `urgent` task: the walk's order."""
+    record = _low(keys)
+    parent = _obeying(keys)
+    _placed(keys, parent)
+    child = _child(keys, parent)
+    assert _placed(keys, child) == Order("subscription", SHARED, record)
+    orchestrator = _obeying(keys)
+    _task(keys, orchestrator, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    assert _placed(keys, orchestrator) == Order("subscription", SHARED, record)
+    reviewer = _obeying(keys)
+    _task(keys, reviewer, agent_profile=json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"}))
+    assert _placed(keys, reviewer) == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
+    urgent = _obeying(keys)
+    _task(keys, urgent, urgency="urgent")
+    assert _placed(keys, urgent) == Order("subscription", SHARED, record)
+    other = _session(keys)
+    keys.execute("UPDATE hub.device SET features = %s", [])
+    assert _placed(keys, other) == Order("subscription", SHARED, record)
+    for session in (child, orchestrator, urgent, other):
+        assert _holds(keys, session) == []
+
+
+def test_the_variant_of_a_session_on_a_fable_model(keys: Keys) -> None:
+    _low(keys)
+    fable = _obeying(keys)
+    _task(keys, fable, model_id=FABLE)
+    assert _placed(keys, fable).wait_until is not None  # type: ignore[union-attr]
+    opus = _obeying(keys)
+    _task(keys, opus, model_id=OPUS)
+    assert _placed(keys, opus).wait_until is not None  # type: ignore[union-attr]
+    variants = keys.rows(
+        "SELECT session_id::text, variant FROM hub.urgency_hold WHERE session_id = ANY(%s)", [fable, opus]
+    )
+    assert dict(variants) == {fable: "fable", opus: "general"}
+
+
+def test_the_figure_counts_the_token_files_of_a_granted_organization(keys: Keys) -> None:
+    """The verified platform state reaches the rule (`Facts.verified`): a session on the operator's token file of a
+    granted organization is held by the file's figure."""
+    device = keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    _settings(keys, "subscription")
+    _files(keys, device, _file("max-01", 96, fetched_at=format_time(_now(keys))))
+    session = _obeying(keys, device)
+    assert _placed(keys, session) == Order(
+        "subscription", FILE, "operator:max-01", _now(keys) + NEXT, False, rule.REASON
+    )
+    assert _holds(keys, session) == [("normal", None, None)]
+
+
+def test_without_a_platform_reader_the_figure_has_no_token_files(keys: Keys) -> None:
+    """`Facts.verified` absent: the rule reads the figure without a platform state (the further subscriptions only)."""
+    record = _low(keys)
+    session = _obeying(keys)
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, session, _now(keys), keys.hub.config.platform_root_key)
+        assert facts is not None
+        assert facts.urgency == "normal"
+        assert facts.verified is not None
+        bare = replace(facts, verified=None)
+        reader = access.Reader(connection, bare, keys.hub.config.model_catalog, bare.org)
+        walked = Order("subscription", SHARED, record)
+        subject = access._subject(connection, bare, reader, None, walked)
+        order, verdict = access._over(connection, bare, subject, walked)
+    assert verdict.hold
+    assert order == Order("subscription", SHARED, record, _now(keys) + NEXT, False, rule.REASON)
