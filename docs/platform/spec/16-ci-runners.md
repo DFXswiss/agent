@@ -703,7 +703,7 @@ Its message is the fixed sentence of `vm_size`, which lists the sizes of the cla
 the cores`, `size names are gone: <name>`).
 
 The checks of this repository name their cores (`platform` 8, `legacy` 8, `static` 4, `web` 8; pull request #1173).
-Each is a size that every class offers (8 is the largest size of both M5 and M6), so every check fits every device
+Each is a size that every class offers (8 is the largest size both classes offer), so every check fits every device
 class and runs on any runner device ([E-78](../KONZEPT.md#e-78)).
 
 - The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest

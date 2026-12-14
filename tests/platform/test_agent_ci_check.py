@@ -103,9 +103,9 @@ def test_the_definition_runs_every_suite_once_through_the_script() -> None:
         assert check.command == f"python3 -I scripts/agent_ci_check.py {check.name}"
         assert check.cwd == "."
     sizes = {check.name: (check.size, check.cpus, check.timeout_seconds) for check in checks}
-    # ADR-1085: the checks name their cores, no former size name, and each a size every device class offers (E-78: runner
-    # devices are interchangeable); the platform suite takes 8, the largest size of both M5 and M6: its 1,100 test files
-    # and the coverage gate in one VM
+    # ADR-1085: the checks name their cores, no former size name, and each a size every device class offers
+    # (E-78: runner devices are interchangeable); the platform suite takes 8, the largest size both classes offer:
+    # its 1,100 test files and the coverage gate in one VM
     assert sizes == {
         "platform": (None, 8, 3600),
         "legacy": (None, 8, 2400),
