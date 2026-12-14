@@ -75,7 +75,7 @@ from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
-from agent_runner.operations.extensions import OPERATION_ERROR_CODES, CheckFailed
+from agent_runner.operations.extensions import CheckFailed, known_code
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.profiles.model import Profile
@@ -381,6 +381,11 @@ DECISION_FIELDS = frozenset(
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
 """The fields of an accepted decision."""
+CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
+form that this runner does not know yet (a newer hub's) is still the hub's decision: the operation ends at once with
+`upstream_error` (`known_code`), never retried as an invalid answer until it expires as `hub_unreachable` ten minutes
+later - as every `github.update_pull_request` of the runners without ADR-983 did on 2026-12-14 (`label_forbidden`)."""
 
 
 def parse_booking(value: object) -> dict[str, Any] | None:
@@ -450,9 +455,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    if set(data) - {"state", "replayed", "error_code"} or code not in OPERATION_ERROR_CODES:
+    if set(data) - {"state", "replayed", "error_code"} or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
-    return Decision(str(state), error_code=str(code))
+    return Decision(str(state), error_code=known_code(code))
 
 
 class Registrar:

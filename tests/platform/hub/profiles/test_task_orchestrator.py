@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.models import access
 from agent_hub.operations.types import OPERATION_TYPES
-from agent_hub.profiles import store
+from agent_hub.profiles import device_state, model, store
 from agent_hub.profiles.model import BUILTIN, COORDINATION_WRITES, TASK_ORCHESTRATOR
 from agent_hub.scheduler import settings
 from tests.platform.hub.operations.support import Ops
@@ -271,6 +271,63 @@ def test_the_device_state_names_the_computed_profile_of_the_main_session_only(op
     assert section["sessions"][session] == BUILTIN[TASK_ORCHESTRATOR].as_json()
     assert section["sessions"][child] is None
     assert section["workgroups"][ops.desk.wg][TASK_ORCHESTRATOR] == BUILTIN[TASK_ORCHESTRATOR].as_json()
+
+
+APPLIED = {
+    "withheld_tools": ["Edit", "NotebookEdit", "Write"],
+    "brief": "orchestrator_session",
+    "children_at_hub": True,
+}
+"""What the hub decides a device applies to the orchestrator session beyond its types (rule E-76, ADR-1012 section
+2): runner and guest apply it without knowing the profile's name."""
+
+
+def test_the_hub_decides_what_the_orchestrator_session_withholds(ops: Ops) -> None:
+    """Second review of #1012 (rule E-76): to a device that announced `profile.tools` the device state and the
+    registration's `child_profile` carry the withheld tools, the brief and `children_at_hub` for the orchestrator main
+    session only - never for one of its children, also not for a child started with a profile; an older device gets
+    the profile without them, which its parser would refuse."""
+    _task, session = _orchestrating(ops)
+    ops.desk.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        ["orchestrator.lookups", "profile.tools"],
+        ops.device.id,
+    )
+    plain = _child(ops, session)
+    assert plain["child_profile"] is None
+    developer = _child(ops, session, "development")
+    assert developer["child_profile"] == BUILTIN["development"].as_json()  # nothing withheld from the child
+    grandchild = _child(ops, developer["child_session_id"], "read_only")
+    assert grandchild["child_profile"] == BUILTIN["read_only"].as_json()
+    section = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]
+    assert section["sessions"][session] == {**BUILTIN[TASK_ORCHESTRATOR].as_json(), **APPLIED}
+    assert section["sessions"][plain["child_session_id"]] is None
+    assert section["sessions"][developer["child_session_id"]] == BUILTIN["development"].as_json()
+    assert section["workgroups"][ops.desk.wg][TASK_ORCHESTRATOR] == {**BUILTIN[TASK_ORCHESTRATOR].as_json(), **APPLIED}
+    assert section["workgroups"][ops.desk.wg]["development"] == BUILTIN["development"].as_json()
+    # a session task's main session gets nothing beyond its types
+    _other, ordinary = ops.session()
+    listed = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]["sessions"]
+    assert listed[ordinary] is None
+    # an older device: the same profiles without the fields
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["orchestrator.lookups"], ops.device.id)
+    older = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]
+    assert older["sessions"][session] == BUILTIN[TASK_ORCHESTRATOR].as_json()
+    assert older["workgroups"][ops.desk.wg][TASK_ORCHESTRATOR] == BUILTIN[TASK_ORCHESTRATOR].as_json()
+
+
+def test_only_the_computed_profile_carries_what_a_device_applies(ops: Ops) -> None:
+    """`model.applied` gives the fields to `task_orchestrator` alone, and `device_json` adds them only for a device that
+    announced `profile.tools`."""
+    assert model.applied(BUILTIN[TASK_ORCHESTRATOR]).as_json() == APPLIED
+    for name, profile in BUILTIN.items():
+        if name != TASK_ORCHESTRATOR:
+            assert model.applied(profile).as_json() == {}, name
+    with ops.hub.pool.connection() as connection:
+        found = store.effective(connection, _orchestrating(ops)[1])
+    assert found is not None
+    assert device_state.device_json(found, lookups=True, tools=True) == {**found.as_json(), **APPLIED}
+    assert device_state.device_json(found, lookups=True, tools=False) == found.as_json()
 
 
 def test_orchestrating_names_only_the_main_session_of_an_orchestrator_task(ops: Ops) -> None:

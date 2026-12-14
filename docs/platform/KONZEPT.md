@@ -2490,6 +2490,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Wortlaut: „no mixing of DeepSeek with Claude, every session gets a clear assignment“; aus dem Auftrag: „a different
   model means a new session“.
   Umsetzung: [ADR-791](adr/791-one-model-and-provider-family-per-session.md).
+- **Änderung 2026-12-11 (ein persönliches Modell für Subagenten):** Neben dem Modell der Person („Hauptagent“,
+  `settings.model_id`, unverändert) gibt es eine zweite persönliche Einstellung „Subagenten“
+  (`settings.subagent_model_id`), Voreinstellung leer = „Wie Hauptagent“.
+  Ist sie gesetzt, läuft jeder Subagent, für
+  den der Hauptagent beim Start kein eigenes Modell nennt, auf diesem Modell – vor dem Modell des Tasks und vor der
+  Voreinstellung der Person –, als verlangtes Modell, das die Plattform nie durch ein anderes ersetzt.
+  Der Satz oben
+  „Die Wahl gilt je Task für seine Hauptsession und jeden Subagenten, der kein eigenes Modell nennt“ gilt für
+  Subagenten deshalb nur, solange die Einstellung leer ist.
+  Wer sie nie setzt, sieht keine Änderung.
+  Offen (Entscheidung des Inhabers): ob die Einstellung auch in einem Task gilt, den eine Orchestrator-Session
+  bearbeitet; bis dahin gilt sie dort nicht, und die Modelle seiner Subagenten bleiben die von ADR-1012.
+  Umsetzung: [ADR-1032](adr/1032-a-personal-model-for-subagents.md).
 
 <a id="e-66"></a>
 
@@ -3550,7 +3563,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md); baut auf [ADR-107](adr/107-captured-tasks.md)
   (Erfassen), [ADR-094](adr/094-rights-profiles-and-agent-roles.md) (Rechteprofile) und
   [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
-- **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11), an in `dev`.
+- **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
   mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.

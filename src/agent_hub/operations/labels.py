@@ -9,12 +9,16 @@ The hub never sees the parameters of an operation (they travel in the encrypted 
 read GitHub, so it decides on the facts the registering device read at GitHub and names in plaintext (`label_ci` of
 the registration, `contracts/api/device-operations.request.json`): `requested` (the labels the operation leaves contain
 `ci`), `present` (the target carries `ci` now) and `review1` (a defect-free Review 1 comment names the pull request's
-current head). It refuses before anything is forwarded to a device - `rejected` with `label_forbidden`, recorded in the
-task's operations and in the audit row `operation.rejected` like every refusal:
+current head). It refuses before anything is forwarded to a device - `rejected`, recorded in the task's operations and
+in the audit row `operation.rejected` like every refusal (`refusal`):
 
 - a type of `LABEL_TYPES` registered without `label_ci` (an older runner, or one that left the facts out): the hub
-  cannot tell whether the labels add `ci`, so it refuses (fail closed) - whatever the operation changes;
-- `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`.
+  cannot tell whether the labels add `ci`, so it refuses (fail closed) - whatever the operation changes - with
+  `OUTDATED_CODE`, a code of the closed list every runner knows. A runner older than ADR-983 sends no facts and knows
+  no `label_forbidden`: its decision parser refuses an unknown code as an invalid answer and retries it until the
+  operation expires as `hub_unreachable` after ten minutes (the production incident of 2026-12-14, 08:03-09:20 UTC:
+  every `github.update_pull_request` and `github.update_issue` of the outdated runners expired that way);
+- `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`: `label_forbidden` (`CODE`).
 
 Facts are what a device reports (`agent_runner.github.label_ci`, which reads them and refuses nothing itself, KONZEPT
 E-76 and E-78): a device that names false facts is not caught here, since the hub cannot see the parameters; a device
@@ -27,6 +31,9 @@ from __future__ import annotations
 from agent_hub.auth.fields import Strict
 
 CODE = "label_forbidden"
+OUTDATED_CODE = "params_invalid"
+"""The refusal of a registration without `label_ci` (module docstring): the code a guest without ADR-983 gets for
+`label_forbidden` as well (`agent_runner.subagents.guest_features.LABEL_CODES`)."""
 LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
 """Every operation type that can set labels: the `github.*` types with `labels` (a test compares them with the
 contracts) and `web.request`, whose request with a vault item may reach a GitHub API (its facts: `requested` when the
@@ -48,3 +55,11 @@ def refused(operation_type: str, facts: LabelFacts | None) -> bool:
     if facts is None:
         return True
     return facts.requested is not False and facts.present is not True and facts.review1 is not True
+
+
+def refusal(operation_type: str, facts: LabelFacts | None) -> str | None:
+    """The error code of the hub's refusal for the label `ci`, None when it does not refuse (module docstring):
+    `OUTDATED_CODE` without facts, `CODE` on facts that would add `ci`."""
+    if not refused(operation_type, facts):
+        return None
+    return OUTDATED_CODE if facts is None else CODE

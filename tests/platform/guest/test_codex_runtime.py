@@ -13,7 +13,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import codex_runtime
+from agent_guest import codex_runtime, profiles
 from agent_guest.sandbox import settings
 
 
@@ -84,6 +84,69 @@ def test_the_program_gets_the_platform_tools_as_claude_code_and_nothing_else() -
         "tools",
         "history",
     }
+
+
+PROFILES: list[dict[str, Any] | None] = [
+    None,
+    {"name": "development", "operations": ["workvm.request", "browser.open", "browser.input", "dfx.debug"]},
+    {"name": "review", "operations": ["github.comment"], "reads": "task"},
+    {"name": "analysis", "operations": ["browser.open"], "reads": "all"},
+    {"name": "orchestrator", "operations": ["browser.open", "github.get_issue"], "reads": "all"},
+]
+
+
+@pytest.mark.parametrize("profile", PROFILES, ids=lambda item: "none" if item is None else item["name"])
+def test_a_rights_profile_withholds_the_same_platform_tools_from_both_programs(profile: dict[str, Any] | None) -> None:
+    """The owner's decision of 2026-12-14 (ADR-1027): the second program's `enabled_tools` are the platform tools
+    minus exactly those the first program's `--disallowedTools` withholds (`profiles.disallowed_tools`); the program's
+    own subagents, shell and sandbox stay off whatever the profile."""
+    config = tomllib.loads(codex_runtime.config_text(profile=profile))
+    enabled = config["mcp_servers"]["platform"]["enabled_tools"]
+    hidden = {name for name in profiles.disallowed_tools(profile) if name.startswith("mcp__platform__")}
+    assert {f"mcp__platform__{tool}" for tool in enabled} == {
+        f"mcp__platform__{tool}" for tool in settings.MCP_TOOLS
+    } - hidden
+    assert enabled == list(codex_runtime.enabled_tools(profile))
+    assert enabled == [tool for tool in settings.MCP_TOOLS if tool in enabled]  # the order of the one list
+    assert config["features"] == dict.fromkeys(codex_runtime.DISABLED_FEATURES, False)
+    assert {"shell_tool", "multi_agent"} <= set(config["features"])
+    assert "orchestrator" not in config["mcp_servers"]
+
+
+def test_a_profile_narrows_and_never_widens() -> None:
+    every = list(codex_runtime.enabled_tools(None))
+    assert every == list(settings.MCP_TOOLS)
+    development = codex_runtime.enabled_tools(PROFILES[1])
+    assert {"workvm_exec", "browser_click", "dfx_debug"} <= set(development)
+    review = codex_runtime.enabled_tools(PROFILES[2])
+    assert not any(tool.startswith(("workvm_", "browser_")) or tool == "dfx_debug" for tool in review)
+    assert "request_operation" in review
+    orchestrator = codex_runtime.enabled_tools(PROFILES[4])
+    assert "browser_navigate" in orchestrator
+    assert "browser_click" not in orchestrator  # no browser.input
+    assert "get_task" in orchestrator
+    assert "get_usage" not in orchestrator  # only its reads and lookups
+    assert set(orchestrator) < set(every)
+
+
+def test_the_claimed_orchestrator_gets_the_second_server_as_claude_code_does() -> None:
+    """The main orchestrator's second MCP server (05-runner.md section 17.5): the same guest route and token as
+    `images/mcp-orchestrator.json`, its two tools only."""
+    config = tomllib.loads(codex_runtime.config_text(orchestrator=True, profile=PROFILES[4]))
+    mcp = json.loads((Path(__file__).parents[3] / "images" / "mcp-orchestrator.json").read_text(encoding="utf-8"))
+    claude = mcp["mcpServers"][settings.ORCHESTRATOR_SERVER]
+    assert config["mcp_servers"][settings.ORCHESTRATOR_SERVER] == {
+        "url": claude["url"],
+        "bearer_token_env_var": "PLATFORM_SESSION_TOKEN",
+        "required": True,
+        "startup_timeout_sec": 30,
+        "default_tools_approval_mode": "approve",
+        "enabled_tools": list(settings.ORCHESTRATOR_TOOLS),
+    }
+    assert claude["headers"] == {"Authorization": "Bearer ${PLATFORM_SESSION_TOKEN}"}
+    assert set(config["mcp_servers"]) == {"platform", "orchestrator"}
+    assert config["mcp_servers"]["platform"]["enabled_tools"] == list(codex_runtime.enabled_tools(PROFILES[4]))
+    assert "orchestrator" not in tomllib.loads(codex_runtime.config_text(orchestrator=False))["mcp_servers"]
 
 
 def test_the_catalog_is_named_only_with_a_path_and_holds_the_sessions_model_with_the_file_edit_only() -> None:

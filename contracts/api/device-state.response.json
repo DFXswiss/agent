@@ -1056,7 +1056,7 @@
         },
         "agent_profiles": {
           "type": "object",
-          "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup - to a device that has not announced orchestrator.lookups the built-in orchestrator without its read-only lookups and every profile without the right browser.input also without browser.open (ADR-912 section 4); always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup - to a device that has not announced orchestrator.lookups the built-in orchestrator without its read-only lookups and every profile without the right browser.input also without browser.open (ADR-912 section 4), and only to a device that announced profile.tools what it applies beyond the types (withheld_tools, brief, children_at_hub; rule E-76, ADR-1012 section 2); always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1071,7 +1071,7 @@
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "$ref": "../common.json#/$defs/agent_profile"
+                    "$ref": "../common.json#/$defs/device_agent_profile"
                   },
                   {
                     "type": "null"
@@ -1090,7 +1090,7 @@
                   "$ref": "../common.json#/$defs/agent_profile_name"
                 },
                 "additionalProperties": {
-                  "$ref": "../common.json#/$defs/agent_profile"
+                  "$ref": "../common.json#/$defs/device_agent_profile"
                 }
               }
             }
@@ -1488,6 +1488,28 @@
                 },
                 "minItems": 1,
                 "maxItems": 100
+              },
+              "setting_failure": {
+                "type": "object",
+                "description": "ADR-1032 section 3: the child failed at its start because no model access serves its model, and that model came from the task owner's setting for subagents (settings.subagent_model_id): the model and the session's failure reason. The parent's device fails the subagent.request with the sentence that names the setting. Absent for every other child",
+                "properties": {
+                  "model_id": {
+                    "$ref": "../common.json#/$defs/model_id"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "model_access_unavailable",
+                      "model_quota_exhausted",
+                      "combination_unavailable"
+                    ]
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "reason"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
