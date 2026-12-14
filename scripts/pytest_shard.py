@@ -3,18 +3,16 @@ job under 10 minutes, so a suite runs as a matrix of shards.
 
 Load it with `-p pytest_shard` (`scripts/` on `PYTHONPATH`) and set `PYTEST_SHARD=<index>/<count>` (1-based): every
 test file goes whole to one shard (module fixtures stay in one job), and the run keeps the tests of the files on its
-shard. The other tests are reported as deselected. Without the variable every test runs; an invalid value stops the
-run.
+shard. The other tests are not collected (a listed file, below) or are reported as deselected. Without the variable
+every test runs; an invalid value stops the run.
 
 The files are dealt out by their measured seconds, not by their number: the shards of a matrix would otherwise hold
-about as many files each but very different amounts of work (on 8 December the twelve shards of a push to `develop`,
-dealt by a hash of the path, held between 674 and 1,701 measured worker-seconds of `tests/platform`, and six of them
-ran out of time on GitHub's runners). `assign` sorts the collected test files by their seconds in `SECONDS_FILE`
-(`DEFAULT_SECONDS` for a file it does not name, for example a new one), the longest first and ties by path, and gives
-each to the shard with the fewest seconds so far (ties: the lowest index). It reads nothing but the collected paths
-and the committed table, so every runner and every xdist worker of a matrix computes the same assignment: the shards
-are disjoint and together the whole suite. A pull request that runs only some targets deals those files out over its
-own shard count.
+about as many files each but very different amounts of work, and the heaviest of them would run out of time on GitHub's
+runners. `assign` sorts the listed or collected test files by their seconds in `SECONDS_FILE` (`DEFAULT_SECONDS` for a
+file it does not name, for example a new one), the longest first and ties by path, and gives each to the shard with
+the fewest seconds so far (ties: the lowest index). It reads nothing but those paths and the committed table, so every
+runner and every xdist worker of a matrix computes the same assignment: the shards are disjoint and together the whole
+suite. A pull request that runs only some targets deals those files out over its own shard count.
 
 `SECONDS_FILE` (`tests/platform/shard_seconds.json`) holds `{"files": {<test file>: <seconds>}}`: the seconds a whole
 run of `tests/platform` measured per file under coverage, as the shards run it (the paths as pytest names them under
@@ -29,12 +27,11 @@ the run (`python_files`, the list `scripts/affected_tests.py` counts the shards 
 and `pytest_ignore_collect` skips every listed file of another shard below a directory argument. Collecting a file
 imports it with pytest's assertion rewriting, under the tracer of `coverage run`, in each of the four xdist workers:
 without the listing the workers of a shard would collect the whole suite for its own files before the first test, and
-pytest prints nothing until then (its header waits for the collection). The listing depends only
-on the checkout, the arguments and the table, so every runner and every worker computes the same assignment. A
-collected file the listing lacks (outside the rootdir, or another suite) is collected by every shard and dealt out among
-those files alone, as before; in a suite whose table is elsewhere (`test.yml`) every file is. A file named as an
-argument itself is collected by every shard (pytest does not ask `pytest_ignore_collect` about it) and kept by its
-listed shard only.
+pytest prints nothing until then (its header waits for the collection). The listing depends only on the checkout, the
+arguments and the table, so every runner and every worker computes the same assignment. A collected file the listing
+lacks (outside the rootdir, or another suite) is collected by every shard and dealt out among those files alone; in a
+suite whose table is elsewhere (`test.yml`) every file is. A file named as an argument itself is collected by every
+shard (pytest does not ask `pytest_ignore_collect` about it) and kept by its listed shard only.
 
 With `PYTEST_SHARD_REPORT=<file>`, the controlling process (not an xdist worker) writes the seconds each test file of
 the run took (setup, call and teardown of its tests, summed over the workers) as `{"shard": "<index>/<count>",
