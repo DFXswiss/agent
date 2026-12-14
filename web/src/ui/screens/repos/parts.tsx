@@ -55,8 +55,9 @@ export function Branches({ row, named = false }: { readonly row: RepoRow; readon
   );
 }
 
-/** The texts of the read errors the executor reports (`agent_runner.github.overview`); any other code reads as a
- *  failed read whose cause the page does not know. */
+/** The texts of the read errors: the codes the executor reports (`agent_runner.github.overview`) and `no_reader`,
+ *  which the hub computes in each answer while the organization has no reader (`agent_hub.repos.store.NO_READER`,
+ *  ADR-1035 section 2); any other code reads as a failed read whose cause the page does not know. */
 const READ_ERRORS: Readonly<Record<string, string>> = {
   repo_unreadable: 'repos.read.error.repo_unreadable',
   github_not_connected: 'repos.read.error.github_not_connected',

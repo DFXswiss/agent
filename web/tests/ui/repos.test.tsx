@@ -172,6 +172,16 @@ describe('the repository overview', () => {
     expect(screen.getByTestId('repos.read-at')).toHaveTextContent('2 min');
   });
 
+  it('names an entry that no reader reads', async () => {
+    const t = await taskWorld();
+    const listed = [{ ...(await watchRow(t)), read_error: 'no_reader' }];
+    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
+    mount(t, `/o/${t.org}/repos/manage`);
+    const failed = await screen.findByTestId('repos.read-error');
+    expect(failed).toHaveAttribute('data-code', 'no_reader');
+    expect(failed).toHaveTextContent('not read: no central executor of the platform reads');
+  });
+
   it('lists every repository on its sub-page', async () => {
     const t = await taskWorld();
     await serve(t);
