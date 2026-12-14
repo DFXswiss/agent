@@ -58,7 +58,8 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.platform_root_key == root_key
     # the session-VM pool and the golden have 4 packages (4 cores, 8 GiB); a new workgroup VM has its placement's size
     # a VM keeps 5 GiB of its 20 free (about 4 GiB writable by its sessions) or takes no session (ADR-539)
-    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 20, 5120)
+    # a pool VM's disk: 15 GiB per core (ADR-1085 D3)
+    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 60, 5120)
     assert config_module.VM_DISK_FREE_MIN_MIB_DEFAULT == 5120
     assert cfg.pool_size == 1
     assert (cfg.ignored, cfg.test_pool_empty, cfg.translated) == ((), False, ())
@@ -113,8 +114,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS (the sizes in cores)
-    assert len(NAMES) == len(set(NAMES)) == 70
+    # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS, VM_DISK_GIB is retired
+    # (the sizes in cores, ADR-1085)
+    assert len(NAMES) == len(set(NAMES)) == 69
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
     assert {"DFX_KEY_MAX_KEYS", "DFX_KEY_MAX_USD_PER_DAY"} <= set(NAMES)  # the issuer's own bounds (ADR-081 section 7)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
@@ -251,7 +253,6 @@ def test_root_key_invalid(value: str, base: dict[str, str]) -> None:
 INTEGER_CASES = {
     "VM_POOL_CPUS": (1, 12),
     "WORKVM_MAX_CPUS": (1, 12),
-    "VM_DISK_GIB": (5, 65_536),
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     "VM_LOAD_MAX_PERCENT": (10, 100),
     "VM_DISK_FREE_MIN_MIB": (256, 1_048_576),
@@ -276,7 +277,15 @@ def test_pool_size_is_fixed_at_one() -> None:
     assert config_module.POOL_SIZE == 1
     assert "POOL_SIZE" not in NAMES
     assert "POOL_SIZE" not in config_module._INTEGERS
-    assert config_module.RETIRED_NAMES == ("POOL_SIZE",)
+    assert config_module.RETIRED_NAMES == ("POOL_SIZE", "VM_DISK_GIB")
+
+
+@pytest.mark.parametrize("value", ["20", "40", "abc", ""])
+def test_a_retired_vm_disk_is_ignored(value: str, base: dict[str, str]) -> None:
+    """ADR-1085 D3: the disk of every VM is 15 GiB per core; a left-over `VM_DISK_GIB` is not read and not written."""
+    cfg = load({**base, "AGENT_RUNNER_VM_DISK_GIB": value, "AGENT_RUNNER_VM_POOL_CPUS": "2"})
+    assert (cfg.ignored, cfg.vm_disk_gib) == (("VM_DISK_GIB",), 30)
+    assert "AGENT_RUNNER_VM_DISK_GIB" not in environment(cfg)
 
 
 @pytest.mark.parametrize("value", ["0", "1", "2", "4", "64", "65", "-1", "abc", ""])
@@ -677,7 +686,6 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
         {
             "AGENT_RUNNER_VM_POOL_CPUS": "8",
             "AGENT_RUNNER_WORKVM_MAX_CPUS": "12",
-            "AGENT_RUNNER_VM_DISK_GIB": "40",
             "AGENT_RUNNER_MEMORY_RESERVE_MIB": "1024",
             "AGENT_RUNNER_VM_LOAD_MAX_PERCENT": "70",
             "AGENT_RUNNER_VM_DISK_FREE_MIN_MIB": "8192",

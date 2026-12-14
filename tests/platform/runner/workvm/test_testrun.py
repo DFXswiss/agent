@@ -137,7 +137,9 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms).execute(ctx({"kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}))
+        return await runs_for(vms).execute(
+            ctx({"cpus": 4, "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"})
+        )
 
     result = world.run(body)
     assert result["state"] == "failed"
@@ -176,7 +178,7 @@ def test_a_run_event_keeps_only_the_program_name_of_its_command(world: World) ->
     world.scripts[command] = (PYTEST_FAIL, "exited", 1)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms).execute(ctx({"kind": "unit", "command": command}))
+        return await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": command}))
 
     result = world.run(body)
     assert result["tail"].endswith("in 1.20s ====\n")
@@ -205,7 +207,7 @@ def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: Wo
     world.timelines["*"] = TIMELINE
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms).execute(ctx({"kind": "unit", "command": "pytest -q"}))
+        return await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest -q"}))
 
     result = world.run(body)
     (item,) = world.reported
@@ -248,7 +250,7 @@ def test_the_timeline_window_is_the_job_s_own_start_and_end(world: World) -> Non
 
         vms.deps.shell_for = shell_for
         runs = runs_for(vms, capture=slow_capture, capture_spool=slow_capture)
-        return await runs.execute(ctx({"kind": "unit", "command": "pytest -q"}))
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest -q"}))
 
     world.run(body)
     (item,) = world.reported
@@ -269,7 +271,7 @@ def test_a_run_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: Wo
             return None
 
         return await runs_for(vms, capture=alarm, capture_spool=alarm).execute(
-            ctx({"kind": "unit", "command": "pytest -q"})
+            ctx({"cpus": 4, "kind": "unit", "command": "pytest -q"})
         )
 
     world.run(body)
@@ -310,7 +312,7 @@ def test_a_run_whose_vm_stopped_answering_for_its_end_is_not_asked_for_the_timel
             return wrapped
 
         vms.deps.shell_for = shell_for
-        result = await runs.execute(ctx({"kind": "unit", "command": "pytest"}))
+        result = await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"}))
         assert not vms.alerted  # no alarm: the failed read alone keeps the VM from being asked
         return result
 
@@ -326,7 +328,7 @@ def test_a_run_without_a_timeline_logs_why(world: World) -> None:
     world.reported = []
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms).execute(ctx({"kind": "lint", "command": "true"}))
+        return await runs_for(vms).execute(ctx({"cpus": 4, "kind": "lint", "command": "true"}))
 
     assert world.run(body)["state"] == "passed"
     assert world.reported == []
@@ -337,7 +339,7 @@ def test_a_passing_run_without_output_has_no_log(world: World) -> None:
     world.scripts["true"] = (b"", "exited", 0)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms).execute(ctx({"kind": "lint", "command": "true", "size": "standard"}))
+        return await runs_for(vms).execute(ctx({"kind": "lint", "command": "true", "cpus": 4}))
 
     result = world.run(body)
     assert (result["state"], result["exit_code"], result["log"], result["summary"], result["tail"]) == (
@@ -355,8 +357,8 @@ def test_a_time_limit_of_the_vm_and_a_killed_job(world: World) -> None:
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
         runs = runs_for(vms)
-        first = await runs.execute(ctx({"kind": "unit", "command": "slow"}))
-        second = await runs.execute(ctx({"kind": "unit", "command": "killed"}, OP_B))
+        first = await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "slow"}))
+        second = await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "killed"}, OP_B))
         return first, second
 
     first, second = world.run(body)
@@ -369,7 +371,7 @@ def test_the_host_clock_ends_a_run_past_its_time_limit(world: World) -> None:
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         return await runs_for(vms, clock=Clock(step=100.0)).execute(
-            ctx({"kind": "integration", "command": "forever", "timeout_seconds": 120})
+            ctx({"cpus": 4, "kind": "integration", "command": "forever", "timeout_seconds": 120})
         )
 
     result = world.run(body)
@@ -396,7 +398,7 @@ def test_credit_used_up_cancels_a_running_run(world: World) -> None:
             return wrapped
 
         vms.deps.shell_for = shell_for
-        return await runs.execute(ctx({"kind": "unit", "command": "forever"}))
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"}))
 
     result = world.run(body)
     assert (result["state"], result["reason"]) == ("cancelled", "credit_exhausted")
@@ -408,17 +410,17 @@ def test_no_run_starts_without_credit_and_the_checks_fail_the_operation(world: W
         runs = runs_for(vms)
         codes: list[str] = []
         world.exhausted.add(ORG)
-        for params in ({"kind": "unit", "command": "x"},):
+        for params in ({"cpus": 4, "kind": "unit", "command": "x"},):
             with pytest.raises(OperationFailed) as failed:
                 await runs.execute(ctx(params))
             codes.append(failed.value.code)
         world.exhausted.clear()
         with pytest.raises(OperationFailed) as failed:
-            await runs.execute(ctx({"kind": "unit", "command": "x", "size": "xlarge"}))
+            await runs.execute(ctx({"kind": "unit", "command": "x", "cpus": 12}))
         codes.append(failed.value.code)
         world.boundary = False
         with pytest.raises(OperationFailed) as failed:
-            await runs.execute(ctx({"kind": "unit", "command": "x"}))
+            await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "x"}))
         codes.append(failed.value.code)
         return codes
 
@@ -432,7 +434,7 @@ def test_an_unreadable_workspace_fails_the_operation_retryable(world: World) -> 
 
     async def body(vms: WorkVms) -> OperationFailed:
         with pytest.raises(OperationFailed) as failed:
-            await runs_for(vms).execute(ctx({"kind": "unit", "command": "x"}))
+            await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": "x"}))
         return failed.value
 
     failed = world.run(body)
@@ -444,15 +446,19 @@ def test_a_failed_transfer_start_or_lost_vm_ends_the_run_error_and_the_vm_goes(w
         runs = runs_for(vms, clock=Clock(step=100.0))
         found = []
         world.helper_fail["apply"] = ShellResult(1, b"", False)
-        found.append(await runs.execute(ctx({"kind": "unit", "command": "a"}, OP)))
+        found.append(await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "a"}, OP)))
         del world.helper_fail["apply"]
         world.helper_fail["start"] = ShellResult(1, b"", False)
-        found.append(await runs.execute(ctx({"kind": "unit", "command": "b"}, OP_B)))
+        found.append(await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "b"}, OP_B)))
         del world.helper_fail["start"]
         world.helper_fail["wait"] = ShellResult(0, b'{"error": "not_found"}\n', False)  # the VM forgot the job
-        found.append(await runs.execute(ctx({"kind": "unit", "command": "c"}, "0193000a-0000-7000-8000-0000000000f3")))
+        found.append(
+            await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "c"}, "0193000a-0000-7000-8000-0000000000f3"))
+        )
         world.helper_fail["wait"] = ShellResult(255, b"", False)  # the VM answers nothing any more
-        found.append(await runs.execute(ctx({"kind": "unit", "command": "d"}, "0193000a-0000-7000-8000-0000000000f4")))
+        found.append(
+            await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "d"}, "0193000a-0000-7000-8000-0000000000f4"))
+        )
         return [(result["state"], result["reason"]) for result in found]
 
     assert world.run(body) == [
@@ -499,7 +505,7 @@ def test_a_vm_that_answers_late_does_not_lose_the_run(world: World) -> None:
             return wrapped
 
         vms.deps.shell_for = shell_for
-        return await runs.execute(ctx({"kind": "unit", "command": "pytest"})), alerts
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"})), alerts
 
     result, alerts = world.run(body)
     assert (result["state"], result["exit_code"], result["reason"]) == ("failed", 1, None)
@@ -528,7 +534,7 @@ def test_the_output_of_a_vm_that_stops_answering_is_kept(world: World) -> None:
             return wrapped
 
         vms.deps.shell_for = shell_for
-        return await runs.execute(ctx({"kind": "unit", "command": "pytest"}))
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"}))
 
     result = world.run(body)
     assert (result["state"], result["reason"]) == ("error", "vm_lost")
@@ -564,7 +570,7 @@ def test_a_vm_that_cannot_deliver_the_rest_leaves_the_mirrored_part_as_log(world
             return wrapped
 
         vms.deps.shell_for = shell_for
-        return await runs.execute(ctx({"kind": "unit", "command": "pytest"}))
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"}))
 
     result = world.run(body)
     assert result["state"] == "failed"
@@ -578,7 +584,7 @@ def test_a_time_limit_that_passes_while_the_vm_is_silent_ends_the_run_timed_out(
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         return await runs_for(vms, clock=Clock(step=100.0)).execute(
-            ctx({"kind": "unit", "command": "x", "timeout_seconds": 250})
+            ctx({"cpus": 4, "kind": "unit", "command": "x", "timeout_seconds": 250})
         )
 
     result = world.run(body)
@@ -635,6 +641,7 @@ def test_a_run_that_ended_after_a_call_its_vm_did_not_answer_has_no_timeline(
             # the case that answers its read after a failed poll must end by the credit, before its time limit
             ctx(
                 {
+                    "cpus": 4,
                     "kind": "unit",
                     "command": "forever",
                     "timeout_seconds": 2500 if case == "stopped_then_answers" else 250,
@@ -676,7 +683,7 @@ def test_polls_mirror_in_pieces_and_wait_between_them(world: World, monkeypatch:
             return wrapped
 
         vms.deps.shell_for = shell_for
-        return await runs.execute(ctx({"kind": "unit", "command": "noisy"}))
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "noisy"}))
 
     result = world.run(body)
     assert result["state"] == "passed"
@@ -689,7 +696,7 @@ def test_the_rest_of_an_ended_job_is_mirrored_before_its_result(world: World, mo
     world.scripts["noisy"] = (b"0123456789", "exited", 3)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms, poll_seconds=5.0).execute(ctx({"kind": "unit", "command": "noisy"}))
+        return await runs_for(vms, poll_seconds=5.0).execute(ctx({"cpus": 4, "kind": "unit", "command": "noisy"}))
 
     result = world.run(body)
     assert (result["state"], result["exit_code"]) == ("failed", 3)
@@ -764,7 +771,7 @@ def test_a_failing_capture_keeps_the_tail_and_a_failing_event_keeps_the_result(w
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         return await runs_for(vms, capture=broken, capture_spool=broken).execute(
-            ctx({"kind": "unit", "command": "pytest"})
+            ctx({"cpus": 4, "kind": "unit", "command": "pytest"})
         )
 
     result = world.run(body)
@@ -794,7 +801,7 @@ def test_a_cancelled_executor_still_tears_the_vm_down(world: World) -> None:
             return wrapped
 
         vms.deps.shell_for = shell_for
-        task = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "forever"})))
+        task = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"})))
         await started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -829,15 +836,17 @@ def test_the_same_run_on_the_same_state_while_it_runs_is_joined(world: World) ->
             return wrapped
 
         vms.deps.shell_for = shell_for
-        first = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "pytest"}, OP)))
+        first = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"}, OP)))
         while not runs.active:
             await asyncio.sleep(0)
-        second = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "pytest"}, OP_B)))
+        second = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest"}, OP_B)))
         await asyncio.sleep(0.05)
         gate.set()
         a, b = await asyncio.gather(first, second)
         world.workspace["repos/o/r/new.py"] = b"x = 1\n"
-        c = await runs.execute(ctx({"kind": "unit", "command": "pytest"}, "0193000a-0000-7000-8000-0000000000f4"))
+        c = await runs.execute(
+            ctx({"cpus": 4, "kind": "unit", "command": "pytest"}, "0193000a-0000-7000-8000-0000000000f4")
+        )
         return a, b, c
 
     a, b, c = world.run(body)
@@ -860,20 +869,20 @@ def test_a_change_of_the_execute_bit_alone_is_another_state(world: World) -> Non
             for path, data in world.workspace.items()
         }
         digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
-        return (SESSION, "unit", "b", WORKSPACE, "standard", str(testrun.DEFAULT_TIMEOUT), digest, "[]")
+        return (SESSION, "unit", "b", WORKSPACE, "4", str(testrun.DEFAULT_TIMEOUT), digest, "[]")
 
     async def body(vms: WorkVms) -> tuple[str, str]:
         runs = runs_for(vms)
         loop = asyncio.get_running_loop()
         before = testrun.Active("tr-0000000000a1", key(set()), SESSION, TASK, ORG, loop.create_future())
         runs.active[before.run_id] = before
-        fresh = await runs.execute(ctx({"kind": "unit", "command": "b"}))
+        fresh = await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "b"}))
         same = testrun.Active(
             "tr-0000000000a2", key(world.executable or set()), SESSION, TASK, ORG, loop.create_future()
         )
         same.result.set_result({"run_id": same.run_id})
         runs.active[same.run_id] = same
-        joined = await runs.execute(ctx({"kind": "unit", "command": "b"}, OP_B))
+        joined = await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "b"}, OP_B))
         return fresh["run_id"], joined["run_id"]
 
     fresh, joined = world.run(body)
@@ -892,10 +901,10 @@ def test_a_failure_of_the_joined_run_reaches_the_duplicate(world: World) -> None
             raise OperationFailed("timeout", retryable=True)
 
         vms.obtain = obtain  # type: ignore[method-assign]
-        first = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "x"}, OP)))
+        first = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "x"}, OP)))
         while not runs.active:
             await asyncio.sleep(0)
-        second = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "x"}, OP_B)))
+        second = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "x"}, OP_B)))
         await asyncio.sleep(0.05)
         gate.set()
         results = await asyncio.gather(first, second, return_exceptions=True)
@@ -912,7 +921,9 @@ def test_a_session_end_and_a_closed_task_cancel_their_runs(world: World) -> None
         runs = runs_for(vms)
         found = []
         for operation, reason, by in ((OP, "session_ended", "session"), (OP_B, "task_closed", "task")):
-            task = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "forever"}, operation)))
+            task = asyncio.ensure_future(
+                runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"}, operation))
+            )
             while not runs.active:
                 await asyncio.sleep(0)
             assert runs.cancel(reason="other", session_id="0193000a-0000-7000-8000-0000000000ff") == []
@@ -934,7 +945,7 @@ def test_after_a_restart_a_running_run_ends_error(world: World) -> None:
 
     async def body(vms: WorkVms) -> int | None:
         runs = runs_for(vms)
-        task = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "forever"})))
+        task = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"})))
         while not run_rows(world):
             await asyncio.sleep(0.01)
         task.cancel()  # the daemon stopped; its row stays `running` as after a crash
@@ -953,7 +964,7 @@ def test_after_a_restart_a_running_run_ends_error(world: World) -> None:
     assert (final["state"], final["reason"]) == ("error", "restart")
     assert final["ended_at"] is not None
     # the size the run got and why was written when it started, so it survives the restart (ADR-390)
-    assert row["result"]["resources"]["reason"] == final["resources"]["reason"] == "not_declared"
+    assert row["result"]["resources"]["reason"] == final["resources"]["reason"] == "requested"
 
 
 RUN_ID = "tr-00000000000a"
@@ -961,7 +972,7 @@ RUN_ID = "tr-00000000000a"
 
 async def left_running(vms: WorkVms, *, command: str = "forever", job: str | None = "j-00000000000a") -> WorkVm:
     """A run of the daemon before its restart: its row `running`, its VM and (when `job`) its job still there."""
-    vm = await vms.obtain(session(), scope="run", size="standard")
+    vm = await vms.obtain(session(), scope="run", cpus=4)
     if job is not None:
         await vms.deps.shell_for(vm)(
             jobs.start_argv(job, "/workspace", 3600),
@@ -1209,7 +1220,7 @@ def test_read_output_yields_the_last_part_in_pieces(world: World, monkeypatch: p
     world.scripts["noisy"] = (b"0123456789", "exited", 0)
 
     async def body(vms: WorkVms) -> tuple[list[bytes], list[bytes]]:
-        vm = await vms.obtain(session(), scope="run", size="standard")
+        vm = await vms.obtain(session(), scope="run", cpus=4)
         shell = vms.deps.shell_for(vm)
         await shell(
             ["sudo", "-n", "/usr/local/sbin/workvm-job", "start", "j-00000000000a", "/", "0"],
@@ -1278,7 +1289,7 @@ def test_a_run_whose_vm_a_closed_task_took_ends_cancelled(world: World) -> None:
             return wrapped
 
         vms.deps.shell_for = shell_for
-        return await runs.execute(ctx({"kind": "unit", "command": "forever"}))
+        return await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"}))
 
     result = world.run(body)
     assert (result["state"], result["reason"]) == ("cancelled", "cancelled")
@@ -1299,7 +1310,7 @@ def test_a_run_of_another_command_is_never_joined(world: World) -> None:
             result=asyncio.get_running_loop().create_future(),
         )
         runs.active[other.run_id] = other
-        result = await runs.execute(ctx({"kind": "unit", "command": "b"}))
+        result = await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "b"}))
         return result["run_id"], len(runs.active)
 
     run_id, left = world.run(body)
@@ -1316,7 +1327,7 @@ def test_a_store_failure_after_the_vm_started_still_tears_it_down(world: World) 
 
         runs._insert = broken  # type: ignore[method-assign,assignment]
         with pytest.raises(RuntimeError):
-            await runs.execute(ctx({"kind": "unit", "command": "x"}))
+            await runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "x"}))
 
     world.run(body)
     (vm,) = vm_rows(world)

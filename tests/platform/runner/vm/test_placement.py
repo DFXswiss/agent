@@ -383,18 +383,20 @@ def test_a_preferred_vm_short_of_disk_is_left_like_a_full_one(harness: Harness) 
 
 
 def test_after_a_size_change_new_sessions_land_in_a_new_vm_and_the_old_ones_go_on(harness: Harness) -> None:
+    """D5 of the sizes in cores: the hub owns the size (`vm_cpus` of each placement, the workgroup's
+    `session_vm_cpus`); a running VM of another size keeps its sessions, takes no new task and is never resized."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     first = new_session(harness)
-    old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first))
+    old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first, cpus=4))
+    assert (old.cpus, old.memory_mib) == (4, 8192)
     set_state(harness, first, "working")
-    # the operator sets a larger size and restarts the runner (the settings are read at the start)
-    harness.settings = settings(pool_size=0, **LARGER)
+    # the workgroup's `session_vm_cpus` became 8: the hub sends `vm_cpus` 8 with the next placement
     second = new_session(harness)
 
     async def body(manager: VmManager) -> Any:
         measured(manager, {})  # the old VM would still have room: its size alone decides
-        new = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        new = await manager.ensure_vm(ORG, WG_A, session_id=second, cpus=8)
         return new, await manager.idle_pass()
 
     new, stopped = harness.run(body)
@@ -404,25 +406,62 @@ def test_after_a_size_change_new_sessions_land_in_a_new_vm_and_the_old_ones_go_o
     assert {row["id"]: row["state"] for row in harness.live()} == {old.id: "running", new.id: "running"}
     assert sessions(harness) == {first: (old.id, "working"), second: (new.id, "vm_assigning")}
     assert placements(harness)[-1]["passed_over"] == f"{old.id}:size"
-    # its last session ends: the old VM stops (no idle time), the new one keeps running
+    # its last session ends: the old VM is not stopped at once - it stops by the idle rule like any other VM
     set_state(harness, first, "stopped")
     set_state(harness, second, "working")
-    assert harness.run(lambda manager: manager.idle_pass()) == [old.id]
-    assert {row["id"]: row["state"] for row in harness.live()} == {old.id: "stopped", new.id: "running"}
-    assert ("vm.resized_stopped", {"vm_id": old.id}) in harness.logs
-    # a further session goes to the new VM, never back to the stopped VM of the old size; that one is replaced
+    assert harness.run(lambda manager: manager.idle_pass()) == []
+    assert {row["id"]: row["state"] for row in harness.live()} == {old.id: "running", new.id: "running"}
+    assert not [name for name, _fields in harness.logs if name == "vm.resized_stopped"]
+    # a placement of the old size takes the old VM again: a VM is chosen by the size of each placement
     third = new_session(harness)
 
     async def again(manager: VmManager) -> Any:
         measured(manager, {new.id: FULL})
-        return await manager.ensure_vm(ORG, WG_A, session_id=third)
+        return await manager.ensure_vm(ORG, WG_A, session_id=third, cpus=4)
 
-    third_vm = harness.run(again)
-    assert third_vm.id not in (old.id, new.id)
-    assert (third_vm.cpus, third_vm.memory_mib) == (8, 16384)
+    assert harness.run(again).id == old.id
+    # a stopped VM of another size is replaced by one of the placement's size when its sessions may move
+    harness.run(lambda manager: manager.stop_vm(old.id))
+    set_state(harness, third, "stopped")
+    fourth = new_session(harness)
+
+    async def replaced(manager: VmManager) -> Any:
+        measured(manager, {new.id: FULL})
+        return await manager.ensure_vm(ORG, WG_A, session_id=fourth, cpus=8)
+
+    fourth_vm = harness.run(replaced)
+    assert fourth_vm.id not in (old.id, new.id)
+    assert (fourth_vm.cpus, fourth_vm.memory_mib) == (8, 16384)
     assert ("vm.size_replaced", {"vm_id": old.id, "cpus": 4, "memory_mib": 8192}) in harness.logs
     assert old.id not in {row["id"] for row in harness.live()}
     assert placements(harness)[-1]["reason"] == "replaced"
+
+
+@pytest.mark.parametrize("cpus", range(1, 13))
+def test_a_new_vm_has_the_cores_of_its_placement(harness: Harness, cpus: int) -> None:
+    """Every one of the 12 sizes: N cores and `2048 * N` MiB RAM, cloned with exactly these values."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = new_session(harness)
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first, cpus=cpus))
+    assert (row.cpus, row.memory_mib) == (cpus, 2048 * cpus)
+    clones = [" ".join(argv) for argv, _ in harness.fake.calls if argv[0] == "clone"]
+    assert any(f".cpus = {cpus}" in argv and f'.memory = "{2 * cpus}GiB"' in argv for argv in clones)
+
+
+@pytest.mark.parametrize("cpus", [0, 13, -1])
+def test_a_placement_of_other_cores_starts_nothing(harness: Harness, cpus: int) -> None:
+    harness.add_golden()
+    first = new_session(harness)
+
+    async def body(manager: VmManager) -> RunnerError:
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=first, cpus=cpus)
+        return caught.value
+
+    failed = harness.run(body)
+    assert (failed.code, failed.name) == ("vm_start_failed", "vm_size_invalid")
+    assert harness.live() == []
 
 
 def test_after_a_newer_golden_new_tasks_land_in_a_new_vm_and_the_old_one_keeps_its_own(harness: Harness) -> None:

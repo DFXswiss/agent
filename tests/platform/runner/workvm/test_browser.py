@@ -384,7 +384,7 @@ def test_a_browser_vm_beside_a_task_vm_needs_only_free_resources(world: World) -
     """No fixed number of browser or work VMs (ADR-075 addendum 2)."""
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         return await make(vms).open(ctx({}))
 
     assert world.run(body)["created"] is True
@@ -1183,8 +1183,8 @@ def test_the_idle_pass_sweeps_browser_vms_no_open_browser_refers_to(world: World
     async def body(vms: WorkVms) -> list[str]:
         browsers = make(vms)
         await browsers.open(ctx({}))  # referenced: kept
-        orphan = await vms.obtain(other, scope="browser", size="standard")
-        await vms.request(session(), {})  # not a browser VM: kept
+        orphan = await vms.obtain(other, scope="browser", cpus=4)
+        await vms.request(session(), {"cpus": 4})  # not a browser VM: kept
         async with browsers._lock(CHILD):  # its session starts one now: kept
             assert await browsers.idle_pass() == []
             assert orphan.id not in [vm["id"] for vm in vm_rows(world) if vm["state"] == "deleted"]

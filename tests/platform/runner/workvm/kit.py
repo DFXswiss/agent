@@ -572,7 +572,7 @@ class World:
     settings: Settings = field(
         default_factory=lambda: Settings(
             slots=2,
-            max_size="large",
+            max_cpus=8,
             idle_seconds=600,
             queue_seconds=10,
             ssh_port_base=47200,

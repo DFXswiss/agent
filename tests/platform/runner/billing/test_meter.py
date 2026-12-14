@@ -55,14 +55,19 @@ def test_a_shared_vm_is_split_and_nothing_is_charged_twice(rig: Rig) -> None:
         async with env.pool.connection() as conn, conn.transaction():
             assert await meter.measure(env.context, conn, recorder, T0 + timedelta(milliseconds=30_001)) == 2
         assert [(i["session_id"], i["runtime_ms"]) for i in recorder.items] == [(first, 15_001), (second, 15_000)]
+        ((cpus, memory),) = await env.rows("SELECT cpus, memory_mib FROM runner.vm WHERE id = %s", vm)
+        # a workgroup VM is sized in cores: its item names no size, only its capacity (its `cpus` are its packages,
+        # 15 GiB disk per core)
         assert recorder.items[0] == {
             "session_id": first,
             "vm_id": vm,
             "vm_kind": "session",
-            "size": "session",
             "from": "2026-11-21T12:00:00.000Z",
             "to": "2026-11-21T12:00:30.001Z",
             "runtime_ms": 15_001,
+            "cpus": cpus,
+            "memory_mib": memory,
+            "disk_gib": 15 * cpus,
         }
         # a clock that went back: nothing, and measuring does not move back
         async with env.pool.connection() as conn, conn.transaction():
@@ -89,8 +94,13 @@ def test_a_shared_vm_is_split_and_nothing_is_charged_twice(rig: Rig) -> None:
 
 
 def test_further_vms_come_from_the_extension_point(rig: Rig, monkeypatch: Any) -> None:
+    sid = "01930000-0000-7000-8000-000000000001"
+
     async def work_vms(_context: Any, _conn: Any) -> list[meter.MeteredVm]:
-        return [meter.MeteredVm("wvm-1", "work", "large", ("01930000-0000-7000-8000-000000000001",))]
+        return [
+            meter.MeteredVm("wvm-1", "work", "large", (sid,)),  # a row from before the sizes in cores
+            meter.MeteredVm("wvm-2", "work", None, (sid,), capacity=(6, 12288, 100)),  # sized in cores
+        ]
 
     monkeypatch.setattr(registry, "discover", lambda module, attribute: [("workvm", work_vms), ("x", None)])
 
@@ -99,9 +109,17 @@ def test_further_vms_come_from_the_extension_point(rig: Rig, monkeypatch: Any) -
         async with env.pool.connection() as conn, conn.transaction():
             await meter.measure(env.context, conn, recorder, T0)
             await meter.measure(env.context, conn, recorder, T0 + timedelta(seconds=1))
-        assert [(i["vm_id"], i["vm_kind"], i["size"], i["runtime_ms"]) for i in recorder.items] == [
-            ("wvm-1", "work", "large", 1000)
+        assert [(i["vm_id"], i["vm_kind"], i.get("size"), i["runtime_ms"]) for i in recorder.items] == [
+            ("wvm-1", "work", "large", 1000),
+            ("wvm-2", "work", None, 1000),
         ]
+        # without the capacity flag a VM sized in cores still names its capacity; a named size does not
+        assert "cpus" not in recorder.items[0]
+        assert (recorder.items[1]["cpus"], recorder.items[1]["memory_mib"], recorder.items[1]["disk_gib"]) == (
+            6,
+            12288,
+            100,
+        )
 
     run(rig, body)
 
@@ -149,10 +167,7 @@ def test_towards_a_hub_of_reservations_every_device_meters_with_the_capacity(rig
         assert await meter.tick(context, service) == 1
         item = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-1]
         assert (item["session_id"], item["vm_id"], item["runtime_ms"]) == (first, vm, 4000)
-        assert (item["cpus"], item["memory_mib"], item["disk_gib"]) == (cpus, memory, 100)
-        # without a configuration the disk is not named
-        assert meter.vm_disk_gib(SimpleNamespace()) is None
-        assert meter.vm_disk_gib(SimpleNamespace(config=SimpleNamespace(vm_disk_gib=True))) is None
+        assert (item["cpus"], item["memory_mib"], item["disk_gib"]) == (cpus, memory, 15 * cpus)  # ADR-1085 D3
 
     run(rig, body)
 
@@ -161,7 +176,7 @@ def test_a_vm_without_capacity_names_none() -> None:
     assert meter._capacity(meter.MeteredVm("mac-1", "mac", "mac", ("s",))) == {}
     with_disk = meter.MeteredVm("wvm-1", "work", "large", ("s",), capacity=(8, 16384, 100))
     assert meter._capacity(with_disk) == {"cpus": 8, "memory_mib": 16384, "disk_gib": 100}
-    without_disk = meter.MeteredVm("vm-1", "session", "session", ("s",), capacity=(2, 4096, None))
+    without_disk = meter.MeteredVm("vm-1", "session", None, ("s",), capacity=(2, 4096, None))
     assert meter._capacity(without_disk) == {"cpus": 2, "memory_mib": 4096}
 
 

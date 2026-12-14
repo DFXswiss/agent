@@ -41,7 +41,7 @@ def granted_at(world: World) -> list[tuple[str]]:
 
 def test_every_grant_of_the_queue_is_recorded_a_resume_as_well(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[list[tuple[str]], list[tuple[str]], int]:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         first = granted_at(world)
         found = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
         assert found is not None
@@ -49,7 +49,7 @@ def test_every_grant_of_the_queue_is_recorded_a_resume_as_well(world: World) -> 
         with psycopg.connect(world.dsn, autocommit=True) as conn:
             conn.execute("DELETE FROM runner.sync_state WHERE key = %s", (records.GRANTED_KEY,))
         world.now += timedelta(seconds=300)
-        resumed = await vms.request(session(), {})
+        resumed = await vms.request(session(), {"cpus": 4})
         assert resumed["workvm_id"] == created["workvm_id"]  # the same VM: started again, no new row
         with psycopg.connect(world.dsn, autocommit=True) as conn:
             rows = conn.execute("SELECT count(*) FROM runner.workvm").fetchone()
@@ -67,6 +67,6 @@ def test_a_failing_record_of_a_grant_never_fails_the_start(world: World, monkeyp
         raise RuntimeError("store away")
 
     monkeypatch.setattr(records, "granted", broken)
-    created = world.run(lambda vms: vms.request(session(), {}))
+    created = world.run(lambda vms: vms.request(session(), {"cpus": 4}))
     assert created["created"] is True
     assert granted_at(world) == []

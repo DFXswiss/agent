@@ -55,6 +55,7 @@ def desired_session(session_id: str = SESSION, **extra: Any) -> dict[str, Any]:
         "owner_id": ALICE,
         "model_access_pref": "auto",
         "model_id_pref": None,
+        "vm_cpus": 4,
         **extra,
     }
 

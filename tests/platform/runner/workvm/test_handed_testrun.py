@@ -25,7 +25,7 @@ from .kit import World, session
 from .test_testrun import ACTOR, OP, OP_B, ctx, events, runs_for, vm_rows, world
 
 __all__ = ["world"]
-PARAMS = {"kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
+PARAMS = {"cpus": 4, "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}
 PASSED = b"collected 1 item\n.\n==== 1 passed in 0.10s ====\n"
 
 
@@ -135,10 +135,10 @@ def test_a_run_two_operations_joined_ends_once_both_are_ended(world: World) -> N
 
     async def body(vms: WorkVms) -> tuple[list[str], bool, list[str], dict[str, Any], dict[str, Any]]:
         runs = runs_for(vms)
-        first = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "forever"}, OP)))
+        first = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"}, OP)))
         while not runs.active:
             await asyncio.sleep(0)
-        second = asyncio.ensure_future(runs.execute(ctx({"kind": "unit", "command": "forever"}, OP_B)))
+        second = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"}, OP_B)))
         [active] = runs.active.values()
         while len(active.operations) < 2:
             await asyncio.sleep(0)
@@ -167,10 +167,10 @@ def test_a_handed_run_without_context_objects_is_refused(world: World, monkeypat
 
 
 def test_the_size_and_memory_a_handover_books(world: World) -> None:
-    async def body(vms: WorkVms) -> int:
-        return runs_for(vms).memory_mib("standard")
+    async def body(vms: WorkVms) -> list[int]:
+        return [runs_for(vms).memory_mib(cpus) for cpus in (1, 4, 12)]
 
-    assert world.run(body) > 0
+    assert world.run(body) == [2048, 8192, 24576]  # twice the cores in GiB
 
 
 def test_a_handover_chooses_the_size_a_local_run_chooses(world: World, tmp_path: Path) -> None:
@@ -182,18 +182,20 @@ def test_a_handover_chooses_the_size_a_local_run_chooses(world: World, tmp_path:
         runs = runs_for(vms)
         await runs.export("env", session(), copy)
         found = []
-        for params, size in (
-            (dict(PARAMS), "standard"),
-            ({**PARAMS, "command": "bash run.sh"}, "standard"),
-            ({**PARAMS, "command": "bash run.sh", "size": "standard"}, "standard"),
+        declared = {key: value for key, value in PARAMS.items() if key != "cpus"} | {"command": "bash run.sh"}
+        for params, cpus in (
+            (dict(PARAMS), 4),
+            (declared, None),
+            ({**declared, "cpus": 4}, 4),
         ):
-            found.append((await runs.choose(copy, params, size), await runs._choice(copy, params, size)))
+            found.append((await runs.choose(copy, params), await runs._choice(copy, params, cpus)))
         return found
 
     found = world.run(body)
     assert all(chosen == expected for chosen, expected in found)
-    assert found[0][0].size == "standard"
-    assert found[1][0].size != "standard"  # the declaration enlarged it
+    assert found[0][0].cpus == 4
+    assert (found[1][0].cpus, found[1][0].reason) == (8, "declared")
+    assert (found[2][0].cpus, found[2][0].reason) == (8, "declared")  # the larger of both: the declaration's
 
 
 def test_an_export_that_fails_fails_the_copy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

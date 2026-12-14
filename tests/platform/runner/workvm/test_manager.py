@@ -21,6 +21,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_runner import vm_size
 from agent_runner.admission import Admission
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
@@ -57,7 +58,8 @@ def rows(world: World) -> list[dict[str, Any]]:
 
 
 async def request(vms: WorkVms, params: dict[str, Any] | None = None, local: Any = None) -> dict[str, Any]:
-    return await vms.request(local or session(), params or {})
+    """`workvm.request` of 4 cores unless `params` name the cores (every request names them, `vm_size`)."""
+    return await vms.request(local or session(), {"cpus": 4, **(params or {})})
 
 
 # -- request / release -----------------------------------------------------------------------------------------
@@ -67,13 +69,8 @@ def test_request_clones_starts_and_returns_the_vm(world: World) -> None:
     result = world.run(request)
     assert result["created"] is True
     assert result["state"] == "running"
-    assert (result["scope"], result["size"], result["cpus"], result["memory_mib"], result["disk_gib"]) == (
-        "task",
-        "standard",
-        4,
-        8192,
-        50,
-    )
+    assert (result["scope"], result["cpus"], result["memory_mib"], result["disk_gib"]) == ("task", 4, 8192, 60)
+    assert "size" not in result  # a new record names no size name (`vm_size`)
     assert result["workvm_id"].startswith("wvm-")
     assert result["ready_ms"] == 0
     [row] = rows(world)
@@ -83,7 +80,7 @@ def test_request_clones_starts_and_returns_the_vm(world: World) -> None:
     assert sets == [
         ".cpus=4",
         '.memory="8GiB"',
-        '.disk="50GiB"',
+        '.disk="60GiB"',
         ".ssh.localPort=47200",
         f'.dns=["{first}","{second}"]',
     ]
@@ -132,7 +129,7 @@ def test_the_time_of_a_request_is_kept_only_for_a_vm_that_exists(world: World, m
     world.fail.clear()
 
     async def run_vm(vms: WorkVms) -> bool:
-        run = await vms.obtain(session(), scope="run", size="standard")
+        run = await vms.obtain(session(), scope="run", cpus=4)
         held = run.id in vms.requested
         await vms.delete(run, reason="released")
         return held and vms.requested == {}
@@ -143,7 +140,7 @@ def test_the_time_of_a_request_is_kept_only_for_a_vm_that_exists(world: World, m
 def test_session_scope_gets_its_own_vm_and_its_commands_use_it(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[Any, Any, Any]:
         task_vm = await request(vms)
-        own = await request(vms, {"scope": "session", "size": "large"}, session(CHILD))
+        own = await request(vms, {"scope": "session", "cpus": 8}, session(CHILD))
         used = await records.for_session(vms.deps.db, task_id=TASK, session_id=CHILD)
         return task_vm, own, used
 
@@ -159,14 +156,18 @@ def test_session_scope_gets_its_own_vm_and_its_commands_use_it(world: World) -> 
 @pytest.mark.parametrize(
     ("change", "code"),
     [
-        ({"size": "xlarge"}, "limit_exceeded"),
+        ({"cpus": 12}, "limit_exceeded"),  # more cores than the device's `WORKVM_MAX_CPUS` (8)
+        ({"cpus": 0}, "vm_size_invalid"),
+        ({"cpus": 13}, "vm_size_invalid"),
+        ({"cpus": None}, "vm_size_invalid"),
+        ({"size": "standard"}, "vm_size_invalid"),
         ({"image": None}, "workvm_unavailable"),
         ({"boundary": False}, "workvm_unavailable"),
         ({"slots": 0}, "workvm_unavailable"),
     ],
 )
 def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], code: str) -> None:
-    params = {"size": change.pop("size")} if "size" in change else {}
+    params: dict[str, Any] = {key: change.pop(key) for key in ("cpus", "size") if key in change}
     if "slots" in change:
         world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 0})
         change.clear()
@@ -200,7 +201,7 @@ def test_a_failing_boundary_tells_the_session_the_real_reason(world: World) -> N
         world.run(lambda vms: vms.obtain_login("0193000a-0000-7000-8000-0000000000f1"))
     assert caught.value.message == manager_module.NO_BOUNDARY
     with pytest.raises(CallFailed) as failed:
-        world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true"}))
+        world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"}))
     assert failed.value.message == f"No work VM could be obtained: {manager_module.NO_BOUNDARY}"
 
     async def volume_missing(vms: WorkVms) -> tuple[str | None, str | None]:
@@ -550,6 +551,7 @@ def test_exec_mirrors_the_workspace_runs_and_returns_the_output(world: World) ->
             session(),
             "workvm_exec",
             {
+                "cpus": 4,
                 "command": "make test",
                 "cwd": "/workspace/src",
                 "env": [{"name": "CI", "value": "1"}],
@@ -557,9 +559,9 @@ def test_exec_mirrors_the_workspace_runs_and_returns_the_output(world: World) ->
                 "timeout_seconds": 60,
             },
         )
-        second = await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        second = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
         world.workspace = {"a.txt": b"two"}
-        third = await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        third = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
         return first, second, third
 
     first, second, third = world.run(body)
@@ -608,8 +610,8 @@ def test_a_guest_before_the_known_export_gets_full_exports(world: World) -> None
 
     async def body(vms: WorkVms) -> None:
         await request(vms)
-        await vms.call(None, session(), "workvm_exec", {"command": "true"})
-        await vms.call(None, session(), "workvm_exec", {"command": "true"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
 
     world.run(body)
     assert world.known == [None, None]
@@ -623,10 +625,10 @@ def test_mirror_sends_only_changed_files_across_the_guest_link(world: World) -> 
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
         await request(vms)
-        first = await vms.call(None, session(), "workvm_exec", {"command": "true"})
-        second = await vms.call(None, session(), "workvm_exec", {"command": "true"})
+        first = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
+        second = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
         world.workspace = {**world.workspace, "repo/f3.txt": b"changed"}
-        third = await vms.call(None, session(), "workvm_exec", {"command": "true"})
+        third = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
         return [first["synced"], second["synced"], third["synced"]]
 
     synced = world.run(body)
@@ -653,10 +655,10 @@ def test_mirror_through_a_guest_without_known_exports_everything(world: World, r
 
     async def body(vms: WorkVms) -> list[int]:
         await request(vms)
-        await vms.call(None, session(), "workvm_exec", {"command": "true"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
         world.old_guest = GuestRefused("files_export", 400 if refusal == "request_invalid" else 413, refusal)
         world.workspace = {"a": b"1", "b": b"3"}
-        second = await vms.call(None, session(), "workvm_exec", {"command": "true"})
+        second = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
         return [second["synced"]["files"], second["synced"]["deleted"]]
 
     assert world.run(body) == [1, 0]
@@ -670,10 +672,10 @@ def test_an_export_that_leaves_out_a_needed_file_is_repeated_in_full(world: Worl
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await request(vms)
-        await vms.call(None, session(), "workvm_exec", {"command": "true"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
         world.workspace = {"a": b"1", "b": b"changed"}
         world.also_omit = ["b"]  # a guest that leaves out the changed file
-        second = await vms.call(None, session(), "workvm_exec", {"command": "true"})
+        second = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true"})
         return dict(second["synced"])
 
     assert world.run(body)["files"] == 1
@@ -722,10 +724,10 @@ def test_mirrors_of_one_session_run_one_after_the_other(world: World) -> None:
 def test_exec_without_sync_and_a_failing_start(world: World) -> None:
     async def body(vms: WorkVms) -> dict[str, Any]:
         await request(vms)
-        result = await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+        result = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         world.helper_fail["start"] = ShellResult(1, b"", False)
         try:
-            await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         except CallFailed as failed:
             result["failed"] = failed.error
         return result
@@ -742,7 +744,7 @@ def test_output_kill_and_status(world: World) -> None:
 
     async def body(vms: WorkVms) -> tuple[Any, Any, Any, Any]:
         await request(vms)
-        started = await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+        started = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "serve", "sync": "none"})
         job = started["job_id"]
         output = await vms.call(None, session(), "workvm_output", {"job_id": job, "offset": 2, "limit": 2})
         killed = await vms.call(None, session(), "workvm_kill", {"job_id": job, "signal": "KILL"})
@@ -756,7 +758,7 @@ def test_output_kill_and_status(world: World) -> None:
     assert killed["state"] == "killed"
     assert killed["exit_code"] == 143
     assert status["workvm"]["state"] == "running"
-    assert status["workvm"]["size"] == "standard"
+    assert (status["workvm"]["cpus"], "size" in status["workvm"]) == (4, False)
     assert status["jobs"][0]["job_id"] == started["job_id"]
     assert status["jobs"][0]["started_at"] == "2023-11-14T22:13:20.000Z"
 
@@ -946,8 +948,8 @@ def test_a_second_request_returns_the_existing_vm(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str]:
         first = await request(vms)
         again = await request(vms)
-        larger = await request(vms, {"size": "large"})
-        smaller = await request(vms, {"size": "standard"})
+        larger = await request(vms, {"cpus": 8})
+        smaller = await request(vms, {"cpus": 4})
         await records.update(vms.deps.db, larger["workvm_id"], state="starting")
         try:
             await request(vms)
@@ -958,8 +960,8 @@ def test_a_second_request_returns_the_existing_vm(world: World) -> None:
     first, again, larger, code = world.run(body)
     assert again["created"] is False
     assert again["workvm_id"] == first["workvm_id"]
-    assert again["size"] == "standard"
-    assert (larger["created"], larger["size"]) == (True, "large")
+    assert again["cpus"] == 4
+    assert (larger["created"], larger["cpus"]) == (True, 8)
     assert larger["workvm_id"] != first["workvm_id"]
     assert larger["kept"] == larger["workvm_id"]  # the larger VM serves a request for less
     assert code == "workvm_gone"
@@ -991,7 +993,9 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
         first = await vms.idle_pass()
         world.now += timedelta(seconds=601)
         world.scripts["sleep 100"] = (b"", "running", None)
-        await vms.call(None, session(), "workvm_exec", {"command": "sleep 100", "sync": "none", "wait_seconds": 0})
+        await vms.call(
+            None, session(), "workvm_exec", {"cpus": 4, "command": "sleep 100", "sync": "none", "wait_seconds": 0}
+        )
         world.now += timedelta(seconds=601)
         busy = await vms.idle_pass()
         world.helper.jobs.clear()
@@ -1105,16 +1109,16 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
 
         monkeypatch.setattr(vms, "push", slow_push)
         with pytest.raises(CallFailed) as caught:
-            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         waiting = len(vms.mirrors.background)
         in_progress = vms.calls[created["workvm_id"]]  # the mirror keeps the VM from an idle stop
         with pytest.raises(CallFailed):  # a repetition during the mirror joins it, nothing is queued again
-            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         started_mirrors = len(began)
         release.set()
         while vms.mirrors.background:
             await asyncio.sleep(0)
-        again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        again = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         return caught.value, waiting, in_progress, started_mirrors, mirrored, again
 
     failed, waiting, in_progress, started_mirrors, mirrored, again = world.run(body)
@@ -1147,14 +1151,14 @@ def test_a_cancelled_mirror_leaves_nothing_for_a_repetition(world: World, monkey
 
         monkeypatch.setattr(vms, "push", push)
         with pytest.raises(CallFailed):
-            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         (mirror,) = vms.mirrors.background
         mirror.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await mirror
         await asyncio.sleep(0)  # its done callback
         after = (len(vms.mirrors.background), len(vms.mirrors.unclaimed), vms.calls[created["workvm_id"]])
-        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         return *after, len(vms.mirrors.pushing), len(count)
 
     assert world.run(body) == (0, 0, 0, 0, 2)
@@ -1179,8 +1183,8 @@ def test_a_repetition_that_joins_a_mirror_starts_its_command_on_it(
 
         monkeypatch.setattr(vms, "push", export_of_0_3_s)
         with pytest.raises(CallFailed):  # a budget of 0.2 s: the first call answers MIRRORING
-            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
-        again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
+        again = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         return len(exports), again
 
     exports, again = world.run(body)
@@ -1220,12 +1224,12 @@ def test_only_a_recent_repetition_takes_a_mirror_that_ended(
 
         monkeypatch.setattr(vms, "push", push)
         with pytest.raises(CallFailed):
-            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         release.set()
         while vms.mirrors.background:
             await asyncio.sleep(0)
         await asyncio.sleep(0.01)  # older than a keep time of 0
-        await vms.call(None, session(), "workvm_exec", {"command": second, "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": second, "wait_seconds": 0.2})
         return len(count), len(vms.mirrors.unclaimed)
 
     assert world.run(body) == (exports, 0)  # a taken or expired result is gone either way
@@ -1250,13 +1254,15 @@ def test_an_older_mirror_never_serves_another_command(world: World, monkeypatch:
 
         monkeypatch.setattr(vms, "push", push)
         with pytest.raises(CallFailed):
-            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
-        await vms.call(None, session(), "workvm_exec", {"command": "make lint", "wait_seconds": 0.2})  # mirror 2
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
+        await vms.call(
+            None, session(), "workvm_exec", {"cpus": 4, "command": "make lint", "wait_seconds": 0.2}
+        )  # mirror 2
         first.set()  # the older mirror ends after the newer one
         while vms.mirrors.background:
             await asyncio.sleep(0)
-        await vms.call(None, session(), "workvm_exec", {"command": "make lint", "wait_seconds": 0.2})
-        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make lint", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         return len(count)
 
     # every later call mirrors anew: the older result is not kept once a later mirror began
@@ -1282,10 +1288,10 @@ def test_a_repetition_that_joins_a_running_mirror_drops_a_stale_result(
 
         monkeypatch.setattr(vms, "push", push)
         with pytest.raises(CallFailed):
-            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic(), "make test")
         asyncio.get_running_loop().call_later(0.05, gate.set)
-        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test", "wait_seconds": 0.2})
         return len(vms.mirrors.unclaimed)
 
     assert world.run(body) == 0
@@ -1318,7 +1324,9 @@ def test_without_an_own_source_tag_the_image_is_not_compared(world: World) -> No
 
 
 def test_exec_obtains_a_vm_implicitly(world: World) -> None:
-    result = world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"}))
+    result = world.run(
+        lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
+    )
     assert result["state"] == "running"
     starting, created = [body for _, kind, body in world.events if kind == "workvm.state"]
     assert (starting["state"], starting["workvm_id"], starting["implicit"]) == ("starting", created["workvm_id"], True)
@@ -1327,7 +1335,9 @@ def test_exec_obtains_a_vm_implicitly(world: World) -> None:
     assert created["reason"] is None
     world.boundary = False
     with pytest.raises(CallFailed) as caught:
-        world.run(lambda vms: vms.call(None, session(CHILD, task_id=TASK_B), "workvm_exec", {"command": "true"}))
+        world.run(
+            lambda vms: vms.call(None, session(CHILD, task_id=TASK_B), "workvm_exec", {"cpus": 4, "command": "true"})
+        )
     assert caught.value.error == "unavailable"
     assert "No work VM could be obtained" in caught.value.message
 
@@ -1339,7 +1349,10 @@ def test_without_the_hub_lease_exec_and_browse_are_refused_and_the_other_tools_g
     async def body(vms: WorkVms) -> tuple[list[str], dict[str, Any]]:
         vms.deps.hub_lease = lambda: held[0]
         refused: list[str] = []
-        for tool, arguments in (("workvm_exec", {"command": "true"}), ("workvm_browse", {"url": "https://x.test"})):
+        for tool, arguments in (
+            ("workvm_exec", {"cpus": 4, "command": "true"}),
+            ("workvm_browse", {"cpus": 4, "url": "https://x.test"}),
+        ):
             with pytest.raises(CallFailed) as caught:
                 await vms.call(None, session(), tool, arguments)
             assert caught.value.message == NO_LEASE
@@ -1347,7 +1360,7 @@ def test_without_the_hub_lease_exec_and_browse_are_refused_and_the_other_tools_g
         assert await records.live(vms.deps.db) == []  # no implicit VM was started
         status = await vms.call(None, session(), "workvm_status", {})
         held[0] = True
-        await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         return refused, status
 
     refused, status = world.run(body)
@@ -1441,7 +1454,7 @@ def test_a_call_to_a_vm_that_is_going_away(world: World) -> None:
         created = await request(vms)
         await records.update(vms.deps.db, created["workvm_id"], state="deleting")
         try:
-            await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         except CallFailed as failed:
             return failed.error
         return ""
@@ -1454,7 +1467,7 @@ def test_runs_are_recorded_when_they_start_and_end(world: World) -> None:
 
     async def body(vms: WorkVms) -> None:
         await request(vms)
-        started = await vms.call(None, session(), "workvm_exec", {"command": "make", "sync": "none"})
+        started = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make", "sync": "none"})
         job = world.helper.jobs[started["job_id"]]
         await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"], "wait_seconds": 0})
         job.state, job.exit_code = "exited", 2
@@ -1485,7 +1498,7 @@ def test_a_run_event_keeps_only_the_program_name_of_its_command(world: World) ->
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await request(vms)
-        return await vms.call(None, session(), "workvm_exec", {"command": command, "sync": "none"})
+        return await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": command, "sync": "none"})
 
     answer = world.run(body)
     assert answer["command"] == command
@@ -1526,8 +1539,8 @@ def test_teardown_records_finished_and_unreadable_runs(world: World) -> None:
 
     async def body(vms: WorkVms) -> None:
         await request(vms)
-        first = await vms.call(None, session(), "workvm_exec", {"command": "a", "sync": "none"})
-        await vms.call(None, session(), "workvm_exec", {"command": "b", "sync": "none"})
+        first = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "a", "sync": "none"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "b", "sync": "none"})
         world.helper.jobs[first["job_id"]].state = "exited"
         world.helper.jobs[first["job_id"]].exit_code = 0
         del world.helper.jobs[next(job for job in world.helper.jobs if job != first["job_id"])]
@@ -1574,12 +1587,15 @@ def test_browse_reads_a_page_and_brings_a_screenshot_into_the_workspace(world: W
     world.scripts[manager_module.BROWSE_COMMAND] = (b"log\n" + json.dumps(answer).encode() + b"\n", "exited", 0)
 
     async def body(vms: WorkVms) -> tuple[Any, Any, Any]:
-        read = await vms.call(None, session(), "workvm_browse", {"url": "https://example.com/"})
+        read = await vms.call(None, session(), "workvm_browse", {"cpus": 4, "url": "https://example.com/"})
         shot = await vms.call(
-            None, session(), "workvm_browse", {"url": "https://example.com/", "action": "screenshot", "path": "s/a.png"}
+            None,
+            session(),
+            "workvm_browse",
+            {"cpus": 4, "url": "https://example.com/", "action": "screenshot", "path": "s/a.png"},
         )
         default = await vms.call(
-            None, session(), "workvm_browse", {"url": "https://example.com/", "action": "screenshot"}
+            None, session(), "workvm_browse", {"cpus": 4, "url": "https://example.com/", "action": "screenshot"}
         )
         return read, shot, default
 
@@ -1598,7 +1614,7 @@ def test_browse_without_an_answer_and_a_failing_file_fetch(world: World) -> None
     world.scripts[manager_module.BROWSE_COMMAND] = (b"crash\nnot json {\n", "exited", 1)
 
     async def body(vms: WorkVms) -> tuple[Any, str]:
-        failed = await vms.call(None, session(), "workvm_browse", {"url": "https://example.com/"})
+        failed = await vms.call(None, session(), "workvm_browse", {"cpus": 4, "url": "https://example.com/"})
         world.scripts[manager_module.BROWSE_COMMAND] = (
             json.dumps({"screenshot": "/x.png", "status": 1000}).encode() + b"\n",
             "exited",
@@ -1606,7 +1622,9 @@ def test_browse_without_an_answer_and_a_failing_file_fetch(world: World) -> None
         )
         world.helper_fail["packfile"] = ShellResult(1, b"", False)
         try:
-            await vms.call(None, session(), "workvm_browse", {"url": "https://example.com/", "action": "screenshot"})
+            await vms.call(
+                None, session(), "workvm_browse", {"cpus": 4, "url": "https://example.com/", "action": "screenshot"}
+            )
         except CallFailed as error:
             return failed, error.error
         return failed, ""
@@ -1620,7 +1638,9 @@ def test_browse_without_an_answer_and_a_failing_file_fetch(world: World) -> None
 
 def test_browse_while_still_running_returns_the_output(world: World) -> None:
     world.scripts[manager_module.BROWSE_COMMAND] = (b"loading\n", "running", None)
-    result = world.run(lambda vms: vms.call(None, session(), "workvm_browse", {"url": "https://example.com/"}))
+    result = world.run(
+        lambda vms: vms.call(None, session(), "workvm_browse", {"cpus": 4, "url": "https://example.com/"})
+    )
     assert result["text"] == "loading\n"
 
 
@@ -1629,24 +1649,105 @@ def test_a_screenshot_into_the_workspace_root(world: World) -> None:
     world.export_error = GuestRefused("files", 404, "not_found")
     world.run(
         lambda vms: vms.call(
-            None, session(), "workvm_browse", {"url": "https://example.com/", "action": "screenshot", "path": "a.png"}
+            None,
+            session(),
+            "workvm_browse",
+            {"cpus": 4, "url": "https://example.com/", "action": "screenshot", "path": "a.png"},
         )
     )
     assert world.imports[0][0] == "."
 
 
 def test_sizes_fit() -> None:
-    assert sizes_fit(["standard", "large", "xlarge"], "large") == ["standard", "large"]
+    assert sizes_fit(8) == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert sizes_fit(12) == list(range(1, 13))
 
 
 def test_guest_texts() -> None:
     assert manager_module._guest_text("other").startswith("The workspace could not be accessed")
-    assert json.loads(json.dumps(manager_module.SIZES)) == {
-        "standard": [4, 8192, 50],
-        "large": [8, 16384, 100],
-        "xlarge": [16, 32768, 200],
-    }
+    # the 12 sizes of a work VM, keyed by cores: RAM twice the cores in GiB, 15 GiB disk per core
+    assert dict(manager_module.SIZES) == {n: (n, 2048 * n, 15 * n) for n in range(1, 13)}
+    assert (manager_module.POOL_CPUS, manager_module.LOGIN_CPUS) == (4, 4)
     assert SESSION != CHILD
+
+
+@pytest.mark.parametrize(
+    ("params", "reason"),
+    [
+        ({}, "cores missing"),
+        ({"scope": "session"}, "cores missing"),
+        ({"cpus": 0}, "cores out of range: 0"),
+        ({"cpus": 13}, "cores out of range: 13"),
+        ({"size": "large"}, "size names are gone: large"),
+    ],
+)
+def test_a_request_without_valid_cores_is_vm_size_invalid(world: World, params: dict[str, Any], reason: str) -> None:
+    """Every request names the cores of its VM (no default size, `vm_size`); nothing starts otherwise."""
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), params)
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.code, failed.message, failed.retryable) == (
+        "vm_size_invalid",
+        f"{vm_size.SENTENCE} {reason}.",
+        False,
+    )
+    assert rows(world) == []
+
+
+@pytest.mark.parametrize("cpus", range(1, 9))
+def test_every_size_the_device_gives_is_started_with_twice_its_cores_in_ram(world: World, cpus: int) -> None:
+    result = world.run(lambda vms: request(vms, {"cpus": cpus}))
+    assert (result["cpus"], result["memory_mib"]) == (cpus, 2048 * cpus)
+    [sets] = world.sets.values()
+    assert sets[:2] == [f".cpus={cpus}", f'.memory="{2 * cpus}GiB"']
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"), [("workvm_exec", {"command": "true"}), ("workvm_browse", {"url": "https://x.test"})]
+)
+@pytest.mark.parametrize(
+    ("cores", "reason"),
+    [
+        ({}, "cores missing"),
+        ({"cpus": 0}, "cores out of range: 0"),
+        ({"cpus": 13}, "cores out of range: 13"),
+        ({"size": "standard"}, "size names are gone: standard"),
+    ],
+)
+def test_a_call_that_must_start_a_vm_names_its_cores(
+    world: World, tool: str, arguments: dict[str, Any], cores: dict[str, Any], reason: str
+) -> None:
+    """D8 of the sizes in cores: an implicit start without `cpus` and without a declaration starts nothing - the tool
+    error `vm_size_invalid`, never a silent default size."""
+
+    async def body(vms: WorkVms) -> CallFailed:
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), tool, {**arguments, **cores})
+        return caught.value
+
+    failed = world.run(body)
+    # the closed tool error list has no `vm_size_invalid`: `params_invalid` with the fixed sentence and the reason
+    assert (failed.error, failed.message) == ("params_invalid", f"{vm_size.SENTENCE} {reason}.")
+    assert manager_module.TOOL_SIZE_ERROR == "params_invalid"
+    assert rows(world) == []
+    assert world.started == []
+
+
+def test_a_call_without_cores_runs_on_the_vm_the_scope_has(world: World) -> None:
+    """`cpus` is only for a call that must obtain a VM: with a VM of the scope, a call without it runs there."""
+    world.scripts["true"] = (b"", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await request(vms, {"cpus": 2})
+        return await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+
+    result = world.run(body)
+    assert result["exit_code"] == 0
+    assert [row["state"] for row in rows(world)] == ["running"]
 
 
 def test_without_an_event_writer_nothing_is_written() -> None:
@@ -1757,7 +1858,7 @@ def test_a_subagent_works_in_its_own_vm_never_in_the_task_vm(world: World) -> No
     async def body(vms: WorkVms) -> tuple[Any, Any, Any]:
         main = await request(vms)
         before = await vms.call(None, child, "workvm_status", {})
-        result = await vms.call(None, child, "workvm_exec", {"command": "true", "sync": "none"})
+        result = await vms.call(None, child, "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         after = await vms.call(None, child, "workvm_status", {})
         return main, before, (result, after)
 
@@ -1799,7 +1900,7 @@ def test_the_sessions_with_a_running_job_are_known_until_it_ends(world: World) -
 
     async def body(vms: WorkVms) -> tuple[set[str], set[str]]:
         assert vms.job_sessions() == set()
-        await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "serve", "sync": "none"})
         running = vms.job_sessions()
         [vm] = await records.live(vms.deps.db)
         await records.update(vms.deps.db, vm.id, state="stopping")
@@ -1813,7 +1914,7 @@ def test_deleting_a_vm_that_no_longer_runs_drops_its_open_runs(world: World) -> 
     world.scripts["serve"] = (b"line\n", "running", None)
 
     async def body(vms: WorkVms) -> int:
-        await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "serve", "sync": "none"})
         [vm] = await records.live(vms.deps.db)
         await records.update(vms.deps.db, vm.id, state="stopping")
         await vms.delete(vm, reason="failed")
@@ -1852,7 +1953,7 @@ def test_the_pool_fills_and_a_request_takes_a_ready_entry_without_cloning(world:
 
     filled, again, result, wanted = world.run(body)
     assert (filled, again, wanted) == (2, 0, True)
-    assert (result["created"], result["ready_ms"], result["size"]) == (True, 0, "standard")
+    assert (result["created"], result["ready_ms"], result["cpus"]) == (True, 0, 4)
     [row] = rows(world)
     assert row["state"] == "running"
     assert [entry["slot"] for entry in pool_rows(world)] == [1 - row["slot"]]
@@ -1875,10 +1976,10 @@ def test_a_larger_size_is_cloned_and_the_pool_stays(world: World) -> None:
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.pool_pass()
-        return await request(vms, {"size": "large"})
+        return await request(vms, {"cpus": 8})
 
     result = world.run(body)
-    assert (result["size"], result["cpus"]) == ("large", 8)
+    assert (result["cpus"], result["memory_mib"]) == (8, 16384)
     assert [entry["slot"] for entry in pool_rows(world)] == [0]
     assert [row["slot"] for row in rows(world)] == [1]
 
@@ -2004,10 +2105,10 @@ def test_a_waiting_request_takes_the_slot_of_a_pool_entry(world: World) -> None:
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.pool_pass()
-        return await request(vms, {"size": "large"})
+        return await request(vms, {"cpus": 8})
 
     result = world.run(body)
-    assert result["size"] == "large"
+    assert result["cpus"] == 8
     assert pool_rows(world) == []
     assert [row["slot"] for row in rows(world)] == [0]
     assert world.sleeps == []
@@ -2067,7 +2168,7 @@ def test_a_waiting_request_never_drops_an_entry_that_is_still_starting(world: Wo
         entry = records.Pooled("wp-t-wvm-0000000f", 0, "wp-t-wimg-1", 8192, "starting", START)
         await records.pool_add(vms.deps.db, entry)
         world.instances[entry.lima_name] = "Running"
-        await request(vms, {"size": "large"})
+        await request(vms, {"cpus": 8})
 
     with pytest.raises(OperationFailed) as caught:
         world.run(body)
@@ -2102,7 +2203,7 @@ def test_a_request_the_pool_cannot_make_fit_leaves_the_pool(world: World) -> Non
     async def body(vms: WorkVms) -> None:
         await vms.pool_pass()
         world.free_mib = 1024  # free RAM plus the pool's 8 GiB is still below a large VM's 16 GiB
-        await request(vms, {"size": "large"})
+        await request(vms, {"cpus": 8})
 
     with pytest.raises(OperationFailed) as caught:
         world.run(body)
@@ -2117,11 +2218,11 @@ def test_the_disk_quota_holds_requests_and_the_pool(world: World) -> None:
 
     async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:
         pool = await vms.pool_pass()  # two standard disks (100 GiB) fit the quota: one entry starts
-        first = await request(vms, {"size": "large"})  # 100 GiB: the pool entry gives its disk back
+        first = await request(vms, {"cpus": 8})  # 100 GiB: the pool entry gives its disk back
         return pool, first
 
     pool, first = world.run(body)
-    assert (pool, first["size"]) == (1, "large")
+    assert (pool, first["cpus"]) == (1, 8)
     assert pool_rows(world) == []
 
     async def more(vms: WorkVms) -> int:
@@ -2622,13 +2723,17 @@ def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: W
     not hold) or every slot is taken."""
 
     async def body(vms: WorkVms) -> list[bool]:
-        found = [await vms.can_start("standard")]
+        found = [await vms.can_start(4)]
         world.boundary = False
-        found.append(await vms.can_start("standard"))
+        found.append(await vms.can_start(4))
         world.boundary = True
         await request(vms)
         await request(vms, {}, session(CHILD, task_id=TASK_B))  # both slots taken
-        found.append(await vms.can_start("standard"))
+        found.append(await vms.can_start(4))
+        for invalid in (0, 13):
+            with pytest.raises(OperationFailed) as caught:
+                await vms.can_start(invalid)
+            assert caught.value.code == "vm_size_invalid"
         return found
 
     assert world.run(body) == [True, False, False]

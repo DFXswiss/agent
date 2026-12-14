@@ -465,12 +465,12 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
         "home": home,
         "memory_reserve_mib": 4096,
-        "vm_memory_mib": 8192,
+        "vm_pool_memory_mib": 8192,
         "cpu_load_max_percent": 85,
         "test_mode": False,
         "vm_prefix": "agent",
         "workvm_slots_self": False,
-        "workvm_max_size": "large",
+        "workvm_max_cpus": 8,
         "workvm_idle_seconds": 14400,
         "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
@@ -603,7 +603,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert deps.db is db
     assert deps.settings == Settings(
         slots=2,
-        max_size="large",
+        max_cpus=8,
         idle_seconds=14400,
         queue_seconds=900,
         ssh_port_base=47200,
@@ -1083,7 +1083,7 @@ def workvm_row(workvm_id: str, *, slot: int, state: str, memory_mib: int) -> Wor
         org_id="0192f3a4-0000-7000-8000-0000000000aa",
         wg_id="0192f3a4-0000-7000-8000-0000000000bb",
         owner_id=None,
-        size="standard",
+        size=None,
         cpus=4,
         memory_mib=memory_mib,
         disk_gib=50,
