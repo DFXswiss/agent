@@ -846,6 +846,7 @@ agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
+agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)

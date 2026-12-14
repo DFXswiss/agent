@@ -14,6 +14,7 @@ Reason: ADR-086 section 2 (no `GET` route answers without a bound); the booking 
 ## Readers
 
 - Agent tool and hub of the same release know the key (`agent_platform.mac.BOOKING_KEYS`); an older agent tool stops at
-  every answer of `wg mac-booking` (`response_invalid`: the read, `--book`, `--assign` and `--end`) until it is
-  updated, from the first hub that serves this change on (DEV as soon as it is merged).
+  every answer of `wg mac-booking` that carries a booking (`booking` not null; `response_invalid`: the read, `--book`,
+  `--assign` and `--end`) until it is updated, from the first hub that serves this change on (DEV as soon as it is
+  merged); an answer without a live booking (`booking` null) it still reads.
 - The web client (`web/src/core/wg-settings/macBooking.ts`) reads the keys it knows and is unaffected.
