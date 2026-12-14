@@ -39,20 +39,9 @@ def _script() -> ModuleType:
 
 TOOL = _script()
 
-PARITY = "tests/platform/test_agent_parity.py::"
 LISTED = {
     "platform": [
-        f"{PARITY}test_every_browser_route_maps_to_a_command",
-        f"{PARITY}test_every_command_has_an_example_in_the_guide",
-        f"{PARITY}test_every_route_names_existing_actions",
-        f"{PARITY}test_every_route_of_the_client_is_a_hub_route",
-        f"{PARITY}test_every_route_of_the_client_is_in_the_table",
-        f"{PARITY}test_every_screen_has_a_row",
-        f"{PARITY}test_every_settings_section_has_a_row",
-        f"{PARITY}test_pending_rows_name_a_package_and_na_rows_a_reason",
-        f"{PARITY}test_rows_are_well_formed",
-        f"{PARITY}test_the_matrix_names_no_missing_directory",
-        f"{PARITY}test_the_table_names_no_route_that_neither_the_client_nor_the_hub_has",
+        "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_docs.py",
@@ -116,7 +105,7 @@ STAY = {
         "tests/platform/test_konzept.py",
         "tests/platform/test_hygiene.py",
         "tests/platform/tool/test_modes.py",
-        f"{PARITY}test_every_route_of_the_client_is_in_the_table",
+        "tests/platform/test_agent_parity.py",
         "tests/platform/test_key_model.py",
         "tests/platform/test_skeleton.py",
     ),
