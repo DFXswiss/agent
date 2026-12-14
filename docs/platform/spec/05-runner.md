@@ -2537,13 +2537,19 @@ Deltas of different subscriptions are not merged.
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
   `stopped` or `failed` (observer `contexts.checkpoint`), every `CONTEXT_INTERVAL_SECONDS` (600) while it is
-  `working` - counted from the start of the turn (the guest's `prompt_accepted`, not a guest `working`) when the
-  checkpoint before was taken (`store.working_since`), so
-  the idle time before a turn never makes a second checkpoint of it -, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
+  `working` - counted from the start of the turn (the guest's `prompt_accepted` after the turn before ended,
+  `store.turn_ended`; not a prompt typed into an open turn, not a guest `working`) when the checkpoint before was
+  taken (`store.working_since`), so the idle time before a turn never makes a second checkpoint of it -, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
+  Every mark of a request numbers it (`runner.context_session.due_seq`).
+  A take reads the request again under the session's lock right before the export (`store.current`; one taken or
+  dropped meanwhile ends it, `settled`), so a request marked until then is coalesced into it; a take or drop clears
+  only the request it read, so a request marked during its export (the end of a turn during a periodic export) stays
+  due and is taken next, and a hash forgotten by such a request (an upload the hub expired) stays forgotten, so it is
+  taken as a new object.
   Export: guest `POST /v1/sessions/{id}/context/export` (workspace limit `CONTEXT_WORKSPACE_MIB`, transcript limit
   `CONTEXT_TRANSCRIPT_MIB`, 4096 each; for a guest with `CONTEXT-NO-WORKSPACE` the `trees` of `gittree.tips`) into
   the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links only inside `work/`; transcript lines are not

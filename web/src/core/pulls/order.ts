@@ -1,18 +1,19 @@
-// The order, the filters and the summary of the open pull requests of a workgroup (calm pages WP-6, ADR-796; the
-// landing page `/o/:org/pulls` and its full list `/o/:org/pulls/all`). Everything here reads only what the hub serves on
-// a link (rule E-58, CONTRIBUTING "The frontend shows what the database holds"): the merge state the platform keeps
+// The order and the filters of the open pull requests of a workgroup (calm pages WP-6, ADR-796; the landing page
+// `/o/:org/pulls` and its full list `/o/:org/pulls/all`). Everything here reads only what the hub serves on a link
+// (rule E-58, CONTRIBUTING "The frontend shows what the database holds"): the merge state the platform keeps
 // (`watch.state`, ADR-608), why a link is past the bound (`untold`), the auto-merge state the hub decided (`autoMerge`,
-// ADR-695) and the outcome (`outcome`). Sorting by a value of the hub is presentation (C14); a figure and a filter are
-// the delivered rows that carry one exact value of one such field, so a figure and the list it leads to always agree.
+// ADR-695), the age it decided (`stale`) and the outcome (`outcome`). Sorting by a value of the hub is presentation
+// (C14); a filter selects the rows that carry one exact value of one such field, the value the hub counts for the
+// figures of the landing page (`counts`, which the client takes as they are and never computes).
 //
 // - `needRank`: what needs a person first. A conflict, then a link whose conflict was not told or whose state was not
 //   read past the bound, then a stopped auto-merge, then a link whose state is not known yet (no kept state, one being
 //   checked, details unavailable), then the clean ones, then those the hub knows as ended. The rank never depends on a
 //   device read, so the order stays put while the rows read their state in the background.
 // - `byNeed`: the hub's order (newest first) within each rank.
-// - `matchesFilters`: the filters "State" (a kept state, `untold` or `unknown` for a link without a kept state) and
-//   "Auto-merge" (a state of the hub).
-// - `summaryOf`: the figures of the landing page.
+// - `matchesFilters`: the filters "State" (a kept state, `untold` or `unknown` for a link without a kept state),
+//   "Auto-merge" (a state of the hub) and "Age" (`stale`: older than 24 hours, the hub's `stale`, PR-AGE-RESPONSIBLE).
+// - `byAge`: the order "Oldest first" (the link's `created_at`).
 import type { PullLink } from './state';
 
 /** The ranks of `needRank`, first one first. */
@@ -53,27 +54,22 @@ export function hasState(link: PullLink, state: string): boolean {
   return link.watch?.state === state;
 }
 
-/** Whether a link passes the chosen filters (`state`, `auto`; '' or absent is all). */
+/** The values of the filter "Age": `stale`, older than 24 hours as the hub decided it (PR-AGE-RESPONSIBLE). */
+export const AGE_FILTERS = ['stale'] as const;
+
+/** Whether a link passes the chosen filters (`state`, `auto`, `age`; '' or absent is all). The filter "Responsible"
+ *  needs the person of the link (`core/pulls/person.ts` `matchesPerson`). */
 export function matchesFilters(link: PullLink, values: Readonly<Record<string, string>>): boolean {
   const state = values.state ?? '';
   const auto = values.auto ?? '';
-  return (state === '' || hasState(link, state)) && (auto === '' || link.autoMerge?.state === auto);
+  const age = values.age ?? '';
+  return (
+    (state === '' || hasState(link, state)) &&
+    (auto === '' || link.autoMerge?.state === auto) &&
+    (age === '' || (age === 'stale' && link.stale === true))
+  );
 }
 
-/** The figures of the landing page: the delivered open links, those with a kept conflict, those the hub names past the
- *  bound of ADR-608, and those whose auto-merge waits. */
-export interface PullSummary {
-  readonly open: number;
-  readonly conflict: number;
-  readonly untold: number;
-  readonly waiting: number;
-}
-
-export function summaryOf(links: readonly PullLink[]): PullSummary {
-  return {
-    open: links.length,
-    conflict: links.filter((link) => hasState(link, 'conflict')).length,
-    untold: links.filter((link) => hasState(link, 'untold')).length,
-    waiting: links.filter((link) => link.autoMerge?.state === 'waiting').length,
-  };
-}
+/** The order "Oldest first": the time of the link, oldest first (ISO times of the hub compare as text). */
+export const byAge = (a: PullLink, b: PullLink): number =>
+  a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;

@@ -6,7 +6,8 @@
 //   it could not be opened
 //   (`code`: `legacy` for a link without a body, else the crypto code); such a link shows "details unavailable".
 // - `lists`: the loaded links of a workgroup (`listKey(wg, null)`) or of one task (`listKey(wg, task)`), newest
-//   first, with the cursor of the next page and the load state.
+//   first, with the cursor of the next page and the load state; the workgroup's list also keeps the hub's figures over
+//   every open link (`counts`, PR-AGE-RESPONSIBLE).
 // - `status`: per workgroup and pull request (`statusKey`): `checking` while a device request runs, `ready` with the
 //   checked `pull_state` and the local time of the read, or `failed` with the code of the whole request. A status that
 //   is not `ready` keeps the last checked state (`last`), so what was learnt from it (the head branch of the fix
@@ -52,6 +53,22 @@ export interface PullLink {
   /** The hub's `untold` of the link (ADR-608, amendment of 2026-12-12): since when and why its conflict was not told
    *  to the task's agent, or nobody read it, past the bound; absent within the bound, when told or settled. */
   readonly untold?: PullUntold;
+  /** The responsible person a member set for the link by hand (contracts/changes/PR-AGE-RESPONSIBLE.md); absent: the
+   *  responsible person of its task (`core/pulls/person.ts`), also from a hub before it or a form without it. */
+  readonly assigneeId?: string;
+  /** The hub's decision that the link is older than 24 hours (PR-AGE-RESPONSIBLE, E-58); absent from a hub before it
+   *  and from a form of the row without it. */
+  readonly stale?: boolean;
+}
+
+/** The hub's figures over every open link of a workgroup (PR-AGE-RESPONSIBLE, the first page of the open list), not
+ *  only the loaded ones. */
+export interface PullCounts {
+  readonly open: number;
+  readonly conflict: number;
+  readonly untold: number;
+  readonly waiting: number;
+  readonly stale: number;
 }
 
 /** `pr_untold` of contracts/api/objects.json as a row shows it: the hub's time it counts from, what that time is
@@ -149,6 +166,9 @@ export interface LinkList {
   readonly nextCursor: string | null;
   readonly status: LinkListStatus;
   readonly code: string | null;
+  /** The hub's figures of the workgroup's open list, from its first page; absent from a hub before them and for a
+   *  task's list. */
+  readonly counts?: PullCounts;
 }
 
 export type PullStatus =
