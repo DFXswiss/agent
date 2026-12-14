@@ -102,6 +102,14 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-904 stage S4a: the owner's laptop bridge
     "host.exec": ({"command"}, {"cwd", "timeout_seconds", "stdin", "wait_seconds"}),
     "host.file": ({"action", "path"}, {"content", "encoding", "wait_seconds"}),
+    # ADR-904 stage S4b: AppleScript and the owner's Chrome through the same bridge
+    "host.applescript": ({"script"}, {"timeout_seconds", "wait_seconds"}),
+    "host.browser.navigate": ({"url"}, {"wait_until", "snapshot", "wait_seconds"}),
+    "host.browser.snapshot": (set(), {"wait_seconds"}),
+    "host.browser.click": ({"target"}, {"snapshot", "wait_seconds"}),
+    "host.browser.type": ({"target", "text"}, {"clear", "submit", "snapshot", "wait_seconds"}),
+    "host.browser.evaluate": ({"expression"}, {"snapshot", "wait_seconds"}),
+    "host.browser.screenshot": (set(), {"full_page", "snapshot", "wait_seconds"}),
     # ADR-904 stage S2b
     "telegram.find": ({"item"}, {"chat", "query", "before_id", "limit"}),
     "telegram.send": ({"item", "chat", "text"}, {"reply_to"}),

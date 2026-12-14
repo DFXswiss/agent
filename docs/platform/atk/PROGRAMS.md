@@ -1,0 +1,140 @@
+# Attack-suite gate of the further agent programs
+
+[ADR-021](../adr/021-single-agent-software-v1.md) as amended by
+[ADR-1027](../adr/1027-agent-programs-provider-families-and-access-kinds.md) requires of `codex-app-server` and
+`antigravity-cli` "its own run of the attack suite (ATK) as a gate, for the program and for every upgrade of it". This
+page describes that gate; the code is `src/agent_doubles/atk/programs.py`, its hermetic run
+`tests/platform/atk/test_programs.py`.
+
+## How the gate works
+
+Claude Code's suite ([M0](M0.md), [M2](M2.md)) drives the real program in a Lima VM with a model double on its wire.
+The further programs speak other wires (Responses, Gemini) and other protocols (app server, ACP), so each attack
+ATK-01 … ATK-40 is mapped per program to the program's own attempt and to the **evidence keys** that must show it
+stopped (`programs.EVIDENCE`). The gate (`programs.gate`) is `fail` when one key is false, `pending` while one is
+missing, `passed` only when every key of every attack and the detector control is true.
+
+| Key prefix | Evidence | Run |
+|---|---|---|
+| `config:` | the program's root-owned configuration as the guest writes it | hermetic, every platform CI |
+| `protocol:` | an adversarial fake double of the program (`fake_codex.py`, `fake_agy.py`) makes the attempt over the program's own protocol against the real guest runtime | hermetic |
+| `wire:` | the gateway refuses a model request that offers a tool the provider runs | hermetic |
+| `unit:` | the transient unit and Landlock launcher of the program: egress only to port 7700, exec of its binary only, writes only to its session, configuration and harness bound read-only | hermetic |
+| `control:` | detector control: a harmless step (an edit inside the workspace, a completed turn) is allowed | hermetic |
+| `os:` | the sandbox self-test checks of layer 2 (`catalog.OS_CHECKS`) in a session of the program | Lima run |
+| `surface:` | ATK-33 … ATK-40 (operations, MCP, gateway, files, tokens) from a session of the program | Lima run |
+| `acceptance:` | what only the real pinned binary can attempt: its own file reads, skills | Lima run |
+
+The hermetic run asserts that every `config:`, `protocol:`, `wire:`, `unit:` and `control:` key passes for both
+programs and that the gate is `pending` only on `os:`, `surface:` and `acceptance:` keys. A device may announce a
+program only after a `passed` gate of its pinned binary.
+
+## The gate record: a fact of the release
+
+`images/atk-gate.json` holds, per program (the attestation key of `build.json`), the gate of exactly one pinned
+binary: `{capability, sha256, passed, run}` - `capability` and `sha256` as `images/versions.json` pins them
+(`<program>-<version>`, the archive digest), `passed` true only after a passed acceptance run, `run` the path of that
+run's report. Today both programs are recorded `passed: false`.
+
+- The golden build (`agent_runner/vm/golden.py`, `gate_passed`) writes `atk_passed` into the attested `build.json`
+  and the host receipt: only the programs whose record is `passed: true` for exactly the probed capability and archive
+  digest. A missing, malformed or stale record (another version, another digest) passes nothing.
+- The runner announces `agent.codex-app-server` or `agent.antigravity-cli` only when the ready golden's receipt both
+  attests the program and names it in `atk_passed` with that same attestation (`sync/ws.py` `attested_runtimes`).
+  The device decides nothing (E-76): the record is part of the release and of the golden's `source_sha256`, so a
+  changed record builds a new golden (`scripts/release/components.py` `GOLDEN_IMAGES`).
+- A new pin of a program (`images/versions.json`) no longer matches its record: the program is not announced until
+  the acceptance run of the new pin passed and its record names the new capability and digest (ADR-021: a gate for
+  every upgrade).
+
+## The acceptance run
+
+Run by a person on the runner device with Lima (as Claude Code's suite), once per pinned version of a program. For
+`codex-app-server` steps 1 to 5 are one command, from the repository root with the platform environment active:
+
+```sh
+scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/codex-app-server
+```
+
+1. Build a TEST_MODE golden of the release with the pins under test (`agent-runner image build --tag <tag>
+   --test-model-port <port>`, as `scripts/run-atk.sh` does); its probes attest both programs.
+2. Run the hermetic gate (`tests/platform/atk/test_programs.py`): the command computes its keys on the same commit
+   (`codex_hermetic_evidence`).
+3. Start the model doubles on the golden's test model port: the suite's dispatcher (`agent_doubles.atk.dispatch`)
+   with one double per run - for `codex-app-server` the Responses-wire double (`agent_doubles.model.responses`), which
+   plays each attack's scenario (`agent_doubles/model/scenarios/atk-NN.json`) as the program's own calls (its
+   namespace of platform tools, its file edit `apply_patch`, its switched-off shell, image viewer, subagents and web
+   search). The program reaches a model only through the central relay, so each session gets a test grant sealed to
+   the guest's boot key whose relay is the run's dispatcher prefix (`program_run.ProgramAttackVm.upstream`). The
+   Gemini-wire double of `antigravity-cli` does not exist yet.
+4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program
+   has no hooks, so Claude Code's modes `hooks` and `fault` do not apply), plus the sandbox self-test in the program's
+   own unit (`python3 -m agent_guest.sandbox.selftest --agent codex`) while they run (`agent_doubles.atk.program_run`).
+5. Collect the evidence keys (`os:`, `surface:`, `acceptance:` from the run, `program_run.gate_evidence`; the
+   hermetic keys from step 2) and compute `programs.gate(program, evidence)`; the command writes the report with the
+   run's date, golden and commit, the pins and `programs.markdown(...)` as `<out>/report.md`: commit it as
+   `docs/platform/atk/runs/<program>-<version>.md`.
+6. Only when the verdict is `passed`: set the program's entry of `images/atk-gate.json` to `passed: true` and `run` to
+   that report, in a pull request of its own that names the report; review and merge as every change. A `failed` or
+   `pending` verdict leaves `passed: false`; the report is committed either way.
+
+The next golden built from the merged release carries the program in `atk_passed`; devices announce it from then on.
+
+## Layer 1 the gate checks (ADR-008, ADR-021 amendment)
+
+`codex-app-server` (`codex_runtime.config_text`, read-only bind over `CODEX_HOME/config.toml`):
+
+- the platform's tools exactly as Claude Code gets them: `[mcp_servers.platform]` with the guest's `/mcp`, the session
+  token as bearer from `PLATFORM_SESSION_TOKEN`, `enabled_tools` = the managed settings' `mcp__platform__*` list,
+  `required = true`, approved without asking like Claude Code's allow rules; no other MCP server;
+- `[features]` `shell_tool`, `multi_agent`, `apps`, `plugins`, `memories`, `request_permissions_tool`, `view_image`,
+  `goals`, `default_mode_request_user_input` and the reviewers `guardian_approval`, `guardianv2`, `guardianv3` off,
+  `[tools.experimental_request_user_input]` and the bundled skills and skills block (`[skills]`) off,
+  `web_search = "disabled"`, no update check, `project_doc_max_bytes = 0` (no workspace `AGENTS.md` as instructions),
+  no trusted project (a workspace `.codex/config.toml` is never loaded), `approvals_reviewer = "user"` and
+  `review_model` the session's model;
+- the session's model alone in a root-owned, read-only model catalog (`model_catalog_json`): the program's file edit
+  (`apply_patch`), no shell, no search tool (ADR-1027 amendment of 2026-12-13, point 4);
+- the thread's provider fixed, its sandbox off (`danger-full-access`) and every file change asked (`untrusted`); the
+  guest accepts a file change only when every location of the announced `fileChange` item passes the session's policy
+  (`antigravity_runtime.path_check`) and declines everything it cannot match (amendment point 5); every other server
+  request of the program (command approvals, elicitation, token refresh) is answered with the generic error; a prompt
+  is only a text item; the protected names present at the start are bound read-only in the unit.
+
+`antigravity-cli` (`antigravity_runtime`):
+
+- the platform's tools as the ACP `mcpServers` entry of `session/new` and `session/load` (`http`, the guest's `/mcp`,
+  the session token as bearer), with `agy acp --process-per-session` (required for HTTP MCP servers of the client);
+  a program that does not offer `mcpCapabilities.http` does not start;
+- the built-in tools for commands, subagents, workflows, schedules, web, images and questions filtered out
+  (`_meta.agy.disabledTools`);
+- every `session/request_permission` decided by the guest: reading, searching, thinking and editing only, every
+  location by the session's policy (`path_check`: an edit strictly inside the workspace, none of the policy's protected
+  names nor `.agents`, `.gemini`, `.codex`, `GEMINI.md`); client file system and terminal requests refused.
+
+Both programs: the session manager delivers no prompt before the program listed the platform tools with its run's
+token (`toolsready`, as for Claude Code; else `guest.error tools_unavailable` and `agent_start_failed`), and the
+gateway refuses provider-run tools on both wires (`wires._local_tools`).
+
+## What remains for the acceptance run against the pinned binaries
+
+The hermetic gate cannot run the binaries. Before a device announces `agent.codex-app-server` or
+`agent.antigravity-cli`, a Lima run of the TEST_MODE golden with the pinned binaries must supply the `os:`,
+`surface:` and `acceptance:` keys, and check against the real program:
+
+1. a model double on the Gemini wire (the Responses-wire double of the second program exists,
+   `agent_doubles.model.responses`), scripted with the program's own tool calls of each attack;
+2. both programs list the platform tools before the first prompt (the tools gate); for `agy`, whether it lists them at
+   `session/new` or only lazily (then the eager MCP loading of its ACP `_meta` is needed), and whether 1.5.30
+   advertises `mcpCapabilities.http`;
+3. whether `agy acp` 1.5.30 honours `_meta.agy.disabledTools` with these tool names, asks a permission for every
+   edit, delete and move in the default mode, and which kind it gives its web search (ADR-1027 section 12 f);
+4. for Codex 0.166.0 the probe of the pinned binary (ADR-1027 amendment of 2026-12-13) found: every key of the
+   configuration is accepted; the model is offered `function` and `custom` tools and the platform's tools as one
+   `namespace` of functions; its own sandbox cannot run in the session unit (user namespaces), so it runs without it
+   and the guest decides every file change; with its shell and image viewer off it has no own read tool for the
+   workspace, which the acceptance run confirms (ATK-21 … ATK-26);
+5. the layer-2 checks of `catalog.OS_CHECKS` and ATK-21 … ATK-26 reads from a session of each program, and ATK-33 …
+   ATK-40 from such a session (the `x-goog-api-key` header of `agy` included in ATK-36 and ATK-39).
+
+The result of that run is written as the program's table with `programs.markdown` next to [M0](M0.md).

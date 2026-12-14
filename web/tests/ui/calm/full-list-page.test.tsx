@@ -278,6 +278,120 @@ describe('FullListPage', () => {
     });
   });
 
+  describe('with filters of the page', () => {
+    const controls = <input aria-label="Repository" data-testid="page.repo" />;
+
+    it('names what the empty search field searches', () => {
+      mount(page({ text, searchPlaceholder: 'Words from the name' }));
+      expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveAttribute('placeholder', 'Words from the name');
+    });
+
+    it('holds the controls of the page behind "More filters" of its one bar, also without a search or a filter', () => {
+      mount(page({ custom: { controls, chips: [] } }));
+      expect(screen.getAllByTestId('calm.filter')).toHaveLength(1);
+      expect(screen.queryByTestId('calm.filter.search')).toBeNull();
+      expect(screen.queryByTestId('page.repo')).toBeNull();
+      expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+      fireEvent.click(screen.getByTestId('calm.filter.more'));
+      expect(screen.getByRole('dialog', { name: 'More filters' })).toContainElement(screen.getByTestId('page.repo'));
+      // the open state is the bar's own: the address stays as it is
+      expect(address()).toBe('/page');
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+    });
+
+    it('shows the chips of the page and clears everything with the one "Reset", in one change of the address', () => {
+      const onRemove = vi.fn();
+      const onReset = vi.fn();
+      const custom = {
+        controls,
+        chips: [{ key: 'repo', label: 'Repository', value: 'web', onRemove }],
+        // "Reset" of the page: a key removed, a key set, beside the shell's own
+        reset: { labels: null, open: '0' },
+        onReset,
+      };
+      mount(
+        page({ text, filters: FILTERS, matches, custom }),
+        'en',
+        '/all?tab=x&state=active&labels=a,b&open=1&sort=used#q=z',
+      );
+      expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters \(1 active\)$/);
+      expect(screen.getAllByTestId('calm.filter.chip').map((chip) => chip.textContent)).toEqual([
+        'State: Active',
+        'Repository: web',
+      ]);
+      fireEvent.click(screen.getAllByTestId('calm.filter.chip')[1]!);
+      expect(onRemove).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByTestId('calm.filter.reset')).toHaveLength(1);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      // the search, the shell's filter and the keys of the page are gone; what is no filter stays
+      expect(address()).toBe('/all?tab=x&open=0&sort=used');
+      expect(onReset).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets without a part of the page in the address or in its state', () => {
+      mount(page({ text, custom: { controls, chips: [], active: true } }), 'en', '/all?labels=a#q=z');
+      // a filter of the page is set: the count says so, also without a chip
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(address()).toBe('/all?labels=a');
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 of 3 entries$/);
+    });
+
+    it('counts a chip of the page as a filter of the list', () => {
+      const chips = [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }];
+      const view = mount(page({ items: SUBS.slice(0, 2), custom: { controls, chips } }));
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 2 entries$/);
+      view.update(page({ items: SUBS.slice(0, 2), custom: { controls, chips: [], active: false } }));
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
+    });
+
+    it('keeps the open state of "More filters" in the address under the key of the page', () => {
+      mount(page({ text, custom: { controls, chips: [] }, moreKey: 'filters' }), 'en', '/all?filters=1&sort=used');
+      // a link opens the filters
+      expect(screen.getByRole('dialog', { name: 'More filters' })).toContainElement(screen.getByTestId('page.repo'));
+      fireEvent.click(screen.getByTestId('calm.filter.done'));
+      expect(address()).toBe('/all?sort=used');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(screen.getByTestId('calm.filter.more'));
+      expect(address()).toBe('/all?sort=used&filters=1');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('passes them through the shell of a page with a body of its own', () => {
+      const onReset = vi.fn();
+      mount(
+        <FullListPage
+          title="All subscriptions"
+          back={{ to: '/subscriptions', label: 'AI subscriptions' }}
+          search
+          searchPlaceholder="Words from the name"
+          filters={FILTERS}
+          custom={{
+            controls,
+            chips: [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }],
+            reset: { labels: null },
+            onReset,
+          }}
+          moreKey="filters"
+          body={(view) => <p data-testid="page.body">{JSON.stringify(view)}</p>}
+        />,
+        'en',
+        '/all?state=paused&labels=a&filters=0#q=bern',
+      );
+      expect(screen.getByTestId('calm.filter.search')).toHaveAttribute('placeholder', 'Words from the name');
+      // the search, the one filter and "More filters", which holds the controls of the page and counts its chip
+      expect(screen.queryAllByTestId('calm.filter.select')).toHaveLength(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters \(1 active\)$/);
+      expect(screen.getByTestId('page.body')).toHaveTextContent(
+        JSON.stringify({ query: 'bern', sort: null, values: { q: 'bern', state: 'paused' } }),
+      );
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(address()).toBe('/all?filters=0');
+      expect(onReset).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('hands the window, the paging and the row options to the windowed list', () => {
     const onLoadMore = vi.fn();
     const same = vi.fn((a: Sub, b: Sub) => a.name === b.name);
@@ -310,5 +424,94 @@ describe('FullListPage', () => {
     expect(onLoadMore).toHaveBeenCalledTimes(1);
     view.update(page({ ...props, loading: true }));
     expect(screen.getByTestId('calm.list.rows.load-more')).toBeDisabled();
+  });
+
+  it('states no number of results while the hub has a further page', () => {
+    const props: Partial<FullListPageProps<Sub>> = { text, sorts: SORTS, filters: FILTERS, matches, hasMore: true };
+    const view = mount(page(props), 'en', '/all');
+    // the loaded items are not the whole list: neither their number …
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(names()).toHaveLength(3);
+    // … nor "x of y" of a search or a filter over them; the order stays, at the end of its line
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'z' } });
+    expect(names()).toEqual(['Büro Zürich', 'Zentrale']);
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    const sort = screen.getByTestId('calm.list.sort');
+    expect(sort.closest('div')!.className).toContain('justify-end');
+    expect(sort.closest('div')!.className).not.toContain('justify-between');
+    // the last page is read: the number of the whole list is stated
+    view.update(page({ ...props, hasMore: false }));
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+    expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
+  });
+
+  it('keeps "Load more" and says nothing of the whole list when no loaded item is shown and the hub has more', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = { text, filters: FILTERS, matches, hasMore: true, onLoadMore };
+    const view = mount(page(props), 'en', '/all#q=nothing');
+    // no loaded item matches: that is said of the loaded ones only, and the next page stays reachable
+    expect(names()).toEqual([]);
+    expect(screen.queryByTestId('calm.list.none')).toBeNull();
+    expect(screen.queryByTestId('page.empty')).toBeNull();
+    expect(screen.getByTestId('calm.list.none-loaded')).toHaveTextContent(
+      /^No entry loaded so far matches this selection\.$/,
+    );
+    const more = screen.getByTestId('calm.list.rows.load-more');
+    expect(more).toHaveTextContent(/^Load more$/);
+    fireEvent.click(more);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.update(page({ ...props, loading: true }));
+    expect(screen.getByTestId('calm.list.rows.load-more')).toBeDisabled();
+    expect(screen.getByTestId('calm.list.rows.load-more')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('calm.list.rows.load-more')).toHaveTextContent(/^Loading…$/);
+    // the same with a filter instead of a search, and without a way to load: the text alone
+    view.update(page({ text, filters: FILTERS, matches: () => false, hasMore: true }));
+    expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
+    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    // no item is loaded at all: neither the caller's "no item at all" nor a text about matches, only "Load more"
+    view.update(page({ ...props, items: [] }));
+    expect(screen.queryByTestId('page.empty')).toBeNull();
+    expect(screen.queryByTestId('calm.list.none')).toBeNull();
+    expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // the last page is read: the page says that no entry matches, and offers no further page
+    view.update(page({ ...props, hasMore: false }));
+    expect(screen.getByTestId('calm.list.none')).toHaveTextContent('No entry matches this selection.');
+    expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    view.update(page({ ...props, hasMore: false, items: [] }));
+    expect(screen.getByTestId('page.empty')).toBeInTheDocument();
+  });
+
+  it('keeps the search while a further page arrives: no match keeps "Load more", a match is shown and focused', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = { text, hasMore: true, onLoadMore };
+    const view = mount(page({ ...props, items: SUBS.slice(0, 2) }), 'en', '/all#q=zen');
+    expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    // the page that arrives holds no match either and the hub has more: text and control stay, the control works
+    const other: Sub = { id: 's4', name: 'Lager Basel', used: 1, state: 'active' };
+    view.update(page({ ...props, items: [...SUBS.slice(0, 2), other] }));
+    expect(names()).toEqual([]);
+    expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // the last page holds a match: its row is shown and focused, and the page states the numbers of the whole list
+    view.update(page({ ...props, hasMore: false, items: [...SUBS.slice(0, 2), other, SUBS[2]!] }));
+    expect(names()).toEqual(['Zentrale']);
+    expect(document.activeElement).toBe(screen.getByTestId('calm.list.rows').querySelector('li'));
+    expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^1 of 4 entries$/);
+    expect(address()).toBe('/all#q=zen');
+  });
+
+  it('says in German that no loaded entry matches', () => {
+    mount(page({ text, hasMore: true }), 'de', '/all#q=nichts');
+    expect(screen.getByTestId('calm.list.none-loaded')).toHaveTextContent(
+      /^Kein bisher geladener Eintrag passt zu dieser Auswahl\.$/,
+    );
   });
 });

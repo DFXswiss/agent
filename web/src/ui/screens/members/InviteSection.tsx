@@ -395,13 +395,7 @@ function InviteStatuses({
           {t('members.invites.empty')}
         </p>
       )}
-      <PagedNotes
-        list={list}
-        shown={rows.length}
-        note="members.invites.truncated"
-        rows="members.invites.rows"
-        testId="members.invites"
-      />
+      <PagedNotes list={list} note="members.invites.truncated" testId="members.invites" />
       <WindowedList
         listId="members.invites"
         items={entries}

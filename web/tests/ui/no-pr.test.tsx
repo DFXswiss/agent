@@ -1,7 +1,8 @@
 // U-WEB-no-pr (task list, contracts/changes/DRAFT-PR.md): a task the hub names `no_pr_at` for carries the badge
-// "No PR" ("kein PR") with that time as tooltip once the list's clock reaches it; before that time and for every other
-// task there is none.
-import { screen, waitFor, within } from '@testing-library/react';
+// "No PR" ("kein PR") once the list's clock reaches it – a control below the row's link that shows what it means and
+// that time on a press (C7: by keyboard and by touch, no tooltip); before that time and for every other task there is
+// none.
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
@@ -18,7 +19,7 @@ describe('the "No PR" badge', () => {
   it.each([
     ['en', 'No PR', 'Changes a repository without a pull request (marked since'],
     ['de', 'kein PR', 'Ändert ein Repository ohne Pull Request (markiert seit'],
-  ] as const)('marks only the task whose time has come (%s)', async (locale, text, title) => {
+  ] as const)('marks only the task whose time has come (%s)', async (locale, text, explanation) => {
     const t = await taskWorld();
     setLog(t.store, t.org, t.world.log!);
     // the list's clock is the browser time (`useNow`): only `Date` is faked, the timers of the list stay real
@@ -39,6 +40,16 @@ describe('the "No PR" badge', () => {
     const marked = screen.getAllByTestId('tasks.row').find((item) => item.getAttribute('data-task') === TASK)!;
     const badge = within(marked).getByTestId('tasks.row.no_pr');
     expect(badge).toHaveTextContent(text);
-    expect(badge.getAttribute('title')).toContain(title);
+    // a control below the row's link, never inside it and no tooltip: a press shows what it means and since when
+    expect(badge.closest('a')).toBeNull();
+    expect(within(marked).getByRole('link').querySelector('button')).toBeNull();
+    expect(badge).not.toHaveAttribute('title');
+    const toggle = within(marked).getByTestId('tasks.row.no_pr.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(marked).getByTestId('tasks.row.no_pr.panel')).toBeEmptyDOMElement();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(marked).getByTestId('tasks.row.no_pr.panel').textContent).toContain(explanation);
+    expect(within(marked).getByTestId('tasks.row.no_pr.panel').textContent).toMatch(/\d{2}:\d{2}\)$/);
   });
 });

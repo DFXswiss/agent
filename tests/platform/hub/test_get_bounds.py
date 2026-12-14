@@ -189,6 +189,10 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
+    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
+    "/v1/orgs/{org}/costs": "capped:10000",
+    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
+    "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",
@@ -199,6 +203,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
+    "/v1/platform/github-budgets": "structural: one row per GitHub identity and resource the executors report",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

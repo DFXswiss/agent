@@ -20,7 +20,8 @@ from agent_doubles.ci.github import CiGitHub, Installation
 from agent_runner.ci import github as ci_github
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull, app_jwt, web_url
 from agent_runner.ci.repos import parse
-from agent_runner.github import gitobj
+from agent_runner.github import gitobj, quota
+from agent_runner.github.client import RateGate
 
 from .kit import REPO, SHA, config, config_data, pull_item
 
@@ -216,8 +217,12 @@ def test_a_used_up_graphql_budget_leaves_the_list_to_rest_at_once(blocked: float
 
     app = _app(double)
     app.sleep = sleep
-    app.gate.budget("graphql").blocked_until = NOW + blocked
-    found = asyncio.run(app.open_pulls(config().repositories[0]))
+    repository = config().repositories[0]
+    assert repository.installation_id is not None
+    # the installation's own gate (ADR-1051: one gate per installation, the executors' key)
+    gate = app.gates.setdefault(quota.installation_gate(repository.installation_id), RateGate())
+    gate.budget("graphql").blocked_until = NOW + blocked
+    found = asyncio.run(app.open_pulls(repository))
     assert [pull.number for pull in found] == [7, 8]
     assert ("POST", "/graphql") not in double.journal
     assert ("GET", f"/repos/{REPO}/pulls") in double.journal

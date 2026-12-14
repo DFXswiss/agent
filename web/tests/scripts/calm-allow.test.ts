@@ -100,9 +100,10 @@ describe('full-list sub-pages (C4)', () => {
 });
 
 describe('calm-page verdict', () => {
-  const listed = 'route:/o/:org';
+  // a route that is still on the allow-list (the task pages of WP-1 left it with their conversion)
+  const listed = 'route:/o/:org/t/:task';
   const strict = 'route:/calm';
-  const allow = { [listed]: { wp: 'WP-1', reason: 'not converted yet' } } as const;
+  const allow = { [listed]: { wp: 'WP-2', reason: 'not converted yet' } } as const;
 
   it('fails a route that is not allow-listed with every finding of both sizes', () => {
     const failing = record(strict, 'volume', figures(2000, ['C2 height 2000 px > 1385']), figures(900, ['C9 UUID x']));
@@ -139,8 +140,8 @@ describe('calm-page verdict', () => {
       ['view', 'project', 'kind', 'desktop px', 'phone px', 'rows', 'sideways', 'findings', 'state'],
       ['route:/calm', 'volume', 'landing', '900', '1200', '0', '0', '0', 'calm'],
       ['route:/calm', 'volume-mobile', 'full-list', '9000', '20000', '300', '0', '1', 'FAILS'],
-      ['route:/o/:org', 'volume', 'landing', '1400', '3000', '0', '0', '1', 'WP-1'],
-      ['route:/o/:org', 'volume-mobile', 'landing', '1500', '4000', '48', '1', '2', 'WP-1'],
+      ['route:/o/:org/t/:task', 'volume', 'landing', '1400', '3000', '0', '0', '1', 'WP-2'],
+      ['route:/o/:org/t/:task', 'volume-mobile', 'landing', '1500', '4000', '48', '1', '2', 'WP-2'],
     ]);
     // the columns line up
     expect(new Set(lines.map((line) => line.indexOf(line.split(/\s{2,}/)[2]!))).size).toBe(1);

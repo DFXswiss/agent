@@ -1,0 +1,48 @@
+{
+  "budgets": [
+    {
+      "identity": "installation:31",
+      "resource": "core",
+      "limit": 6750,
+      "remaining": 1500,
+      "reset_at": "2026-12-12T15:07:16.000Z",
+      "sessions": 2,
+      "devices": 3,
+      "rates": {
+        "write": 2500,
+        "read": 2100,
+        "background": 3100
+      },
+      "floors": {
+        "read": 1500,
+        "background": 4000
+      },
+      "held": {
+        "write": 1,
+        "read": 0,
+        "background": 4
+      },
+      "longest": {
+        "write": 171,
+        "read": 0,
+        "background": 1700
+      },
+      "low": true,
+      "person_held": true
+    }
+  ],
+  "apps": [
+    {
+      "slug": "dfx-agent",
+      "missing": []
+    }
+  ],
+  "owners": [
+    {
+      "owner": "dfxswiss",
+      "open": 12,
+      "silent_s": 60,
+      "silent": false
+    }
+  ]
+}

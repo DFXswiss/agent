@@ -109,9 +109,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any) -> dict[str, Any]:
+def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any, online_seconds: int) -> dict[str, Any]:
     """The answer of the route for the named places (module docstring); `now` is the hub's time of the links'
-    `watch`."""
+    `watch` and `untold` (with the devices' `online_seconds`, ADR-608)."""
     wgs = list(dict.fromkeys(place[0] for place in places))
     readable = _readable(connection, user, wgs)
     wanted = [place for place in dict.fromkeys(places) if place[0] in readable]
@@ -119,7 +119,7 @@ def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any)
     found: list[dict[str, Any]] = []
     order: list[str] = []
     for wg, epoch, tag in (place for place in wanted if place in named):
-        answer = involvement.read(connection, wg, epoch, tag, now=now)
+        answer = involvement.read(connection, wg, epoch, tag, now=now, online_seconds=online_seconds)
         found.append({"wg_id": str(wg), "org_id": str(readable[wg]), "epoch": epoch, "tag": tag, "answer": answer})
         order.extend(task["task_id"] for task in answer["tasks"])
     ids = list(dict.fromkeys(order))

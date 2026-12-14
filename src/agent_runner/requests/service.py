@@ -819,6 +819,21 @@ def service_for(context: Any) -> RequestService | None:
     sync = runtime(context)
     if sync is None:
         return None
-    built = RequestService(context, sync, registry.request_handlers(context.host.package))
+    built = RequestService(context, sync, handlers_for(context))
     setattr(context, ATTRIBUTE, built)
     return built
+
+
+def handlers_for(context: Any) -> dict[str, Any]:
+    """The discovered handlers (`<area>/requests.py:HANDLERS`) and, on an installation with the relay's settings
+    (`agent_runner.relay.tasks.configured`, the only kind that can become a central executor), the central handlers
+    of ADR-1027 (`agent_runner.central_models.handlers.HANDLERS`), which no area discovers: each refuses with
+    `forbidden` while no central certificate names this device (`central_models.records.central`)."""
+    from agent_runner.relay import tasks  # noqa: PLC0415 - the relay's task imports the model area
+
+    found = dict(registry.request_handlers(context.host.package))
+    if tasks.configured(context):
+        from agent_runner.central_models import handlers  # noqa: PLC0415 - only on such an installation
+
+        found.update(handlers.HANDLERS)
+    return found

@@ -127,13 +127,7 @@ export function OpenInvites({ org, version }: { readonly org: string; readonly v
           {t(`${prefix}.empty`)}
         </p>
       )}
-      <PagedNotes
-        list={list}
-        shown={rows.length}
-        note={`${prefix}.truncated`}
-        rows={`${prefix}.rows`}
-        testId={prefix}
-      />
+      <PagedNotes list={list} note={`${prefix}.truncated`} testId={prefix} />
       <InviteList prefix={prefix} rows={rows} busy={revoking} onRevoke={revoke} paging={list.paging} />
     </section>
   );

@@ -203,7 +203,7 @@ covers that.
 | GA-49 | high | moves | admit, policy-check | `src/agent_runner/github/merge.py` `guarded_push` (390) | refuses `github.push` to the repository's default branch while any merge criterion is active. | WP-29 |
 | GB-04 | high | moves | policy-check, rank, choose | `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872); `src/agent_runner/github/pull_status.py` `_migrations` (274-303) | whether a pull request is blocked for its migrations, which number or ID each file must take (`free`), which pull request keeps a shared ID (lowest number), and whether a rename is an allowed repair. | WP-28 |
 | GB-13 | high | moves | choose, policy-check, fallback | `src/agent_runner/github/ops.py` `data_client`, `_body`, `identity_body`, `identity_client`, `actor_client`, `client_of` (82-104, 201-257) | whether the operation acts with the resolved identity or the task owner's primary record, and refuses when the primary record or its owner changed since the pre-check. | WP-26 |
-| GB-28 | high | moves | admit, schedule, rank, measure-decide, threshold, local-state | `src/agent_runner/github/quota.py` `Budget.hold`, `Budget.low`, `Budget.fair`, `Budget.behind`, `Budget.spend`, `lane_of` (160-168, 202-276) | which request goes now and which waits: writes always, background work not below 30 %, reads not below 5 %, and below 50 % a session over its even share waits. | WP-30 |
+| GB-28 | high | moves | admit, schedule, rank, measure-decide, threshold, local-state | `src/agent_runner/github/quota.py` `Budget.hold`, `Budget.low`, `Budget.fair`, `Budget.behind`, `Budget.spend`, `lane_of` (160-168, 202-276) | which request goes now and which waits: writes always (sent once even at a closed rate gate), background work and reads not below the floors the hub decided on its view across the devices (ADR-1051, `agent_hub.github_budgets.view`), and only while the device holds no such view not below its own 40 % and 15 %; below 50 % a session over its even share of the sessions of every device waits. | WP-30 |
 | GB-34 | high | moves | elect, policy-check, local-state, retry-policy | `src/agent_runner/github/revoke.py` `remember`, `_skipped`, `revoke`, `subscribe` (56-116); `src/agent_runner/github/reconcile.py` `step` (20-21, 31) | whether a token is revoked at GitHub when its record is deleted: only by the device that minted it, only while that device is an eligible reader, never the operator's token or an App; a failed revocation is not retried (the hash is forgotten first). | WP-26 |
 | GB-35 | high | moves | local-state, fallback, choose | `src/agent_runner/github/selection.py` `store`, `enabled`, `choices`, `_task_choice`, `_child_choice`, `defaults` (97-197); `src/agent_runner/github/reconcile.py` `selection_step` (24-28, 31) | which identity a session acts with when the hub's last answer does not say: the stored answer stays without a desired state; an unlisted main session takes the task's identity from another session; an unlisted subagent takes the identity of its `subagent.request` or its parent's, else waits; a company record counts as enabled for every workgroup while the hub never sent the enablement list. | WP-26 |
 | GB-39 | high | moves | policy-check | `src/agent_runner/github/tarsafe.py` `protected`, `repack`, `_info` (100-102, 201-254) | which repository files are withheld from a session's workspace (the agent's instruction and configuration file names of `PROTECTED_SEGMENTS`, and `.gitconfig`) and kept unchanged by commits; links are skipped; modes are reduced to 0600/0700. | WP-27 |
@@ -675,7 +675,7 @@ covers that.
 | CT-36 | low | stays | admit, threshold, schedule | `src/agent_runner/metrics/outbox.py` `OutboxSink.offer` (195) | that samples wait while the WebSocket is closed or the outbox backlog is 1000 or more (other items go first), and that samples older than 48 h are deleted. | - |
 | DV-06 | low | stays | admit, policy-check | `src/agent_guest/orchestrator.py` `Orchestrator.telegram` (520), `TELEGRAM_COMMAND` (104), `TELEGRAM_REFUSALS` (105), `CAUSE_RE` (112); `src/agent_guest/control_routes/orchestrator.py` `telegram` (87) | that a text is handed to the orchestrator's tool only for the session the guest holds as claimed orchestrator, in a running state and with a known task; and which control code each refusal of the tool becomes (`state_conflict`, `request_invalid`, `id_conflict`, everything else `unavailable` = outcome unknown), which the runner uses to keep, drop or repeat the text (TG-07). | - |
 | GB-38 | low | stays | local-state | `src/agent_runner/github/snapshot.py` `fresh`, `remove` (85-102) | that an operation works in an empty scratch directory of its own and removes it when it ends. | - |
-| GU-04 | low | stays | policy-check | `src/agent_guest/policy.py` `Policy._paths` (373), `Policy._check_write` (405); `src/agent_guest/files.py` `path_ok` (165); `src/agent_guest/sandbox/settings.py` `EDIT_DENIED_PATHS` (105) | whether a file tool call stays inside the workspace, and which names (the agent program's instruction and configuration files, `.git`, `.gitconfig`) are never written, imported or exported. | - |
+| GU-04 | low | stays | policy-check | `src/agent_guest/policy.py` `Policy._paths` (373), `Policy._check_write` (405); `src/agent_guest/files.py` `path_ok` (165); `src/agent_guest/sandbox/settings.py` `EDIT_DENIED_PATHS` (105); `src/agent_guest/codex_stdio.py` `CodexStdioSession._file_change_decision` (643) | whether a file tool call stays inside the workspace, and which names (the agent program's instruction and configuration files, `.git`, `.gitconfig`) are never written, imported or exported; the second agent program's file changes are accepted only by this check of every announced location and the rights profile's write right (`antigravity_runtime.path_check`, ADR-1027 amendment of 2026-12-13). | - |
 | GU-05 | low | stays | policy-check | `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (206-215), `_ask` (152); `src/agent_guest/policy.py` `question_text` (201) | that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied. | - |
 | GU-08 | low | stays | threshold, admit | `src/agent_guest/authguard.py` `AuthGuard.fail` (57); `src/agent_guest/control.py` `_resolve` (198) | after 10 failed token checks of one UID in 60 s every further one is answered `429`. | - |
 | GU-09 | low | stays | admit | `src/agent_guest/gateway.py` `Gateway._admit` (762), `Gateway._turn` (685), `Gateway._gate` (696), `Gateway._window_answer` (712), `UsageMeter._window_event` (429), `window_body` (526), `can_act` (536); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24) | refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed; no new decision). The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`). | - |
@@ -799,6 +799,7 @@ covers that.
 | `src/agent_guest/api_routes/mcp.py` | GU-07 |
 | `src/agent_guest/api_routes/model.py` | GU-12 |
 | `src/agent_guest/api_routes/orchestrator_mcp.py` | none - forwards to tool |
+| `src/agent_guest/antigravity_runtime.py` | none - drives the third agent program over ACP with the hub's model and tool lists (rule E-76); checks each location of a permission request against the guest policy (like GU-04) |
 | `src/agent_guest/apisock.py` | none - local socket transport |
 | `src/agent_guest/attach.py` | none - ssh/tmux mechanics |
 | `src/agent_guest/authguard.py` | GU-08 |
@@ -806,6 +807,8 @@ covers that.
 | `src/agent_guest/capacity.py` | GU-14 |
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
+| `src/agent_guest/codex_runtime.py` | none - fixed configuration of the second agent program and its stdio transport (ADR-1027) |
+| `src/agent_guest/codex_stdio.py` | GU-04 |
 | `src/agent_guest/config.py` | GU-16, GU-26, GU-29 |
 | `src/agent_guest/contentfree.py` | none - the contract's form of a tool or file record: metadata, no file content (owner decision of 2026-12-12; format) |
 | `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35 |
@@ -910,6 +913,8 @@ covers that.
 | `src/agent_guest/profiles.py` | GU-03, GU-06 |
 | `src/agent_guest/prompts.py` | GU-18 |
 | `src/agent_guest/registry.py` | none - module discovery only |
+| `src/agent_guest/relay.py` | none - fixed rules of ADR-1027 and E-62 (program to family, no plaintext provider key, relay only); chooses nothing |
+| `src/agent_guest/relay_gateway.py` | none - checks a request against its wire and hands it to the relay upstream |
 | `src/agent_guest/relay_grant.py` | none - opens the session grant with the boot key (a cryptographic format) |
 | `src/agent_guest/routing.py` | GU-14 |
 | `src/agent_guest/sandbox/__init__.py` | none - empty file |
@@ -931,6 +936,7 @@ covers that.
 | `src/agent_guest/transcribe.py` | EC-01, EC-02 |
 | `src/agent_guest/transcript.py` | AG-04, GU-26 |
 | `src/agent_guest/waiting.py` | GU-23 |
+| `src/agent_guest/wires.py` | none - protocol shapes of the further programs' wires |
 | `src/agent_runner/__init__.py` | none - version constant only |
 | `src/agent_runner/__main__.py` | none - entry point only |
 | `src/agent_runner/admission.py` | SE-01, SE-02, SE-03, SE-04, SE-05, SE-06 |
@@ -958,11 +964,16 @@ covers that.
 | `src/agent_runner/cfpages/executors.py` | CR-44, CR-45 |
 | `src/agent_runner/cfpages/files.py` | CR-46 |
 | `src/agent_runner/cfpages/op_prechecks.py` | CR-43 |
+| `src/agent_runner/central_models/__init__.py` | none - docstring only |
+| `src/agent_runner/central_models/checks.py` | none - central executor only (ADR-1027): asks the provider whether a key works and reports its answer (transport) |
+| `src/agent_runner/central_models/handlers.py` | none - central executor only (ADR-1027): carries out `model.check` and `model.login` the hub routed to it, refuses on any other device |
+| `src/agent_runner/central_models/records.py` | none - central executor only (ADR-1027): opens and seals the records with its device key (crypto, format) |
 | `src/agent_runner/ci/__init__.py` | none - docstring only |
 | `src/agent_runner/ci/aggregate.py` | MQ-11 |
 | `src/agent_runner/ci/area.py` | EA-03, EE-04, MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17 |
 | `src/agent_runner/ci/attribution.py` | MQ-03 |
 | `src/agent_runner/ci/bounds.py` | MQ-05 |
+| `src/agent_runner/ci/budgets.py` | none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides) |
 | `src/agent_runner/ci/build.py` | none - the one fixed build command of ADR-865 section 3 (format) |
 | `src/agent_runner/ci/controller.py` | DW-01, EE-01, EE-02, EE-03, EE-04, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18 |
 | `src/agent_runner/ci/definition.py` | EE-02, MQ-06 |
@@ -1015,6 +1026,7 @@ covers that.
 | `src/agent_runner/crypto/browserframe.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/bundle.py` | none - format only |
 | `src/agent_runner/crypto/central.py` | none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py |
+| `src/agent_runner/crypto/central_credential.py` | none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models` |
 | `src/agent_runner/crypto/context.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/contexts/__init__.py` | none - empty package marker |
 | `src/agent_runner/crypto/contexts/vectors.py` | none - test vectors only |
@@ -1094,6 +1106,7 @@ covers that.
 | `src/agent_runner/github/artefacts.py` | GA-07 |
 | `src/agent_runner/github/automerge.py` | none - measures the facts of a pull request and carries out the merge the hub ordered (ADR-695 section 10; the hub decides) |
 | `src/agent_runner/github/branches.py` | GA-08 |
+| `src/agent_runner/github/budgets.py` | none - reports the GitHub budgets the device measured to the hub and keeps the view and floors the hub answers (ADR-1051; the hub decides) |
 | `src/agent_runner/github/bundle.py` | GA-09, GA-10 |
 | `src/agent_runner/github/checkout.py` | GA-09, GA-10, GA-11 |
 | `src/agent_runner/github/client.py` | DW-02, GA-12, GA-13, GA-14, GA-15 |
@@ -1169,7 +1182,7 @@ covers that.
 | `src/agent_runner/host.py` | none - host injection seams |
 | `src/agent_runner/hostbridge/__init__.py` | none - package docstring only |
 | `src/agent_runner/hostbridge/answer.py` | none - verifies and opens the laptop bridge's sealed answer (crypto, format: the header names this operation, the author is the task owner or the owner's agent in the verified log, the signature and the workgroup key) and checks the result against the type's contract (format); the hub decided the use (ADR-904 stage S4a, rule E-76) |
-| `src/agent_runner/hostbridge/executors.py` | none - carries out `host.exec` and `host.file`: relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound) |
+| `src/agent_runner/hostbridge/executors.py` | none - carries out `host.exec`, `host.file`, `host.applescript` and `host.browser.*` (`TYPES`): relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound) |
 | `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound) |
 | `src/agent_runner/identity.py` | CR-54 |
 | `src/agent_runner/inbox/__init__.py` | none - empty file |
@@ -1275,6 +1288,7 @@ covers that.
 | `src/agent_runner/model/policy.py` | EB-06, MQ-22, MQ-44 |
 | `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
 | `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38 |
+| `src/agent_runner/relay/program_families.py` | none - registry entries of the central model relay (ADR-1027 section 7) and how the executor opens their records, used by the central executor only |
 | `src/agent_runner/model/relay.py` | none - carries out the hub's order in the relay form of ADR-538 section 3a: puts the grant the hub lists for the guest's boot key into the provisioning, reports the key the guest named (once per key, transport), and waits for the hub's answer for at most `GRANT_WAIT_S` (transport, `not-decisions.json`; the start then fails with the hub's code); the access, the model and the grant are the hub's and the central executor's |
 | `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37 |
 | `src/agent_runner/model/revocation.py` | MQ-32, MQ-36 |

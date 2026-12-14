@@ -1,0 +1,8 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d3",
+  "type": "host.browser.navigate",
+  "params": {
+    "url": "https://example.com/",
+    "wait_seconds": 30
+  }
+}

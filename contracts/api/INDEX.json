@@ -2946,6 +2946,45 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/costs",
+      "name": "org-costs",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs.request.json",
+      "response": "api/org-costs.response.json",
+      "read_resource": "org.costs",
+      "streaming": false,
+      "owner": "ADR-1010"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/people/{user}",
+      "name": "org-costs-person",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "user": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-person.request.json",
+      "response": "api/org-costs-person.response.json",
+      "read_resource": "org.costs.person",
+      "streaming": false,
+      "owner": "ADR-1010"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/placement",
       "name": "workgroup-placement-get",
       "section": "4.5",
@@ -3019,6 +3058,25 @@
       "read_resource": null,
       "streaming": false,
       "owner": "LOKI-01"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/agent-default",
+      "name": "workgroup-agent-default-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-agent-default-put.request.json",
+      "response": "api/workgroup-agent-default-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1027"
     },
     {
       "method": "GET",
@@ -3948,6 +4006,40 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-798"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/github-budgets",
+      "name": "device-github-budgets",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-github-budgets.request.json",
+      "response": "api/device-github-budgets.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1051"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-budgets",
+      "name": "platform-github-budgets",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-budgets.request.json",
+      "response": "api/platform-github-budgets.response.json",
+      "read_resource": "platform.github_budgets",
+      "streaming": false,
+      "owner": "ADR-1051"
     },
     {
       "method": "GET",
@@ -5459,6 +5551,101 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-904"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/model-credentials",
+      "name": "me-model-credentials-list",
+      "section": "4.8a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-model-credentials-list.request.json",
+      "response": "api/me-model-credentials-list.response.json",
+      "read_resource": "me.model_credentials",
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/me/model-credentials/{kind}",
+      "name": "me-model-credential-put",
+      "section": "4.8a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "body",
+      "request": "api/me-model-credential-put.request.json",
+      "response": "api/me-model-credential-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/model-credentials/{kind}",
+      "name": "me-model-credential-delete",
+      "section": "4.8a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "query",
+      "request": "api/me-model-credential-delete.request.json",
+      "response": "api/me-model-credential-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/model-credentials/{owner}/{kind}",
+      "name": "device-model-credential-get",
+      "section": "4.8a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "owner": "uuid",
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "query",
+      "request": "api/device-model-credential-get.request.json",
+      "response": "api/device-model-credential-get.response.json",
+      "read_resource": "device.model_credential",
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/model-credentials/{owner}/{kind}",
+      "name": "device-model-credential-put",
+      "section": "4.8a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "owner": "uuid",
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "body",
+      "request": "api/device-model-credential-put.request.json",
+      "response": "api/device-model-credential-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1027"
     },
     {
       "method": "GET",

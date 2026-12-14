@@ -3305,6 +3305,16 @@ session's agent took it (its platform prompt accepted), and a session that ends 
 is sealed for the hub; a notice is attributed in the audit to the person of the last turn, else to the person sealed
 into a notice the hub relays for the link (ADR-636: attribution only). A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
+ADR-608 amendment of 2026-12-12: an assignment item with `tell` true is the hub's order to tell its conflict by the
+watch itself in every live state - an idle or suspended session too (resumed), with the keeper's prompt ID and text,
+so the conflict is still told once; the device decides nothing about it and `tell` absent or false leaves an idle
+session to the keeper as above. Every report of `checking`, and of a conflict not told, carries `reason`: what
+happened this round - `unopened` (no record of the session, a link or epoch it cannot open), `owner_gone`/`no_owner`,
+`identity`, `not_connected`, `repo_not_allowed`, `quota`, `pending` (GitHub or the keeper's merge has not settled it),
+`github`, `failed`; for a conflict `keeper` (left to the keeper's round), `waiting` (a person's prompt, a pause or the
+session's lock comes first), `handed` (not taken yet), `in_turn` (the same files on the same head in a turn). An item
+may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
+item carries, like any link.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
@@ -4016,6 +4026,11 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
   sees a work VM's jobs; ADR-904 decision 5 therefore admits the bridge only for sessions on an own device of the
   owner's private organization (the hub refuses every other device). Nothing of the parameters or the result is logged
   here; the hub audits `host.use` without content.
+- **Stage S4b** adds `host.applescript` (an AppleScript the bridge runs with `osascript`; the result of `host.exec`)
+  and `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate`, `.screenshot` (a tab of its own in the
+  owner's Chrome; the result `result_host_browser`, the page after the action) on the same path: the same executor
+  (`hostbridge.executors.TYPES`), the same hub decision and the same opening of the answer, which `answer.fits`
+  checks against the type's result.
 
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 

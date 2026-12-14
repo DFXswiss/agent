@@ -28,6 +28,7 @@
           "enum": [
             "not_main",
             "analysis",
+            "program",
             "not_private",
             "not_platform",
             "not_running"

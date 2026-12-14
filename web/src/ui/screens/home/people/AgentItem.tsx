@@ -1,10 +1,10 @@
-// One main agent of a person (06-web.md section 4.0a, ADR-095 sections 5 and 6): the row of the task lists (`TaskItem`:
-// title with the agent's name and handle, workgroup, owner, last activity) and below it the card's one state
-// (`AgentStateLine`, section 4.0: the hub's word; none while the hub has no record of the task), the
+// One main agent of a person (06-web.md section 4.0a, ADR-095 sections 5 and 6), a calm line (`TaskEntry`, ADR-796):
+// the task's title once, as the link to the task, with the card's one state (`AgentStateLine`, section 4.0: the hub's
+// word; none while the hub has no record of the task) and the agent's role beside it. Its detail, closed until it is
+// asked for: the other columns of a task row (the agent's handle and given name, workgroup, owner, last activity), the
 // GitHub identity the agent acts as ("Automatic" without a choice), its active and total subagents, "Rename" for
-// writers of the workgroup, "Open task" and the agent tree on demand.
+// writers of the workgroup and the agent tree on demand.
 import { memo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { selectAgentAttention } from '../../../../core/agents/people';
 import { type OrgState, WG } from '../../../../core/log/state';
 import type { Directory } from '../../../../core/tasks/directory';
@@ -48,12 +48,17 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
       now={now}
       workgroup={directory.workgroups.get(task.wg_id) ?? t('tasks.wg.unnamed')}
       testId="agents.item"
+      openId="agents.item.open"
       agentIds={IDS}
+      summary={
+        <>
+          <AgentStateLine attention={attention} now={now} testId="agents.item" />
+          {/* the role of the main agent is the rights profile of its task (ADR-094 section 1) */}
+          <RoleBadge profile={task.agent_profile} />
+        </>
+      }
     >
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-        <AgentStateLine attention={attention} now={now} testId="agents.item" />
-        {/* the role of the main agent is the rights profile of its task (ADR-094 section 1) */}
-        <RoleBadge profile={task.agent_profile} />
         <span className="text-gray-700" data-testid="agents.item.identity" data-identity={identity ?? ''}>
           {'GitHub: '}
           {identity === null ? (
@@ -74,13 +79,6 @@ function Item({ org, id, state, userId, directory, now }: AgentItemProps) {
         )}
       </div>
       <div className="flex flex-wrap gap-2 px-2 pb-2">
-        <Link
-          className="flex min-h-11 items-center rounded border border-gray-300 px-4"
-          to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(id)}`}
-          data-testid="agents.item.open"
-        >
-          {t('attention.open')}
-        </Link>
         <button
           type="button"
           className="min-h-11 rounded px-3 text-blue-800 underline"

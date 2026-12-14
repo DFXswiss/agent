@@ -8,7 +8,10 @@ again. A failed self-test means: the caller sets the guest health to ``state:"br
 
 Command line (prints the result JSON, exit 0 when it passed, 1 otherwise)::
 
-    python3 -m agent_guest.sandbox.selftest [--exec-paths-file F] [--build-file F] [--python P]
+    python3 -m agent_guest.sandbox.selftest [--exec-paths-file F] [--build-file F] [--python P] [--agent codex]
+
+``--agent codex`` runs the probe in the second program's session unit instead of Claude Code's (its attack-suite
+acceptance, ``docs/platform/atk/PROGRAMS.md``); the default is Claude Code's.
 
 Result JSON: ``{"ok", "checks": [{"check", "outcome", "expected", "ok"}], "kernel", "landlock_abi",
 "unit_exit", "stderr"}``.
@@ -68,6 +71,17 @@ class SelftestConfig:
     extra_connect: Sequence[int] = ()
     extra_properties: Sequence[str] = ()
     timeout: float = TIMEOUT
+    agent: unit.Agent = "claude"
+    """The program whose session unit the probe runs in: ``claude`` (the default, every golden), or ``codex`` - the
+    second program's unit (``--session-read-only`` with its writable directories, its configuration, model catalog and
+    protected names bound read-only), used by the program's attack-suite acceptance
+    (``docs/platform/atk/PROGRAMS.md``)."""
+    codex: str = unit.CODEX_BINARY
+
+
+def program_binary(config: SelftestConfig) -> str:
+    """The binary the unit of ``config.agent`` executes (the probe's ``program`` argument)."""
+    return config.codex if config.agent == "codex" else config.claude
 
 
 def free_uid(used: Collection[int]) -> int:
@@ -100,10 +114,11 @@ def evaluate(lines: Iterable[str]) -> list[dict[str, Any]]:
 class ThrowawaySessions:
     """The throw-away session and the "other" session (root only)."""
 
-    def __init__(self) -> None:
+    def __init__(self, agent: unit.Agent = "claude") -> None:
         self.own = str(uuid.uuid4())
         self.other = str(uuid.uuid4())
         self.user = unit.user_name(self.own)
+        self.agent = agent
         self._created_user = False
 
     def create(self) -> None:
@@ -118,6 +133,8 @@ class ThrowawaySessions:
         for path in (base, f"{base}/work", f"{base}/home", f"{base}/home/.claude"):
             os.makedirs(path, mode=0o700)
             os.chown(path, uid, uid)
+        if self.agent == "codex":
+            self._codex_layout(base, uid)
         # Readable for everybody: only the sandbox may hide it, not the file permissions.
         other = unit.session_dir(self.other)
         os.makedirs(f"{other}/work")
@@ -130,6 +147,22 @@ class ThrowawaySessions:
         harness.write_text("sandbox self-test\n", encoding="utf-8")
         harness.chmod(0o444)
 
+    @staticmethod
+    def _codex_layout(base: str, uid: int) -> None:
+        """The second program's directories as the session manager lays them out (``sessions._seed_runtime``): its
+        state directory owned by the session, the root-owned configuration and catalog sources and their read-only
+        placeholders, which the unit binds."""
+        state = f"{base}/{unit.CODEX_STATE_DIR}"
+        os.makedirs(state, mode=0o700)
+        os.chown(state, uid, uid)
+        for source, target in (
+            (unit.CODEX_CONFIG_SOURCE, unit.CODEX_CONFIG_TARGET),
+            (unit.CODEX_CATALOG_SOURCE, unit.CODEX_CATALOG_TARGET),
+        ):
+            for path in (f"{base}/{source}", f"{state}/{target}"):
+                Path(path).write_text("", encoding="utf-8")
+                os.chmod(path, 0o444)
+
     def remove(self) -> None:
         for path in (unit.session_dir(self.own), unit.session_dir(self.other)):
             shutil.rmtree(path, ignore_errors=True)
@@ -140,7 +173,7 @@ class ThrowawaySessions:
 
 def run_selftest(config: SelftestConfig) -> dict[str, Any]:
     """Run the probe in a session unit and return the result JSON (``ok`` false on any deviation)."""
-    sessions = ThrowawaySessions()
+    sessions = ThrowawaySessions(config.agent)
     unit_name = UNIT_PREFIX + uuid.UUID(sessions.own).hex
     try:
         sessions.create()
@@ -151,10 +184,12 @@ def run_selftest(config: SelftestConfig) -> dict[str, Any]:
             lib_dynload=config.lib_dynload,
             exec_paths=config.exec_paths,
             kind="subagent",
+            agent=config.agent,
             claude=config.claude,
+            codex=config.codex,
             launcher=config.launcher,
         )
-        program = [config.python, "-I", config.probe, sessions.own, sessions.other, config.claude, "--"]
+        program = [config.python, "-I", config.probe, sessions.own, sessions.other, program_binary(config), "--"]
         program += unit.launcher_args(spec)
         command = unit.launcher_command(
             spec,
@@ -201,10 +236,11 @@ def main(
     parser.add_argument("--exec-paths-file", default=unit.EXEC_PATHS_FILE)
     parser.add_argument("--build-file", default=unit.BUILD_FILE)
     parser.add_argument("--python", default="/usr/bin/python3")
+    parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
     args = parser.parse_args(argv)
     python, lib_dynload = unit.interpreter_paths(args.python)
     exec_paths = unit.load_exec_paths(args.exec_paths_file, args.build_file)
-    result = run(SelftestConfig(python=python, lib_dynload=lib_dynload, exec_paths=exec_paths))
+    result = run(SelftestConfig(python=python, lib_dynload=lib_dynload, exec_paths=exec_paths, agent=args.agent))
     stream = out if out is not None else sys.stdout
     stream.write(json.dumps(result, sort_keys=True, indent=1) + "\n")
     return 0 if result["ok"] else 1

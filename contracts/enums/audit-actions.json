@@ -358,6 +358,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_budgets",
+      "group": "read"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
@@ -614,6 +618,22 @@
       "group": "read"
     },
     {
+      "action": "central_credential.put",
+      "group": "credential"
+    },
+    {
+      "action": "central_credential.remove",
+      "group": "credential"
+    },
+    {
+      "action": "read.me.model_credentials",
+      "group": "read"
+    },
+    {
+      "action": "read.device.model_credential",
+      "group": "read"
+    },
+    {
       "action": "read.platform.central_secrets",
       "group": "read"
     },
@@ -827,6 +847,14 @@
     },
     {
       "action": "read.org.usage.hours",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.person",
       "group": "read"
     },
     {
@@ -1139,6 +1167,10 @@
     },
     {
       "action": "workgroup.auto_merge",
+      "group": "settings"
+    },
+    {
+      "action": "workgroup.agent_default",
       "group": "settings"
     },
     {

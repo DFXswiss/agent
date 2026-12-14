@@ -25,7 +25,9 @@ only (it names the key file of the GitHub App, never the key itself).
   in) opens the task's tab "Details" (ADR-105). The page of one head's checks is that link with `?tab=ci&run=<run>`
   (`CiConfig.page`, ADR-691; `&` instead of `?` when the link has a query already).
 - `app.client_id` and `installation_id` are written by `agent-ci setup` (`setup.update_config`); until then they
-  may be absent and the controller does not start (`ready`).
+  may be absent and the controller does not start (`ready`). `app.app_id` (the App's numeric ID, also written by
+  `agent-ci setup`) is optional: the rate gate of the App's own JWT is keyed by it (`app:<app_id>`, the key the central
+  executors use, ADR-1051); without it the controller learns it from `GET /app`.
 - `org_id`, `wg_id`, `task_id` and `session_id` name the **fixed task of the repository** in the repository's
   workgroup (decision D-12, e.g. a task titled "CI example-org/example-repo"; `session_id` is its main session): it
   bears the checks of the release pull requests its `releases` name (whoever opened them) and carries the audit rows
@@ -230,6 +232,9 @@ class CiConfig:
     """The registries of the build rules' images by host (module docstring)."""
     images: Path | None = None
     """The directory of the image archives of builds (module docstring); None: `<spool>/../images`."""
+    app_id: int | None = None
+    """The App's numeric ID (`app.app_id`, written by `agent-ci setup`); None in an older configuration, then the
+    controller learns it from `GET /app` (`AppGitHub.app_slug`)."""
 
     @property
     def image_dir(self) -> Path:
@@ -447,6 +452,9 @@ def parse(data: object) -> CiConfig:
     client_id = app.get("client_id")
     if client_id is not None:
         client_id = _text(app, "client_id", "/app", CLIENT_ID)
+    app_id = app.get("app_id")
+    if app_id is not None and (not isinstance(app_id, int) or isinstance(app_id, bool) or app_id < 1):
+        raise ConfigError("/app/app_id")
     return CiConfig(
         api_url=api_url.rstrip("/"),
         client_id=client_id,
@@ -458,6 +466,7 @@ def parse(data: object) -> CiConfig:
         task_url=task_url,
         registries=registries,
         images=images,
+        app_id=app_id,
     )
 
 

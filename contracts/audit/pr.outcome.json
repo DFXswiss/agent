@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.outcome.json",
   "title": "audit detail pr.outcome",
-  "description": "detail of audit rows with action pr.outcome (HOT-53): the device that registered a pull request of a task reported what became of it - merged, closed or open again; the workgroup epoch of the tag key; the opaque tag is the row's target. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.outcome (HOT-53): the device that registered a pull request of a task reported what became of it - merged, closed or open again - or, for a link a device made from its session's github.merge_base (ADR-608), the hub booked it from the conflict watch's report (actor the hub); the workgroup epoch of the tag key; the opaque tag is the row's target. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "epoch": {

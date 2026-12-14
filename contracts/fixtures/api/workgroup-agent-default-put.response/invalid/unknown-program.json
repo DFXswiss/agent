@@ -1,0 +1,20 @@
+{
+  "agent_default": {
+    "agent_program": "other",
+    "provider_family": "openai",
+    "access_kind": "subscription",
+    "model_id": null,
+    "set_by": null,
+    "set_at": null
+  },
+  "agent_combinations": [
+    {
+      "agent_program": "claude-code",
+      "provider_family": "claude",
+      "access_kind": "subscription",
+      "runtime_feature": null,
+      "relayed": false,
+      "held": null
+    }
+  ]
+}
