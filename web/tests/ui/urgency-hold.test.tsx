@@ -3,7 +3,7 @@
 // subscriptions" (the hub's count per organization, each a link to its paused tasks, and the thresholds), the state of
 // a held task on its card with the next step "urgency" - and nothing of it while the feature `urgency_quota_pause` is
 // off. Every number is the hub's.
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
@@ -122,14 +122,14 @@ describe('the line of "My subscriptions"', () => {
       servedHolds({
         orgs: [
           { org_id: ORG, held: 2 },
-          { org_id: OTHER, held: 0 },
+          { org_id: OTHER, held: 1 },
         ],
       }),
     );
     mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={holds} /> }], '/s');
     const line = screen.getByTestId('subscriptions.urgency');
     expect(line).toHaveTextContent(
-      "Tasks paused by their urgency now: Acme: 2 · Organization: 0 – A task pauses while its organization's free " +
+      "Tasks paused by their urgency now: Acme: 2 · Organization: 1 – A task pauses while its organization's free " +
         'subscription quota is below 10% (urgency low), 6% (normal) or 3% (high); urgent tasks never pause.',
     );
     const links = screen.getAllByTestId('subscriptions.urgency.org');
@@ -137,7 +137,74 @@ describe('the line of "My subscriptions"', () => {
       `/o/${ORG}?show=paused`,
       `/o/${OTHER}?show=paused`,
     ]);
-    expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['2', '0']);
+    expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['2', '1']);
+    // ten organizations and fewer: no way to more
+    expect(screen.queryByTestId('subscriptions.urgency.all')).toBeNull();
+  });
+
+  it('names at most ten organizations in the line and every one on request (calm pages, C3)', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    // eleven and twelve organizations in the hub's order (the most held first)
+    const orgs = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        org_id: `0190f000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+        held: count - index,
+      }));
+    mount(
+      t,
+      [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: orgs(12) }))} /> }],
+      '/s',
+    );
+    const line = screen.getByTestId('subscriptions.urgency');
+    const inLine = within(line).getAllByTestId('subscriptions.urgency.org');
+    expect(inLine.map((link) => link.getAttribute('data-held'))).toEqual([
+      '12',
+      '11',
+      '10',
+      '9',
+      '8',
+      '7',
+      '6',
+      '5',
+      '4',
+      '3',
+    ]);
+    const all = screen.getByTestId('subscriptions.urgency.all');
+    expect(screen.getByTestId('subscriptions.urgency.all.toggle')).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('data-open', 'false');
+    expect(within(all).queryAllByTestId('subscriptions.urgency.org')).toEqual([]);
+    fireEvent.click(screen.getByTestId('subscriptions.urgency.all.toggle'));
+    const every = within(screen.getByTestId('subscriptions.urgency.all.panel')).getAllByTestId(
+      'subscriptions.urgency.org',
+    );
+    expect(every.map((link) => link.getAttribute('data-held'))).toEqual(orgs(12).map((org) => String(org.held)));
+    expect(every[11]).toHaveAttribute('href', `/o/${orgs(12)[11]!.org_id}?show=paused`);
+  });
+
+  it('shows the way to all organizations from the eleventh on', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    const orgs = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        org_id: `0190f000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`,
+        held: 1,
+      }));
+    mount(
+      t,
+      [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: orgs(10) }))} /> }],
+      '/s',
+    );
+    expect(screen.getAllByTestId('subscriptions.urgency.org')).toHaveLength(10);
+    expect(screen.queryByTestId('subscriptions.urgency.all')).toBeNull();
+    const u = await taskWorld();
+    switched(u, true);
+    mount(
+      u,
+      [{ path: '/e', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: orgs(11) }))} /> }],
+      '/e',
+    );
+    expect(screen.getByTestId('subscriptions.urgency.all.toggle')).toHaveTextContent('Show all 11');
   });
 
   it('says none when the hub counts no organization, in German too', async () => {

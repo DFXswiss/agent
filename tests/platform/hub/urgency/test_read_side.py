@@ -212,8 +212,7 @@ def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
     _further(keys, keys.bill.scene.writer.id, 95.0)
     first = _summary(keys)["urgency_holds"]
     assert first["thresholds"] == {"low": 10.0, "normal": 6.0, "high": 3.0}
-    [org] = first["orgs"]
-    assert (org["org_id"], org["held"]) == (keys.org, 0)
+    assert first["orgs"] == []  # an organization that holds no task is left out
     _held(keys)
     task, session = _held(keys)
     [org] = _summary(keys)["urgency_holds"]["orgs"]

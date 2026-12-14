@@ -787,10 +787,12 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
   for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
   subscription that holds no token yet, with its "Log in now".
-  While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), one line below the figures names how many tasks the urgency rule holds now, per organization of the user as the hub counts them, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
-  For example: "Tasks paused by their urgency now: DFX: 3 · Labs: 0 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
-  "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben: DFX: 3 · Labs: 0 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
-  Without an organization the count reads "none" / "keine".
+  While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), one line below the figures names how many tasks the urgency rule holds now, per organization of the user that holds any, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
+  For example: "Tasks paused by their urgency now: DFX: 3 · Labs: 1 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
+  "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
+  Without an organization that holds a task the count reads "none" / "keine".
+  The organizations stand in the hub's order, the most held first.
+  The line names at most ten organizations (C3 of §12.3c); with more, the disclosure "Show all {n}" / "Alle {n} anzeigen" below it (`calm/Disclosure.tsx`) opens every one in place, in the same form.
   Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
   The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
   While the switch is off the line is not shown.

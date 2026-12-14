@@ -27,7 +27,7 @@
   "$defs": {
     "urgency_holds": {
       "type": "object",
-      "description": "ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md): the thresholds of the urgencies below which the hub holds a task's main session on its organization's subscriptions (`urgent` never), and per organization of the caller how many tasks it holds now and the net free figure of the subscriptions the organization's sessions may use in each variant (null: no figure, nothing is held for it); absent while the hub's feature urgency_quota_pause is off and from an older hub",
+      "description": "ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md): the thresholds of the urgencies below which the hub holds a task's main session on its organization's subscriptions (`urgent` never), and per organization of the caller that holds at least one task now (an organization that holds none is left out; the most held first, then by organization ID) how many tasks it holds and the net free figure of the subscriptions the organization's sessions may use in each variant (null: no figure, nothing is held for it); absent while the hub's feature urgency_quota_pause is off and from an older hub",
       "properties": {
         "thresholds": {
           "type": "object",

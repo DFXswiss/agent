@@ -160,10 +160,10 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
             },
             {
                 "org_id": ORG_Z,
-                "held": 0,
+                "held": 1,
                 "general": None,
                 "fable": None,
-                "line": f"Paused by urgency in organization {ORG_Z}: 0 tasks held now ({below}); net free no figure,"
+                "line": f"Paused by urgency in organization {ORG_Z}: 1 task held now ({below}); net free no figure,"
                 " for Fable no figure",
             },
             {
@@ -201,7 +201,8 @@ def test_the_summary_leaves_malformed_holds_out(tool: Tool, hub: HubFake, accoun
 
 def test_the_summary_leaves_a_malformed_organization_out(tool: Tool, hub: HubFake, account: User) -> None:
     good = _holds()["orgs"][0]
-    orgs = ["org", {**good, "org_id": None}, {**good, "held": True}, {**good, "held": "2"}, good]
+    # an organization that holds no task is none either (the hub names only those that hold one)
+    orgs = ["org", {**good, "org_id": None}, {**good, "held": True}, {**good, "held": "2"}, {**good, "held": 0}, good]
     found = _summary(hub, account, tool, _holds(orgs=orgs))
     assert [org["org_id"] for org in found["urgency_holds"]["orgs"]] == [ORG_A]
     # a figure that is no number counts as none (a flag, a text, an object)

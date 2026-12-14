@@ -98,8 +98,11 @@ def _thresholds(value: object) -> dict[str, Any] | None:
 
 
 def _org(entry: object, thresholds: dict[str, Any]) -> dict[str, Any] | None:
-    """One organization of `urgency_holds` with its line, None when it does not fit the hub's shape."""
+    """One organization of `urgency_holds` with its line, None when it does not fit the hub's shape or holds no task
+    (the hub names only organizations that hold one)."""
     if not isinstance(entry, dict) or not isinstance(entry.get("org_id"), str) or type(entry.get("held")) is not int:
+        return None
+    if entry["held"] < 1:
         return None
     held, general, fable = entry["held"], _share(entry.get("general")), _share(entry.get("fable"))
     below = ", ".join(f"{name} below {percent(thresholds[name])}" for name in HELD)
@@ -120,9 +123,11 @@ def _short(found: float | None) -> str:
 
 
 def summary_holds(answer: dict[str, Any]) -> dict[str, Any]:
-    """`urgency_holds` of `subscriptions summary` (module docstring): the thresholds and per organization how many tasks
-    the rule holds now, with the figure of each variant and the line of "My subscriptions"; `{}` without the field or
-    with a malformed one. An organization that does not fit the shape is left out."""
+    """`urgency_holds` of `subscriptions summary` (module docstring): the thresholds and per organization that holds a
+    task now how many tasks the rule holds, with the figure of each variant and the line of "My subscriptions", in the
+    hub's order (the most held first, then by ID); `{}` without the field or with a malformed one. An organization that
+    does not fit the shape, or holds no task, is left out; the tool names every one the hub gives (the page shows ten
+    and the rest on request)."""
     found = answer.get("urgency_holds")
     if not isinstance(found, dict):
         return {}

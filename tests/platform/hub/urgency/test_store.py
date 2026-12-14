@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -277,19 +278,24 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[UUID] = []
+
     def org_figures(_connection: Any, org: UUID, _now: Any, _platform: Any) -> tuple[OrgFigure | None, None]:
-        assert org == UUID(keys.org)
+        asked.append(org)
         return figure_at(5.5, now(keys)), None
 
     monkeypatch.setattr(rule, "org_figures", org_figures)
     writer = keys.bill.scene.writer.id
     with keys.hub.pool.connection() as connection:
         empty = store.summary_holds(connection, writer, now(keys), None)
-    assert empty == {
-        "thresholds": {"low": 10.0, "normal": 6.0, "high": 3.0},
-        "orgs": [{"org_id": keys.org, "held": 0, "general": 5.5, "fable": None}],
-    }
+    # an organization that holds no task is left out, and no figure of it is read
+    assert empty == {"thresholds": {"low": 10.0, "normal": 6.0, "high": 3.0}, "orgs": []}
+    assert asked == []
     _hold_of(keys)
+    with keys.hub.pool.connection() as connection:
+        one = store.summary_holds(connection, writer, now(keys), None)
+    assert one["orgs"] == [{"org_id": keys.org, "held": 1, "general": 5.5, "fable": None}]
+    assert asked == [UUID(keys.org)]
     task, first = _hold_of(keys)
     # a second held session of the same task counts the task once
     second = str(uuid7())
@@ -307,6 +313,31 @@ def test_the_holds_of_my_subscriptions(keys: Keys, monkeypatch: pytest.MonkeyPat
         assert store.summary_holds(connection, writer, now(keys), None)["orgs"][0]["held"] == 2
         # a user of no organization
         assert store.summary_holds(connection, uuid7(), now(keys), None)["orgs"] == []
+
+
+def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only organizations that hold a task, the most held first, then by ID (the line of "My subscriptions" is
+    bounded, section 7 point 3)."""
+    monkeypatch.setattr(rule, "org_figures", lambda *_args: (None, None))
+    scene = UUID(keys.org)
+    # three more organizations of the user: two hold one task each (ordered by ID), one holds none
+    first, second, idle = sorted((uuid7(), uuid7(), uuid7()), key=str)
+    monkeypatch.setattr(
+        store,
+        "member_orgs",
+        lambda _connection, _user: [SimpleNamespace(id=org) for org in (second, idle, scene, first)],
+    )
+    for org, count in ((scene, 2), (second, 1), (first, 1)):
+        for _ in range(count):
+            task, session = started(keys)
+            assert recorded(keys, subject(keys, session, task, org=org), 5.0).hold
+    with keys.hub.pool.connection() as connection:
+        orgs = store.summary_holds(connection, keys.bill.scene.writer.id, now(keys), None)["orgs"]
+    assert [(entry["org_id"], entry["held"]) for entry in orgs] == [
+        (str(scene), 2),
+        (str(first), 1),
+        (str(second), 1),
+    ]
 
 
 def test_the_reads_through_the_real_figure(keys: Keys) -> None:

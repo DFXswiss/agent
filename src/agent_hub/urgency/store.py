@@ -262,17 +262,23 @@ def summary_holds(
     connection: Connection, user: UUID | str, now: datetime, platform: PlatformState | None
 ) -> dict[str, Any]:
     """The holds of "My subscriptions" (`urgency_holds` of `GET /v1/me/subscriptions/summary`, section 7 point 3):
-    the thresholds and, per organization the user is an active member of (by ID), how many of its tasks are held now
-    (`held`) and its figure of each variant (`general`, `fable`: percent, null without one)."""
-    orgs = []
+    the thresholds and, per organization the user is an active member of (by ID) that holds at least one task now, how
+    many of its tasks are held (`held`) and its figure of each variant (`general`, `fable`: percent, null without
+    one); the most held first, then by ID. An organization that holds none is left out, so the line stays short (calm
+    pages) and no figure of it is read."""
+    counted: list[tuple[UUID, int]] = []
     for org in member_orgs(connection, user):
         held = connection.execute(ORG_HELD, (org.id, list(ENDED_STATES))).fetchone()
         assert held is not None  # a count always answers
-        general, fable = rule.org_figures(connection, org.id, now, platform)
+        if held[0] > 0:
+            counted.append((org.id, int(held[0])))
+    orgs = []
+    for org_id, held_now in sorted(counted, key=lambda entry: (-entry[1], str(entry[0]))):
+        general, fable = rule.org_figures(connection, org_id, now, platform)
         orgs.append(
             {
-                "org_id": str(org.id),
-                "held": int(held[0]),
+                "org_id": str(org_id),
+                "held": held_now,
                 "general": None if general is None else general.free_percent,
                 "fable": None if fable is None else fable.free_percent,
             }
