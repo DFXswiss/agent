@@ -119,7 +119,7 @@ export async function checkPageBudget(page: Page, info: TestInfo, id: string, pa
   const found = violations(ms, waited, bound, hubBound);
   const hub = waited.map((request) => `${request.name} ${request.hubMs ?? '-'} ms`).join(', ');
   console.log(
-    `PAGE-BUDGET ${info.project.name} ${id}: in-app ${ms ?? 'not shown'} ms (bound ${bound}), hub [${hub}]` +
+    `PAGE-BUDGET ${info.project.name} ${id}: in-app ${ms === null ? 'not shown' : `${ms} ms`} (bound ${bound} ms), hub [${hub}]` +
       `${found.length > 0 ? ` – over budget: ${found.join('; ')}` : ''}`,
   );
   expect.soft(found, `06-web.md section 12.2a: page budget of ${id}`).toEqual([]);

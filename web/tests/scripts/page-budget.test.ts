@@ -1,7 +1,10 @@
 // The page budget of the volume gate (06-web.md section 12.2a, `e2e/volume/page-budget.ts`): its bounds per project,
 // the start page of an in-app visit and what a visit breaks.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { awayOf, boundOf, HELD, HUB_BUDGET_MS, PAGE_BUDGET_MS, violations } from '../../e2e/volume/page-budget.ts';
+import { WEB_DIR } from '../helpers';
 
 describe('the page budget', () => {
   it('is 100 ms on the desktop and four times that on the phone with its CPU ×4, 50 ms at the hub', () => {
@@ -16,8 +19,20 @@ describe('the page budget', () => {
     expect(awayOf('/settings/connections')).toBe('/notifications');
   });
 
-  it('holds pages by their measured id with the selector of their content', () => {
-    expect([...HELD.keys()].every((id) => id.startsWith('route:'))).toBe(true);
+  it('holds pages by an id a volume spec measures with `openView`, with the selector of their content', () => {
+    // a typo in an id would switch the check off: every held id is in the COVERS of a volume spec that opens views
+    const volume = join(WEB_DIR, 'e2e', 'volume');
+    const specs = readdirSync(volume)
+      .filter((name) => name.endsWith('.spec.ts'))
+      .map((name) => readFileSync(join(volume, name), 'utf8'))
+      .filter((text) => text.includes('openView('));
+    for (const id of HELD.keys()) {
+      expect(id.startsWith('route:'), id).toBe(true);
+      expect(
+        specs.some((text) => text.includes(`'${id}'`)),
+        id,
+      ).toBe(true);
+    }
     expect([...HELD.values()].every((selector) => selector.length > 0)).toBe(true);
   });
 
