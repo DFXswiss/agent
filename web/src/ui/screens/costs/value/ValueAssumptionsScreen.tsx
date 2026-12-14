@@ -36,7 +36,6 @@ import {
   tierName,
   Tiers,
   ValueReadState,
-  ValueStaleFailure,
 } from './parts';
 import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
@@ -184,8 +183,8 @@ export function ValueAssumptionsScreen() {
         <NotCharged />
       </header>
       <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
+      {/* a failed re-read stands above the figures still shown */}
       <ValueReadState read={read} asked={period.query !== null} />
-      <ValueStaleFailure read={read} />
       {answer !== null && (
         <>
           <section className="flex min-w-0 flex-col gap-2" data-testid="value.assumptions.tiers">

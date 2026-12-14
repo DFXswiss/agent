@@ -501,6 +501,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the cost types of one kind (a closed list: at most six computed, two real)',
   },
+  // the AI value overview (ADR-1164): its tasks, people, models and subscriptions are OverviewLists and WindowedLists
+  'src/ui/screens/costs/value/parts.tsx': {
+    count: 1,
+    reason: 'the assumptions of one answer as sentences (a closed list of 17 codes, at most ten of the method)',
+  },
+  'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx': {
+    count: 1,
+    reason: 'the price field of every subscription tier (a closed list of six tiers)',
+  },
+  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
+    count: 1,
+    reason: 'the tiers a subscription can be given (a closed list of six tiers)',
+  },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
