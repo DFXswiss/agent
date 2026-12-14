@@ -28,6 +28,8 @@ const LANGUAGES = [
 
 /** A test value for the price of one package and hour (the page shows what the route answers). */
 const PER_PACKAGE = 0.072;
+/** The sizes the route offers, in cores (a test value: the owner's five sizes). */
+const SIZES = [1, 2, 4, 8, 12];
 
 /** Answers the public route in the browser with its shape, for the values of each request; returns those values. */
 async function serveOffers(page: Page): Promise<string[][]> {
@@ -37,7 +39,11 @@ async function serveOffers(page: Page): Promise<string[][]> {
     const ram = Number(query.get('agent_ram_gib'));
     const agents = Number(query.get('agents'));
     asked.push([String(ram), String(agents)]);
-    const perAgent = Math.ceil(ram / 2);
+    // the five sizes offered; the largest gets the whole VM memory of the device (a test value: 28 GiB on a Mac mini
+    // M6 today); the need is rounded up to the next size offered
+    const memoryOf = (cores: number) => (cores === SIZES.at(-1) ? 28 : 2 * cores);
+    const need = Math.ceil(ram / 2);
+    const perAgent = SIZES.find((cores) => cores >= need) ?? SIZES.at(-1)!;
     const perHour = perAgent * agents * PER_PACKAGE;
     await route.fulfill({
       json: {
@@ -45,18 +51,18 @@ async function serveOffers(page: Page): Promise<string[][]> {
         currency: 'USD',
         vm_billing_granularity: 'second',
         charged: 'held_time',
-        offers: Array.from({ length: 12 }, (_, index) => ({
-          cores: index + 1,
-          // the 12-core size gets the whole VM memory of the device (a test value: 28 GiB on a Mac mini M6 today)
-          memory_gib: index === 11 ? 28 : 2 * (index + 1),
-          disk_gib: 15 * (index + 1),
-          price_per_hour_usd: (index + 1) * PER_PACKAGE,
+        offers: SIZES.map((cores) => ({
+          cores,
+          memory_gib: memoryOf(cores),
+          disk_gib: 15 * cores,
+          price_per_hour_usd: cores * PER_PACKAGE,
         })),
         estimate: {
           packages_per_agent: perAgent,
           cores: perAgent,
-          memory_gib: 2 * perAgent,
+          memory_gib: memoryOf(perAgent),
           disk_gib: 15 * perAgent,
+          rounded_up: perAgent !== need,
           packages_total: perAgent * agents,
           cost_per_hour_usd: perHour,
           cost_per_day_usd: perHour * 24,
@@ -81,13 +87,13 @@ test('parallelism comes first, the offers and the calculator show the route', as
     .evaluateAll((all) => all.map((section) => section.getAttribute('data-testid')));
   expect(sections.slice(0, 3)).toEqual(['landing.parallel', 'landing.environments', 'landing.offers']);
   const offers = page.getByTestId('landing.offer');
-  await expect(offers).toHaveCount(12);
+  await expect(offers).toHaveCount(5);
   await offers.last().scrollIntoViewIfNeeded();
   await expect(offers.last().getByTestId('landing.offer.memory')).toHaveText('28 GiB');
   await expect(page.getByTestId('landing.offers.whole-device')).toContainText('the whole memory of the device');
   await expect(offers.last().getByTestId('landing.offer.disk')).toHaveText('180 GiB');
-  // calm pages C3: two tables of six sizes, each tbody at most ten rows
-  await expect(page.getByTestId('landing.offers.group')).toHaveCount(2);
+  // calm pages C3: one table of the five sizes, each tbody at most ten rows
+  await expect(page.getByTestId('landing.offers.group')).toHaveCount(1);
   for (const rows of await page.locator('main tbody').evaluateAll((all) => all.map((body) => body.children.length))) {
     expect(rows).toBeLessThanOrEqual(10);
   }
@@ -99,9 +105,16 @@ test('parallelism comes first, the offers and the calculator show the route', as
   await page.getByTestId('landing.calc.agents').fill('30');
   await page.getByTestId('landing.calc.submit').click();
   await expect(page.getByTestId('landing.calc.total')).toHaveText('60');
+  await expect(page.getByTestId('landing.calc.rounded')).toHaveCount(0);
+  // 6 GiB needs 3 cores: the route rounds up to 4, and the page says so
+  await page.getByTestId('landing.calc.ram').selectOption('6');
+  await page.getByTestId('landing.calc.submit').click();
+  await expect(page.getByTestId('landing.calc.total')).toHaveText('120');
+  await expect(page.getByTestId('landing.calc.rounded')).toHaveText('Rounded up to the next size offered.');
   expect(asked).toEqual([
     ['8', '10'],
     ['4', '30'],
+    ['6', '30'],
   ]);
   expect(await layoutProblems(page)).toEqual([]);
 });

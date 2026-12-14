@@ -9,11 +9,12 @@ import { isRecord } from '../../../core/registry';
 export const OFFERS_PATH = '/api/public/vm-offers';
 
 /**
- * The RAM one agent may need, in GiB, as the calculator offers it: the smallest package (2 GiB), two steps up, and 8
- * GiB, what the platform gives a session VM today (one session VM of 8 GiB per session: `hot-55-guest-memory.md` line
- * 5, ADR-471 line 173; four packages, the cores a workgroup gets by default, ADR-1085), and twice that for heavy work.
+ * The RAM one agent may need, in GiB, as the calculator offers it: from the smallest package (2 GiB) up, with 8 GiB,
+ * what the platform gives a session VM today (one session VM of 8 GiB per session: `hot-55-guest-memory.md` line 5,
+ * ADR-471 line 173; four packages, the cores a workgroup gets by default, ADR-1085), and steps between the sizes
+ * offered, which the hub rounds up to the next size offered (`rounded_up`).
  */
-export const AGENT_RAM_PRESETS = [2, 4, 8, 16] as const;
+export const AGENT_RAM_PRESETS = [2, 4, 6, 8, 12, 16, 24] as const;
 /** The RAM the calculator starts with: today's session VM. */
 export const DEFAULT_AGENT_RAM_GIB = 8;
 /** The number of agents the calculator starts with, and the bounds of its field. */
@@ -33,8 +34,11 @@ export interface VmOffer {
 export interface VmEstimate {
   readonly packagesPerAgent: number;
   readonly cores: number;
-  readonly memoryGib: number;
+  /** The RAM of the size per agent; null like an offer's while no device reports the memory of the largest size. */
+  readonly memoryGib: number | null;
   readonly diskGib: number;
+  /** The hub rounded the need up to the next size offered. */
+  readonly roundedUp: boolean;
   readonly packagesTotal: number;
   readonly costPerHourUsd: number;
   readonly costPerDayUsd: number;
@@ -77,19 +81,22 @@ function estimateOf(value: unknown): VmEstimate | null {
   if (!isRecord(value)) return null;
   const counts = [value.packages_per_agent, value.cores, value.packages_total];
   const amounts = [
-    value.memory_gib,
     value.disk_gib,
     value.cost_per_hour_usd,
     value.cost_per_day_usd,
     value.cost_per_month_usd,
     value.hours_per_month,
   ];
-  if (!counts.every(isCount) || !amounts.every(isAmount)) return null;
+  const memory = value.memory_gib === null || isAmount(value.memory_gib);
+  if (!counts.every(isCount) || !amounts.every(isAmount) || !memory || typeof value.rounded_up !== 'boolean') {
+    return null;
+  }
   return {
     packagesPerAgent: value.packages_per_agent as number,
     cores: value.cores as number,
-    memoryGib: value.memory_gib as number,
+    memoryGib: value.memory_gib as number | null,
     diskGib: value.disk_gib as number,
+    roundedUp: value.rounded_up,
     packagesTotal: value.packages_total as number,
     costPerHourUsd: value.cost_per_hour_usd as number,
     costPerDayUsd: value.cost_per_day_usd as number,

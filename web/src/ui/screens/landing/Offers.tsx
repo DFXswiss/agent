@@ -1,7 +1,8 @@
-// The prices of the public page (KONZEPT E-83, ADR-1085 D14): the price message, the 12 sizes of a VM with their price
-// per hour in two compact tables, the whole Mac mini with its hour and the 24-hour minimum of a booking, and the
-// calculator for a number of autonomous agents. "Billed to the second" is said of the Ubuntu VMs only, never of the Mac. Every figure is the answer of the public hub route
-// (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route does not answer, or answers
+// The prices of the public page (KONZEPT E-83, ADR-1085 D14): the price message, the sizes of a VM the route offers
+// with their price per hour in one compact table, the whole Mac mini with its hour and the 24-hour minimum of a
+// booking, and the calculator for a number of autonomous agents, whose need the route rounds up to the next size
+// offered. "Billed to the second" is said of the Ubuntu VMs only, never of the Mac. Every figure is the answer of the
+// public hub route (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route does not answer, or answers
 // something else, the section shows a neutral notice instead of any figure.
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import { formatMoney, formatNumber } from '../../../core/i18n/format';
@@ -28,10 +29,10 @@ const HEAD = 'hyphens-auto break-words px-3 py-2 text-left text-xs font-normal t
 const CELL = 'border-t border-dfx-line px-3 py-2 text-left text-white';
 const FIELD = 'min-h-11 rounded border border-dfx-line bg-dfx-navy px-3 text-white';
 /**
- * The most sizes one table shows: the 12 sizes stand in two tables of six, side by side from `lg`, so no list of the
- * page has more than ten rows (calm pages, criterion C3) and the sizes add as little height as they can.
+ * The most sizes one table shows: the sizes the route offers (today five) stand in one compact table; a longer answer
+ * would be split, so no list of the page has more than ten rows (calm pages, criterion C3).
  */
-export const SIZES_PER_TABLE = 6;
+export const SIZES_PER_TABLE = 10;
 
 /** The sizes in tables of at most `SIZES_PER_TABLE`, in the order of the answer. */
 export function groupsOf(offers: readonly VmOffer[]): VmOffer[][] {
@@ -55,7 +56,7 @@ interface Query {
 /** The figures the hub calculated for the chosen agents. */
 function Estimate({ estimate }: { readonly estimate: VmEstimate }) {
   const { t, locale } = useI18n();
-  const gib = (amount: number) => t('landing.gib', { amount: formatNumber(amount, locale) });
+  const gib = useGib();
   const rows = [
     ['per-agent', formatNumber(estimate.packagesPerAgent, locale)],
     [
@@ -78,6 +79,11 @@ function Estimate({ estimate }: { readonly estimate: VmEstimate }) {
           <dt className="text-sm text-gray-200">{t(`landing.calc.${id}`)}</dt>
           <dd className="text-lg font-semibold text-white" data-testid={`landing.calc.${id}`}>
             {value}
+            {id === 'size' && estimate.roundedUp && (
+              <span className="block text-sm font-normal text-gray-200" data-testid="landing.calc.rounded">
+                {t('landing.calc.rounded')}
+              </span>
+            )}
             {id === 'month' && (
               <span className="block text-sm font-normal text-gray-200">
                 {t('landing.calc.month.hint', { hours: formatNumber(estimate.hoursPerMonth, locale) })}
@@ -170,25 +176,20 @@ function useGib(): (amount: number | null) => string {
     amount === null ? t('landing.offers.memory.unknown') : t('landing.gib', { amount: formatNumber(amount, locale) });
 }
 
-/** The 12 sizes with their price per hour, as the hub lists them; the largest gets the whole VM memory of the device. */
+/** The sizes with their price per hour, as the hub lists them; the largest gets the whole VM memory of the device. */
 function Sizes({ offers }: { readonly offers: Offers }) {
   const { t, locale } = useI18n();
   const gib = useGib();
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-6 lg:grid-cols-2" data-testid="landing.offers.sizes">
+      <div className="grid max-w-3xl gap-6" data-testid="landing.offers.sizes">
         {groupsOf(offers.offers).map((group) => (
           <table
             key={group[0]!.cores}
             className={`w-full border-separate border-spacing-0 text-sm ${PANEL}`}
             data-testid="landing.offers.group"
           >
-            <caption className="pb-2 text-left font-semibold text-white">
-              {t('landing.offers.group', {
-                from: formatNumber(group[0]!.cores, locale),
-                to: formatNumber(group.at(-1)!.cores, locale),
-              })}
-            </caption>
+            <caption className="pb-2 text-left font-semibold text-white">{t('landing.offers.group')}</caption>
             <thead>
               <tr>
                 <th scope="col" className={HEAD}>

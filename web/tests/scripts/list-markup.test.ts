@@ -87,8 +87,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/landing/Offers.tsx': {
     count: 4,
     reason:
-      'the 12 sizes of a VM of the public route (ADR-1085 D14) in two tables of six rows, the four RAM presets of the ' +
-      'calculator and its six figures',
+      'the sizes of a VM the public route offers (ADR-1085 D14; today five) in tables of at most ten rows, the seven ' +
+      'RAM presets of the calculator and its six figures',
   },
   'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
   'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
