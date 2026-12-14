@@ -129,8 +129,8 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
 
 Core = tuple[str | None, frozenset[str]]
 """The hub's answer of `GET /v1/device/core-repos`: the core organization (None: no core organization for this
-device) and its listed repositories, `owner/name` in lower case."""
-NO_CORE: Core = (None, frozenset())
+device) and its listed repositories, `owner/name` in lower case. Only the hub's answer gives it; the device has no
+default of its own."""
 
 
 async def core_repos(env: ContextEnv) -> Core | str:
@@ -149,8 +149,8 @@ async def core_repos(env: ContextEnv) -> Core | str:
     return why
 
 
-async def register(env: ContextEnv, touch: Touch, core: Core = NO_CORE) -> str:
-    """`done`, `retry`, `skipped` or `refused`; `core` the hub's core organization and repositories (`core_repos`)."""
+async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
+    """`done`, `retry`, `skipped` or `refused`; `core` the hub's answer of `core_repos` (required: no default)."""
     if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
     found = await target(env, touch)
