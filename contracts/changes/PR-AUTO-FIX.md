@@ -19,7 +19,7 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 ## Device: `POST /v1/device/fix-orders/{id}`
 - `device:wg`; takes `{outcome, session_id, code}` with `outcome` `handed`, `taken`, `lost` or `refused` and answers `{state}`.
 - `session_id` is the order's session with every outcome; `code` is the guest's refusal code (e.g. `guest_unsupported`) with `refused` and null with every other outcome; another body is `400`.
-- `taken` makes the order's link told for ADR-608 through the device's own report (`told_session_id`, see below); `lost` orders it again for the next session; `refused` ends the order `lost` with reason `undelivered`.
+- `taken` makes the order's link told for ADR-608 through the device's own report (`told_session_id`, see below); `lost` orders it again for the next session, or ends it `outdated` once the setting is `off`; `refused` ends the order `lost` with reason `undelivered`.
 - An order of another device's session is `404 not_found`; an outcome of an order that is not open changes nothing and answers its state.
 
 ## Device: `GET /v1/device/pr-watch`
@@ -56,7 +56,7 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 - `read.device.fix_orders`: the device's read of its fix orders; `read.org.pulls_auto_fix`: a person's read of auto-fix by repository and number.
 
 ## Event kind
-- `pr.fix_instruction` (scope `wg`, author the device of the session, `device_assigned_wg_session`): `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}`, sealed like the session's other events.
+- `pr.fix_instruction` (scope `wg`, author the device of the session, `device_assigned_wg_session`): `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}` with the full commits of the order, sealed like the session's other events.
 
 ## Enums
 - `enums/auto-fix-states.json` (order states) and `enums/auto-fix-reasons.json`.

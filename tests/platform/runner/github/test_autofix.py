@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from agent_guest.schema import SchemaSet
 from agent_runner.billing import pause
 from agent_runner.github import autofix, fix_instruction, hints, keeper, watch
 from agent_runner.github.client import GitHubClient
@@ -44,6 +45,7 @@ HEAD, BASE = "a" * 40, "b" * 40
 TEXT = fix_instruction.ordered(REPO, 1, base_ref="main", base_sha=BASE, head_sha=HEAD, order_id=ORDER)
 """The text the hub built (the device builds none and hands it unchanged)."""
 OTHER_TASK = "01930005-0000-7000-8000-0000000000dd"
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 
 
 @dataclass
@@ -550,6 +552,19 @@ def test_a_malformed_order_is_none(change: dict[str, Any]) -> None:
     assert autofix.order_of(order(sid)) is not None
     assert autofix.order_of(order(sid, **change)) is None
     assert autofix.order_of(None) is None
+
+
+def test_the_chat_event_body_follows_the_contract() -> None:
+    """Defect 4 of Review 2: the body of `pr.fix_instruction` the device writes names the full commits of the order and
+    follows `body_pr_fix_instruction`; the first 12 characters alone do not."""
+    found = autofix.order_of(order("01930005-0000-7000-8000-000000000001"))
+    assert found is not None
+    body = autofix.chat(found)
+    assert (body["head_sha"], body["base_sha"]) == (HEAD, BASE)
+    schemas, ref = SchemaSet(CONTRACTS), "events/objects.json#/$defs/body_pr_fix_instruction"
+    assert schemas.errors(ref, body) == []
+    assert schemas.errors(ref, {**body, "head_sha": HEAD[:12]}) != []
+    assert schemas.errors(ref, {**body, "base_sha": BASE[:12]}) != []
 
 
 def test_the_hint_and_the_task_fetch_the_orders(monkeypatch: pytest.MonkeyPatch) -> None:

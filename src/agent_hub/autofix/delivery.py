@@ -13,7 +13,8 @@ feature `auto_fix_conflicts`).
 - `POST /v1/device/fix-orders/{id}` (`device:wg`): `{outcome, session_id, code}`, the outcome of an order of the
   device's sessions with the order's session every time: `handed`, `taken` (the device reports the one link of the
   order's pull request told by that session in ADR-608's report, `told_session_id`; the hub marks no link), `lost`
-  (ordered again for the next session, which the hub wakes, `wake.wake`), `refused` (only it with the guest's `code`,
+  (ordered again for the next session, which the hub wakes, `wake.wake`; while the pull request is no longer in effect,
+  `off` or the feature off, it ends `outdated` instead), `refused` (only it with the guest's `code`,
   e.g. `guest_unsupported`: the order ends `lost/undelivered`, told once); answers `{state}`. An order of another
   device's session is `404 not_found`; an order that is not open, or a repeated outcome, changes nothing.
 """

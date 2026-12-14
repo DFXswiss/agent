@@ -21,7 +21,7 @@
         "name": {
           "type": "string",
           "description": "file name: no control character, no / or \\, not . or ..",
-          "pattern": "^(?:[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.\\.[^\u0000-\u001f/\\\\]+)$",
+          "pattern": "^(?:[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.\\.[^\u0000-\u001f\u007f/\\\\]+)$",
           "minLength": 1,
           "maxLength": 255
         },
@@ -1433,7 +1433,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,
-          "pattern": "^[^\u0000-\b\u000b-\u001f-]+$"
+          "pattern": "^[^\u0000-\u0008\u000b-\u001f\u007f-\u009f]+$"
         }
       },
       "required": [
@@ -4937,7 +4937,7 @@
     },
     "body_pr_fix_instruction": {
       "type": "object",
-      "description": "pr.fix_instruction (ADR-1088 section 10, contracts/changes/PR-AUTO-FIX.md): the device handed the instruction 'fix merge conflicts' to the session as priority 1; written with the hand-over, sealed under the workgroup key like the session's other events. head_sha and base_sha are the first 12 characters of the commits.",
+      "description": "pr.fix_instruction (ADR-1088 section 10, contracts/changes/PR-AUTO-FIX.md): the device handed the instruction 'fix merge conflicts' to the session as priority 1; written with the hand-over, sealed under the workgroup key like the session's other events. head_sha and base_sha are the full commits of the order (as fix_order.chat of the API names them).",
       "properties": {
         "order_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -4953,7 +4953,7 @@
         },
         "head_sha": {
           "type": "string",
-          "pattern": "^[0-9a-f]{12}$"
+          "pattern": "^[0-9a-f]{40}$"
         },
         "base_ref": {
           "type": "string",
@@ -4961,7 +4961,7 @@
         },
         "base_sha": {
           "type": "string",
-          "pattern": "^[0-9a-f]{12}$"
+          "pattern": "^[0-9a-f]{40}$"
         },
         "instruction_version": {
           "type": "integer",

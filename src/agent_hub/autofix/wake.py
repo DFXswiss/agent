@@ -6,7 +6,9 @@ person's stop and after a failure HOT-51 would not retry: `contexts.watch._start
 `prompts.CONFLICT_FIX_REASON`, which takes over the prompts its predecessor did not deliver. At most once per pull
 request and head (`hub.pr_fix.started_session_id`): when a session was started for an order of the same pull request and
 head already, the order ends `blocked/wake_failed` and a person is told once, so a failing task never loops. A closed
-task is never woken. The task's prompt lock and its row are only tried (`_prompt_lock`, `contexts.watch._task_free`),
+task is never woken. An order of a pull request no longer in effect (the setting `off`, or the feature off;
+`store.in_effect`) is not woken: it ends `outdated` (section 7), also when a device reports a handed one `lost` after
+`off`. The task's prompt lock and its row are only tried (`_prompt_lock`, `contexts.watch._task_free`),
 never waited for; when another writer holds one of them, the next pass wakes it.
 """
 
@@ -35,6 +37,10 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
     from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package for its assignment
 
     connection = decision.connection
+    if order.state == store.ORDERED and not store.in_effect(connection, decision.switches, order.pull_id):
+        # switched off (or the feature is off): the order ends instead of waking a session (ADR-1088 section 7)
+        store.end(decision, [order], (store.ORDERED,), store.OUTDATED)
+        return
     newest = store.newest_session(connection, order.task)
     if order.state != store.ORDERED or newest is None or newest[1] not in ENDING or newest[1] == STOPPING:
         return

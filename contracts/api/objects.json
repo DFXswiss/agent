@@ -9530,7 +9530,7 @@
     },
     "fix_order": {
       "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: an order of the hub to hand the instruction 'fix merge conflicts' (v2) as priority 1 (ADR-1088 section 6): its ID, the task and its newest main session, the priority, the prompt ID (the order's ID, so a repeated hand-over is the same prompt), the text the hub built, the facts of the sealed chat event, the seconds after which the device hands a handed, not taken order again (rehand_after_s) and the longest it holds a person's prompt back behind it (hold_s)",
+      "description": "contracts/changes/PR-AUTO-FIX.md: an order of the hub to hand the instruction 'fix merge conflicts' (v2) as priority 1 (ADR-1088 section 6): its ID, the task and its newest main session, the priority, the prompt ID (derived from the order and the session, so a repeated hand-over to the same session is the same prompt and a session the hub woke for the order gets a prompt of its own), the text the hub built, the facts of the sealed chat event, the seconds after which the device hands a handed, not taken order again (rehand_after_s) and the longest it holds a person's prompt back behind it (hold_s)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"

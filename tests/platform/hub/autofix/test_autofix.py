@@ -961,6 +961,84 @@ def test_off_and_on_again_orders_the_open_conflict_of_the_same_head_and_base(
     assert rows(checkpoints)[-1][4] == task
 
 
+def test_switched_off_a_lost_order_ends_instead_of_waking(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Defect 3 of Review 2 (section 7): `off` takes effect at once and a handed order only runs to its end - a device
+    that reports it `lost` after `off` (its session failed) ends it `outdated`; no session is started, nothing is handed
+    again. The same holds while the feature is off."""
+    desk = checkpoints.outbox.desk
+    pull, task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert setting(checkpoints, pull, "off")[1]["state"] == "handed"
+    failed(checkpoints, session, "guest_unreachable")
+    assert answer(checkpoints, order["id"], "lost", session_id=session) == (200, {"state": "outdated"})
+    assert [event for event, _ in events(checkpoints)][-2:] == ["lost", "outdated"]
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert fetch(checkpoints) == []
+    assert jobs.sweep(job(checkpoints)) == 0
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert store.in_effect(connection, None, pull.id) is False
+        assert store.in_effect(connection, checkpoints.outbox.hub.config.features, pull.id) is False
+    assert setting(checkpoints, pull, "on")[1]["effective"] is True
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert store.in_effect(connection, checkpoints.outbox.hub.config.features, pull.id) is True
+
+
+def test_a_clean_read_clears_a_handed_order(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Defect 1 of Review 2 (section 4 point 3, owner requirement 4): a consistent clean read clears every order, a
+    handed one too, so a conflict again on the same head and base is ordered again."""
+    desk = checkpoints.outbox.desk
+    pull, _task, session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == ["ordered"]
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert decide(checkpoints, pulls.put(pull, mergeable="clean")) == ["outdated"]
+    assert desk.rows("SELECT state, cleared_at IS NOT NULL FROM hub.pr_fix") == [("outdated", True)]
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull, mergeable="conflict")) == ["ordered"]
+    assert [row[:4] for row in rows(checkpoints)] == [("outdated", None, HEAD, BASE), ("ordered", None, HEAD, BASE)]
+
+
+def test_an_open_order_of_a_task_no_longer_responsible_ends(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Defect 2 of Review 2 (owner requirement 2): the creator's order not handed yet, the creator closes - on the same
+    head the open pusher's order supersedes it at once, and the creator's is cleared (`pr_fix_once`)."""
+    desk = checkpoints.outbox.desk
+    pull, first, _session = linked(checkpoints, pulls)
+    pusher, _pusher_session = checkpoints.outbox.session()
+    pulls.task(pull, pusher, "pushed", at=AT + timedelta(minutes=1))
+    assert decide(checkpoints, pull) == ["ordered"]
+    close(checkpoints, first)
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull)) == ["superseded", "ordered"]
+    assert rows(checkpoints) == [("superseded", None, HEAD, BASE, first), ("ordered", None, HEAD, BASE, pusher)]
+    assert desk.rows("SELECT cleared_at IS NOT NULL FROM hub.pr_fix ORDER BY ordered_at, id") == [(True,), (False,)]
+    assert [order["task_id"] for order in fetch(checkpoints)] == [pusher]
+
+
+def test_a_handed_order_of_a_closed_task_ends_with_its_no_task_report(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Defect 2 of Review 2: the handed order of a sole creator that closed ends `outdated` (cleared) when `no_task` is
+    reported for the same head; an open pusher that comes later gets its order on that head at once."""
+    desk = checkpoints.outbox.desk
+    pull, first, session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == ["ordered"]
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    close(checkpoints, first)
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull)) == ["outdated", "blocked", "notified"]
+    assert rows(checkpoints) == [("outdated", None, HEAD, BASE, first), ("blocked", "no_task", HEAD, BASE, first)]
+    assert desk.rows("SELECT state FROM hub.pr_fix WHERE state IN ('ordered', 'handed')") == []
+    pusher, _pusher_session = checkpoints.outbox.session()
+    pulls.task(pull, pusher, "pushed", at=AT + timedelta(minutes=1))
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull)) == ["ordered"]
+    assert rows(checkpoints)[-1] == ("ordered", None, HEAD, BASE, pusher)
+
+
 # --------------------------------------------------------------------------------------------- reads and sweep
 
 
@@ -1082,7 +1160,9 @@ def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pul
         [order] = fetch(checkpoints)
         assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
     assert len(notified(checkpoints)) == 1
-    assert [event for event, _reason in events(checkpoints)].count("notified") == 2
+    # the second occasion is not told again: it counts as told, and nothing is audited as told (Review 2 note)
+    assert [event for event, _reason in events(checkpoints)].count("notified") == 1
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.pr_fix WHERE notified_at IS NOT NULL") == [(2,)]
     desk = checkpoints.outbox.desk
     desk.execute(  # the person's preference `conflict_fixes` off (`notifications.preferences`)
         "INSERT INTO hub.user_settings (user_id, model_access, locale, updated_at, work_notifications)"
@@ -1094,6 +1174,7 @@ def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pul
     assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
     assert len(notified(checkpoints)) == 1
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.pr_fix WHERE notified_at IS NOT NULL") == [(3,)]
+    assert [event for event, _reason in events(checkpoints)].count("notified") == 1  # switched off: nobody was told
 
 
 def test_a_session_without_a_device_gets_no_hint(

@@ -16,6 +16,9 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
   open; else the task of the newest link in role `pushed`, `rebased` or `resolved_conflicts` (the one that pushed
   last) if it is open; else none.
 - **Clean** sets `cleared_at` on every order and outdates an open one. **Conflict**:
+  - an open order of a task that is no longer the responsible one (closed, or another task took over) ends -
+    `superseded` by the responsible task's new order, else `outdated` - and is cleared, so it neither blocks that order
+    nor holds its key;
   - no responsible task: `blocked/no_task`, bound to the task of the newest `created` link (the pull request's owner,
     also when closed), else of the newest `pushed`, `rebased` or `resolved_conflicts` link; with neither, bound to no
     task: audited once per pull request and head, and nobody is told;
@@ -194,6 +197,12 @@ def setting(connection: Connection, pull_id: UUID) -> str:
     return ON if row is None else cast(str, row[0])
 
 
+def in_effect(connection: Connection, switches: Switches | None, pull_id: UUID) -> bool:
+    """Whether auto-fix of the pull request is still in effect for a new hand-over or wake: the feature is on and the
+    setting is `on` (section 7: `off` takes effect at once, a handed order only runs to its end)."""
+    return enabled(switches) and setting(connection, pull_id) == ON
+
+
 @dataclass
 class Decision:
     """One transaction's decisions: who acts, the time, the switches, the effects and the events audited."""
@@ -273,43 +282,50 @@ def _insert(connection: Connection, pull: port.Pull, values: dict[str, Any], now
     return None if row is None else Order(*row)
 
 
-def end(decision: Decision, found: Iterable[Order], states: tuple[str, ...], into: str) -> None:
+def end(decision: Decision, found: Iterable[Order], states: tuple[str, ...], into: str, *, clear: bool = False) -> None:
     """End the orders in `states` as `into` (`outdated`, `superseded`), audited. An order that ends before it was handed
     (`ordered`) was never sent: it is cleared too (`cleared_at`), so it does not use up the one order per pull request,
     head and base (`pr_fix_once`, `_may_order`) - after `off` and `on` again, or a task link that came back, the
-    conflict that is still open is ordered again."""
+    conflict that is still open is ordered again. `clear` clears every order it ends (one whose task is no longer the
+    responsible one, `_conflict`). Any other order keeps the `cleared_at` stored: `found` may have been read before a
+    clean read cleared it in the same transaction (`decide`), so it is never written back."""
     now = decision.now
     for order in found:
         if order.state in states:
-            cleared = (order.cleared_at or now) if order.state == ORDERED else order.cleared_at
-            row = set_row(decision.connection, order, state=into, ended_at=now, cleared_at=cleared)
+            values: dict[str, Any] = {"state": into, "ended_at": now}
+            if clear or order.state == ORDERED:
+                values["cleared_at"] = order.cleared_at or now
+            row = set_row(decision.connection, order, **values)
             decision.audit(row, into)
 
 
 def notify(decision: Decision, order: Order) -> None:
     """Tell a person of a blocked or undelivered occasion once per pull request, head and reason
     (`pr.conflict_unfixable`): the task's assignee, else its owner; `notified_at` is set also when that person reads
-    the workgroup no more, so nothing is told in a loop."""
+    the workgroup no more or switched the kind off, so nothing is told in a loop. `notified` is audited only when a
+    person was told."""
     connection, now = decision.connection, decision.now
     told = connection.execute(
         "SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND reason = %s AND head_sha = %s AND notified_at IS NOT NULL"
         " AND id <> %s",
         (order.pull_id, order.reason, order.head_sha, order.id),
     ).fetchone()
-    if told is None:
-        row = cast(
-            tuple[Any, ...],
-            connection.execute(
-                "SELECT id, org_id, wg_id, owner_id, state, state_reason, assignee_id FROM hub.task WHERE id = %s",
-                (order.task,),
-            ).fetchone(),
-        )
-        task = TaskRow(*row[:6])
-        recipient = cast(UUID, row[6] or task.owner_id)
-        ref = f"{order.reason}:{order.id}:{order.pull_id}"
-        if notices.notify(connection, decision.switches, NOTIFICATION, task, [recipient], actor=None, now=now, ref=ref):
-            notices.announce(decision.effects, task.id, now)
-    decision.audit(set_row(connection, order, notified_at=now), "notified")
+    stored = set_row(connection, order, notified_at=now)
+    if told is not None:
+        return
+    row = cast(
+        tuple[Any, ...],
+        connection.execute(
+            "SELECT id, org_id, wg_id, owner_id, state, state_reason, assignee_id FROM hub.task WHERE id = %s",
+            (order.task,),
+        ).fetchone(),
+    )
+    task = TaskRow(*row[:6])
+    recipient = cast(UUID, row[6] or task.owner_id)
+    ref = f"{order.reason}:{order.id}:{order.pull_id}"
+    if notices.notify(connection, decision.switches, NOTIFICATION, task, [recipient], actor=None, now=now, ref=ref):
+        notices.announce(decision.effects, task.id, now)
+        decision.audit(stored, "notified")
 
 
 def block(decision: Decision, pull: port.Pull, task_id: UUID | None, reason: str) -> None:
@@ -495,14 +511,21 @@ def _conflict(
         if (o.state in OPEN and o.head_sha != pull.head_sha) or (o.state == ORDERED and o.base_sha != pull.base_sha)
     }
     task_id, report = responsible(connection, tasks)
+    # an open order of a task that is no longer the responsible one (closed, or another task took over) ends and is
+    # cleared: its task no longer fetches it, and it must neither block the responsible task's order nor hold its key
+    moved = {o.id for o in found if o.state in OPEN and o.task_id != task_id and o.id not in stale}
     reason = NO_TASK if task_id is None else FORK_UNWRITABLE if pull.head_is_fork and installed is False else None
     if reason is not None:
         end(decision, [o for o in found if o.id in stale], OPEN, OUTDATED)
+        end(decision, [o for o in found if o.id in moved], OPEN, OUTDATED, clear=True)
         block(decision, pull, task_id or report, reason)
         return
     refused = any(o.state == BLOCKED and o.reason in HEAD_BLOCKED and o.head_sha == pull.head_sha for o in found)
+    may = not refused and _may_order(decision, found, pull, cast(UUID, task_id), stale | moved)
+    into = SUPERSEDED if may else OUTDATED
+    end(decision, [o for o in found if o.id in moved], OPEN, into, clear=True)  # cleared before `pr_fix_once`
     order = None
-    if not refused and _may_order(decision, found, pull, cast(UUID, task_id), stale):
+    if may:
         order = _insert(connection, pull, {"task_id": task_id, "state": ORDERED, "text": _text(pull)}, now)
     end(decision, [o for o in found if o.id in stale], OPEN, SUPERSEDED if order is not None else OUTDATED)
     if order is not None:

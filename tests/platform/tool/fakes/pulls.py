@@ -410,7 +410,8 @@ NO_FIX: Json = {
     "order": None,
     "step": None,
 }
-"""The `auto_fix` of a link without a row of `hub.pr_link_auto_fix` and without an order (ADR-1088 section 7)."""
+"""The `auto_fix` of a pull request without a row of `hub.pr_fix_setting` (`on`) and without an order (ADR-1088
+section 7)."""
 
 
 NO_RELEASE: Json = {"enabled": False, "identity_id": None, "set_by": None, "set_at": None}
