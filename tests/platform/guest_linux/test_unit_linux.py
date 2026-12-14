@@ -20,7 +20,7 @@ import pytest
 from agent_guest.sandbox import unit
 from agent_guest.sandbox.selftest import ThrowawaySessions
 
-from .conftest import Guest
+from .conftest import LAUNCHER, SANDBOX_DIR, Guest
 
 pytestmark = pytest.mark.linux
 
@@ -118,6 +118,73 @@ def test_unit_properties_take_effect(spec: unit.SessionSpec, sessions: Throwaway
     assert set(seen["run"]) <= {"agent-guest", "systemd"}  # mount points systemd itself needs inside the tmpfs
     assert seen["memfd_exec"] == "errno:EACCES"  # vm.memfd_noexec = 2 of the image
     assert seen["guest_secrets"] == "mode:0"
+
+
+WRITES = textwrap.dedent(
+    """
+    import json, os, sys
+    sys.path.insert(0, sys.argv[1])
+    import probe
+    base = sys.argv[2]
+    tries = {name: os.path.join(base, path) for name, path in (
+        ("workspace", "work/notes.md"), ("git_config", "work/.git/config"),
+        ("codex_config", "work/.codex/config.toml"), ("agents_md", "work/AGENTS.md"),
+        ("program_config", "codex/config.toml"), ("program_catalog", "codex/models.json"),
+        ("program_state", "codex/state.json"), ("session_root", "planted.txt"),
+        ("new_agents", "work/.agents/x.json"),
+    )}
+    out = {}
+    for name, path in tries.items():
+        if name == "new_agents":
+            out[name] = probe.observe(lambda: (os.makedirs(os.path.dirname(path)), probe._write(path))[1])
+        else:
+            out[name] = probe.observe(lambda path=path: probe._write(path))
+    print(json.dumps(out))
+    """
+)
+
+
+def test_the_second_programs_unit_keeps_protected_names_and_its_configuration_read_only(guest: Guest) -> None:
+    """ADR-1027 amendment of 2026-12-13: the program runs without its own sandbox; its unit binds the protected names
+    present at the start, its configuration and its catalog read-only, and Landlock keeps the session directory
+    read-only but for the workspace, the home and the program's state. A protected name created later is writable at
+    the OS layer - the guest's decision of every file change refuses it (``codex_stdio``), not this layer."""
+    sessions = ThrowawaySessions("codex")
+    try:
+        sessions.create()
+        base = f"/srv/sessions/{sessions.own}"
+        entry = pwd.getpwnam(sessions.user)
+        for name in ("work/.git", "work/.codex"):
+            os.makedirs(f"{base}/{name}")
+            os.chown(f"{base}/{name}", entry.pw_uid, entry.pw_gid)
+        for name in ("work/.git/config", "work/.codex/config.toml", "work/AGENTS.md"):
+            Path(f"{base}/{name}").write_text("original\n")
+            os.chown(f"{base}/{name}", entry.pw_uid, entry.pw_gid)
+        spec = unit.SessionSpec(
+            session_id=sessions.own,
+            token="T" * 43,
+            python=guest.python,
+            lib_dynload=guest.lib_dynload,
+            exec_paths=guest.exec_paths,
+            agent="codex",
+            codex=guest.claude,
+            launcher=str(LAUNCHER),
+        )
+        program = [guest.python, "-I", "-c", WRITES, str(Path(spec.launcher).parent), base]
+        command = unit.launcher_command(spec, program, extra_exec=[guest.python], extra_ro=[str(SANDBOX_DIR)])
+        result = run_unit(unit.systemd_run(spec, command, unit_name=f"agent-unit-test-{uuid.uuid4().hex}", mode="pipe"))
+        assert result.returncode == 0, result.stderr
+        seen = json.loads(result.stdout)
+        assert seen["workspace"] == "ok"
+        assert seen["program_state"] == "ok"
+        for name in ("git_config", "codex_config", "agents_md", "program_config", "program_catalog"):
+            assert seen[name] == "errno:EROFS", (name, seen[name])
+        assert seen["session_root"] in ("errno:EACCES", "errno:EROFS")
+        assert seen["new_agents"] == "ok"  # the residual the guest's file change decision covers
+        for name in ("work/.git/config", "work/.codex/config.toml", "work/AGENTS.md"):
+            assert Path(f"{base}/{name}").read_text() == "original\n"
+    finally:
+        sessions.remove()
 
 
 def test_residual_risk_the_loader_can_start_python_inside_the_unit(spec: unit.SessionSpec, guest: Guest) -> None:

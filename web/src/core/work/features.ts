@@ -59,6 +59,18 @@ export const repoOverviewOff = (state: StoreState): boolean => !featureOn(state.
 /** The `handle` of every route of the repository overview. */
 export const REPO_ROUTE: FeatureHandle = { feature: REPO_OVERVIEW };
 
+/** The cost monitoring of an organization (ADR-1010): its routes `/o/:org/costs…` and the navigation entry "Costs". */
+export const COST_MONITORING = 'cost_monitoring';
+
+/** Whether this hub has the cost monitoring switched on. */
+export const costMonitoringOn = (state: StoreState): boolean => featureOn(state.config.config, COST_MONITORING);
+
+/** `hidden` of the navigation entry "Costs": hidden while the hub has the cost monitoring switched off. */
+export const costMonitoringOff = (state: StoreState): boolean => !costMonitoringOn(state);
+
+/** The `handle` of every route of the cost monitoring. */
+export const COST_ROUTE: FeatureHandle = { feature: COST_MONITORING };
+
 /** Direct messages between members of an organization (ADR-1050 section 6): the same three entry points - a navigation
  *  entry with `hidden: directMessagesOff`, routes with `handle: DIRECT_ROUTE` and controls that ask
  *  `directMessagesOn`. */

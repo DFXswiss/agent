@@ -450,6 +450,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "by its owner (`agent-runner uninstall`), by the platform root's decertification or by its organization's "
         "removal; check `agent-platform platform fleet` and run the command again once it is offline."
     ),
+    ("hub_refused", "cost_monitoring_off"): (
+        "Cost monitoring is switched off on this hub, or the hub does not have it yet; nothing was read. It is "
+        "switched per environment by the platform: use `agent-platform billing --org <org_id>` and `agent-platform "
+        "task usage --task <task_id>`, and run the command again once it is switched on."
+    ),
     ("hub_refused", "direct_messages_off"): (
         "Direct messages are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
         "switched per environment by the platform, not by a setting of yours: write on a whiteboard instead "

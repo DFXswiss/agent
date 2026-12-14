@@ -34,6 +34,8 @@ export const NOTIFICATION_KINDS = [
   'task.reply',
   // the organization's skill source could not be used for a session start (ADR-433), to the admins
   'skills.failed',
+  // a session waits for the owner's laptop bridge (ADR-904 stage S4b), to the task owner
+  'host.waiting',
   // a direct message from another member of the organization (ADR-1050 C5)
   'message.direct',
 ] as const;
