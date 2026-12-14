@@ -48,8 +48,8 @@ OFF = (
     " admins switch it on again."
 )
 ROLE = (
-    "The DFX API refused the debug query for this sign-in; the wallet needs the Debug role. A wallet of a staff role"
-    " (Support, Compliance, Admin, SuperAdmin) holds a staff role that needs a hardware key: while the DFX API requires"
+    "The DFX API refused the debug query for this sign-in; the wallet needs the Debug role. A wallet that"
+    " holds a staff role (Support, Compliance, Admin, SuperAdmin) needs a hardware key: while the DFX API requires"
     " a YubiKey proof for staff roles (hardwareKeyLogin), its signature gives only an Account token, and the platform"
     " holds no YubiKey. The task owner stores the signature of a wallet with the Debug role with agent-platform"
     " credentials set-dfx-debug."
