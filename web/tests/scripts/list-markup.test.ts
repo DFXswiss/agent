@@ -405,6 +405,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'lines of a clipped diff (useClipped: at most 20 000 characters at a time)',
   },
+  // the shared parts of work management (ADR-906 section 10, WM-06)
+  'src/ui/work/DragDrop.tsx': {
+    count: 2,
+    reason:
+      'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
+      'categories of a status, the columns of a board, at most ten)',
+  },
+  'src/ui/work/KeyText.tsx': {
+    count: 1,
+    reason: 'the pieces of one sealed text around its keys (bounded by the text, at most the size of one event)',
+  },
+  'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
+  'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
   'src/ui/screens/members/Chips.tsx': {
     count: 1,
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',

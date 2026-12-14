@@ -26,11 +26,15 @@ import { Time } from './Time';
 
 const Markdown = lazy(() => import('../task-tabs/chat/Markdown'));
 
-/** The entry until the Markdown chunk is loaded (or when it cannot be): plain text with its URLs as links. */
-function PlainText({ text }: { readonly text: string }) {
+/**
+ * The entry until the Markdown chunk is loaded (or when it cannot be): plain text with its URLs as links. While the
+ * chunk loads its keys stay text (`keys` false): the Markdown that replaces it a moment later links them, so each key
+ * link is mounted once and keeps the focus and a press (WM-06).
+ */
+function PlainText({ text, keys = true }: { readonly text: string; readonly keys?: boolean }) {
   return (
     <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-      <LinkedText text={text} />
+      <LinkedText text={text} keys={keys} />
     </p>
   );
 }
@@ -156,7 +160,7 @@ function Entry({ entry, actions }: { readonly entry: BoardEntry; readonly action
         <div data-testid="whiteboard.item.text">
           <Near text={entry.text}>
             <ChunkBoundary fallback={<PlainText text={entry.text} />}>
-              <Suspense fallback={<PlainText text={entry.text} />}>
+              <Suspense fallback={<PlainText text={entry.text} keys={false} />}>
                 <Markdown text={entry.text} />
               </Suspense>
             </ChunkBoundary>

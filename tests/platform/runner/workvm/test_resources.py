@@ -749,7 +749,8 @@ def test_more_cores_than_the_device_gives_fail_loud() -> None:
 
 def test_a_declaration_on_an_m5_device_is_shown_with_the_ram_of_m5() -> None:
     """Review 2 of 856ae74: a declaration that names only the cores stands for the RAM of its row in the device's
-    class - `cpus=16` on M5 is 48 GiB, never the 32 GiB of 2 GiB per core; a declared RAM is echoed as it was written."""
+    class - `cpus=16` on M5 is 48 GiB, never the 32 GiB of 2 GiB per core; a declared RAM is echoed as it was
+    written."""
     choice = resources.choose(need(16, "big.sh:2"), None, max_cpus=16, vm_class=vm_size.M5)
     assert choice is not None
     assert (choice.cpus, choice.memory_mib) == (16, 49152)

@@ -167,8 +167,9 @@ interface Throttle {
 
 const throttles = new WeakMap<object, Map<string, Throttle>>();
 
-/** `load` at most once per `SUMMARY_MS` per `key` (module comment). */
-function throttled(context: TasksContext, key: string, load: () => Promise<void>): void {
+/** `load` at most once per `SUMMARY_MS` per `key` (module comment); also the throttle of the re-read of the per-reader
+ *  objects (`core/work/refresh.ts`, whose keys never equal an organization ID). */
+export function throttled(context: TasksContext, key: string, load: () => Promise<void>): void {
   const byKey = throttles.get(context.store) ?? new Map<string, Throttle>();
   throttles.set(context.store, byKey);
   const throttle = byKey.get(key) ?? { last: -Infinity, timer: null };
