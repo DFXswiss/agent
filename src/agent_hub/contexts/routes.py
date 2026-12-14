@@ -12,6 +12,7 @@
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-links`, `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | `wg:write` |
+| `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`store.set_assignee`) | `task:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
@@ -148,6 +149,14 @@ class LinkRequest(BaseModel):
     tag: Tag
     sealed: Sealed
     task_id: Uuid7
+
+
+class AssigneeRequest(BaseModel):
+    """Body of `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`: the responsible person of the link, null for
+    the responsible person of its task (`store.set_assignee`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    assignee_id: Uuid7 | None
 
 
 DeviceRole = Literal[
@@ -579,6 +588,25 @@ async def delete_pr_link(
     user = cast(UUID, principal.principal_id)
     await asyncio.to_thread(_unlink, context, user, _link_path(wg, epoch, tag), context.clock())
     return {"deleted": True}
+
+
+def _assign(
+    context: HubContext, user: UUID, link: tuple[UUID, int, str], assignee: UUID | None, now: datetime
+) -> dict[str, Any]:
+    wg, epoch, tag = link
+    with transaction(context.pool) as connection:
+        # the right a task's person is changed with (`PUT /v1/tasks/{task}/fields`): `task:write` in its workgroup
+        rights.require(connection, user, rights.TASK_WRITE, wg_id=wg, write=True)
+        return store.set_assignee(connection, user, wg, epoch=epoch, tag=tag, assignee=assignee, now=now)
+
+
+@router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee", auth="browser", right="task:write")
+async def put_pr_link_assignee(
+    context: Context, principal: CurrentPrincipal, wg: str, epoch: str, tag: str, *, body: AssigneeRequest
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    assignee = None if body.assignee_id is None else UUID(body.assignee_id)
+    return await asyncio.to_thread(_assign, context, user, _link_path(wg, epoch, tag), assignee, context.clock())
 
 
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------
