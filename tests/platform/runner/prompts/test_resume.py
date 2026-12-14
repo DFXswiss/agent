@@ -477,6 +477,40 @@ def test_a_resume_stores_its_access_before_it_creates_the_guest_session(rig: Rig
     run(rig, body)
 
 
+def test_after_a_device_restart_an_idle_session_hands_its_next_prompt_on_through_a_failed_resume(rig: Rig) -> None:
+    """The runner's half of the chain of 2026-12-14 (task 01a27503); the hub's half is
+    `tests/platform/hub/sessions/test_recovery.py::test_a_refused_resume_after_a_device_restart_hands_the_prompt_on`.
+    An idle main session's VM stops: `vms_stopped` suspends it (`device_restart`). When the VM runs again its guest,
+    which never heard of the suspend, reports `failed` / `agent_exited`: stale, the session stays `suspended`. The next
+    prompt resumes it on its VM; the guest, which ended the session on its side, refuses that (`state_conflict`), so
+    the session fails `sandbox_failed` with the prompt still undelivered - a failure the hub answers with a new session
+    that takes the prompt and restores the conversation from the checkpoint (`agent_hub.sessions.recovery`)."""
+    from agent_runner.sessions.service import SessionService  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="idle")
+        row = await pk.vm()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (row.id,))  # the restart
+        assert await SessionService(pk.kit.session_env).vms_stopped() == 1
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (row.id,))  # it runs again
+        await pk.journal(sid, state="failed", reason="agent_exited", at=AT)  # the guest's stale report
+        assert (await pk.session(sid)).state == "suspended"
+        event_id = add_prompt(env, 1, "next", text="Weiter")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        pk.guest.fail["create_session"] = GuestRefused("sessions", 409, "state_conflict")  # the guest ended it
+        await pk.deliverer.advance(sid)
+        assert (await pk.session(sid)).state == "failed"
+        assert (await pk.kit.transitions(sid))[-2:] == [("resuming", None), ("failed", "sandbox_failed")]
+        assert (await pk.row(event_id)).state == "pending"  # undelivered: the hub's next session takes it
+        assert pk.guest.texts() == []
+
+    run(rig, body)
+
+
 def test_after_a_device_restart_the_waiting_prompt_of_a_working_session_is_delivered(rig: Rig) -> None:
     """HOT-25: the device restarted (power cut) while a main session worked. Its VM is `stopped`, the store still says
     `working`, and a follow-up prompt waits for it at the guest (handed over at once, held for the end of the turn).
