@@ -45,7 +45,7 @@
         "properties": {
           "subscription_id": {
             "$ref": "../common.json#/$defs/uuid",
-            "description": "a subscription the organization counts: its use mirror names the organization or it served one of its sessions (400 request_invalid with the entry's pointer otherwise)"
+            "description": "a subscription the organization counts: the one rule of the shared subscriptions releases it for the organization (ADR-788 section 1; a use mirror naming the organization counts only while its owner is an active member of it) or it served one of its sessions (400 request_invalid with the entry's pointer otherwise)"
           },
           "tier": {
             "anyOf": [

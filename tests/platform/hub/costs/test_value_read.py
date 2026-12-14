@@ -19,13 +19,13 @@ from uuid import UUID
 import pytest
 
 from agent_hub.costs import periods, value
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
 from tests.platform.hub.costs.value_support import Value, even, month_cost
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 
 H = timedelta(hours=1)
 
@@ -219,6 +219,92 @@ def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     rows = {row["subscription_id"]: (row["owner_id"], row["pool"], row["counted_by"]) for row in body["subscriptions"]}
     assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, True, "served")}
     assert "view_only_not_counted" in body["assumptions"]
+
+
+def _counted(ai: Value, params: dict[str, str]) -> dict[str, tuple[str, str | None, bool]]:
+    body = ai.read(**params)
+    assert body["subscription"]["subscriptions"] == len(body["subscriptions"])
+    return {row["subscription_id"]: (row["counted_by"], row["owner_id"], row["pool"]) for row in body["subscriptions"]}
+
+
+def _assignable(ai: Value, record: str) -> bool:
+    response = ai.put({"assignments": [{"subscription_id": record, "tier": "pro"}]}, contract=False)
+    assert response.status_code in (200, 400), response.text
+    return response.status_code == 200
+
+
+def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value) -> None:
+    """The use mirror is written by the owner's client and may name any organization: it counts only under the one
+    rule of the shared subscriptions (`agent_hub.subscriptions.shared.released_in`, ADR-788 section 1), so only while
+    its owner is an active member; a record that served a session in the span counts for that span all the same."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 1000, 500)
+    params = _span(ai, 24)
+    # a non-member's mirror names the organization: not counted, not assignable, nothing in the assumptions
+    foreign = ai.subscription(top - 30 * H, ai.scene.stranger)
+    ai.use(foreign, ai.org)
+    assert _counted(ai, params) == {}
+    body = ai.read(**params)
+    assert (body["factor_reason"], body["unassigned"]["subscriptions"]) == ("no_subscriptions", 0)
+    assert "subscriptions_without_tier" not in body["assumptions"]
+    assert not _assignable(ai, foreign)
+    # an active member's mirror: counted by its use, with its owner
+    member = ai.subscription(top - 30 * H)
+    ai.use(member, ai.org)
+    # a member's primary record is no further record of the rule: its mirror adds nothing either
+    primary = ai.subscription(top - 30 * H)
+    ai.use(primary, ai.org)
+    ai.costs.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", primary)
+    # two records of a member who leaves: one served a session in the span, one never did
+    serving = ai.subscription(top - 30 * H, ai.scene.reader)
+    ai.use(serving, ai.org)
+    ai.served(serving, session, top - 2 * H)
+    quiet = ai.subscription(top - 30 * H, ai.scene.reader)
+    ai.use(quiet, ai.org)
+    reader = ai.scene.reader.id
+    assert _counted(ai, params) == {
+        member: ("use", ai.scene.writer.id, False),
+        serving: ("both", reader, False),
+        quiet: ("use", reader, False),
+    }
+    assert [_assignable(ai, record) for record in (member, primary, quiet)] == [True, False, True]
+    ai.costs.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
+        ai.org,
+        reader,
+    )
+    # left: its mirror adds nothing any more; the record that served still counts for the span it served, without
+    # owner, and stays assignable; the other one is neither counted nor assignable
+    assert _counted(ai, params) == {member: ("use", ai.scene.writer.id, False), serving: ("served", None, False)}
+    assert [_assignable(ai, record) for record in (serving, quiet)] == [True, False]
+    # a span the record did not serve in: not counted at all
+    earlier = {"period": "range", "from": format_time(top - 30 * H), "to": format_time(top - 20 * H)}
+    assert _counted(ai, earlier) == {member: ("use", ai.scene.writer.id, False)}
+
+
+def test_the_operators_pool_counts_as_the_rule_releases_it(ai: Value) -> None:
+    """A record in the operator's pool counts by its use exactly when the one rule releases it for the organization:
+    the verified platform log grants the organization the operator's subscriptions and the owner holds the platform
+    role `operator` (ADR-788 section 1, ADR-079); the owner need not be a member and is then not shown."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 1000, 500)
+    params = _span(ai, 24)
+    pooled = ai.subscription(top - 30 * H, ai.scene.stranger)
+    ai.use(pooled, pool=True)
+    assert _counted(ai, params) == {}
+    assert not _assignable(ai, pooled)
+    log = PlatformLog()
+    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
+    log.add("org_operator_subscriptions", org=ai.org, granted=True)
+    insert_platform_entries(ai.costs.hub.pool, log.entries, ai.costs.hub.clock())
+    # granted, but the owner is no operator: the rule releases nothing
+    assert _counted(ai, params) == {}
+    log.add("role_grant", subject=ai.scene.stranger.id, role="operator")
+    insert_platform_entries(ai.costs.hub.pool, log.entries[2:], ai.costs.hub.clock(), first=2)
+    assert _counted(ai, params) == {pooled: ("use", None, True)}
+    assert _assignable(ai, pooled)
 
 
 def test_no_tokens_and_no_subscriptions(ai: Value) -> None:

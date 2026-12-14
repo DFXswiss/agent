@@ -4357,7 +4357,7 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   One line names the counted subscriptions without a tier (`unassigned`) while there are some.
   The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
   "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
-  Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at is not counted).
+  Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at - not assigned to the organization by an active member or through the operator pool, and not serving one of its sessions in the period - is not counted).
 - **Stored settings.**
   For an organization admin (the organization's log) the assumptions page and the subscriptions page read the stored settings (`GET /v1/orgs/{org}/costs/value/settings`): the newest price of every tier and the newest tier of every subscription.
   They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".

@@ -70,10 +70,14 @@ The parts are rounded each on its own, so a list of parts may differ from the to
 **Which subscriptions an organization counts.**
 A live `claude_subscription` record counts for organization `o` in the span when
 
-- its use mirror names `o` (`subscription_use.orgs` holds `o`), or
+- the one rule of the shared subscriptions releases it for `o` now (`agent_hub.subscriptions.shared.released_in`, ADR-788 section 1), or
 - it served a session of `o` in the span (a `subscription_usage` row with `org_id` `o` and a slot in the span).
 
-A subscription of the pool (`subscription_use.pool`) or a member's own primary record therefore counts only for the organizations it served in the span.
+The rule is the one the list of shared subscriptions, the placement and the model picker use; the overview adds no condition of its own.
+It releases a further record (not its owner's primary one) for `o` when its use mirror names `o` (`subscription_use.orgs` holds `o`) and its owner is an active member of `o` (`OWNER_IN_ORG`).
+It also releases a further record that its use mirror puts into the operator's pool (`subscription_use.pool`) while its owner holds the platform role `operator` and the verified platform log grants `o` the operator's subscriptions (ADR-079).
+The use mirror is written by the owner's client and may name any organization; a mirror that names `o` while its owner is no active member of `o` (never was, or left) therefore adds nothing, and such a record counts only for the spans in which it served a session of `o`.
+A member's own primary record, and a pool record the rule does not release for `o`, likewise count only for the spans in which they served a session of `o`.
 The token files of platform devices (the operator's pool read per device, `hub.operator_sample`) are no records and are not counted (`pool_token_files_not_counted`).
 
 **The active time.**
@@ -107,7 +111,8 @@ It is a read (03-api.md section 1): anyone but an active member of the organizat
 It answers the newest row of every tier that has a price row (`prices`) and the newest row of every subscription that has an assignment row (`assignments`, each with `owner_id` as in section 5).
 
 `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`) takes `prices` (per tier a monthly price or null) and `assignments` (per subscription a tier or null), at least one entry, each tier and each subscription at most once.
-An assignment names a subscription the organization counts in some span: a live `claude_subscription` record whose use mirror names the organization or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.
+An assignment names a subscription the organization counts in some span: a live `claude_subscription` record the rule of section 3 releases for the organization at the time of the write, or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.
+A record whose use mirror names the organization while its owner is no active member of it is such another ID unless it served one of its sessions.
 A write that changes nothing (the same price or tier as the newest row) adds no row.
 The form of the body is checked first (`400 request_invalid`); then the write rule of 03-api.md section 1: a caller who is no admin of a known organization (a member or not) gets `403 forbidden`, an unknown or malformed organization `404 not_found` (`agent_hub.orgs.rights.require` with `write`), as `PUT /v1/orgs/{org}/task-handling`; the feature switched off answers like an unknown path.
 It answers the settings as they are after the write and is audited as `org.ai_value_settings` (the number of price and assignment rows written and the tiers whose price changed, no amount).
@@ -130,11 +135,12 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   `unassigned` holds the counted subscriptions without a tier.
   A subscription with a tier but no price of it in force at any time of its active time is left out of the cost and named (`tiers_without_price`); a price cleared inside the span is no such case, since the price before it values the time it was in force, although the tier's price at the end of the span is null.
 - **The subscriptions themselves** (`subscriptions`: ID, tier, record created, active days, cost, whether it is counted by its use mirror, by served sessions or both, `owner_id` and `pool`) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
-  `owner_id` is the record's owner while the owner is an active member of the organization, else null (the operator's pool, a former member, a record that no longer exists); `pool` is whether its use mirror puts it into the operator's pool.
+  `owner_id` is the record's owner while the owner is an active member of the organization, else null (a pool record of an operator who is no member, a record that only served sessions and whose owner is no member any more, a record that no longer exists); `pool` is whether its use mirror puts it into the operator's pool.
+  A record counted because its use mirror names the organization always has its `owner_id`: the rule of section 3 counts it only while its owner is an active member.
   These are the facts the list of shared subscriptions already shows a member of an organization a record is released to (`owner_id` and `use.pool`, ADR-754 and ADR-788); the hub sends no name, no account and not whether a record is its owner's primary one.
 - **The remaining assumptions** are a sorted list of codes the clients translate (`assumptions`); the always-present ones describe the method, the conditional ones appear only when they apply to the span:
   - always: `month_is_30_days`, `api_value_excludes_compute`, `subscription_value_spread_by_tokens`, `all_tokens_denominator`, `tier_assigned_by_admin`, `active_until_span_end`, `removed_subscriptions_not_counted`, `shared_subscription_full_cost`, `pool_token_files_not_counted`, `rounding_per_part`, `view_only_not_counted`;
-  - `view_only_not_counted` names that a subscription only to look at (no use mirror naming the organization, never serving one of its sessions) is not counted;
+  - `view_only_not_counted` names that a subscription only to look at (not released for the organization by the rule of section 3, never serving one of its sessions in the span) is not counted;
   - when they apply: `no_tokens`, `no_subscriptions`, `tiers_without_price`, `subscriptions_without_tier`, `price_before_first_set`, `spread_before_recorded_since`, `api_value_provider_cost` (some token value is the provider's reported cost instead of a list price).
 - `api.bases` names the cost bases of the span's token values (`provider`, `list_price`, `subscription_equivalent`) as `rates.token_bases` of ADR-1010 does.
 

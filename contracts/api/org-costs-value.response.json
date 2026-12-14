@@ -303,7 +303,7 @@
               "served",
               "both"
             ],
-            "description": "use: its use mirror names the organization; served: it served a session of the organization in the span"
+            "description": "use: the one rule of the shared subscriptions releases it for the organization (its use mirror names the organization while its owner is an active member of it, or the operator's pool reaches the organization through it; ADR-788 section 1); served: it served a session of the organization in the span"
           },
           "owner_id": {
             "anyOf": [
@@ -314,7 +314,7 @@
                 "type": "null"
               }
             ],
-            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null for the operator's pool, a former member or a record that no longer exists"
+            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null when the owner is no active member: a pool record of an operator who is no member, or a record that only served sessions of the organization, for example of a former member"
           },
           "pool": {
             "type": "boolean",

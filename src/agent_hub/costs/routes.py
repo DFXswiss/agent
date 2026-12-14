@@ -180,6 +180,7 @@ async def get_value(
     org_id = path_id(org)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
     choices = {
+        "root_key": context.config.platform_root_key,
         "all_people": _all(people, "/people"),
         "all_tasks": _all(tasks, "/tasks"),
         "tasks_sort": read.parse_sort(tasks_sort, value.TASK_SORTS, "/tasks_sort", value.DEFAULT_SORT),
@@ -244,7 +245,9 @@ def _put_value_settings(context: HubContext, user: UUID, org: UUID, body: Settin
     value.check(prices, assignments)
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
-        return value.put_settings(connection, org, user, prices, assignments, now=context.clock())
+        return value.put_settings(
+            connection, org, user, prices, assignments, now=context.clock(), root_key=context.config.platform_root_key
+        )
 
 
 @router.put("/v1/orgs/{org}/costs/value/settings", auth="browser", right="org:admin", feature=features.AI_VALUE)

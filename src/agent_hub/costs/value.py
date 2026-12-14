@@ -7,10 +7,12 @@ commits; the clients compute nothing (CONTRIBUTING "The frontend shows what the 
 - **API value**: the `value_micro_usd` of the organization's `hub.cost_hour` token rows whose hour starts in the span
   (the computed token costs of ADR-1010), without work-VM compute.
 - **Subscription value**: the subscription cost of the span spread over its tokens at one price per token.
-  The subscriptions an organization counts are the live `claude_subscription` records whose use mirror names it
-  (`subscription_use.orgs`) or that served one of its sessions in the span (`subscription_usage`), created before the
-  end of their active time; a subscription is active from its record's creation (or the span's start) to the span's
-  end (or the hub's clock, when the span reaches past it). Its cost is the sum over the prices of its tier in force
+  The subscriptions an organization counts are the live `claude_subscription` records the one rule of the shared
+  subscriptions releases for it (`agent_hub.subscriptions.shared.released_in`: a further record whose use mirror names
+  it while its owner is an active member of it, or that the operator's pool reaches it through) or that served one of
+  its sessions in the span (`subscription_usage`), created before the end of their active time; a subscription is
+  active from its record's creation (or the span's start) to the span's end (or the hub's clock, when the span reaches
+  past it). Its cost is the sum over the prices of its tier in force
   in its active time of `price x time / 30 days`, rounded once per subscription, half-even; the tier is the newest
   assignment of the organization's admin (`hub.subscription_tier_assignment`), the prices are
   `hub.subscription_tier_price` (a tier's first price also applies before it).
@@ -51,7 +53,8 @@ from agent_hub.costs.read import (
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.subscriptions.shared import OWNER_IN_ORG
+from agent_hub.orgs.logs import platform_state
+from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
 
 Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
 TIERS: tuple[str, ...] = get_args(Tier)
@@ -153,12 +156,14 @@ _SHOWN_OWNER = f"CASE WHEN {OWNER_IN_ORG.format(owner='c.owner_id', org='%(org_t
 """SQL over the record `c`: its owner while the owner is an active member of the organization (the membership
 condition of the shared list, `agent_hub.subscriptions.shared.OWNER_IN_ORG`) - the admin reads the member's name in
 the organization anyway, as the list of shared subscriptions shows an organization share's owner (ADR-754) -, else
-null (the operator's pool, a former member)."""
+null (a record the operator's pool reaches the organization through while its owner is no member of it, or a record
+that served its sessions in the span and whose owner is no active member of it, for example a former member). A
+record counted because its use mirror names the organization always shows its owner: the rule counts it only while
+the owner is an active member."""
 _POOL = "coalesce((SELECT u.pool FROM hub.subscription_use u WHERE u.credential_id = c.id), false)"
 """SQL over the record `c`: whether its use mirror puts it into the operator's pool (`use.pool` of the shared list)."""
 _SUBSCRIPTIONS = (
-    "WITH found AS (SELECT u.credential_id AS id, true AS by_use, false AS served FROM hub.subscription_use u"
-    " WHERE u.orgs ? %(org_text)s"
+    "WITH found AS (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
     " UNION ALL SELECT DISTINCT s.credential_id, false, true FROM hub.subscription_usage s"
     " WHERE s.org_id = %(org)s AND s.slot >= %(start)s AND s.slot < %(end)s),"
     " x AS (SELECT c.id, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
@@ -179,7 +184,8 @@ _SUBSCRIPTIONS = (
     " FROM x LEFT JOIN seg s ON s.tier = x.tier"
     " GROUP BY x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool, x.a_from, x.a_to"
 )
-"""Every subscription the organization counts in the span (module docstring) with its tier, its active time in
+"""Every subscription the organization counts in the span (module docstring; `released`: the records of `_released`)
+with its tier, its active time in
 microseconds, the sum of price x time of the prices in force in it (`numerator`, micro-USD x microseconds per month),
 whether a price was in force in it and whether its tier's first price was applied before it was set."""
 _TIER_PRICES = (
@@ -294,10 +300,22 @@ def factor_reason(
     return None
 
 
-def _params(org: UUID, span: Span, now: datetime) -> dict[str, Any]:
+def _released(connection: Connection, org: UUID, root_key: bytes) -> list[UUID]:
+    """The records the organization counts by their use mirror: exactly those the one rule of the shared subscriptions
+    releases for it (`agent_hub.subscriptions.shared.released_in` with the verified platform log; ADR-788 section 1).
+    A further record whose mirror names the organization while its owner is an active member of it, or one the
+    operator's pool reaches it through (the owner holds the platform role `operator` and the platform log grants the
+    organization the operator's subscriptions). The mirror is written by the owner's client, so an organization its
+    owner does not belong to - never did or left - never counts by it."""
+    return [release.id for release in released_in(connection, [str(org)], platform_state(connection, root_key))]
+
+
+def _params(org: UUID, span: Span, now: datetime, released: Sequence[UUID] = ()) -> dict[str, Any]:
     """The cost monitoring's parameters of the span (`span_params`, for everybody) and what the subscriptions need:
-    the organization as text (the use mirror's JSON list) and the end of their active time."""
-    return span_params(org, span, None) | {"org_text": str(org), "until": min(span.end, now)}
+    the organization as text, the records counted by their use mirror (`_released`) and the end of their active
+    time."""
+    until = min(span.end, now)
+    return span_params(org, span, None) | {"org_text": str(org), "released": list(released), "until": until}
 
 
 def _ordered(template: str, keys: Mapping[str, str], sort: tuple[str, str], sub: str) -> str:
@@ -311,14 +329,16 @@ def overview(
     span: Span,
     now: datetime,
     *,
+    root_key: bytes,
     all_tasks: bool = False,
     all_people: bool = False,
     tasks_sort: tuple[str, str] = DEFAULT_SORT,
     people_sort: tuple[str, str] = DEFAULT_SORT,
     models_sort: tuple[str, str] = DEFAULT_SORT,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/costs/value` (module docstring)."""
-    params = _params(org, span, now)
+    """The answer of `GET /v1/orgs/{org}/costs/value` (module docstring; `root_key` verifies the platform log of the
+    operator's pool, `_released`)."""
+    params = _params(org, span, now, _released(connection, org, root_key))
     found = connection.execute(_BASE + _TOTALS, params).fetchone()
     assert found is not None
     tokens, spread_tokens, api, spread_api, tasks_count, people_count = (int(value) for value in found)
@@ -477,10 +497,11 @@ def overview(
 
 _COUNTED_EVER = (
     "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND c.id = ANY(%(ids)s)"
-    " AND (EXISTS (SELECT 1 FROM hub.subscription_use u WHERE u.credential_id = c.id AND u.orgs ? %(org_text)s)"
+    " AND (c.id = ANY(%(released)s::uuid[])"
     " OR EXISTS (SELECT 1 FROM hub.subscription_usage s WHERE s.credential_id = c.id AND s.org_id = %(org)s))"
 )
-"""The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4)."""
+"""The subscriptions of `ids` the organization counts in some span (ADR-1164 section 4): released for it now by the
+one rule (`released`, `_released`) or having served one of its sessions."""
 
 
 def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -560,10 +581,13 @@ def put_settings(
     assignments: Sequence[tuple[UUID, str | None]],
     *,
     now: datetime,
+    root_key: bytes,
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/costs/value/settings` in the caller's transaction, after the caller checked the admin right
-    and `check`: adds a row for every entry that changes the newest stored value, audits the write when it added one."""
-    params = {"org": org, "org_text": str(org), "ids": [sub for sub, _tier in assignments]}
+    and `check`: refuses a subscription the organization does not count (`_COUNTED_EVER`), adds a row for every entry
+    that changes the newest stored value, audits the write when it added one."""
+    released = _released(connection, org, root_key)
+    params = {"org": org, "ids": [sub for sub, _tier in assignments], "released": released}
     known = {row[0] for row in connection.execute(_COUNTED_EVER, params).fetchall()}
     for index, (sub, _tier) in enumerate(assignments):
         if sub not in known:
