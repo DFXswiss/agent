@@ -98,6 +98,8 @@ def test_files_are_sealed_uploaded_named_and_opened_again(
     code, saved = tool.run("task", "attachment", "--task", task, "--object", refs[0]["object"], "--output", str(out))
     assert code == 0, saved
     assert (saved["name"], saved["bytes"], saved["file"]) == ("report.txt", report.stat().st_size, str(out))
+    # the task's page (`agent_platform.weblinks`), as `task show` names it
+    assert saved["url"] == shown["task"]["url"] == f"{hub.origin}/o/{shown['task']['org_id']}/t/{task}"
     assert out.read_bytes() == report.read_bytes()
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
 

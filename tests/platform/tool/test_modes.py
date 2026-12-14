@@ -5,6 +5,7 @@ double with the mode routes of the hub."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -55,9 +56,38 @@ def task_mode(name: str, chosen_by: str, way: str = "tool") -> dict[str, Any]:
     }
 
 
-def mode_routes(hub: HubFake, user: str = "0193002d-0000-7000-8000-000000000001") -> list[tuple[str, str, Any]]:
-    """PUT and DELETE of the hub's mode routes; each call is recorded as `(method, path, body)`."""
+ROW_ORG = "0193002d-0000-7000-8000-0000000000a1"
+ROW_WG = "0193002d-0000-7000-8000-0000000000a2"
+TASK_PATH = re.compile(r"/v1/tasks/(?P<task>[0-9a-f-]{36})")
+
+
+class _AnyTaskRow(dict[tuple[str, str], Any]):
+    """The hub double's hooks, which also answer the row of any task a test names by its ID alone
+    (`GET /v1/tasks/{task}`, in organization `ROW_ORG`): the row the tool reads for the task's link
+    (`agent_platform.weblinks.of_task`)."""
+
+    def get(self, key: tuple[str, str], default: Any = None) -> Any:
+        found = super().get(key)
+        match = TASK_PATH.fullmatch(key[1])
+        if found is not None or key[0] != "GET" or match is None:
+            return found if found is not None else default
+        row = {"task_id": match["task"], "wg_id": ROW_WG, "org_id": ROW_ORG}
+        return lambda body, request: (200, {"task": row})
+
+
+def row_url(hub: HubFake, task: str) -> str:
+    """The link of a task whose row `_AnyTaskRow` answers (`agent_platform.weblinks`)."""
+    return f"{hub.origin}/o/{ROW_ORG}/t/{task}"
+
+
+def mode_routes(
+    hub: HubFake, user: str = "0193002d-0000-7000-8000-000000000001", *, rows: bool = False
+) -> list[tuple[str, str, Any]]:
+    """PUT and DELETE of the hub's mode routes; each call is recorded as `(method, path, body)`. With `rows` the hub
+    also answers the row of any task named by its ID (`_AnyTaskRow`)."""
     seen: list[tuple[str, str, Any]] = []
+    if rows:
+        hub.hooks = _AnyTaskRow(hub.hooks)
 
     def put(request: Any, body: Any, task: str, mode: str) -> tuple[int, Any]:
         seen.append((request.method, request.path, body))
@@ -292,13 +322,19 @@ def test_create_with_modes_and_show_them(
 
 
 def test_set_task_mode_through_the_mcp_server(tool: Tool, hub: HubFake, account: User) -> None:
-    seen = mode_routes(hub, account.id)
-    task, url = linked_task(tool, hub, account)
-    assert [item["name"] for item in connector.TOOLS] == ["search", "run", "set_task_mode"]
+    seen = mode_routes(hub, account.id, rows=True)
+    task = uuid7()
+    # the whole list of the server's tools is pinned by `test_mcp.py`; here only that this tool is one of them
+    assert "set_task_mode" in [item["name"] for item in connector.TOOLS]
     switched = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": True}, tool.env)
-    assert switched == {"ok": True, "task_id": task, "url": url, "modes": [task_mode("test", account.id)]}
+    assert switched == {
+        "ok": True,
+        "task_id": task,
+        "url": row_url(hub, task),
+        "modes": [task_mode("test", account.id)],
+    }
     off = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": False}, tool.env)
-    assert off == {"ok": True, "task_id": task, "url": url, "off": ["test"]}
+    assert off == {"ok": True, "task_id": task, "url": row_url(hub, task), "off": ["test"]}
     assert [(method, path) for method, path, _body in seen] == [
         ("PUT", f"/v1/tasks/{task}/modes/test"),
         ("DELETE", f"/v1/tasks/{task}/modes/test"),

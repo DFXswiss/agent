@@ -53,13 +53,14 @@ def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("fixed_now")
 def test_the_macs_of_a_session(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, device = assign_device(tool, hub, account)
+    org, wg, device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     session = add_session(hub, task, device=device)
     place = {"wg": wg, "task": task, "session": session}
     code, shown = tool.run("session", "mac", "--session", session)
     assert code == 0, shown
     assert (shown["macs"], shown["runtime"], shown["task_id"]) == ([], {"session_ms": 0, "task_ms": 0}, task)
+    assert shown["url"] == f"{hub.origin}/o/{org}/t/{task}"  # the task's page (`agent_platform.weblinks`)
     waiting = body(state="waiting", box=None, model=None, chip=None, position=2, reason="erasing", until=None)
     device_event(hub, account, device, "mac.state", waiting, **place)
     assert tool.run("session", "mac", "--session", session)[1]["macs"][0]["position"] == 2

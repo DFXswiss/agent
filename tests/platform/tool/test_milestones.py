@@ -290,6 +290,16 @@ def test_writes_whose_answer_names_another_object_are_not_taken(monkeypatch: pyt
     task = uuid7()
     for answer in ({}, {"task": {"task_id": uuid7()}}):
         assert run(milestones.link_task, Hub(answer), ORG, MILESTONE, task).fields["reason"] == "response_invalid"
+    # `unlink-task`: the ended link with the page of its task (`agent_platform.weblinks`); an answer without an object
+    # for it is shown as it came, without a link
+    row = {"id": uuid7(), "task_id": task, "state": "open"}
+    ended = {"task": {**row, "state": "ended"}, "milestone": stone()}
+    unlinked = milestones.unlink_task(Hub(detail(tasks=[row]), ended), ORG, MILESTONE, task)  # type: ignore[arg-type]
+    assert unlinked["unlinked"]["url"] == f"https://hub.example/o/{ORG}/t/{task}"
+    for odd in (None, "ended"):
+        plain: dict[str, Any] = {"task": odd, "milestone": stone()}
+        shown = milestones.unlink_task(Hub(detail(tasks=[row]), plain), ORG, MILESTONE, task)  # type: ignore[arg-type]
+        assert shown["unlinked"] == odd
     monkeypatch.setattr(milestones, "_sealed", lambda *_args, **_kwargs: {"sealed": True})
     for answer in ({}, {"item": {"id": uuid7()}}):
         hub = Hub(detail(), answer)

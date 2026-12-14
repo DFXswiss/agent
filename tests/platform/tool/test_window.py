@@ -1207,6 +1207,9 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     result = window.window_log(signed_in(tool), mac.make(), task, rounds=2)
     text = mac.text()
     assert result["rounds"] == 2
+    # the task's page as the last read named it (`agent_platform.weblinks`)
+    assert result["url"] == tool.run("task", "show", "--task", task)[1]["task"]["url"]
+    assert result["url"].endswith(f"/t/{task}")
     assert text.startswith(f"Task {task} on agent.dfx.swiss. The session runs there")
     lines = [
         "] Ada wrote:\nFix the login bug\n",  # the name also for the reader (the owner's rule for the window: no "You")
@@ -1359,8 +1362,9 @@ def test_log_says_when_the_hub_is_unreachable_and_back(tool: Tool, hub: HubFake,
     # a refusal says what was refused, from the closed lists only
     hub.hooks[("GET", f"/v1/tasks/{task}")] = lambda _body, _request: (403, {"error": "forbidden"})
     mac = Mac(tmp_path)
-    window.window_log(signed_in(tool), mac.make(), task, rounds=1)
+    refused = window.window_log(signed_in(tool), mac.make(), task, rounds=1)
     assert "== agent.dfx.swiss refused it: hub_refused (forbidden)." in mac.text()
+    assert refused["url"] is None  # no read named the task: no link
     with pytest.raises(PlatformError):
         window.window_log(signed_in(tool), mac.make(), "x", rounds=1)
     # Ctrl-C in the log pane is said in words, and the log goes on
