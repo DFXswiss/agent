@@ -17,7 +17,7 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: the transcript (without Claude Code's `file-history`) and a git reference, no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; checkpoints sealed before still hold what git did not hold and stay until a newer one of their task replaces them, E-66); at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each;
     `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`)
   - Where: the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum
-  - What is kept: `context_object_removed` (every removed row), `context_chunk_removed` (the chunks of every removed object, except a checkpoint a newer complete one of the same session superseded in an open task: `chunks_kept = false`, see below the list)
+  - What is kept: `context_object_removed` (every removed row), `context_chunk_removed` (the chunks of every removed object, except a checkpoint the commit of a newer one of the same session and conversation superseded in an open task: `chunks_kept = false`, see below the list)
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: `AGENT_HUB_LOG_KEEP` (500) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days
   - Where: the commit; job `storage.context_retention` (hourly)
@@ -59,13 +59,16 @@ The checkpoints
 sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1; nothing of
 this runbook deletes them.
 
-Since migration `20261214102521_superseded_chunks_kept_out` (owner's decision (a) under E-66/E-67) the commit that
-supersedes a checkpoint of its own session archives only that checkpoint's row: the runner uploads the whole session
-at every turn end, and the older checkpoint's transcript is a prefix of the newer one's.
+Since migration `20261214102521_superseded_chunks_kept_out` (owner's decision (a) under E-66/E-67, ADR-111 addendum
+2026-12-14) the commit that supersedes a checkpoint of its own session and conversation archives only that
+checkpoint's row: the runner uploads the whole session at every turn end, and the conversation of the older checkpoint
+is in the newer one.
+The runner names the conversation (`conversation_id`) only once both the hub (`contexts.api` 3) and the runner run
+this release; until then every chunk is archived as before.
 Check it after the rollout:
-`SELECT chunks_kept, count(*) FROM hub.context_object_removed WHERE removed_at > now() - interval '1 day' GROUP BY 1;`
-shows the same-session supersessions as `false`, everything else (logs, expired uploads, closed tasks, a checkpoint
-superseded by another session) as `true`; rows before the migration are `NULL`.
+`SELECT chunks_kept, conversation_id IS NOT NULL, count(*) FROM hub.context_object_removed WHERE removed_at > now() - interval '1 day' GROUP BY 1, 2;`
+shows the supersessions within one conversation as `false`, everything else (logs, expired uploads, closed tasks,
+another conversation or session, no conversation ID) as `true`; rows before the migration are `NULL`.
 The daily growth of `context_chunk_removed` falls accordingly; the rows it already holds stay (rule E-66).
 
 ## 2. Rollout

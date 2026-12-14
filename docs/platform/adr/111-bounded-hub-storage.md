@@ -275,8 +275,8 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
   readers, and the retention jobs of sections 1 and 3 stay, as **move** jobs: a row that leaves `context_object`,
   `context_chunk`, `attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` or
   `request_nonce` is moved into its typed archive twin `hub.<table>_removed` (migration `20261210092541_removed_archives`).
-  Since the addendum of 2026-12-14 the chunks of a checkpoint that a newer complete checkpoint of the same session
-  superseded are not moved (its row is, with `chunks_kept` false): its transcript is a prefix of its successor's.
+  Since the addendum of 2026-12-14 the chunks of a checkpoint that the commit of a newer complete checkpoint of the
+  same session and conversation superseded are not moved (its row is, with `chunks_kept` false).
   No API reads an archive.
 - **Every other delete or overwrite is kept by a trigger.**
   `hub.keep_row()` copies the old row into the append-only
@@ -766,40 +766,58 @@ checkpoint carries (the transcript with its tool results and tool inputs, [ADR-0
    The two rules contradict each other for this content; this addendum
    does not decide between them and changes no code for it - the owner decides.
 
-## Addendum 2026-12-14: a checkpoint superseded within its session archives no chunks
+## Addendum 2026-12-14: a checkpoint superseded within its conversation archives no chunks
 
 Owner's decision (a) under [E-66](../KONZEPT.md#e-66) / [E-67](../KONZEPT.md#e-67), task 01a2699c, migration
-`20261214102521_superseded_chunks_kept_out`.
+`20261214102521_superseded_chunks_kept_out` (hub) and `20261214110512_checkpoint_conversation` (runner),
+contracts/changes/CHECKPOINT-CONVERSATION.md.
 
 1. **Why.**
    The runner uploads the whole session archive at every turn end (`agent_runner/contexts/checkpoint.py`), the commit
    prunes the task's previous checkpoint (section 1, `AGENT_HUB_CONTEXT_KEEP`), and since section 7 every chunk of the
    pruned one moved to `hub.context_chunk_removed`: about 27 GB in the archive, about 14 GB more a day; one audited
    session committed six full copies of about 1.6 MB in eight minutes for 22 KB of new content.
-   Claude Code's transcript only appends within a session, so a checkpoint that a newer complete checkpoint of the
-   same session supersedes holds a prefix of its successor: its chunks are a second copy ([E-67](../KONZEPT.md#e-67):
-   nothing twice).
-2. **The rule.**
-   A removed object keeps its archive row in `context_object_removed` as before, with the new column `chunks_kept`.
+2. **What is a copy, and what is not.**
+   A newer checkpoint of the same platform session does not always hold the older one.
+   After `/clear` or a resume under a new ID the guest exports another conversation file (`agent_guest.transcript`),
+   and a checkpoint sealed before 2026-12-12 also held the workspace, Claude Code's file history and pictures.
+   What carries over is the conversation: Claude Code appends to the conversation file of one conversation ID, so a
+   checkpoint whose successor carries the same conversation ID holds that conversation's earlier part, a second copy
+   ([E-67](../KONZEPT.md#e-67): nothing twice).
+   The conversation ID is the `claude_session_id` of the archive's `context.json`; the runner keeps it with the cached
+   object and sends it unsealed as `conversation_id` with the commit to a hub of `contexts.api` 3, which stores it in
+   `context_object.conversation_id`.
+   An older runner sends none, an older hub gets none: unknown, so every chunk is archived.
+3. **The rule.**
+   A removed object keeps its archive row in `context_object_removed` as before, with the new columns
+   `conversation_id` and `chunks_kept`.
    Its chunks stay out of `context_chunk_removed` (`chunks_kept` false) only when it was a complete checkpoint (`kind`
-   `context`) of a task that exists and is not closed and a complete checkpoint of the same task and session with a
-   greater ID is still live once the removing statement has removed all its rows.
+   `context`) created at the hub on or after 2026-12-12, of a task that exists and is not closed, and its successor is
+   still live once the removing statement has removed all its rows: a complete checkpoint of the same task, session and
+   conversation ID with a greater ID, completed in the same transaction - the commit that prunes it.
    Every other removal archives its chunks (`chunks_kept` true): logs, workspace copies, expired uploads, the retention
-   of closed tasks, the cascade of a task's delete, a statement that removes a checkpoint with its successor, and a
-   checkpoint superseded only by another session (its transcript is no prefix).
+   of closed tasks, the cascade of a task's delete, a statement that removes a checkpoint with its successor, a
+   checkpoint whose successor is of another session or conversation or has no conversation ID, and every removal whose
+   successor was not written in the removing transaction.
    Rows archived before the migration have `chunks_kept` NULL: all their chunks were archived.
-3. **Nothing is lost.**
-   The newest complete checkpoint of a session never meets the rule, so the content of a skipped one stays in a live
-   checkpoint or, once that one is removed too, in its archived chunks.
-4. **Where it is decided.**
-   In the database, for every writer (also the previous hub code): the object's AFTER DELETE trigger
-   (`hub.context_object_removed()`) writes the decision into the archive row; the chunks of the cascade fire their
-   AFTER DELETE triggers only after it (the referential action of `ON DELETE CASCADE` runs without firing them at
-   once; tested on PostgreSQL 16 in `tests/platform/hub/contexts/test_superseded_chunks.py`), and
-   `hub.context_chunk_removed()` skips a chunk only when this transaction's archive row of its object says false and
-   the object is gone.
-   The writer can write no decision (it only reads the archive; there is no setting the triggers read), and a chunk it
-   deletes directly is archived as before.
-   What the writer could always do stays: it writes the live rows, and with them what a successor is.
-5. **The archive keeps what it has.**
+4. **What a skipped checkpoint loses.**
+   Its conversation stays in the successor and, once that one goes, in its archived chunks: the newest complete
+   checkpoint of a conversation never meets the rule.
+   Not kept are the parts of the skipped checkpoint that the successor overwrites: its `context.json` and `git.json`
+   (the counts and unsaved paths of the workspace, the repositories' branch and commit at that time) and the `todos/<id>*`
+   files Claude Code rewrites; every version of a todo list is also a `TodoWrite` call in the conversation.
+   This is the price of the owner's decision (a) under E-66 and is named here so the owner can weigh it.
+5. **Where it is decided, and what the writer can do.**
+   In the database, for every writer (also the previous hub code, which stores no conversation ID and so keeps every
+   chunk): the trigger `context_object_removed` stays AFTER DELETE, its function `hub.context_object_removed()` is
+   replaced and writes the decision into the archive row; the chunks of the cascade fire their AFTER DELETE triggers
+   only after it (the referential action of `ON DELETE CASCADE` runs without firing them at once; tested on PostgreSQL
+   16 in `tests/platform/hub/contexts/test_superseded_chunks.py`), and the replaced `hub.context_chunk_removed()` leaves
+   a chunk out only when the newest archive row of its object written in this transaction says false and the object
+   is gone.
+   The writer can write no decision (it only reads the archive; there is no setting the triggers read), a chunk it
+   deletes directly is archived, and a successor it wrote in an earlier transaction suppresses nothing.
+   Its remaining power is the commit route's own: within one transaction it can complete or insert a newer checkpoint
+   of the same task, session and conversation and remove the older one, whose chunks are then not archived.
+6. **The archive keeps what it has.**
    The chunks archived before the migration stay (E-66); a cleanup of them would be a separate decision of the owner.

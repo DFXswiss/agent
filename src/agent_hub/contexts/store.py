@@ -40,8 +40,9 @@ complete checkpoint of its own (HOT-37). The audit row `session.context_saved {c
 A deleted checkpoint, log or upload moves with its chunks to `hub.context_object_removed` and
 `hub.context_chunk_removed` (rule E-66, migration `20261210092541_removed_archives`), where no reader looks - except
 the chunks of a complete checkpoint that a newer complete checkpoint of the same session supersedes in an open task:
-its transcript is a prefix of the successor's, so only its row moves, with `chunks_kept` false (owner's decision (a),
-migration `20261214102521_superseded_chunks_kept_out`, ADR-111 addendum 2026-12-14).
+only its row moves, with `chunks_kept` false, when the successor carries the same conversation ID (the runner's
+`conversation_id` of the commit) and was completed in the same transaction - the commit that prunes it (owner's
+decision (a), migration `20261214102521_superseded_chunks_kept_out`, ADR-111 addendum 2026-12-14).
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
@@ -427,9 +428,11 @@ def commit(
     now: datetime,
     keep: int,
     log_keep: int = 0,
+    conversation_id: str | None = None,
 ) -> dict[str, Any]:
     """Verify and seal an upload (module docstring); `{completed_at, replayed}`. `keep` complete checkpoints and
-    `log_keep` complete logs of the task stay."""
+    `log_keep` complete logs of the task stay. `conversation_id` (unsealed, from a runner of `contexts.api` 3) is
+    stored with a checkpoint only; a replay keeps the stored one."""
     row = connection.execute(_OBJECT + " FOR UPDATE", (object_id,)).fetchone()
     if row is None:
         raise HubError("not_found")
@@ -455,7 +458,7 @@ def commit(
     _check_chunks(connection, object_id, manifest, row)
     connection.execute(
         "UPDATE hub.context_object SET state = 'complete', epoch = %s, digest = %s, manifest_text = %s, sig = %s,"
-        " completed_at = %s, updated_at = %s WHERE id = %s",
+        " completed_at = %s, updated_at = %s, conversation_id = %s WHERE id = %s",
         (
             manifest["epoch"],
             manifest["digest"],
@@ -463,6 +466,7 @@ def commit(
             b64u_decode(sig),
             now,
             now,
+            conversation_id if row[14] == "context" else None,
             object_id,
         ),
     )

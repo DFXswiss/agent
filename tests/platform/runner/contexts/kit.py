@@ -197,6 +197,8 @@ class HubContexts:
     role is replayed, another one `409 id_conflict` (`refuse["involve"]` refuses before that)."""
     put_bodies: list[dict[str, Any]] = field(default_factory=list)
     """Every body of `PUT /v1/device/contexts/{object}/chunks/{index}`, in order."""
+    conversations: dict[str, str | None] = field(default_factory=dict)
+    """The `conversation_id` of each commit (None: the commit named none), by object."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -281,7 +283,9 @@ class HubContexts:
             if refused is not None:
                 return refused
             now = utc_ms(self.hub.wall())
-            self.committed[object_id] = {**body, "created_at": now, "completed_at": now}
+            sealed = {key: value for key, value in body.items() if key != "conversation_id"}
+            self.conversations[object_id] = body.get("conversation_id")
+            self.committed[object_id] = {**sealed, "created_at": now, "completed_at": now}
             answer = {"completed_at": now, "replayed": False}
             self.hub.check("api/device-context-commit.response.json", answer)
             return 200, answer

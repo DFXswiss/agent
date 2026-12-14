@@ -456,6 +456,7 @@ TABLES = {
         "created_at",
         "committed_at",
         "kind",
+        "conversation_id",  # 20261214110512_checkpoint_conversation (ADR-111 addendum 2026-12-14)
     ],
     "test_run": [
         "run_id",

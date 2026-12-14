@@ -19,6 +19,7 @@ from agent_runner.contexts.checkpoint import (
     current_key,
     declares_size,
     exclude_rule,
+    knows_conversations,
     retry_delay,
 )
 from agent_runner.contexts.session_state import OBSERVERS
@@ -32,7 +33,7 @@ from agent_runner.sessions.journal import HANDLERS
 from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal
 
-from ..prompts.kit import run
+from ..prompts.kit import CLAUDE_ID, run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import EXCLUDING, TASK, WG, session_id
 from .kit import TURN, CKit, accept, archive, bulky, ckit, transport_error
@@ -390,6 +391,32 @@ def test_upload_failures_are_retried_or_refused_and_a_missing_commit_is_resumed(
         assert await worker.upload_round() == 1
         assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts
         assert (await objects(ck))[0].state == "committed"
+
+    run(rig, body)
+
+
+def test_the_conversation_goes_only_to_a_hub_that_takes_it(rig: Rig) -> None:
+    """ADR-111 addendum 2026-12-14: the commit of a checkpoint names its conversation (the `claude_session_id` of its
+    `context.json`, kept with the cached object) to a hub of `contexts.api` 3; an older hub gets none (it would refuse
+    the unknown field) and archives every chunk."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        senv = ck.pk.kit.session_env
+        limits = {"max_object_bytes": 1 << 30, "log_max_object_bytes": 1 << 30}
+        senv.desired = {**(senv.desired or {}), "contexts": {"api": 2, **limits, **EXCLUDING}}
+        assert await taken(ck, sid) == "taken"
+        [older] = await objects(ck)
+        assert older.conversation_id == CLAUDE_ID
+        assert ck.store.conversations == {older.object_id: None}
+        senv.desired = {**senv.desired, "contexts": {"api": 3, **limits, **EXCLUDING}}
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"another turn"})
+        assert await taken(ck, sid) == "taken"
+        newest = next(obj for obj in await objects(ck) if obj.object_id != older.object_id)
+        assert ck.store.conversations[newest.object_id] == CLAUDE_ID
+        assert not knows_conversations(None)
+        assert not knows_conversations({"contexts": {"api": True}})
+        assert knows_conversations({"contexts": {"api": 4}})
 
     run(rig, body)
 

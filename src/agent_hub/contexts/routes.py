@@ -71,6 +71,10 @@ STATE_RE = re.compile("open")
 """`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` lists only the links the hub keeps as open
 (`store.OPEN_FILTER`); absent lists every link."""
 Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
+ConversationId = Annotated[
+    str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+]
+"""A conversation ID of any UUID version, lower case (Claude Code's are version 4)."""
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
 """b64u of the 284 bytes of a sealed link body (04-crypto.md section 4.11a)."""
@@ -96,6 +100,10 @@ class CommitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     manifest: dict[str, Any]
     sig: str = Field(max_length=128)
+    conversation_id: ConversationId | None = None
+    """The conversation of a checkpoint (the `claude_session_id` of its `context.json`), unsealed; a runner sends it
+    only to a hub of `contexts.api` 3 (`agent_hub.contexts.device_state`). Stored for a checkpoint only; a superseded
+    checkpoint of the same session and conversation archives no chunks (20261214102521_superseded_chunks_kept_out)."""
 
 
 class PrLinkRequest(BaseModel):
@@ -277,6 +285,7 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
             now=now,
             keep=keep,
             log_keep=log_keep,
+            conversation_id=body.conversation_id,
         ),
     )
 

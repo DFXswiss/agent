@@ -16,7 +16,7 @@ A removed object and its chunks move to `hub.context_object_removed` and `hub.co
 migration `20261210092541_removed_archives`): no reader of a checkpoint finds it any more, so the bound of ADR-111
 holds for what the readers load, and nothing is lost. The task is closed, so every chunk moves - also those of a
 checkpoint whose newer one of the same session is still live (migration `20261214102521_superseded_chunks_kept_out`
-leaves out only the chunks a commit supersedes in an open task).
+leaves out only the chunks the commit of a newer checkpoint of the same conversation supersedes in an open task).
 """
 
 from __future__ import annotations

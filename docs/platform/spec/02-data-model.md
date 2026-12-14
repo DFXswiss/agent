@@ -1188,12 +1188,14 @@ The AFTER DELETE trigger `<table>_removed` on the live table runs the function
 `hub.<table>_removed()` and copies every deleted row - by a retention job (`storage.context_retention`, the bounds of
 `AGENT_HUB_CONTEXT_KEEP` / `AGENT_HUB_LOG_KEEP` at a commit, `contexts.expire`, `attachments.expire`,
 `outbox.prune_receipts`, the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
+`context_object` and its twin carry `conversation_id` uuid NULL, the runner's unsealed conversation ID of a
+checkpoint (the commit's `conversation_id`; NULL for a log, a workspace copy and an older runner), and
 `context_object_removed` has one column more, `chunks_kept` boolean NULL (migration
 `20261214102521_superseded_chunks_kept_out`, owner's decision (a), ADR-111 addendum 2026-12-14): false when the
-removed object was a complete checkpoint of an open task that a newer complete checkpoint of the same session still
-live after the removing statement supersedes - `hub.context_chunk_removed()` then archives none of its chunks (they
-are a prefix of the successor's); true for every other removal; NULL for rows archived before the migration (all
-chunks archived).
+removed object was a complete checkpoint, created at the hub on or after 2026-12-12, of an open task, superseded by a
+complete checkpoint of the same session and conversation with a greater ID that the same transaction completed and
+that is live after the removing statement - `hub.context_chunk_removed()` then archives none of its chunks; true for
+every other removal; NULL for rows archived before the migration (all chunks archived).
 The index `context_object_removed_object` (`id`) serves the chunk trigger's lookup.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of

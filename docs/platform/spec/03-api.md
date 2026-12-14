@@ -3497,6 +3497,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     `chunks`/`size`/`digest` equal the stored chunks `0..chunks-1` (`400` at the field).
     Atomically `complete`; the same manifest and signature again `replayed`, anything else afterwards `409 id_conflict`.
     In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables and move to `context_object_removed` / `context_chunk_removed` (E-66); audit `session.context_saved {chunks,size,pruned}`
+    Optional `conversation_id` (CHECKPOINT-CONVERSATION, sent only to a hub of `contexts.api` 3): the checkpoint's unsealed conversation ID, stored for a checkpoint only; a checkpoint this commit supersedes in the same session and conversation archives no chunks (ADR-111 addendum 2026-12-14).
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`

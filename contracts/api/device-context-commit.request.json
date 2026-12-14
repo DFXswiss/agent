@@ -17,6 +17,11 @@
     },
     "sig": {
       "$ref": "../common.json#/$defs/b64u_64"
+    },
+    "conversation_id": {
+      "type": "string",
+      "description": "CHECKPOINT-CONVERSATION (ADR-111 addendum 2026-12-14): the conversation of a checkpoint, the claude_session_id of its context.json, unsealed (any UUID version, lower case). Optional; a runner sends it only to a hub whose device state names contexts.api 3 or more (an older hub refuses the unknown field). The hub stores it with a checkpoint only; a checkpoint superseded in the same transaction by a newer complete one of the same session and conversation archives no chunks",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     }
   },
   "required": [

@@ -13,8 +13,9 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
   they are and are moves now: a live table stays small for its readers, nothing is lost. One exception (owner's
   decision (a) under E-66/E-67, migration `20261214102521_superseded_chunks_kept_out`): the chunks of a complete
-  checkpoint that a newer complete checkpoint of the same session supersedes in an open task do not move - its
-  transcript is a prefix of the successor's; its `context_object_removed` row does, with `chunks_kept` false.
+  checkpoint that the commit of a newer complete checkpoint of the same session and conversation supersedes in an
+  open task do not move - the successor holds its conversation; its `context_object_removed` row does, with
+  `chunks_kept` false (what else it loses: ADR-111 addendum 2026-12-14).
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the

@@ -77,11 +77,15 @@ class StoredObject:
     session_created_at: datetime | None = None
     """When this device created the object's session (`objects_of_task` only; None for a session of another
     device)."""
+    conversation_id: str | None = None
+    """The conversation the checkpoint carries (`claude_session_id` of its `context.json`), sent with its commit to a
+    hub of `contexts.api` 3 (migration 20261214110512_checkpoint_conversation); None for a log, a fetched object and a
+    checkpoint sealed before."""
 
 
 OBJECT_COLUMNS = (
     "object_id::text AS object_id, task_id::text AS task_id, session_id::text AS session_id, org_id::text AS org_id,"
-    " wg_id::text AS wg_id, source, state, manifest, sig, bytes, uploaded, attempts, created_at, kind"
+    " wg_id::text AS wg_id, source, state, manifest, sig, bytes, uploaded, attempts, created_at, kind, conversation_id"
 )
 
 
@@ -483,11 +487,12 @@ async def insert_object(
     size: int,
     at: datetime,
     kind: str = "context",
+    conversation_id: str | None = None,
 ) -> None:
     await conn.execute(
         "INSERT INTO runner.context_object (object_id, task_id, session_id, org_id, wg_id, source, state, manifest,"
-        " sig, bytes, created_at, committed_at, kind) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-        " ON CONFLICT (object_id) DO NOTHING",
+        " sig, bytes, created_at, committed_at, kind, conversation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s) ON CONFLICT (object_id) DO NOTHING",
         (
             manifest["object"],
             manifest["task"],
@@ -502,6 +507,7 @@ async def insert_object(
             at,
             at if state == "committed" else None,
             kind,
+            conversation_id,
         ),
     )
 

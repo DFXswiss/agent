@@ -615,6 +615,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("completed_at", TS),
         ("kind", T),  # KOR-43, migration 0024
         ("released_at", TS),  # ADR-631 section 8, migration 0105_handed_runs: a workspace copy no longer used (E-66)
+        # the runner's conversation ID of a checkpoint, unsealed (20261214102521_superseded_chunks_kept_out)
+        ("conversation_id", U),
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
     # failed starts from a checkpoint (migration 0073_context_start_failures)

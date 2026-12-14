@@ -29,10 +29,13 @@ from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
 
-API = 2
+API = 3
 """2 (ADR-072 addendum 2026-12-12): the hub also knows the restore outcome of a checkpoint without workspace - audit
 `session.context_restored` with `workspace` `git` or `git_unsaved` and `unsaved` (`agent_hub.contexts.outbox`); a runner
-names it so only to a hub of at least this `api` (`agent_runner.contexts.restore.knows_git_states`)."""
+names it so only to a hub of at least this `api` (`agent_runner.contexts.restore.knows_git_states`).
+3 (ADR-111 addendum 2026-12-14, contracts/changes/CHECKPOINT-CONVERSATION.md): the commit of a checkpoint takes the
+optional `conversation_id`; a runner sends it only to a hub of at least this `api` (an older hub refuses the unknown
+field, `agent_runner.contexts.checkpoint.knows_conversations`)."""
 EXCLUDE: Mapping[str, Any] = {
     "screenshot_dirs": [".browser/screenshots", ".workvm/screenshots"],
     "download_dir": ".browser/downloads",

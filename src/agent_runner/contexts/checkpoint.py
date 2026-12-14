@@ -85,6 +85,10 @@ ADR-111 addendum 2026-12-08); the runner keeps it for that session (`ContextEnv.
 checkpoint of the session whose sealed size is above it is not sent at all: it ends `refused` the same way, with the
 log line `upload_skipped` (on 2026-12-09 every periodic checkpoint of such a session sent 30 MiB before the hub
 refused it, every 10 minutes). Another session's first checkpoint over the limit is still sent, so the hub audits it.
+The commit of a checkpoint names its conversation (`conversation_id`, the `claude_session_id` of its `context.json`,
+kept with the cached object) when the last desired state carries `contexts.api` 3 or more (`knows_conversations`):
+such a hub archives no chunks of a checkpoint that a newer one of the same session and conversation supersedes (ADR-111
+addendum 2026-12-14); an older hub gets no `conversation_id` (it would refuse the unknown field).
 
 **Cache** (`evict`, review no. 12): the newest object of every task is always kept; an older object of a task is
 removed once it is no longer being uploaded (committed, refused or fetched); then, while the cache is over
@@ -155,6 +159,21 @@ def declares_size(desired: Mapping[str, Any] | None) -> bool:
     found = None if desired is None else desired.get(SIZE_SECTION)
     api = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(api, int) and not isinstance(api, bool) and api >= 1
+
+
+CONVERSATION_API = 3
+"""The `contexts.api` of a hub that takes `conversation_id` with the commit of a checkpoint (ADR-111 addendum
+2026-12-14, contracts/changes/CHECKPOINT-CONVERSATION.md)."""
+
+
+def knows_conversations(desired: Mapping[str, Any] | None) -> bool:
+    """Whether the desired state names the section `contexts` with an `api` of `CONVERSATION_API` or more: such a hub
+    takes the checkpoint's `conversation_id` with its commit and archives no chunks of a checkpoint that a newer one of
+    the same session and conversation supersedes; an older hub refuses the unknown field, so it gets none (and keeps
+    archiving every chunk)."""
+    found = None if desired is None else desired.get(SIZE_SECTION)
+    api = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(api, int) and not isinstance(api, bool) and api >= CONVERSATION_API
 
 
 EXCLUDE_FIELD = "exclude"
@@ -380,6 +399,7 @@ class Checkpointer:
                     state="sealed",
                     size=stored.bytes,
                     at=env.now(),
+                    conversation_id=found.claude_session_id,  # for the commit (`knows_conversations`)
                 )
                 await store.taken(
                     conn,
@@ -723,9 +743,10 @@ class Checkpointer:
                 async with env.sessions.transaction() as conn:
                     await store.uploaded(conn, oid, index + 1)
             commit = True
-            await env.hub.request(
-                "POST", f"/v1/device/contexts/{oid}/commit", {"manifest": obj.manifest, "sig": obj.sig}
-            )
+            sealed: dict[str, object] = {"manifest": obj.manifest, "sig": obj.sig}
+            if obj.kind == "context" and obj.conversation_id is not None and knows_conversations(env.sessions.desired):
+                sealed["conversation_id"] = obj.conversation_id
+            await env.hub.request("POST", f"/v1/device/contexts/{oid}/commit", sealed)
         except HubTransportError as failed:
             return await self._retry(obj, failed.describe())
         except HubRefusal as refused:

@@ -2538,11 +2538,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
   [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7).
   Ausnahme nach Entscheid (a) des Auftraggebers unter E-66/[E-67](#e-67) (Aufgabe 01a2699c, Migration
-  `20261214102521_superseded_chunks_kept_out`, ADR-111 Nachtrag 2026-12-14): Löst ein neuerer vollständiger
-  Checkpoint derselben Session einer offenen Aufgabe einen Checkpoint ab, kommt dessen Zeile ins Archiv
-  (`chunks_kept` = false), seine Chunks nicht – sein Transkript ist ein Anfang des Transkripts seines Nachfolgers,
-  also eine Kopie; alle übrigen entfernten Chunks (Protokolle, abgelaufene Uploads, geschlossene Aufgaben, ein von
-  einer anderen Session abgelöster Checkpoint) kommen weiter ins Archiv.
+  `20261214102521_superseded_chunks_kept_out`, ADR-111 Nachtrag 2026-12-14): Löst der Commit eines neueren
+  vollständigen Checkpoints derselben Session und desselben Gesprächs (gleiche `conversation_id`, vom Runner
+  unversiegelt mitgeschickt) in einer offenen Aufgabe einen Checkpoint ab, der ab dem 2026-12-12 entstand, kommt
+  dessen Zeile ins Archiv (`chunks_kept` = false), seine Chunks nicht – sein Gespräch steht im Nachfolger.
+  Verloren gehen dabei, was der Nachfolger überschreibt: `context.json` und `git.json` des älteren Checkpoints
+  (Zählungen, ungesicherte Pfade, Branch und Commit zu jenem Zeitpunkt) und seine `todos/<id>*`-Dateien (jede Fassung
+  steht auch als `TodoWrite`-Aufruf im Gespräch).
+  Alle übrigen entfernten Chunks kommen weiter ins Archiv: Protokolle, abgelaufene Uploads, geschlossene Aufgaben, ein
+  anderes Gespräch derselben Session (nach `/clear` oder einer Fortsetzung unter neuer ID), ein Checkpoint ohne
+  Gesprächs-ID (älterer Runner) und ein von einer anderen Session abgelöster Checkpoint.
+  Der Schreiber des Hubs kann keine Entscheidung schreiben; er kann nur, wie der Commit selbst, in einer Transaktion
+  einen neueren Checkpoint desselben Gesprächs vollenden und den älteren entfernen.
   Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
   Daten bleiben.
