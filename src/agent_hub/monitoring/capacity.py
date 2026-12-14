@@ -30,7 +30,8 @@ FIGURES`); the samples of a work VM that did not run are left out (`agent_hub.mo
 hold none). Every range is read by `usage_plan`: the raw samples after the bucket the rollup pass reached, before it
 the two-hour rollups where complete and the 5-minute rollups at the edges, summed in `numeric`. A session counts
 for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`). The sessions are those
-whose lifetime meets the window; the work VMs are found by their raw samples that name a session of those
+whose lifetime meets the window, and a part of the plan that starts more than `SESSION_GRACE` after a session ended is
+not read for it; the work VMs are found by their raw samples that name a session of those
 workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed
 by `owners`. `people_of` sums per person.
 """
@@ -48,6 +49,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring import read
 from agent_hub.monitoring.rollup import (
+    BUCKET_SECONDS,
     COARSE_SECONDS,
     COARSE_TERMS,
     NEVER,
@@ -141,15 +143,16 @@ def usage_plan(window: Window, rolled: datetime | None, complete: datetime | Non
     return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], edge)), raw)
 
 
-def _parts(plan: Plan) -> tuple[list[tuple[str, str]], dict[str, Any]]:
-    """The parts of a plan: `(source, condition on r.ts)` - source `coarse`, `fine` or `raw` - and their bounds."""
+def _parts(plan: Plan) -> tuple[list[tuple[str, str, str]], dict[str, Any]]:
+    """The parts of a plan: `(source, condition on r.ts, name of its start)` - source `coarse`, `fine` or `raw` - and
+    their bounds."""
     params: dict[str, Any] = {}
     parts = []
     named = [("coarse", plan.coarse), *(("fine", span) for span in plan.fine), ("raw", plan.raw)]
     for index, (source, span) in enumerate(named):
         if span is not None:
             params.update({f"from_{index}": span[0], f"to_{index}": span[1]})
-            parts.append((source, f"r.ts >= %(from_{index})s AND r.ts < %(to_{index})s"))
+            parts.append((source, f"r.ts >= %(from_{index})s AND r.ts < %(to_{index})s", f"from_{index}"))
     return parts, params
 
 
@@ -254,7 +257,7 @@ def device_steps(
             + ", ".join(f"{f'r.{name}' if source == 'coarse' else _TERMS[name]} AS {name}" for name in _DEVICE_UNITS)
             + f" FROM {_TABLES[source]} r WHERE r.entity_kind = 'device' AND r.entity_id = ANY(%(ids)s::text[])"
             f" AND {condition}"
-            for source, condition in parts
+            for source, condition, _ in parts
         )
         values = ", ".join(f"(sum({total}) / NULLIF(sum({count}), 0))::float8" for total, count in _GAUGES)
         query = f"SELECT entity_id, {_STEP} AS bucket, {values} FROM ({units}) u GROUP BY entity_id, bucket"
@@ -358,6 +361,10 @@ _USAGE = {
     "raw": (_RAW_CORE, _RAW_SECONDS, f" AND {ran('r')}"),
 }
 """Per source the core-seconds and CPU seconds of a row `r`, and the filter of the samples that count."""
+SESSION_GRACE = BUCKET_SECONDS
+"""How long after its end a session's samples may still be stamped (a runner clock ahead of the hub's): a part of a
+window that starts later than this after the session ended is not read for it - the window itself takes a session by
+its lifetime the same way."""
 
 
 def _no_jit(connection: Connection) -> None:
@@ -370,10 +377,13 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     """The sessions and work VMs of the workgroups `wgs` of `org` that measured CPU in the window, each with the owner
     of its session (module docstring), summed over the parts of `plan` (`usage_plan`)."""
     parts, bounds = _parts(plan)
+    # a part that starts after a session ended (one bucket of grace for a clock ahead) holds none of its samples: it is
+    # not read for that session (`SESSION_GRACE`); a work VM has no end of its own and reads every part
     units = " UNION ALL ".join(
         f"SELECT {_USAGE[source][0]} AS core, {_USAGE[source][1]} AS secs FROM {_TABLES[source]} r"
-        f" WHERE r.entity_kind = e.entity_kind AND r.entity_id = e.entity_id AND {condition}{_USAGE[source][2]}"
-        for source, condition in parts
+        f" WHERE (e.ended_at IS NULL OR e.ended_at >= %({start})s - make_interval(secs => {SESSION_GRACE}))"
+        f" AND r.entity_kind = e.entity_kind AND r.entity_id = e.entity_id AND {condition}{_USAGE[source][2]}"
+        for source, condition, start in parts
     )
     # the work VMs: those whose raw samples name a session of the workgroups and, for the rollups, those whose totals
     # were folded for one; `owners` then gives each its session (the newest raw sample's, else the folded one's)
@@ -391,9 +401,9 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     rows = connection.execute(
         "WITH wg_sessions AS (SELECT id, owner_id, created_at, ended_at FROM hub.session"
         " WHERE org_id = %(org)s AND wg_id = ANY(%(wgs)s::uuid[])),"
-        " e AS (SELECT 'session'::text AS entity_kind, g.id::text AS entity_id, g.owner_id FROM wg_sessions g"
-        " WHERE g.created_at < %(end)s AND (g.ended_at IS NULL OR g.ended_at >= %(start)s)"
-        f" UNION ALL SELECT o.entity_kind, o.entity_id, g.owner_id FROM ({owners(candidates)}) o"
+        " e AS (SELECT 'session'::text AS entity_kind, g.id::text AS entity_id, g.owner_id, g.ended_at"
+        " FROM wg_sessions g WHERE g.created_at < %(end)s AND (g.ended_at IS NULL OR g.ended_at >= %(start)s)"
+        f" UNION ALL SELECT o.entity_kind, o.entity_id, g.owner_id, NULL::timestamptz FROM ({owners(candidates)}) o"
         " JOIN wg_sessions g ON g.id = o.session_id)"
         " SELECT e.owner_id, e.entity_kind, f.core, f.measured FROM e CROSS JOIN LATERAL"
         f" (SELECT sum(u.core) AS core, sum(u.secs) AS measured FROM ({units}) u) f WHERE f.core IS NOT NULL",

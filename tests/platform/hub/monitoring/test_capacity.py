@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.monitoring import capacity
-from agent_hub.monitoring.rollup import NEVER, backfill_coarse, roll_up
+from agent_hub.monitoring.rollup import NEVER, backfill_coarse, bucket_start, roll_up
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.monitoring.support import Watch, insert_sample
@@ -327,6 +327,38 @@ def test_runner_usage_from_rollups_and_folded_totals(watch: Watch) -> None:
             "share": pytest.approx(15.0 / 105.0),
         },
     ]
+
+
+def test_a_session_counts_no_part_that_starts_after_its_end_and_grace(watch: Watch) -> None:
+    """Range `24h` with the rollup pass 10 minutes back: the 5-minute rollups before, the raw samples after. A session
+    that ended more than `SESSION_GRACE` before the raw part is not read there (a sample stamped that late counts
+    nothing); one that ended within the grace is."""
+    now = watch.now()
+    rolled = bucket_start(now) - timedelta(minutes=10)
+    _, late = watch.session(watch.own, watch.mine.default_wg)
+    _, gone = watch.session(watch.own, watch.mine.default_wg)
+    ended = {late: rolled - timedelta(seconds=capacity.SESSION_GRACE - 60), gone: rolled - timedelta(minutes=20)}
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (rolled,))
+        for session, end in ended.items():
+            connection.execute(
+                "UPDATE hub.session SET created_at = %s, ended_at = %s WHERE id = %s",
+                (now - timedelta(hours=2), end, session),
+            )
+            # a 5-minute rollup before the session's end: 2 samples at 1.0 core -> 30 core-seconds
+            connection.execute(
+                "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
+                " reachable, state) VALUES ('session', %s, %s, %s, 2, 1.0, true, 'working')",
+                (session, rolled - timedelta(minutes=30), watch.own.id),
+            )
+    for session in ended:
+        session_sample(watch, "session", session, rolled + timedelta(minutes=1), 2.0)
+    body = answer(watch.admin, PATHS[1], watch.mine.id, "24h")
+    assert (body["total"]["sessions"], body["total"]["core_seconds"], body["total"]["measured_seconds"]) == (
+        2,
+        30.0 + 30.0 + 30.0,
+        30 + 30 + 15,
+    )
 
 
 def test_runner_usage_with_nothing_measured(watch: Watch) -> None:

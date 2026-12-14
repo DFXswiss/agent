@@ -228,5 +228,9 @@ def test_the_usage_plan() -> None:
 
 def test_parts_of_a_plan() -> None:
     parts, bounds = capacity._parts(Plan((h(2), h(4)), ((h(0), h(2)),), (h(4), h(5))))
-    assert [source for source, _ in parts] == ["coarse", "fine", "raw"]
+    assert [(source, start) for source, _, start in parts] == [
+        ("coarse", "from_0"),
+        ("fine", "from_1"),
+        ("raw", "from_2"),
+    ]
     assert bounds == {"from_0": h(2), "to_0": h(4), "from_1": h(0), "to_1": h(2), "from_2": h(4), "to_2": h(5)}
