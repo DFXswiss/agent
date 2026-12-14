@@ -118,7 +118,7 @@ def test_customer_prices_the_web_leaves_out() -> None:
     """The customer prices are the hub's (`price_list.customer`); rows of another form are left out, as the web's
     `customerPrices` leaves them out."""
     no_runtime = {"package_usd_per_hour": None, "mac_usd_per_hour": None, "mac_packages": None}
-    none = {"token_prices": [], **no_runtime, "hourly": []}
+    none: dict[str, Any] = {"token_prices": [], **no_runtime, "hourly": []}
     assert billing_module.customer_prices(None) == none
     assert billing_module.customer_prices({"tokens": {}, "hourly": "x"}) == none
     assert billing_module.customer_prices({"per_package_hour": "1.5", "mac_usd_per_hour": "x"}) == none

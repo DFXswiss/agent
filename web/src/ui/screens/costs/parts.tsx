@@ -31,6 +31,7 @@ import { Chart } from '../../charts/Chart';
 import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useI18n } from '../../i18n';
 import { useTaskTitle } from '../../pulls/hooks';
+import { keyedWords, useStoredLabel } from '../../work/TaskName';
 import { Explain } from '../../responsive/Explain';
 import { MARKET_ANCHOR, pagePath } from '../../settings/pages';
 import { useReason } from '../../settings/sections/github/reason';
@@ -658,8 +659,11 @@ type NamedTask = Pick<TaskCosts, 'taskId' | 'number' | 'readable'>;
 function ReadableTitle({ task }: { readonly task: NamedTask }) {
   const { t } = useI18n();
   const title = useTaskTitle(task.taskId);
+  // work management on: a task with a key is named by its key before its title (ADR-906 section 2; WM-06)
+  const label = useStoredLabel(task.taskId);
   const number = t('costs.task.number', { number: task.number });
-  return <>{title.status === 'verified' ? t('costs.task.titled', { number, title: title.text }) : number}</>;
+  if (title.status !== 'verified') return <>{label?.kind === 'key' ? label.text : number}</>;
+  return <>{keyedWords(label, title.text, t('costs.task.titled', { number, title: title.text }))}</>;
 }
 
 /** A task by its number and, where the caller reads it, its title, linking to its tab "Consumption"; a task of a
