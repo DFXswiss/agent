@@ -125,21 +125,27 @@ Every figure, share and order is the hub's, computed in SQL and in the hub from 
 It reuses the rules of ADR-1010 section 5 unchanged: the span and its parameters (`period`, `from`, `to`, `bucket`, `tz`; `agent_hub.costs.periods`), the half-open span widened to its hour, the buckets, `recorded_since`, the responsible person of section 3, `readable` and the refusals.
 Tokens are attributed to the hour they were requested, not to the task's creation day.
 
-- **Both views at once:** `api` and `subscription` each carry the value, the price per million tokens and, per row of every list, the row's value; `factor` compares them, and `factor_reason` names why there is none (section 2); `totals` holds what both share (tokens, tasks, people, models).
+- **Both views at once:** `api` and `subscription` each carry the value and the price per million tokens, and every row of `series`, `tasks`, `people` and `models` carries both values; `factor` compares them, and `factor_reason` names why there is none (section 2).
+  `api` also names the part of the value spread before `recorded_since` (`spread_micro_usd`) and the cost bases (`bases`); `subscription` also names `cost_micro_usd`, the number of counted subscriptions (`subscriptions`) and of priced ones (`priced_subscriptions`).
+  `totals` holds what both share: `tokens`, `spread_tokens` (the tokens spread before `recorded_since`), `tasks` and `people`; the number of models is `models_count`, apart from `totals`.
 - **A consumption:** a task, a person or a model counts when it has tokens above 0 or an API value above 0 in the span; held time or work-VM resources alone are none.
 - **The orders are the hub's:** `tasks_sort` and `people_sort` (`api`, `subscription`, `tokens`; tasks also `number`, people also `tasks`), `models_sort` (`api`, `subscription`, `tokens`; the unknown model always last), each `<key>_desc|asc`, default `api_desc`, ties by tokens and API value (descending), then the ID.
   The subscription value is proportional to the tokens, so `subscription_*` and `tokens_*` give the same order; both exist so that a client sorts each view by its own key.
-- **Caps are named:** as ADR-1010 (`limits`, `tasks_more`, `people_more`, `models_count`, `tasks_truncated`, `people_truncated`, `models_truncated`); the totals are never cut.
+- **Caps are named:** as ADR-1010 (`limits` with `tasks`, `people`, `models` and `subscriptions`, `tasks_more`, `people_more`, `models_count`, `tasks_truncated`, `people_truncated`, `models_truncated`, `subscriptions_truncated`); the totals are never cut.
 - **The subscription assumptions are shown:** `tiers` lists every tier with a counted subscription or a price in force in the span, in the order of the tier list.
-  Per tier: the number of subscriptions, their active days, the monthly price in force at the end of the span with its `valid_from` (null: no price in force then), how many other prices of the tier were in force in the span (`price_changes`), the cost and its share of `subscription_cost`.
-  `unassigned` holds the counted subscriptions without a tier.
+  Per tier: the number of subscriptions (`subscriptions`), their active days (`active_days`), the monthly price in force at the end of the span (`monthly_price_micro_usd`) with its `price_valid_from` (both null: no price in force then).
+  It also names how many other prices of the tier were in force in the span (`price_changes`), the cost (`cost_micro_usd`) and its share of `subscription_cost` (`share`).
+  `unassigned` holds the number of counted subscriptions without a tier and their active days (`subscriptions`, `active_days`).
   A subscription with a tier but no price of it in force at any time of its active time is left out of the cost and named (`tiers_without_price`); a price cleared inside the span is no such case, since the price before it values the time it was in force, although the tier's price at the end of the span is null.
-- **The subscriptions themselves** (`subscriptions`: ID, tier, record created, active days, cost, whether it is counted by its use mirror, by served sessions or both, `owner_id` and `pool`) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
+- **The subscriptions themselves** (`subscriptions`, most cost first, at most 1 000) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
+  Each names `subscription_id`, `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by` (`use` when the rule of section 3 releases it, `served`, or `both`), `owner_id` and `pool`.
   `owner_id` is the record's owner while the owner is an active member of the organization, else null whenever its owner is no active member of the organization, and in the settings answers also for a record that no longer exists.
   Such an owner is for example an operator whose pool reaches the organization, or the owner of a record that served its sessions and who never was a member or left (also an operator whose pool no longer reaches it).
-  `pool` is whether the operator's pool reaches the organization through it under the rule of section 3, as `use.pool` of the shared list says it.
+  `pool` is whether the operator's pool reaches the organization through it under the rule of section 3.
   A record counted because its use mirror names the organization always has its `owner_id`: the rule of section 3 counts it only while its owner is an active member.
-  These are the facts the list of shared subscriptions already shows a member of an organization a record is released to (`owner_id` and `use.pool`, ADR-754 and ADR-788); the hub sends no name, no account and not whether a record is its owner's primary one.
+  `pool` is the fact `use.pool` of the list of shared subscriptions shows (ADR-788); `owner_id` follows the membership alone and so goes one step further than that list.
+  A pool record of an operator who is an active member carries both its `owner_id` and `pool: true` here, while the list names no owner for a record that only the pool makes usable (`owner_shown()`, ADR-754); the admin reads that member's name in the organization's member list anyway.
+  The hub sends no name, no account and not whether a record is its owner's primary one.
 - **The remaining assumptions** are a sorted list of codes the clients translate (`assumptions`); the always-present ones describe the method, the conditional ones appear only when they apply to the span:
   - always: `month_is_30_days`, `api_value_excludes_compute`, `subscription_value_spread_by_tokens`, `all_tokens_denominator`, `tier_assigned_by_admin`, `active_until_span_end`, `removed_subscriptions_not_counted`, `shared_subscription_full_cost`, `pool_token_files_not_counted`, `rounding_per_part`, `view_only_not_counted`;
   - `view_only_not_counted` names that a subscription only to look at (not released for the organization by the rule of section 3, never serving one of its sessions in the span) is not counted;
@@ -148,7 +154,9 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
 
 **Who sees what.**
 Every active member sees every figure of the organization, as ADR-1010 section 5; a task of a workgroup the caller does not read is listed with `readable: false`.
-The hub sends user and subscription IDs, never names: the clients name people from the member list, a subscription by its owner (`owner_id`, from the member list) and its ID (`shared-` and the last eight characters, as ADR-703), and the caller's own records by the name the caller's client can open.
+The hub sends user and subscription IDs, never names; both clients name people from the member list.
+The web client names a subscription by its owner from the member list (`owner_id`), as "Operator pool" (`pool`) or as "No active member of the organization", and shows no part of its ID: the copy control gives the ID on request only.
+The agent tool prints each subscription with its `label` (`shared-` and the last eight characters of its ID, as ADR-703) and its owner's member name (`owner_name`, null without an owner).
 The monthly prices per tier are shown to every member: they are the assumptions the subscription value rests on.
 
 ### 6. The feature switch
@@ -161,11 +169,13 @@ The settings tables are not behind the switch in the database (the migration alw
 
 ### 7. Web and agent tool
 
-- Web: an "AI value" view of the cost monitoring (`/o/:org/costs/value`, the full lists on their own sub-pages, calm pages E-70) with the view switch "API value" / "Subscription value".
-  It shows the headline figures of the chosen view, the comparison of both prices per million tokens and the factor, the course per bucket, the top tasks, people and models, the tiers with their prices and active days and the assumptions as translated sentences.
-  For an admin it also offers the editor of the prices and of the tier of each subscription.
+- Web: the page "AI value" (`/o/:org/costs/value`, calm pages E-70) with a navigation entry of its own right after "Costs", shown also while `cost_monitoring` is off, and the view switch "Subscription value" / "API value" (the subscription value first, the default).
+  The overview shows the headline figures of the chosen view, the comparison of both prices per million tokens, the factor or the hub's reason, the top people and tasks, and on request the models and the course per bucket; the full lists of tasks, people and models are sub-pages of their own.
+  The sub-page of the assumptions shows the tiers with their prices and active days and the assumptions as translated sentences, and offers an admin the editor of the prices per tier.
+  The sub-page of the counted subscriptions lists them for an admin, who chooses the tier of each there.
   Its API value headline and its API value per model show the computed token costs of the cost monitoring once more: a kept overlap, recorded with the owner's order of 2026-12-14 as its reason in [ADR-642](642-every-view-in-one-place.md) §6; while `cost_monitoring` is on, the pages link to the cost pages.
-- Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer as it is; `agent-platform costs value-settings --org <org> [--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...` writes the settings.
+- Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer with only what a reader needs beside it (`labels`, `headline`, the member names, the `label` and `owner_name` of a subscription).
+  `agent-platform costs value-settings --org <org>` without options reads the stored settings, and with `[--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...` writes them.
 
 ## Consequences
 
