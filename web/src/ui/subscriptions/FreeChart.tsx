@@ -6,6 +6,7 @@
 // the switch "Fable" of the page; the page reads the summary with the window of the chosen range and its lead step,
 // again when the range changes and every `REFRESH_MS` (`useSummary`), and shows "loading" here until the course of the
 // chosen range is there.
+import '../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
 import type { ChartData } from '../../core/monitoring/series';
 import { providerName } from '../../core/subscriptions/subscriptions';

@@ -192,6 +192,21 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the models of the catalog and of the withheld ones (the hub lists at most 256 each, ADR-641)',
   },
+  // how a task is handled (ADR-1012)
+  'src/ui/composer/HandlingChoice.tsx': {
+    count: 1,
+    reason: 'the three ways a task is handled (to-do, one session, orchestrator session: a closed list)',
+  },
+  'src/ui/screens/tasks/HandlingFilter.tsx': {
+    count: 1,
+    reason: 'native <option>s of the three ways a task is handled',
+  },
+  'src/ui/screens/task-handling/TaskHandlingScreen.tsx': {
+    count: 2,
+    reason:
+      "the three model fields of the organization's setting and the native <option>s of the models of the catalog " +
+      '(the hub lists at most 256, ADR-641)',
+  },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
     reason:
@@ -387,6 +402,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
+  'src/ui/screens/messages/MessagesScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
+  },
   'src/ui/analysis/AnalysisButton.tsx': {
     count: 2,
     reason: 'native <option>s of the writable workgroups and of the four period presets (ADR-097 section 6)',
@@ -519,6 +538,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
+  },
+  // milestones (ADR-1049 section 9)
+  'src/ui/milestones/TaskMilestones.tsx': {
+    count: 1,
+    reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',
+  },
+  'src/ui/screens/milestones/MilestoneForm.tsx': {
+    count: 3,
+    reason:
+      'native <option>s of the form: the scopes the person may create in (the organization and the workgroups they ' +
+      'write), the zones of the zone database (a closed list) and the responsible candidates (the org members, ' +
+      'complete by design, ADR-086 section 2)',
+  },
+  'src/ui/screens/milestones/MilestoneScreen.tsx': {
+    count: 2,
+    reason:
+      'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
+      'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
   },
   'src/ui/screens/pulls/PullsScreen.tsx': {
     count: 1,

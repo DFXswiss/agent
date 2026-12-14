@@ -511,6 +511,12 @@ def _recheck(connection: Connection, item: _Checked) -> StoredEvent | None:
     return _replayed(item.header, item.event, found[1], found[2])
 
 
+ROUTED_KINDS = frozenset({"milestone.profile", "milestone.item"})
+"""Kinds only their own route stores (`append_events(routed=True)`): the title, goal and checklist texts of a
+milestone, which need the finer right of a manager or a contributor (ADR-1049 sections 2 and 5) that the kind matrix -
+`org_member` in the org scope, `wg_write` in the wg scope - cannot express. No generic way into `hub.event` takes
+them."""
+
 _state: dict[str, frozenset[str]] = {}
 
 
@@ -554,8 +560,13 @@ def append_events(
     notify: Sequence[bool] | None = None,
     origin_seqs: Sequence[int] | None = None,
     created_tasks: Mapping[str, str] | None = None,
+    routed: bool = False,
 ) -> list[StoredEvent]:
     """Check and store `events` of `author` atomically in the caller's transaction (module docstring).
+
+    `routed`: the caller is the one route of the kinds of `ROUTED_KINDS` and has checked the finer right the kind
+    matrix cannot express; every other caller - `POST /v1/events`, the events beside an org log batch, a device outbox
+    push, the areas - gets such an event refused as `kind_not_allowed` before anything is stored or replayed.
 
     `logs` maps an org ID to the verified log to check against instead of the stored one (the orgs area passes the
     log after its batch, whose entries are stored in the same transaction); the call is then restricted to these orgs
@@ -580,6 +591,8 @@ def append_events(
     try:
         for index, (event, flag) in enumerate(zip(events, flags, strict=True)):
             header = event_format.check_header(require_keys(event, EVENT_KEYS)["header"])
+            if header["kind"] in ROUTED_KINDS and not routed:
+                raise HubError("kind_not_allowed")
             if header["author"] != author:
                 raise HubError("forbidden")
             if flag and header["kind"] not in NOTIFY_ALLOWED:

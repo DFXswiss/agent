@@ -3,6 +3,7 @@
 // person. Each row is the hub's row as it is: the person by name with the link to the person's page, the task by its
 // number and title with the link to its tab "Consumption" where the caller reads it, the real and the computed amount
 // apart and labeled, the hub's share as a bar and the hub's number of tasks. The order is the hub's.
+import '../../../core/i18n/lazy/costs';
 import { useCallback, useMemo } from 'react';
 import { SORT_KEY } from '../../../core/calm/query';
 import { formatCompact, formatNumber } from '../../../core/i18n';

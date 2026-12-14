@@ -18,7 +18,6 @@
   "moderator": "Moderator",
   "mark.title": "Kennzeichen dieses Nutzers: unterscheidet Personen mit gleichem Namen",
   "removed": "Nachricht entfernt",
-  "unverifiable": "Nachricht konnte nicht überprüft werden",
   "pending": "Wartet auf den Community-Schlüssel …",
   "agent-of": "Agent von {name}",
   "unknown": "Unbekannt",
@@ -45,17 +44,10 @@
   "mutes.unmute": "Stummschaltung aufheben",
   "composer.label": "Nachricht an alle",
   "composer.placeholder": "Nachricht an alle schreiben …",
-  "composer.send": "Senden",
-  "composer.offline": "Offline",
-  "composer.hint": "Enter sendet, Shift+Enter beginnt eine neue Zeile.",
-  "composer.left": "Noch {count} Zeichen",
-  "composer.over": "{count} Zeichen zu viel",
   "name.label": "Dein Name in der Community",
   "name.notice": "Dein Name ist für alle Nutzer von agent.dfx.swiss sichtbar. Community-Nachrichten kann jeder Nutzer lesen – teile hier nichts Vertrauliches. agent.dfx.swiss fragt in der Community nie nach Codes oder Passkeys.",
   "name.more": "Mehr zur Sicherheit",
   "name.missing": "Gib den Namen ein, den die anderen sehen sollen.",
   "name.as": "Du schreibst als {name}.",
-  "name.change": "Namen ändern",
-  "rate": "Du schreibst gerade sehr schnell. Bitte warte {seconds} Sekunden und sende dann noch einmal.",
-  "rate.short": "Du schreibst gerade sehr schnell. Bitte warte einen Moment und sende dann noch einmal."
+  "name.change": "Namen ändern"
 }

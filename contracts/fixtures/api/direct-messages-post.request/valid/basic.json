@@ -1,0 +1,23 @@
+{
+  "message": {
+    "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "01930020-0000-7000-8000-000000000020",
+      "org": "01930001-0000-7000-8000-000000000001",
+      "author": "01930010-0000-7000-8000-000000000010",
+      "to": "01930011-0000-7000-8000-000000000011",
+      "reply_to": "",
+      "ts": "2026-12-12T15:30:00.123Z",
+      "keys": {
+        "01930010-0000-7000-8000-000000000010": "k8gP3EYRh2rF790O2h8KKpAfvOni7I1T5QgoAe38u1qa9FZqdRSv2UDcForjIwzCA3ZGEzr5RrJT3KAZXMp_B397yu38lCtPn1ATCIJNWxM",
+        "01930011-0000-7000-8000-000000000011": "S9PgxFJxVC25m2qr0bHjhzhxfTuTIxsAU4mbJwIPw2TG3yA2HK_n7nAblqNkHS2uUg51tyL26SuH5fmsuUvS-rH1i80MIL9zsSp83dTEOUM",
+        "01930012-0000-7000-8000-000000000012": "PswCsPuN9AvhtU7PglM4VRtXZbgd2TKiNghpIKY1pRJSUta8F3Munf5DdpRykR82t0OuYxhQdIO_X2bQrTQAH7j9cJx8S31CdqboCU_uhtw"
+      },
+      "salt": "H-uKo3lPoz_dZRLspPG6zXOnEBYgr3kC0ztA_r9iZZE",
+      "nonce": "wPtiGXfCzCPT9owd"
+    },
+    "ct": "WIchXTnftfEIZnYLpSl6NzETrrOM_ZLYWX2hNAp3HN-3e6pd3cRUcgJk",
+    "sig": "97w_lZ8ouyX8w1g0jmLoFLHhtQV9R9Crvwg0KrZQDTj385gbhKdB35dTlAvTRRRGB-ZMjzjylEjPmEnBT3xoAA"
+  }
+}

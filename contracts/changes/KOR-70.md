@@ -7,7 +7,8 @@ ADR-027 section 3 (additive); design: ADR-093 (workgroup VMs move to the current
   `workspace_incomplete`, `capacity`, `switch_failed`; optional `session_id`; `since`); `context_reason` gains
   `golden_switch`.
 - `outbox/objects.json` `body_vm_state`: optional `upgrade` (`vm_upgrade` or `null`; absent = unchanged) and
-  `replaced_by` (`vm_id`, never `null`). A runner sends them only to a hub whose desired state names `vm_switch`.
+  `replaced_by` (`vm_id`, never `null`).
+  A runner sends them only to a hub whose desired state names `vm_switch`.
 - `api/objects.json` `vm_load`: optional `golden_version` and `upgrade` (`GET /v1/workgroups/{wg}`).
 - `api/device-state.response.json`: optional `vm_switch` (`[vm_id]`, at most 1000).
 - New endpoint (`api/INDEX.json`, owner KOR-70, `tests/platform/contracts/spec/endpoints-kor70.json`):

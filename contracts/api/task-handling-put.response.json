@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-handling-put.response.json",
+  "title": "PUT /v1/tasks/{task}/handling response",
+  "description": "The task row after the change (ADR-1012 section 1).",
+  "type": "object",
+  "properties": {
+    "task": {
+      "$ref": "objects.json#/$defs/task_row"
+    }
+  },
+  "required": [
+    "task"
+  ],
+  "additionalProperties": false
+}

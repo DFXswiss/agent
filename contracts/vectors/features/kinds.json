@@ -6,6 +6,8 @@
     "resolution.profile": "work_management",
     "type.profile": "work_management",
     "topic.key": "work_management",
+    "milestone.profile": "milestones",
+    "milestone.item": "milestones",
     "task.worklog": "work_management"
   },
   "resync": {
@@ -17,6 +19,8 @@
       "mac.state",
       "member.name",
       "member.profile",
+      "milestone.item",
+      "milestone.profile",
       "operation.params",
       "operation.result",
       "org.profile",
