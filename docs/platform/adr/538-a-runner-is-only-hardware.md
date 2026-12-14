@@ -256,7 +256,7 @@ sentence names devices of an organization itself, that sentence holds.
   relay also carries the keys and logins of the provider families `openai` and `google` (credential kinds
   `openai_api_key`, `openai_subscription`, `google_api_key`, `google_subscription`, sealed only to the central
   executor), for the agent programs Codex and the Antigravity CLI `agy`.
-  There is no exception to E-62: the runner
+  There is no exception to E-62 (for `openai` replaced by decision A of 2026-12-14, next bullet): the runner
   never opens, checks, stores or provisions them, and their check, login and renewal are device requests of the
   central executor (section 2).
   They plug into the relay's interface per provider family (section 3a, pull request

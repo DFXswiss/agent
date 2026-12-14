@@ -3491,7 +3491,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-81"></a>
 
-### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang nur über das zentrale Relay
+### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang über das zentrale Relay (für OpenAI seit 2026-12-14 auch direkt)
 
 - **Datum:** 2026-12-12
 - **Regel:** (owner decision 12.12.2026, Pull Request #1027)
@@ -3500,6 +3500,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Runner-Gerät.
      Sie trägt das zentrale Modell-Relay von ADR-538 §3 (Paket P3); der Runner öffnet, prüft,
      speichert und liefert sie nie.
+     *Für OpenAI ersetzt durch Entscheid A vom 2026-12-14 (Nachtrag unten, [E-78](#e-78) Nachtrag), bis P6 von ADR-538; für Google gilt Punkt 1 weiter.*
   2. **Weitere Agentenprogramme.**
      Neben Claude Code sind **Codex** (OpenAI) und die **Antigravity CLI `agy`**
      (Google, Modell Gemini 4 Neon) erlaubte Agentenprogramme.
@@ -3521,7 +3522,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** die Entscheide 1–7 des Auftraggebers vom 12.12.2026, wie sie der Auftrag des Pull Requests #1027
   festhält (oben sinngleich wiedergegeben).
 - **Bezug:** **Ändert** [§4 Punkt 1](#k-4-b1) (Claude Code nicht mehr einzige Agentensoftware) und erfüllt
-  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
+  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme für `google`; für `openai` erweitert Entscheid A (Nachtrag vom 2026-12-14, [E-78](#e-78) Nachtrag) die offene Abweichung bis P6 von ADR-538; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
   Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
 - **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
   #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3
