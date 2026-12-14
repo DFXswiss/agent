@@ -5,6 +5,7 @@
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
 // of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
 // (`stacked`).
+import '../../core/i18n/lazy/monitoring';
 import { type ChartData, lastValue } from '../../core/monitoring/series';
 import { sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';

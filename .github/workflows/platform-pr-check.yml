@@ -1,9 +1,11 @@
 # The required check of every pull request (.github/pr-guard.json, ADR-863): auto-merge (ADR-695) merges a pull request
 # only when each workflow `lifecycle.required_workflows` names has a green run for the head; no guard or lifecycle
 # sets Ready here any more (ADR-871 phase 3). It checks out the head without credentials and checks that the
-# repository's JSON configuration files parse, in seconds; the light check of the change itself is platform-static.yml
-# (its paths). The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an
-# explicit manual start.
+# repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
+# over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
+# changes only Markdown), in seconds; the light check of the change itself is platform-static.yml (its paths). The
+# heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual
+# start.
 #
 # No CI before Review 1 (ADR-902, CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own.
 # The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1 comment names its current head (a
@@ -95,3 +97,5 @@ jobs:
             python3 -I -m json.tool "$file" > /dev/null || { echo "::error file=$file::not valid JSON"; status=1; }
           done < <(find .github .agent -name '*.json' -print0 2>/dev/null)
           exit "$status"
+      - name: The Markdown files keep one sentence per line (ADR-1040)
+        run: python3 -I scripts/check_markdown.py
