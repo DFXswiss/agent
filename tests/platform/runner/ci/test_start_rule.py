@@ -26,9 +26,9 @@ from .test_controller import NEW, FakeLink, _controller, _statuses, _tick, tick_
 MIXED = json.dumps(
     {
         "checks": [
-            {"name": "lint", "kind": "light", "command": "make lint"},
-            {"name": "suite", "kind": "heavy", "command": "pytest", "size": "large"},
-            {"name": "e2e", "command": "npm run e2e"},  # no kind: heavy
+            {"name": "lint", "kind": "light", "command": "make lint", "cpus": 4},
+            {"name": "suite", "kind": "heavy", "command": "pytest", "cpus": 8},
+            {"name": "e2e", "command": "npm run e2e", "cpus": 4},  # no kind: heavy
         ]
     }
 ).encode()
@@ -207,7 +207,7 @@ def test_the_manual_command_starts_a_heavy_check_for_exactly_that_head(tmp_path:
     assert sorted(_started(link)) == [(7, SHA, "lint"), (7, SHA, "suite"), (8, SHA, "lint")]
     started = link.ops("check")[-1]
     assert started["key"].startswith(f"{REPO}#7@{SHA}/")
-    assert started["check"]["size"] == "large"
+    assert started["check"]["cpus"] == 8
     assert ("pending", "queued") in _statuses(github, "agent/suite")
     assert "ci.order number=7 checks=1" in logs
     _tick(control)
@@ -379,7 +379,7 @@ def test_a_held_heavy_check_queues_again_after_a_restart(tmp_path: Path, draft: 
     head's archive) instead of staying `pending` for ever, and starts once the Review 1 comment exists - once."""
     control, link, github, _clock, _logs, orders = _mixed(tmp_path)
     link.first = {SHA: False}
-    link.fits = {"standard": False}  # the light check of the pull request that is no draft stays queued as well
+    link.fits = {4: False}  # the light check of the pull request that is no draft stays queued as well
     github.open = [Pull(7, SHA, "develop", draft=draft)]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     _tick(control)
@@ -476,7 +476,7 @@ def test_a_command_starts_a_light_check_queued_and_paused_on_an_unlabelled_draft
     """Post-merge Review 1 of #895, defect 1 (queued): `lint` is queued on a pull request that then becomes a draft
     without the label `ci` (paused); `/agent-ci run <sha> lint` starts it."""
     control, link, github, _clock, _logs, orders = _mixed(tmp_path)
-    link.fits = {"standard": False}
+    link.fits = {4: False}
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)
     github.open = [Pull(7, SHA, "develop", draft=True)]
@@ -642,7 +642,7 @@ def test_a_restart_does_not_attribute_a_draft_whose_light_checks_are_only_paused
     started, not ordered); after a restart the draft is not attributed and its archive is not fetched (ADR-889 rule 1);
     the orphan stays in the ledger until the label later starts the check."""
     control, link, github, _clock, logs, _orders = _mixed(tmp_path)
-    link.fits = {"standard": False}
+    link.fits = {4: False}
     github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
     _tick(control)
     github.open = [Pull(7, SHA, "develop", draft=True)]
@@ -760,7 +760,7 @@ def test_a_restart_keeps_what_a_command_ordered_and_how_often_a_check_was_stoppe
     """The ledger keeps `ordered` and `attempts`: a light check a command ordered on an unlabelled draft stays ordered
     after a restart, and a stopped light check starts after a restart under its new key."""
     control, link, github, _clock, _logs, orders = _mixed(tmp_path)
-    link.fits = {"standard": False}
+    link.fits = {4: False}
     github.open = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "develop", draft=True, labels=("ci",))]
     orders.append(Order(1, 7, SHA, ("lint",), WALL + 1))
     _tick(control)
@@ -1069,7 +1069,7 @@ def test_a_head_with_heavy_checks_only_is_followed_without_a_run(tmp_path: Path)
     """A definition without `kind` (every check heavy, as a private tools repository has it): the head is followed,
     nothing runs and no status is written until a person orders a check."""
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
-    github.files["develop"] = json.dumps({"checks": [{"name": "suite", "command": "pytest"}]}).encode()
+    github.files["develop"] = json.dumps({"checks": [{"name": "suite", "command": "pytest", "cpus": 4}]}).encode()
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)
     _tick(control)
@@ -1141,13 +1141,13 @@ def test_an_unknown_kind_is_refused() -> None:
     from agent_runner.ci.definition import DefinitionError  # noqa: PLC0415
 
     with pytest.raises(DefinitionError) as refused:
-        parse(b'{"checks": [{"name": "a", "command": "x", "kind": "medium"}]}')
+        parse(b'{"checks": [{"name": "a", "command": "x", "kind": "medium", "cpus": 4}]}')
     assert refused.value.pointer == "/checks/0/kind"
 
 
 def test_a_queued_light_check_waits_when_its_pull_request_becomes_an_unlabelled_draft(tmp_path: Path) -> None:
     control, link, github, _clock, _logs, _orders = _mixed(tmp_path)
-    link.fits = {"standard": False}
+    link.fits = {4: False}
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)
     github.open = [Pull(7, SHA, "develop", draft=True)]

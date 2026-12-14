@@ -4,9 +4,11 @@
 line and the comment when one is given (`answer_text`, the same text the web client sends).
 
 `task wait` blocks, reading the chat after a position as `task follow` does, until the task no longer works (`idle`,
-`closed`, `failed`, `waiting`) - an idle or waiting task with a prompt still in its queue still works - or its time
-is up, and answers once: state, reason, the last answer, the pull request addresses the task's sessions and operations
-named, `timed_out`, `prompt_pending` and `next_after`.
+`closed`, `failed`, `waiting`) - an idle or waiting task with a prompt still in its queue still works, and so does one
+whose main session's final message of the turn that just ended has not reached the hub yet (at most
+`ANSWER_GRACE_S`) - or its time is up, and answers once: state, reason, the last answer of a main session (never a
+subagent's), the pull request addresses the task's sessions and operations named, `timed_out`, `prompt_pending` and
+`next_after`.
 
 Length (HOT-29): no command holds a whole chat. `task show` reads the newest `--limit` chat events (default
 `SHOW_DEFAULT`) from the end and names `next_before`, the `--before` of the older ones; `task wait` reads the chat page
@@ -87,6 +89,10 @@ session runs on (`main_session.model_id`).
 ADR-1012: `task create --handling session|orchestrator` sends the task's handling (`handling` of `POST /v1/tasks`,
 also in the answer; checked and behind the hub's switch `task_handling`, `agent_platform.handling`). The rows of `task
 list` and `task show` name the task's `handling` while the hub has the switch on (`handling.Shown`).
+
+The link of the task: the answers of `task create`, `task prompt` (also `--cancel`), `task follow` and `task wait`, the
+task of `task show` and every row of `task list` carry `url` beside `task_id`, the task's page in the web client
+(`agent_platform.weblinks`).
 """
 
 from __future__ import annotations
@@ -116,6 +122,7 @@ from agent_platform.reader import newest_events, scope_events, scope_pages, scop
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
 from agent_platform.taskkeys import Keys
 from agent_platform.waiting import annotate
+from agent_platform.weblinks import linked, of_task, task_url
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.attachment import MAX_ATTACHMENTS
 from agent_runner.crypto.encoding import parse_time
@@ -134,6 +141,18 @@ WAIT_MAX_S = 3600
 SETTLED = ("idle", "closed", "failed", "waiting")
 WAITING_FOR_ANSWER = ("idle", "waiting")
 """Settled states in which a prompt in the task's queue still starts work (`task_wait`)."""
+ANSWER_GRACE_S = 300
+"""`task wait`: how long a task that waits after a turn is waited for its main session's output of that turn, which can
+reach the hub after the session's state (`turn_ended`)."""
+TURN_GOES_ON = ("tool_use", "pause_turn")
+"""`stop_reason`s of a `session.output` after which the model's turn goes on (the guest records the model's stop
+reason with each assistant message, `agent_guest.transcript`; a message without one counts as final, as an older guest
+writes it)."""
+NO_FINAL_STATES = ("stopped", "suspended", "failed")
+"""States of a main session from which no final message of its turn can come any more: the wait does not hold."""
+TURN_PAGE = 100
+TURN_PAGES = 5
+"""`turn_ended`: the main session's events read per request, and at most this many requests per poll."""
 ANSWER_MAX = 4000
 # HOT-29: the newest chat events `task show` reads without `--limit`; the outputs read per page for the answer
 SHOW_DEFAULT = 200
@@ -322,6 +341,7 @@ def task_create(
         "org_id": org,
         "wg_id": wg,
         "task_id": task,
+        "url": task_url(account, org, task),
         "title": fixed,
         "session_id": session.get("session_id") if isinstance(session, dict) else None,
         "placement": placement,
@@ -338,10 +358,12 @@ def existing_task(account: Account, wg: str, task: str) -> dict[str, Any]:
     row = _task_row(account, task)
     if row["wg_id"] != wg:
         raise PlatformError("hub_refused", hub_error="id_conflict", status=409, task_id=task)
+    org = find_org(account, wg)
     return {
-        "org_id": find_org(account, wg),
+        "org_id": org,
         "wg_id": wg,
         "task_id": task,
+        "url": task_url(account, org, task),
         "state": row.get("state"),
         "session_id": row.get("main_session_id"),
         "existing": True,
@@ -360,15 +382,22 @@ def _task_row(account: Account, task: str) -> dict[str, Any]:
     return cast(dict[str, Any], task_answer(account, task)["task"])
 
 
-def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
-    """The row of the task's main session (`main_session_id` among `sessions`), None without one."""
+def _main_item(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The entry `{session, usage, transitions}` of the task's main session (`main_session_id` among `sessions`), None
+    without one."""
     wanted = answer["task"].get("main_session_id")
     sessions = answer.get("sessions")
     for item in sessions if isinstance(sessions, list) else []:
         session = item.get("session") if isinstance(item, dict) else None
         if isinstance(session, dict) and wanted is not None and session.get("session_id") == wanted:
-            return session
+            return cast(dict[str, Any], item)
     return None
+
+
+def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The row of the task's main session (`_main_item`), None without one."""
+    item = _main_item(answer)
+    return None if item is None else cast(dict[str, Any], item["session"])
 
 
 def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
@@ -500,7 +529,12 @@ def send_prompt(
         # under the task's locks (`409 orchestrator_unavailable`, reason `not_running`; ADR-706)
         request["running_only"] = True
     answer = account.call("POST", f"/v1/tasks/{segment(task)}/prompts", request)
-    found = {"task_id": task, "scope_seq": answer.get("scope_seq"), "session_id": answer.get("session_id")}
+    found = {
+        "task_id": task,
+        "url": task_url(account, org, task),
+        "scope_seq": answer.get("scope_seq"),
+        "session_id": answer.get("session_id"),
+    }
     listed = [{key: ref[key] for key in ("object", "name", "type", "bytes")} for ref in refs]
     return str(cast(dict[str, Any], event["header"])["id"]), {**found, "attachments": listed}
 
@@ -517,7 +551,11 @@ def task_attachment(account: Account, task: str, object_id: str, output: str) ->
     refs = [ref for event in prompts for ref in event.get("body", {}).get("attachments", [])]
     for ref in refs:
         if ref.get("object") == _id(object_id):
-            return {"task_id": task, **attachments.download(account, (org, wg), ref, output)}
+            return {
+                "task_id": task,
+                "url": task_url(account, org, task),
+                **attachments.download(account, (org, wg), ref, output),
+            }
     raise PlatformError("not_found")
 
 
@@ -641,6 +679,12 @@ def undelivered(value: object) -> dict[str, str] | None:
 
 
 def task_queue(account: Account, task: str) -> dict[str, Any]:
+    """`task queue`: `queued` with the task's link (`weblinks.of_task`)."""
+    queue = queued(account, task)
+    return {"task_id": task, **of_task(account, task), "prompts": queue["prompts"], "withdrawals": queue["withdrawals"]}
+
+
+def queued(account: Account, task: str) -> dict[str, Any]:
     """The task's waiting prompts in delivery order and its withdrawals (module docstring)."""
     answer = account.call("GET", f"/v1/tasks/{segment(_id(task))}/queue")
     if not isinstance(answer.get("prompts"), list):
@@ -658,21 +702,24 @@ def task_queue(account: Account, task: str) -> dict[str, Any]:
 
 
 def prompt_withdraw(account: Account, task: str, event: str) -> dict[str, Any]:
-    """Withdraws the waiting prompt `event` of the task (only its author may)."""
+    """Withdraws the waiting prompt `event` of the task (only its author may); the task's row is read first, for the
+    link of the answer, so a failed read sends nothing."""
     path = f"/v1/tasks/{segment(_id(task))}/prompts/{segment(_id(event))}/withdraw"
+    org = find_org(account, str(_task_row(account, task)["wg_id"]))
     state = account.call("POST", path, {}).get("state")
     if state not in WITHDRAW_STATES:
         raise PlatformError("hub_refused", reason="response_invalid")
-    return {"task_id": task, "event_id": event, "state": state}
+    return {"task_id": task, "url": task_url(account, org, task), "event_id": event, "state": state}
 
 
 def _open(account: Account, org: str, wg: str, item: object, ring: KeyRing) -> dict[str, Any] | None:
-    """The verified event as `{id, seq, kind, author, ts, task, body|locked}`, or None if it does not verify or
-    belongs to another scope (`eventio.open_item`)."""
+    """The verified event as `{id, seq, kind, author, ts, task, session, body|locked}` (`session`: the session that
+    wrote it, null for a person's event), or None if it does not verify or belongs to another scope
+    (`eventio.open_item`)."""
     opened = open_item(account, org, (WG, wg), item, ring=ring)
     if opened is None:
         return None
-    found = {key: opened[key] for key in ("id", "seq", "kind", "author", "ts", "task")}
+    found = {key: opened[key] for key in ("id", "seq", "kind", "author", "ts", "task", "session")}
     return {**found, "locked": True} if opened.get("locked") else {**found, "body": opened["body"]}
 
 
@@ -733,6 +780,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     return {
         "task": {
             **{key: row.get(key) for key in keys},
+            "url": task_url(account, org, task),
             "model_id": model_of(row.get("model_id")),
             **Shown(account).of(row),
             **combination_of(row),
@@ -850,6 +898,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
     tasks = [
         {
             "task_id": row.get("task_id"),
+            **linked(account, org, row),
             "org_id": org,
             "wg_id": wg,
             "state": row.get("state"),
@@ -915,6 +964,7 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
     chat = annotate(account, (org, wg, task), events, None)
     return {
         "task_id": task,
+        "url": task_url(account, org, task),
         "state": now.get("state"),
         "next": task_next(now),
         "events": chat,
@@ -934,14 +984,18 @@ def _strings(value: object) -> list[str]:
     return []
 
 
-def task_outputs(account: Account, place: tuple[str, str, str]) -> Iterator[dict[str, Any]]:
-    """The opened and verified `session.output` events of the task `place` = (org, wg, task), newest first, read
-    from the end of the chat `OUTPUT_PAGE` at a time (HOT-29: the newest answer of a long task costs one request)."""
+def task_outputs(account: Account, place: tuple[str, str, str], session: str | None = None) -> Iterator[dict[str, Any]]:
+    """The opened and verified `session.output` events of the task `place` = (org, wg, task) - of its session
+    `session` alone when given (the hub filters by it) -, newest first, read from the end of the chat `OUTPUT_PAGE` at
+    a time (HOT-29: the newest answer of a long task costs one request)."""
     org, wg, task = place
     ring = account.keys(org)
+    query = {"kinds": "session.output", "task": task}
+    if session is not None:
+        query["session"] = session
     before: int | None = None
     while True:
-        tail = newest_events(account, wg, {"kinds": "session.output", "task": task}, OUTPUT_PAGE, before)
+        tail = newest_events(account, wg, query, OUTPUT_PAGE, before)
         yield from reversed(_opened(account, place, tail.items, ring)[0])
         if tail.next_before is None:
             return
@@ -960,15 +1014,85 @@ def _pulls(account: Account, place: tuple[str, str, str], ring: KeyRing, items: 
     return max((scope_seq(item) for item in items), default=0)
 
 
+def turn_ended(account: Account, place: tuple[str, str, str], answer: dict[str, Any]) -> bool:
+    """Whether the final message of the last turn of the task's main session (`_main_item` of `answer`, the task's
+    `GET /v1/tasks/{task}`) has reached the hub: an output with text whose `stop_reason` does not hand the turn on
+    (`TURN_GOES_ON`), stored after the session's newest accepted prompt.
+
+    The turn's start is an order, not a time: the guest journals the hook `UserPromptSubmit` `allow` of every accepted
+    prompt in the same transaction as its `prompt_accepted` (`agent_guest.prompts`), and the runner passes the
+    session's records on in journal order, so the session's events in the order the hub stored them say what came after
+    it - no clock of the guest or of the device is compared. The main session's outputs and hooks are read together
+    (the hub filters by the session), from the newest back to that hook: a poll usually costs one request, however many
+    outputs subagents wrote. True as well when no final message can come any more (`NO_FINAL_STATES`), without a main
+    session, and when no such hook is within `TURN_PAGES` pages (an agent program without the hook, or a turn longer
+    than that): then the wait does not hold."""
+    item = _main_item(answer)
+    if item is None or item["session"].get("state") in NO_FINAL_STATES:
+        return True
+    org, wg, task = place
+    ring = account.keys(org)
+    query = {"kinds": "session.output,session.hook", "task": task, "session": str(item["session"]["session_id"])}
+    before: int | None = None
+    for _page in range(TURN_PAGES):
+        tail = newest_events(account, wg, query, TURN_PAGE, before)
+        for event in reversed(_opened(account, place, tail.items, ring)[0]):
+            if event["kind"] == "session.hook":
+                if _turn_start(event.get("body")):
+                    return False
+            elif _text(event) is not None and event["body"].get("stop_reason") not in TURN_GOES_ON:
+                return True
+        if tail.next_before is None:
+            break
+        before = tail.next_before
+    return True
+
+
+def _turn_start(body: object) -> bool:
+    """Whether a `session.hook` body is the hook `UserPromptSubmit` `allow` of an accepted prompt (`turn_ended`)."""
+    return isinstance(body, dict) and bool(body.get("event") == "UserPromptSubmit" and body.get("decision") == "allow")
+
+
+def main_answer(account: Account, place: tuple[str, str, str], answer: dict[str, Any]) -> str | None:
+    """The text of the newest output with text of a main session (`depth` 0 among the sessions of `answer`, the task's
+    `GET /v1/tasks/{task}`) - never a subagent's: of the current main session (`main_session_id`), else of the main
+    sessions before it, the newest first; each read from the end of its own outputs."""
+    current = answer["task"].get("main_session_id")
+    mains: list[str] = []
+    for item in reversed(_objects(answer.get("sessions"))):
+        session = item.get("session")
+        found = session.get("session_id") if isinstance(session, dict) and session.get("depth") == 0 else None
+        if isinstance(found, str):
+            mains.insert(0 if found == current else len(mains), found)
+    for session_id in mains:
+        texts = (value for event in task_outputs(account, place, session_id) if (value := _text(event)) is not None)
+        text = next(texts, None)
+        if text is not None:
+            return text
+    return None
+
+
 def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     """Waits up to `timeout` seconds until the task no longer works (`SETTLED`) and answers once.
 
     The chat is read page by page, from the start and then after the last position (one page held at a time, so the
     length of a task does not matter, HOT-29): `pull_requests` are the GitHub pull request addresses the task's
     sessions and operations created or mentioned (in order, each once; the prompts do not count), `next_after` the
-    position for a later `task follow`. The answer is the text of the newest `session.output` (at most `ANSWER_MAX`
-    characters), read from the end of the chat (`task_outputs`). `timed_out` is true when the time ran out while the
-    task still worked.
+    position for a later `task follow`. The answer is the text of the newest `session.output` of a main session (at
+    most `ANSWER_MAX` characters), read from the end of the main sessions' own outputs (`main_answer`) with the task
+    row the wait read last: a subagent's output is never the answer. `timed_out` is true when the time ran out while
+    the task still worked.
+
+    A task that waits after a turn (`idle`, `waiting`) whose main session's final message of that turn has not reached
+    the hub has not settled either (`turn_ended`): the guest writes one output per assistant message, the last one
+    last, and it can reach the hub after the session's state (2026-12-14: 2 minutes 37 seconds); an earlier text of the
+    same turn, which hands the turn on to a tool, does not end the wait. The turn's start is taken from the order of
+    the main session's events, never from a clock, and a main session that stopped, was suspended or failed does not
+    hold the wait (`NO_FINAL_STATES`). The wait goes on for it at most
+    `ANSWER_GRACE_S` seconds (and never past `timeout`); when that time runs out first, `timed_out` is true, so the
+    caller never takes an earlier text for the last one. A poll costs about two requests while the task works and
+    about five while it is held (the chat after its position, the task row, the queue, the row again and the main
+    session's newest outputs).
 
     A task that waits (`idle`, `waiting`) while a prompt is still in its queue (`task_queue`: routed to a live main
     session and not delivered yet, also one whose withdrawal may still end too late) has not settled: its newest answer
@@ -987,24 +1111,32 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     query = {"kinds": ",".join(CHAT_KINDS), "task": task}
     after = 0
     pulls: list[str] = []
+    grace: float | None = None
     while True:
         for items in scope_pages(account, wg, query, after):
             after = max(after, _pulls(account, place, ring, items, pulls))
-        row = _task_row(account, task)
+        found = task_answer(account, task)
+        row = found["task"]
         pending = False
         if row.get("state") in WAITING_FOR_ANSWER:
-            waiting = bool(task_queue(account, task)["prompts"])
+            waiting = bool(queued(account, task)["prompts"])
             # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
             # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
-            row = _task_row(account, task)
+            found = task_answer(account, task)
+            row = found["task"]
             pending = waiting and row.get("state") in WAITING_FOR_ANSWER
         settled = row.get("state") in SETTLED and not pending
-        remaining = deadline - time.monotonic()
+        # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
+        # starts the grace anew
+        held = settled and row.get("state") in WAITING_FOR_ANSWER and not turn_ended(account, place, found)
+        grace = (time.monotonic() + ANSWER_GRACE_S if grace is None else grace) if held else None
+        settled = settled and not held
+        remaining = (deadline if grace is None else min(deadline, grace)) - time.monotonic()
         if settled or remaining <= 0:
             break
         time.sleep(min(FOLLOW_POLL_S, remaining))
-    answer = next((text for event in task_outputs(account, place) if (text := _text(event)) is not None), None)
-    result: dict[str, Any] = {"task_id": task, "state": row.get("state")}
+    answer = main_answer(account, place, found)
+    result: dict[str, Any] = {"task_id": task, "url": task_url(account, org, task), "state": row.get("state")}
     reason = row.get("state_reason")
     if isinstance(reason, str) and reason:
         result["reason"] = reason

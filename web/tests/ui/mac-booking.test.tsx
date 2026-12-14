@@ -4,6 +4,7 @@
 // shown in words; a reader sees the booking without a control; both languages name every text.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
 import de from '../../src/core/i18n/lazy/wg-settings.de.json';
 import en from '../../src/core/i18n/lazy/wg-settings.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -282,5 +283,147 @@ describe('the booking of a dedicated Mac', () => {
       }
     }
     expect(Object.keys(de).sort()).toEqual(Object.keys(en).sort());
+  });
+
+  it('tells a writer when no agent can take the Mac, and that no price list is in force', async () => {
+    const t = await taskWorld();
+    on(t);
+    const none = { mac_hour_micro_usd: null, minimum_charge_micro_usd: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/mac-booking`, () => ({ ...EMPTY, agents: [AGENTS[2]], ...none }));
+    page(t);
+    expect(await screen.findByTestId('wg-settings.mac.no-agent')).toBeVisible();
+    expect(screen.getByTestId('wg-settings.mac.prices')).toHaveTextContent('nothing (no price list in force)');
+    expect(screen.queryByTestId('wg-settings.mac.book')).toBeNull();
+  });
+
+  it('names an unnumbered subagent and the same task twice, and books the first agent for the minimum', async () => {
+    const t = await taskWorld();
+    on(t);
+    const path = `/v1/workgroups/${t.wg}/mac-booking`;
+    const unnumbered = { ...agent(FIRST, 0), task_number: null, subagent: true };
+    const agents = [unnumbered, agent(SECOND, 42), agent(ELSEWHERE, 42)];
+    t.client.on(`GET ${path}`, () => ({ ...EMPTY, agents }));
+    t.client.on(`POST ${path}`, () => ({ ...EMPTY, agents, booking: booking(FIRST, undefined, 'pending') }));
+    page(t);
+    const choice = await screen.findByTestId('wg-settings.mac.book.agent');
+    expect(
+      within(choice)
+        .getAllByRole('option')
+        .map((item) => item.textContent),
+    ).toEqual(['Task without a number, subagent', 'Task #42', 'Task #42 (2)']);
+    // a form sent with hours outside the hub's range books nothing
+    const hours = screen.getByTestId('wg-settings.mac.book.hours');
+    fireEvent.change(hours, { target: { value: '24.5' } });
+    fireEvent.submit(choice.closest('form')!);
+    expect(t.client.of(`POST ${path}`)).toHaveLength(0);
+    // without a choice: the first agent, for the minimum period
+    fireEvent.change(hours, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('wg-settings.mac.book'));
+    expect(await screen.findByTestId('wg-settings.mac.holder')).toHaveTextContent('Task without a number, subagent');
+    expect(t.client.of(`POST ${path}`).map((call) => call.body)).toEqual([{ session_id: FIRST, hours: 24 }]);
+  });
+
+  it('shows a booking without a holder, one held by an agent that has ended, and a booking not charged', async () => {
+    const t = await taskWorld();
+    on(t);
+    const path = `/v1/workgroups/${t.wg}/mac-booking`;
+    const released = booking(FIRST);
+    const free = {
+      ...released,
+      minimum_charged: false,
+      holders: [{ ...released.holders[0]!, unassigned_at: '2026-12-14T11:00:00.000Z', reason: 'released' }],
+    };
+    t.client.on(`GET ${path}`, () => ({ ...EMPTY, booking: free }));
+    page(t);
+    expect(await screen.findByTestId('wg-settings.mac.holder')).toHaveTextContent('No agent (the Mac stays booked)');
+    expect(screen.getByTestId('wg-settings.mac.minimum-charge')).toHaveTextContent('none (no price list in force');
+    const holder = screen.getByTestId('wg-settings.mac.assign.agent');
+    const offered = within(holder).getAllByRole('option');
+    expect(offered.map((item) => item.getAttribute('value'))).toEqual(['', FIRST, SECOND]);
+    const gone = '0190f000-0000-7000-8000-0000000000a9';
+    t.client.on(`PUT ${path}/holder`, () => ({ ...EMPTY, booking: booking(gone) }));
+    fireEvent.change(holder, { target: { value: FIRST } });
+    fireEvent.click(screen.getByTestId('wg-settings.mac.assign'));
+    const shown = () => screen.getByTestId('wg-settings.mac.holder');
+    await waitFor(() => expect(shown()).toHaveTextContent('An agent that has ended'));
+  });
+
+  it('shows a failure without a booking reason by the error catalog', async () => {
+    const t = await taskWorld();
+    on(t);
+    const path = `/v1/workgroups/${t.wg}/mac-booking`;
+    const { error } = createI18n('en');
+    t.client.on(`GET ${path}`, () => ({ ...EMPTY, booking: booking(FIRST) }));
+    page(t);
+    await screen.findByTestId('wg-settings.mac.state');
+    for (const [refusal, code] of [
+      [new HubError('conflict', 409, { reason: 'unknown_reason' }), 'conflict'],
+      [new HubError('rights_denied', 403), 'rights_denied'],
+    ] as const) {
+      t.client.on(`PUT ${path}/holder`, () => {
+        throw refusal;
+      });
+      fireEvent.change(screen.getByTestId('wg-settings.mac.assign.agent'), { target: { value: SECOND } });
+      fireEvent.click(screen.getByTestId('wg-settings.mac.assign'));
+      await waitFor(() => expect(screen.getByTestId('wg-settings.mac.failed')).toHaveTextContent(error(code).title));
+    }
+  });
+
+  it('shows a failed read in words', async () => {
+    const failing = await taskWorld();
+    on(failing);
+    failing.client.on(`GET /v1/workgroups/${failing.wg}/mac-booking`, () => {
+      throw new HubError('rights_denied', 403);
+    });
+    page(failing);
+    const { error } = createI18n('en');
+    expect(await screen.findByTestId('wg-settings.mac.failed')).toHaveTextContent(error('rights_denied').title);
+    expect(screen.queryByTestId('wg-settings.mac.state')).toBeNull();
+  });
+
+  it('shows a failed read after the end of a booking', async () => {
+    const t = await taskWorld();
+    on(t);
+    const path = `/v1/workgroups/${t.wg}/mac-booking`;
+    let reads = 0;
+    t.client.on(`GET ${path}`, () => {
+      reads += 1;
+      if (reads > 1) throw new HubError('unavailable', 503);
+      return { ...EMPTY, booking: booking(FIRST, '2020-01-01T00:00:00.000Z'), can_end: true };
+    });
+    t.client.on(`POST ${path}/end`, () => ({ booking: { ...booking(FIRST), state: 'ended' } }));
+    page(t);
+    await screen.findByTestId('wg-settings.mac.state');
+    fireEvent.click(within(openActions()).getByTestId('wg-settings.mac.end'));
+    fireEvent.click(await screen.findByTestId('wg-settings.mac.end.dialog.confirm'));
+    const { error } = createI18n('en');
+    expect(await screen.findByTestId('wg-settings.mac.failed')).toHaveTextContent(error('unavailable').title);
+    expect(reads).toBe(2);
+  });
+
+  it('drops an answer or a failure of the read that arrives after the section is gone', async () => {
+    for (const fails of [false, true]) {
+      const t = await taskWorld();
+      on(t);
+      const path = `/v1/workgroups/${t.wg}/mac-booking`;
+      let answer: (value: unknown) => void = () => undefined;
+      let refuse: (reason: unknown) => void = () => undefined;
+      const later = new Promise((resolve, reject) => {
+        answer = resolve;
+        refuse = reject;
+      });
+      t.client.on(`GET ${path}`, () => later);
+      page(t);
+      await waitFor(() => expect(t.client.of(`GET ${path}`)).toHaveLength(1));
+      on(t, false);
+      expect(screen.queryByTestId('wg-settings.mac')).toBeNull();
+      await act(async () => {
+        if (fails) refuse(new HubError('unavailable', 503));
+        else answer({ ...EMPTY });
+        await later.catch(() => undefined);
+      });
+      expect(screen.queryByTestId('wg-settings.mac')).toBeNull();
+      expect(screen.queryByTestId('wg-settings.mac.failed')).toBeNull();
+    }
   });
 });

@@ -16,7 +16,8 @@ null otherwise, and from a hub of an older release). An entry names the task's m
 #<number>`, KOR-52, `agentnames`) and what the hub derives of the
 record for every client (contracts/changes/ATTENTION-STATE.md): the state word `agent_state` with its `since_kind`,
 the `overview` and `situation` of the open task, the `next_action` and the person it `waits_for`; the tool computes
-none of them, and an overview list keeps the items whose `overview` the hub names as that overview.
+none of them, and an overview list keeps the items whose `overview` the hub names as that overview. An entry carries
+the task's link `url` (`agent_platform.weblinks`).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from agent_platform.hub import segment
 from agent_platform.reader import scope_events
 from agent_platform.taskkeys import Keys
 from agent_platform.tasks import open_verified
+from agent_platform.weblinks import task_url
 from agent_runner.crypto.ids import is_uuid7
 
 CATEGORIES = {"needs-decision": "needs_decision", "blocked": "blocked", "working": "working", "done": "done"}
@@ -176,6 +178,7 @@ class Reader:
         wg, task_id, owner = str(task["wg_id"]), str(task["task_id"]), task.get("owner_id")
         found: dict[str, Any] = {
             "task_id": task_id,
+            "url": task_url(self.account, self.org, task_id),
             "wg_id": wg,
             "workgroup": self.names.workgroups.get(wg),
             "owner_id": owner,

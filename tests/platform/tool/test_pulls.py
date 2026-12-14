@@ -317,6 +317,8 @@ def test_list_and_show_with_the_fresh_state(tool: Tool, hub: HubFake, account: U
     ]
     item = listed["links"][1]
     assert (item["org_id"], item["wg_id"], item["task_id"], item["title"]) == (org, wg, task, "Fix the login bug")
+    # every link with the page of its task (`agent_platform.weblinks`)
+    assert [i["url"] for i in listed["links"]] == [f"{hub.origin}/o/{org}/t/{task}"] * 2
     assert (item["session_id"], item["linked_by"], item["details"], item["status_error"]) == (
         first["session_id"],
         None,
@@ -764,7 +766,7 @@ def test_the_hub_chooses_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
 # --- link and unlink ---
 
 
-def test_link_and_unlink(tool: Tool, hub: HubFake, account: User) -> None:
+def test_link_and_unlink(tool: Tool, hub: HubFake, account: User) -> None:  # noqa: PLR0915
     org, wg, _device, task = setup(tool, hub, account)
     other = new_task(tool, wg, "Other")
     code, linked = tool.run("pr", "link", "https://github.com/Octo/Repo/pull/5", "--task", task)
@@ -779,11 +781,13 @@ def test_link_and_unlink(tool: Tool, hub: HubFake, account: User) -> None:
         5,
     )
     assert (link["org_id"], link["wg_id"], link["title"]) == (org, wg, "Fix the login bug")
+    url = f"{hub.origin}/o/{org}/t/{task}"  # the page of the linked task (`agent_platform.weblinks`)
+    assert link["url"] == url
     assert link["details"] == "available"
     assert b"Octo" not in b"".join(hub.bodies)
-    # linked already: reported with its task, never moved
+    # linked already: reported with its task (and its link), never moved
     again = tool.run("pr", "link", "octo/repo#5", "--task", other)[1]
-    assert (again["created"], again["link"]["task_id"]) == (False, task)
+    assert (again["created"], again["link"]["task_id"], again["link"]["url"]) == (False, task, url)
     # the hub found it linked meanwhile (the lookup missed it): its answer names the task that keeps it
     epoch = hub.orgs[org].log.state.epoch(WG, wg)
     tag = crypto.pr_link_tag(crypto.pr_link_key(hub.org_key(org, account, WG, wg)), "octo/repo", 5)
@@ -824,8 +828,10 @@ def test_link_and_unlink(tool: Tool, hub: HubFake, account: User) -> None:
     code, unlinked = tool.run("pr", "unlink", "Octo/Repo#5")
     assert code == 0, unlinked
     assert ([i["task_id"] for i in unlinked["unlinked"]], unlinked["kept"]) == ([task], [])
+    assert [i["url"] for i in unlinked["unlinked"]] == [url]
     kept = tool.run("pr", "unlink", "Octo/Repo#7", "--wg", wg)[1]
     assert (kept["unlinked"], [i["origin"] for i in kept["kept"]]) == ([], ["device"])
+    assert [i["url"] for i in kept["kept"]] == [f"{hub.origin}/o/{org}/t/{other}"]
     assert tool.run("pr", "unlink", "Octo/Repo#5")[1]["error"] == "pr_not_linked"
     assert tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["links"] == []
 
@@ -1025,8 +1031,8 @@ def test_fix_conflicts_chooses_the_task(tool: Tool, hub: HubFake, account: User)
     elsewhere = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--task", other, "--anyway")[1]
     assert (elsewhere["reason"], elsewhere["tasks"]) == ("linked_elsewhere", [task])
     # linked in two workgroups to two tasks: the task must be named
-    team = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
-    second_wg = str(tool.run("wg", "create", "--org", team, "--name", "Research")[1]["wg_id"])
+    team = str(tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["org_id"])
+    second_wg = str(tool.run("wg", "create", "--session-vm-cpus", "4", "--org", team, "--name", "Research")[1]["wg_id"])
     second = new_task(tool, second_wg, "Second")
     device_link(hub, account, second, "Octo/Repo", 5)
     ambiguous = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--anyway")[1]

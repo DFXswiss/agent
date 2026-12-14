@@ -44,6 +44,11 @@ def test_the_judgement_of_the_text_is_kept_and_shown(checkpoints: Checkpoints) -
     # a report that did not judge it keeps what is stored
     assert report(checkpoints, item("checking", reason="pending"))[0] == 200
     assert kept() == [(["section_missing", "title_prefix"], True)]
+    # the codes of the lines of the sections (ADR-702 second amendment, #1184): kept by the widened check
+    lines = ["section_line_missing", "section_line_repeated", "section_line_empty", "section_line_none_reason"]
+    assert report(checkpoints, item("clean", text=lines))[0] == 200
+    assert kept() == [(lines, True)]
+    assert shown()["codes"] == lines
     # fixed: it keeps the rule
     assert report(checkpoints, item("conflict", text=[]))[0] == 200
     assert kept() == [([], True)]

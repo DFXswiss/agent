@@ -7,8 +7,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+from agent_runner import vm_size
 from agent_runner.ci.area import Owner
 from agent_runner.ci.repos import CiConfig, parse
+
+SIZES = sorted(vm_size.catalogue())
+"""Every VM size of the package catalogue (`contracts/vm/packages.json` through `vm_size`): the CI takes each."""
 
 ORG = "0193000c-0000-7000-8000-0000000000c1"
 WG = "0193000c-0000-7000-8000-0000000000c2"
@@ -39,7 +43,6 @@ def config_data(**changes: Any) -> dict[str, Any]:
                 "wg_id": WG,
                 "task_id": FIXED_TASK,
                 "session_id": FIXED_SESSION,
-                "size": "standard",
             }
         ],
     }

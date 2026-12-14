@@ -118,7 +118,7 @@ def test_a_pull_request_shows_every_task_and_session_with_its_role(tool: Tool, h
 
 
 def test_an_unlinked_pull_request_says_so_and_a_person_links_it(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, _device = assign_device(tool, hub, account)
+    org, wg, _device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     shown = tool.run("pr", "show", "Octo/Repo#614", "--no-status")[1]
     assert (shown["links"], shown["involved"]["tasks"], shown["involved"]["platform"]) == ([], [], False)
@@ -133,6 +133,9 @@ def test_an_unlinked_pull_request_says_so_and_a_person_links_it(tool: Tool, hub:
         None,
     )
     assert shown["involved"]["tasks"][0]["state"] == "working"
+    # every entry and task of the involvement with the link of the task's page (`agent_platform.weblinks`)
+    url = f"{hub.origin}/o/{org}/t/{task}"
+    assert (entry["url"], shown["involved"]["tasks"][0]["url"], shown["links"][0]["url"]) == (url, url, url)
     # the state is read through the task of the involvement when nothing else names one
     script(hub, answers())
     assert tool.run("pr", "show", "Octo/Repo#614")[1]["merge_state"] == "conflict"

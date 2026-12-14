@@ -53,7 +53,14 @@ export function open(path: string, answer: Answer, locale: 'en' | 'de' = 'en') {
     })),
   );
   const request = vi.fn(async (_method: string, target: string) => answer(target));
-  const app = { store, tasks: { store, client: { request }, now: () => Date.now() } };
+  // as the session's `tasks` (`core/account/session.ts`): a getter that builds a new object on every access, so a page
+  // that starts its reads anew whenever its context changes would render without end here as in the app
+  const app = {
+    store,
+    get tasks() {
+      return { store, client: { request }, now: () => Date.now() };
+    },
+  };
   const router = createMemoryRouter(PAGES, { initialEntries: [path] });
   const view = render(
     <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>

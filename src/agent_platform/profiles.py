@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -89,7 +90,7 @@ def review_verdicts(account: Account, task: str) -> dict[str, Any]:
                     "result": _result(row),
                 }
             )
-    return {"task_id": task, "items": items, "unverified": found["unverified"]}
+    return {"task_id": task, "url": found["url"], "items": items, "unverified": found["unverified"]}
 
 
 # --- commands ---
@@ -110,7 +111,8 @@ def _delete(account: Account, args: Any, context: Context) -> dict[str, Any]:
 def _task(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if (args.profile is None) == (not args.clear):
         raise PlatformError("invalid_argument", reason="profile_or_clear")
-    return task_profile(account, args.task, args.profile)
+    name = None if args.profile is None else profile_name(args.profile)  # checked before anything is asked
+    return weblinks.first(account, args.task, lambda: task_profile(account, args.task, name))
 
 
 def _verdicts(account: Account, args: Any, context: Context) -> dict[str, Any]:

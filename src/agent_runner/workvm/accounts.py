@@ -96,12 +96,13 @@ def _prefix(prefix: str) -> str:
 
 
 SMALLEST_VM_MIB = 8192
-"""RAM of the smallest work VM (`standard`, `manager.SIZES`)."""
+"""The RAM per slot account: that of a work VM of 4 cores, the work VM pool's (`manager.POOL_CPUS`). It is the unit the
+slot accounts are counted in, unchanged by the sizes in cores (capacity and slots stay as they were)."""
 
 
 def slot_count(physical_mib: int, reserve_mib: int | None) -> int:
-    """The number of slot accounts (ADR-059 addendum 4): as many standard work VMs with their host share as the device's
-    admission could ever admit - the RAM above the host reserve (`reserve_mib`, None: the host's base need,
+    """The number of slot accounts (ADR-059 addendum 4): as many work VMs of 4 cores with their host share as the
+    device's admission could ever admit - the RAM above the host reserve (`reserve_mib`, None: the host's base need,
     `vm.capacity.host_reserve_mib`) times the bounded overcommit (`vm.capacity.MEMORY_OVERCOMMIT`, ADR-364) - at least
     1, at most `MAX_SLOTS` (the range of the pinned ports and the store), so the accounts - isolation units - never
     limit before the free resources do. There is no setting for it. Before 2026-12-03 the overcommit was left out: 61

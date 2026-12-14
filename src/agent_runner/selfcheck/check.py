@@ -89,9 +89,10 @@ OWN_SHARE = 0.9
 LIMIT_COMMAND = ("/usr/sbin/sysctl", "-n", "kern.num_taskthreads")
 REASONS = ("threads", "threads_in_system", "open_files", "open_files_in_system", "processes", "memory")
 RESTART_REASONS = ("threads", "open_files", "memory")
-ASKED_REASONS = ("metrics_stalled", "metrics_stuck")
+ASKED_REASONS = ("metrics_stalled", "metrics_stuck", "vm_class")
 """Restarts another task of the daemon asks for (`ask`): the watchdog of the `metrics` task (`metrics.tasks`), whose
-round hung in a way only a new process clears. They take the same bound and record as the check's own."""
+round hung in a way only a new process clears, and the task `vm-class` (`vm.device_class`), for a new class of the
+device that every new VM must be sized with. They take the same bound and record as the check's own."""
 COUNTED_REASONS = (*REASONS, *ASKED_REASONS)
 """Every reason of `agent_runner_device_self_restarts_total`."""
 RESTART_MEMORY_BYTES = 4 * 1024**3

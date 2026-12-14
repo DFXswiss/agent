@@ -21,6 +21,7 @@ import { type PeopleCounts, PERSON, type PersonCount } from '../../../core/tasks
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { fieldColumn } from '../../../core/tasks/table';
 import { useI18n } from '../../i18n';
+import { useLabeler } from '../../work/TaskName';
 import { topicLabel, usePeopleOf, useTopicsOf } from './tickets';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/ticketing';
@@ -99,10 +100,16 @@ const taskName = (row: TaskRow): string => (typeof row.number === 'number' ? `#$
  */
 export function UnresolvedOpeners({ rows }: { readonly rows: readonly TaskRow[] }) {
   const { t } = useI18n();
+  // work management on: a task by its key where its topic has keys (ADR-906 section 2; WM-06)
+  const labeler = useLabeler(rows[0]?.org_id ?? '');
   if (rows.length === 0) return null;
+  const name = (row: TaskRow): string => {
+    const label = labeler(row);
+    return label !== null && label.kind === 'key' ? label.text : taskName(row);
+  };
   return (
     <p role="alert" className="text-sm text-red-800" data-testid="tasks.group.person.unresolved">
-      {t('ticketing.group.person.unresolved', { tasks: rows.map(taskName).join(', ') })}
+      {t('ticketing.group.person.unresolved', { tasks: rows.map(name).join(', ') })}
     </p>
   );
 }
@@ -227,6 +234,8 @@ export function GroupHeader({
   onToggle,
   person = null,
   shown = count,
+  buttonRef,
+  describedBy,
 }: {
   readonly group: string;
   readonly name: string;
@@ -235,6 +244,10 @@ export function GroupHeader({
   readonly onToggle: () => void;
   readonly person?: PersonCount | null;
   readonly shown?: number;
+  /** The header as the control of a collapsed drop target (WM-06: it holds the focus of a move into the group). */
+  readonly buttonRef?: (node: HTMLElement | null) => void;
+  /** The ID of what the header names besides its own text (a row waiting in the collapsed group). */
+  readonly describedBy?: string;
 }) {
   const { t, locale } = useI18n();
   const text =
@@ -247,9 +260,11 @@ export function GroupHeader({
         });
   return (
     <button
+      ref={buttonRef}
       type="button"
       className="flex min-h-11 w-full min-w-0 items-center gap-2 text-left font-semibold"
       aria-expanded={!collapsed}
+      aria-describedby={describedBy}
       onClick={onToggle}
       data-testid="tasks.group.header"
       data-group={group}
