@@ -1809,6 +1809,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "org.task_handling": {
+        "properties": {
+            "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
+            "executor_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
+            "session_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
+            "default_handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
+        },
+        "required": [],
+    },
     "outbox.rejected": {
         "properties": {
             "origin_seq": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -2281,6 +2290,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.resolutions": {"properties": {}, "required": []},
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
+    "read.org.task_handling": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.topic.key": {"properties": {}, "required": []},
     "read.org.topic.types": {"properties": {}, "required": []},
@@ -3199,6 +3209,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "orchestrator": [{"type": "boolean", "enum": [True]}],
+            "handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}],
         },
         "required": ["origin"],
     },
@@ -3251,6 +3262,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["identity_id"],
+    },
+    "task.handling": {
+        "properties": {"handling": [{"type": "string", "enum": ["todo", "session", "orchestrator"]}]},
+        "required": ["handling"],
     },
     "task.link": {
         "properties": {

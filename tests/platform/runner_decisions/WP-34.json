@@ -1,5 +1,5 @@
 {
-  "ceiling": 16,
+  "ceiling": 18,
   "names": {
     "agent_guest.transcribe": {
       "MAX_SECONDS": "EC-01"
@@ -30,8 +30,12 @@
       "MAX_ATTEMPTS": "TG-14",
       "_retry_at": "TG-14"
     },
+    "agent_runner.telegram.questions": {
+      "CLOSE_ATTEMPTS": "TG-15"
+    },
     "agent_runner.telegram.store": {
-      "OUT_RETAIN_S": "TG-14"
+      "OUT_RETAIN_S": "TG-14",
+      "QUESTION_RETAIN_S": "TG-15"
     }
   },
   "settings": {}
