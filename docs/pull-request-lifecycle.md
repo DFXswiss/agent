@@ -272,7 +272,8 @@ Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md))
 for a task (working mode `auto_merge`) or for one pull request, the platform - not a session and not a model - merges
 that pull request into an allowed base (`develop` by default) once every condition of ADR-695 §3 holds on exactly its
 current head, with the organization's separate merge account.
-It is never on by default.
+It is never on by default for a task or a pull request.
+A repository may switch on the classes of the ADR-695 addendum of 2026-12-14 in its trusted `.github/auto-merge.json`: then a pull request whose every changed file is Markdown, or whose every changed file is a test file, is merged the same way without a setting or a mode, on the same conditions.
 A person still merges every
 release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork and every pull
 request that changes a protected path of ADR-695 §4, this document included.

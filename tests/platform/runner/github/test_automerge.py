@@ -2680,7 +2680,21 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
     assert automerge.change_class(["docs/platform/runbooks/auto-merge.md"], own) == "markdown"
     both = ["tests/platform/hub/automerge/test_decision.py", "web/tests/a.test.ts"]
     assert automerge.change_class(both, own) == "tests"
-    gate = ("CONTRIBUTING.md", "src/agent_platform/guide.md", "images/harness/RULES.md", "tests/platform/pytest.ini")
+    gate = (
+        "CONTRIBUTING.md",
+        "README.md",
+        "DESIGN.md",
+        "PROTOCOL.md",
+        "docs/platform/KONZEPT.md",
+        "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md",
+        "docs/platform/decisions/KOR-72.md",
+        "docs/platform/spec/02-data-model.md",
+        "src/agent_platform/guide.md",
+        "images/harness/RULES.md",
+        "tests/platform/pytest.ini",
+        "tests/platform/hub/conftest.py",
+        "tests/platform/runner/crypto/copy_tool.py",
+    )
     for path in gate:
         assert automerge.change_class([path], own) == "none", path
     assert automerge.change_class(["src/agent_hub/automerge/store.py", "tests/platform/x.py"], own) == "none"

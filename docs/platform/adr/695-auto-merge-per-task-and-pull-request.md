@@ -187,7 +187,8 @@ content-free notice.
      auto-merge is on), the session rules and the guide.
 
    ADR-640 stays as it is: there the owner merges the business agent's tasks, which is that concept's own choice and
-   holds because auto-merge is never on by default.
+   holds because auto-merge is never on by default for a task or a pull request, and the classes of the addendum of
+   2026-12-14 apply only in a repository that names them in its trusted `.github/auto-merge.json`.
 
    The legacy client stays as it is: its skills (`src/agent_cli/skills/`) and the issue coordinator
    (`docs/issue-coordinator.md`) never merge and wait for a merge by a person.
@@ -354,7 +355,7 @@ owner must do to switch it on is in `docs/platform/runbooks/auto-merge.md`.
 
 ## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
 
-The owner decided on 2026-12-14 that two low-risk classes no longer need him: a pull request whose every changed file
+The owner decided on 2026-12-14 that two low-risk classes no longer need a person: a pull request whose every changed file
 is a `.md` file, and one whose every changed file is a test file (unit, integration or e2e test, test fixture,
 snapshot), are merged by this mechanism as soon as the conditions of §3 hold.
 Everything else stays as it is, a pull request that mixes a class with anything else is in no class, and a file in

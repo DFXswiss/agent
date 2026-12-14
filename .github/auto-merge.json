@@ -9,13 +9,21 @@
         "images/**",
         "skills/**",
         "**/SKILL.md",
+        "README.md",
         "CONTRIBUTING.md",
         "REVIEW.md",
         "AGENTS.md",
         "CLAUDE.md",
+        "DESIGN.md",
+        "*PROTOCOL.md",
         "docs/a38.md",
         "docs/a38-guard.md",
-        "docs/local-ci-v1.md"
+        "docs/local-ci-v1.md",
+        "docs/platform/KONZEPT.md",
+        "docs/platform/PLATFORM-DESIGN.md",
+        "docs/platform/adr/**",
+        "docs/platform/decisions/**",
+        "docs/platform/spec/**"
       ]
     },
     "tests": {
@@ -27,9 +35,11 @@
         "e2e/platform/specs/**"
       ],
       "except": [
+        "**/conftest.py",
         "**/*.ini",
         "**/*.config.*",
-        "**/tsconfig*.json"
+        "**/tsconfig*.json",
+        "tests/platform/runner/crypto/copy_tool.py"
       ]
     }
   }

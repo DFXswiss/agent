@@ -89,8 +89,9 @@ The conditions of ADR-695 §3 stay the same.
   paths of a rename, the path of a deletion - must be taken by the same class; a mixed pull request, an empty one and
   one whose list GitHub may have cut are in no class.
 - Write the test patterns from the repository's real conventions; leave out test configuration (`jest.config.*`,
-  `playwright.config.*`, `pytest.ini`, `conftest.py` where it changes how tests run), test workflows and anything that
-  ships.
+  `playwright.config.*`, `pytest.ini`, `conftest.py`), test workflows and anything that ships.
+- Leave out every Markdown file a push deploys or publishes (a handbook, a package's README, legal texts) and every
+  document that sets rules (contribution and review rules, decisions, policies, specifications).
 - The file is a protected path: a person merges every change of it.
   A key the file does not know makes the whole file no classes (fail closed).
 - The pull request's link on the task shows no auto-merge state while its head is in no class; in a class it shows the
