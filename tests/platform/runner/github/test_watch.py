@@ -1117,6 +1117,48 @@ def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+@pytest.mark.parametrize("blocked", ["waiting_prompt", "held_lock"])
+def test_a_notice_the_session_cannot_take_now_is_handed_in_a_later_round(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    """Review 1 of #1156: when the round finds a text that breaks the rule but the session cannot take the notice now -
+    a person's prompt waits for it, or the deliverer's lock of the session is held (`_hand` answers False) - the report
+    still carries the codes, nothing is handed and the text counts as untold; the next round with nothing in the way
+    hands the notice, exactly once."""
+    github = start_github(world=world())
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        kept = watch.memory(r.ok.kit.session_env.context)
+        if blocked == "waiting_prompt":
+            deliverer.wanted.add(sid)  # a person's prompt waits for the session: it comes first
+        else:
+            await deliverer.lock(sid).acquire()  # another delivery holds the session's lock
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]  # judged and reported all the same
+        assert files.prompts == []  # not handed
+        assert kept.text_told == {}  # still untold
+        if blocked == "waiting_prompt":
+            deliverer.wanted.discard(sid)
+        else:
+            deliverer.lock(sid).release()
+        assert await watch.run_once(deliverer) == 1
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert "comment_rules=summary_missing,title_prefix" in text
+        assert len(kept.text_told) == 1
+        assert await watch.run_once(deliverer) == 1
+        assert len(files.prompts) == 1  # handed exactly once
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_pull_request_read_without_its_base_or_its_text_is_not_judged(monkeypatch: pytest.MonkeyPatch) -> None:
     """Step 9 judges only a read that names its base branch and carries its title and text (a batch answer without
     them): otherwise nothing is read, kept or reported."""
