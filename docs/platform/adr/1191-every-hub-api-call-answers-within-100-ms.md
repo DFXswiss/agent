@@ -194,6 +194,15 @@ Texts:
 - [The runbook of the hub's storage](../runbooks/hub-storage.md) (`agent-hub storage-cleanup`, `agent_hub.storage.classes`, a manual step of the operator): a batch that lifts the refuse-change trigger of an archive table or of `hub.row_history` holds a SHARE ROW EXCLUSIVE lock on that table until its commit.
   Meanwhile the hub's own moves into that archive and every kept update of a table with a `hub.keep_row()` trigger wait for it.
   The runbook states the measured wait of such a writer: 18 ms on average, 104 ms at the 99th percentile, at most 1.3 s; the cleanup's own bound of 2 s (`DEFAULT_LOCK_TIMEOUT_MS`) bounds only its wait for the lock, not the wait of the hub's writers.
+- [The runbook of the hub's storage](../runbooks/hub-storage.md) section 4 (`agent-hub storage-reclaim`, `agent_hub.storage.reclaim`, a manual step of the operator while the hub runs): without `--plain` it runs `VACUUM (FULL, ANALYZE)` and holds an ACCESS EXCLUSIVE lock on one table while it copies it, about a minute per GB left.
+  Meanwhile every reader and writer of that table waits, each holding a connection of the hub's pool.
+  The runbook states that a table of a few GB pauses the hub for minutes, that the copy of `context_chunk` takes 40 minutes or more and its waiting requests can use up the pool and stall the whole hub, and that the copy of `row_history` or `context_chunk_removed` blocks the hub's writes to it.
+  Its own bound of 5 s (`DEFAULT_LOCK_TIMEOUT_MS`) bounds only its wait for the lock, during which the requests to that table that come after it wait behind it, not the wait of the hub's requests during the copy.
+- [The runbook of export and restore](../runbooks/export-restore.md) section 4 (`agent-hub rebuild-projections`, `agent_hub.backup.rebuild`, a manual step of the operator while the hub runs): with or without `--check`, its one transaction takes an EXCLUSIVE lock on every table that is not append-only (rebuild.py:118) and holds it for the whole rebuild, the digests of these tables before and after included.
+  Meanwhile every request that writes to one of these tables waits until the transaction ends, without a bound; reads continue.
+  Its own bound of 30 s (`LOCK_TIMEOUT_MS`) bounds only its wait for the locks, during which the writers that come after it wait behind it, not the wait of the hub's requests during the rebuild.
+
+`agent-hub migrate` and `agent-hub restore`, which take table locks as well (the statements of each migration, an ACCESS EXCLUSIVE lock on every hub table for the restore), run while the hub is stopped ([platform-release.md](../runbooks/platform-release.md) steps 4 and 5, [export-restore.md](../runbooks/export-restore.md) section 3), so no request waits for them and they are no place.
 
 Settings of the hub without a text of the specification:
 

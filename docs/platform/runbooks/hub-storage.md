@@ -232,6 +232,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   browsers pauses.
   A table of a few GB pauses the hub for minutes; device pushes and checkpoint uploads are retried by
   the runner.
+  The wait of the hub's readers and writers for such a copy is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - **`context_chunk` holds tens of GB** (43 GB of live chunks on 2026-12-08, ADR-111 addendum): its `VACUUM FULL`
   takes 40 minutes or more, in which the restore downloads wait too and the waiting requests can use up the pool and
   stall the whole hub.
