@@ -3957,7 +3957,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses wartet bis zu 30 s auf eine Verbindung (`agent_hub.db.pool`).
     `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf.
-    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s im 95. Perzentil zu.
+    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu.
     Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm, keine Ansicht für den Betreiber, keinen Budget-Test in CI und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner

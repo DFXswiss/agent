@@ -27,7 +27,7 @@ What exists at the time of this decision and bears on the rule:
 
 - The pool of the hub process: `agent_hub.db.pool.open_pool` with its defaults of 10 connections and 30 s of waiting for one, opened by `agent_hub.app`.
 - The hub's own time of an API answer in the header `Server-Timing: hub;dur=<ms>` (`agent_hub.http.headers`): it is taken when the response starts, before the body is sent.
-- The page budget ([CONTRIBUTING.md, "Every page within 100 ms"](../../../CONTRIBUTING.md#every-page-within-100-ms), 06-web.md section 12.2a): a held page shows its content within 100 ms, and every request it waits for answers within 50 ms at the hub, checked by the volume gate for the pages of `HELD`.
+- The page budget (`CONTRIBUTING.md`, "Every page within 100 ms"; 06-web.md section 12.2a): a held page shows its content within 100 ms, and every request it waits for answers within 50 ms at the hub, checked by the volume gate for the pages of `HELD`.
 - A statement timeout of 10 s for the task queries with `query`, `tz` or `group` (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions), [ADR-906](906-work-management.md) §6).
 - No other statement timeout, no metric or alarm of the duration of a hub request, and no test that holds a route to a time budget outside the page budget.
 
@@ -61,7 +61,7 @@ The allowed forms are:
 
 - An index, or a better query, that makes the statement fast at the real volume.
 - A figure the hub keeps up to date when the data changes, instead of computing it per request.
-  It is kept in the database, as the rule [The frontend shows what the database holds](../../../CONTRIBUTING.md#the-frontend-shows-what-the-database-holds) asks: no copy in memory that can differ from the database.
+  It is kept in the database, as the rule "The frontend shows what the database holds" of `CONTRIBUTING.md` asks: no copy in memory that can differ from the database.
 - A result prepared in the background and stored, which the call only reads.
 - Accept and return: the call records the order and answers at once, and the client fetches the result later with a call of its own that also answers within the bound.
 - A call to another system (GitHub, the log store, a mail server, any outside service) moved out of the request into a job, whose result the request reads.
@@ -121,7 +121,7 @@ The rule requires the following; this decision states them as requirements, not 
 
 ### 8. Relation to the page budget
 
-The rule "Every page within 100 ms" ([CONTRIBUTING.md](../../../CONTRIBUTING.md#every-page-within-100-ms), 06-web.md section 12.2a) stays as it is.
+The rule "Every page within 100 ms" (`CONTRIBUTING.md`; 06-web.md section 12.2a) stays as it is.
 Where it applies it is the stricter rule: a request a held page waits for answers within 50 ms at the hub.
 This rule covers every call of the hub, also the calls no page waits for: the device API, the agent tool, the synchronization, the live channels and the operator's calls.
 
@@ -137,6 +137,6 @@ These texts state a bound or a timeout of the hub that does not fit the rule; ea
 
 ## Consequences
 
-- Every review asks for the rule ([REVIEW.md, "Every hub call within 100 ms"](../../../REVIEW.md#every-hub-call-within-100-ms-e-86)).
+- `CONTRIBUTING.md` states the rule in its section "Every hub call within 100 ms", and every review asks for it (`REVIEW.md`, section "Every hub call within 100 ms (E-86)").
 - A route or statement that is slow today is no permission: it is a bug until it is repaired.
 - A call whose nature does not fit stays open in part D until the owner decides; nobody else grants an exemption, also not in a pull request, a runbook or a test.
