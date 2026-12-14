@@ -16,20 +16,19 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
   `credentials/openai_subscription.json`: a pasted token `{token, expires_at?}`, or the program's device-code login of
   a device `{token, refresh_token, account_id, expires_at, kind: "oauth_login"}` (the runner's side writes it), or -
   after a refused renewal - the same without `token` and `refresh_token` and with `relogin: "renewal_refused"`.
-- `api/device-credential-put.request.json`: the same rule as the runner's side of this change
-  (`contracts/changes/second-program-direct-access.md`): exactly one of `request_id` and `renewal` (`const true`).
+- `api/device-credential-put.request.json`: exactly one of `request_id` and `renewal` (`const true`).
   It is a `oneOf` of two closed objects, each with one of the two fields, as `api/device-operations.request.json`;
   no `not`, which the guest's schema check (`agent_guest.schema`) does not take.
-- `credentials/openai_subscription.json`: an `anyOf` of two closed objects with the same properties, one requiring
-  `token` and one requiring `relogin`; it accepts the same bodies.
+  The runner's side of this decision (pull request #1070) carries the same file byte for byte.
   With `renewal` the device the hub names for the owner in `quota_poll_owners` - the one renewing party, as for the first
   program's further subscriptions (ADR-092 section 2), with the central executors that take the measurement - renews the
   owner's stored `openai_subscription` without a request (`agent_hub.credentials.renewal.measures_owner`).
   Any other kind or device `403 forbidden`; the measuring device without a stored record `404 not_found`; the record
   checks and `409 version_conflict` as for every device write; both or neither of the two fields `400 request_invalid`
   with the pointer `/renewal`.
-- `api/device-state.response.json`: `subscriptions.api` 7 announces that renewal (the same description as the runner's
-  side).
+- `credentials/openai_subscription.json`: an `anyOf` of two closed objects with the same properties, one requiring
+  `token` and one requiring `relogin`.
+- `api/device-state.response.json`: `subscriptions.api` 7 announces that renewal.
 
 ## Device request `model.login`
 
