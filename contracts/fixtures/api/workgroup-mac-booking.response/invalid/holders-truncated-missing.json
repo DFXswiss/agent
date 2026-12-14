@@ -1,0 +1,43 @@
+{
+  "booking": {
+    "booking_id": "0193000a-0000-7000-8000-0000000000c1",
+    "state": "active",
+    "device_id": "0193000a-0000-7000-8000-0000000000c2",
+    "minimum_hours": 24,
+    "created_at": "2026-12-14T10:00:00.000Z",
+    "started_at": "2026-12-14T10:00:05.000Z",
+    "minimum_until": "2026-12-15T10:00:05.000Z",
+    "ends_at": "2026-12-15T10:00:05.000Z",
+    "ended_at": null,
+    "ended_by": null,
+    "minimum_charged": true,
+    "holders": [
+      {
+        "session_id": "0193000a-0000-7000-8000-0000000000c3",
+        "task_id": "0193000a-0000-7000-8000-0000000000c4",
+        "assigned_at": "2026-12-14T10:00:00.000Z",
+        "unassigned_at": null,
+        "reason": null,
+        "assigned_by": null
+      }
+    ],
+    "booked_by": "0193000a-0000-7000-8000-0000000000c5"
+  },
+  "can_end": false,
+  "agents": [
+    {
+      "session_id": "0193000a-0000-7000-8000-0000000000c3",
+      "task_id": "0193000a-0000-7000-8000-0000000000c4",
+      "task_number": 42,
+      "subagent": false,
+      "device_id": "0193000a-0000-7000-8000-0000000000c2",
+      "takes_mac": true
+    }
+  ],
+  "hours": {
+    "minimum": 24,
+    "maximum": 168
+  },
+  "mac_hour_micro_usd": 864000,
+  "minimum_charge_micro_usd": 20736000
+}
