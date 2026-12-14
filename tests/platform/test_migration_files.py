@@ -187,6 +187,54 @@ def test_a_malformed_requirement_is_refused(mf: ModuleType, tmp_path: Path, line
         mf.requirements(line)
 
 
+def test_only_a_header_line_marks_a_migration_outside_a_transaction(mf: ModuleType) -> None:
+    assert mf.outside_transaction("-- x: y\n--  transaction:  none \nCREATE INDEX CONCURRENTLY a ON b (c);\n")
+    assert not mf.outside_transaction("-- x: y\n\nSELECT 1;\n-- transaction: none\n")
+    assert not mf.outside_transaction("-- x: y\n-- transaction: none please\n")
+    assert not mf.outside_transaction("")
+
+
+def test_the_statements_of_a_migration_outside_a_transaction(mf: ModuleType) -> None:
+    text = (
+        "-- head; still the head\n-- transaction: none\n\n"
+        "DROP INDEX CONCURRENTLY IF EXISTS hub.x; -- a comment after the statement; with a semicolon\n"
+        "CREATE INDEX CONCURRENTLY x\n  ON hub.audit (at) WHERE action = 'a;b''c' AND \"odd;name\" IS NULL;\n"
+        "/* a block; comment */ SELECT 1; SELECT ';';\n-- tail;\n"
+    )
+    assert mf.split_statements(text) == [
+        "-- head; still the head\n-- transaction: none\n\nDROP INDEX CONCURRENTLY IF EXISTS hub.x;",
+        "-- a comment after the statement; with a semicolon\nCREATE INDEX CONCURRENTLY x\n"
+        "  ON hub.audit (at) WHERE action = 'a;b''c' AND \"odd;name\" IS NULL;",
+        "/* a block; comment */ SELECT 1;",
+        "SELECT ';';",
+    ]
+    # a last statement without its semicolon is a statement as well; comments and empty statements are none
+    assert mf.split_statements("SELECT 1;;\nSELECT 2\n-- end") == ["SELECT 1;", "SELECT 2\n-- end"]
+    assert mf.split_statements("-- only a comment\n") == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "DO $$ BEGIN PERFORM 1; END $$;",
+        "DO $body$ BEGIN PERFORM 1; END $body$;",
+        "SELECT 'open;",
+        'SELECT "open;',
+        "SELECT 1; /* open",
+    ],
+)
+def test_a_migration_outside_a_transaction_that_cannot_be_split_is_refused(
+    mf: ModuleType, tmp_path: Path, body: str
+) -> None:
+    with pytest.raises(ValueError, match=r"dollar quote|unterminated"):
+        mf.split_statements(body)
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": f"-- transaction: none\n{body}\n"})
+    assert _refused(mf, directory) == (mf.RULE_OUTSIDE, f"{ID}_x.sql")
+    # inside a transaction the same text is no concern of the loader
+    _write(tmp_path / "m", {f"{ID}_x.sql": f"{body}\n"})
+    assert [item.stem for item in mf.load(tmp_path / "m")] == ["0001_a", f"{ID}_x"]
+
+
 def test_read_file_and_check_series(mf: ModuleType) -> None:
     item = mf.read_file(f"{ID}_x.sql", b"SELECT 1;")
     assert item == mf.MigrationFile(ID, "x", "SELECT 1;", hashlib.sha256(b"SELECT 1;").hexdigest())

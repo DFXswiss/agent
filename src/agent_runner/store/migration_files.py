@@ -16,10 +16,16 @@ The header of a file - its leading lines that are comments or empty - may name m
 `-- requires: <version>_<name>`. A required migration must be in the same series and have a smaller version; a header
 line that starts like a requirement but is not exactly one stem is refused.
 
+A header line `-- transaction: none` marks a migration that runs outside a transaction block, one statement at a time
+(`outside_transaction`, `split_statements`; the hub's `agent_hub.db.migrate`). Its statements end at a `;` outside
+quotes and comments; a comment after the `;` is allowed. A dollar-quoted body (`DO $$ ... $$`), an unterminated
+quote or an unterminated block comment cannot be split safely, so such a file is refused.
+
 `load` refuses a file that breaks one of these rules with `MigrationFileError`, whose `rule` and `name` name the rule
 and the file (never its content): `name` (not `<version>_<name>.sql`), `encoding` (not UTF-8), `duplicate` (a version
-twice), `gap` (the numbers are not 1, 2, ... without a gap) or `requires` (a malformed requirement line, or a required
-migration that is missing, in another series or not older). `names` holds every file that breaks the rule - for
+twice), `gap` (the numbers are not 1, 2, ... without a gap), `requires` (a malformed requirement line, or a required
+migration that is missing, in another series or not older) or `outside` (a migration outside a transaction whose
+statements cannot be split). `names` holds every file that breaks the rule - for
 `duplicate` each file with that version, in name order - and `files` the same as file names, so a refusal names all of
 them (the hub release of 2026-12-10 stopped with only `failed files` for two hub migrations numbered 0106).
 """
@@ -41,12 +47,14 @@ FILE_RE = re.compile(r"(?P<version>[0-9]{4}|[1-9][0-9]{13})_(?P<name>[a-z0-9_]{1
 STEM_RE = re.compile(r"(?:[0-9]{4}|[1-9][0-9]{13})_[a-z0-9_]{1,64}")
 REQUIRES_RE = re.compile(r"--[ \t]*requires:[ \t]*(?P<stem>\S+)[ \t]*")
 REQUIRES_START_RE = re.compile(r"--[ \t]*requires[ \t]*:", re.IGNORECASE)
+OUTSIDE_RE = re.compile(r"--[ \t]*transaction:[ \t]*none[ \t]*")
 
 RULE_NAME = "name"
 RULE_ENCODING = "encoding"
 RULE_DUPLICATE = "duplicate"
 RULE_GAP = "gap"
 RULE_REQUIRES = "requires"
+RULE_OUTSIDE = "outside"
 
 
 class MigrationFileError(Exception):
@@ -134,9 +142,72 @@ def requirements(text: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def outside_transaction(text: str) -> bool:
+    """The header of the migration - its leading lines that are comments or empty - holds `-- transaction: none`."""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line and not line.startswith("--"):
+            return False
+        if OUTSIDE_RE.fullmatch(line) is not None:
+            return True
+    return False
+
+
+def _skip(text: str, at: int) -> int:
+    """The position after the comment or quoted text that starts at `at`, `at` itself when none starts there;
+    ValueError for one without its end."""
+    if text.startswith("--", at):
+        end = text.find("\n", at)
+        return len(text) if end < 0 else end
+    if text.startswith("/*", at):
+        end = text.find("*/", at + 2)
+        if end < 0:
+            raise ValueError("unterminated comment")
+        return end + 2
+    quote = text[at]
+    if quote not in "'\"":
+        return at
+    end = at + 1
+    while True:
+        end = text.find(quote, end)
+        if end < 0:
+            raise ValueError("unterminated quote")
+        if not text.startswith(quote, end + 1):
+            return end + 1
+        end += 2  # a doubled quote stands for itself
+
+
+def split_statements(text: str) -> list[str]:
+    """The statements of a migration outside a transaction, each with the comments before it, without the text
+    around it: a statement ends at a `;` outside quotes and comments, and text without a statement (comments only) is
+    none. ValueError for a dollar quote (`DO $$ ... $$`, whose body holds `;`) and an unterminated quote or block
+    comment (module docstring)."""
+    found: list[str] = []
+    start, at, code = 0, 0, False
+    while at < len(text):
+        after = _skip(text, at)
+        if after != at:
+            code = code or text[at] in "'\""
+            at = after
+            continue
+        char = text[at]
+        if char == "$":
+            raise ValueError("dollar quote")
+        if char == ";":
+            if code:
+                found.append(text[start : at + 1].strip())
+            start, code = at + 1, False
+        elif not char.isspace():
+            code = True
+        at += 1
+    if code:
+        found.append(text[start:].strip())
+    return found
+
+
 def read_file(file_name: str, raw: bytes) -> MigrationFile:
-    """One file from its name and bytes; MigrationFileError for a bad name, text that is not UTF-8 or a malformed
-    requirement line."""
+    """One file from its name and bytes; MigrationFileError for a bad name, text that is not UTF-8, a malformed
+    requirement line or a migration outside a transaction whose statements cannot be split."""
     match = FILE_RE.fullmatch(file_name)
     if match is None or int(match["version"]) == 0:
         raise MigrationFileError(RULE_NAME, file_name)
@@ -148,6 +219,11 @@ def read_file(file_name: str, raw: bytes) -> MigrationFile:
         required = requirements(text)
     except ValueError:
         raise MigrationFileError(RULE_REQUIRES, file_name) from None
+    if outside_transaction(text):
+        try:
+            split_statements(text)
+        except ValueError:
+            raise MigrationFileError(RULE_OUTSIDE, file_name) from None
     return MigrationFile(
         version=int(match["version"]),
         name=match["name"],

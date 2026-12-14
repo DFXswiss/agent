@@ -75,6 +75,7 @@ def test_a_broken_series_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str
         (b"-- caf\xe9\nSELECT 1;\n", "runner: encoding: 0002_b.sql"),
         (b"-- requires: 0001_a, 0001_r\nSELECT 1;\n", "runner: requires: 0002_b.sql"),
         (b"-- requires: 0009_missing\nSELECT 1;\n", "runner: requires: 0002_b"),
+        (b"-- transaction: none\nDO $$ BEGIN PERFORM 1; END $$;\n", "runner: outside: 0002_b.sql"),
     ],
 )
 def test_the_encoding_and_requirement_rules_fail(tmp_path: Path, content: bytes, line: str) -> None:

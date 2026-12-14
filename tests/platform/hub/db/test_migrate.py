@@ -355,6 +355,15 @@ def test_the_statements_of_a_migration_outside_a_transaction() -> None:
     ]
 
 
+def test_a_file_outside_a_transaction_that_cannot_be_split_fails_step_files(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_block.sql").write_text("-- transaction: none\nDO $$ BEGIN PERFORM 1; END $$;\n")
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == (f"failed files: outside: {ID}_block.sql", 1)
+    assert not _schema_exists(hub_db)
+
+
 OUTSIDE_FILE = (
     "-- transaction: none\n"
     "DROP INDEX CONCURRENTLY IF EXISTS hub.principal_created_outside;\n"

@@ -29,7 +29,6 @@ applies it again.
 
 from __future__ import annotations
 
-import re
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
@@ -47,6 +46,7 @@ from agent_core.record.connection import (
     libpq_supported,
     read_connection_string,
 )
+from agent_hub.db import migration_files
 from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load, version_text
 
 __all__ = [
@@ -71,7 +71,8 @@ LOCK_TIMEOUT_MS = 60000
 STEP_CONFIG = "config"
 """The connection strings are missing or malformed, name the same role or different databases, or libpq < 16."""
 STEP_FILES = "files"
-"""A migration file breaks a rule of `agent_hub.db.migration_files` (name, encoding, duplicate, gap, requires)."""
+"""A migration file breaks a rule of `agent_hub.db.migration_files` (name, encoding, duplicate, gap, requires,
+outside)."""
 STEP_OWNER = "owner"
 """The login role is a superuser, is not the role of the connection string or does not own the database."""
 STEP_LOCK = "lock"
@@ -82,9 +83,6 @@ STEP_MIGRATE = "migrate"
 """A statement of a pending migration failed, the writer role is missing, or the connection broke."""
 
 ERROR_CHECKSUM_MISMATCH = "migration_checksum_mismatch"
-
-OUTSIDE_TRANSACTION_RE = re.compile(r"--[ \t]*transaction:[ \t]*none[ \t]*")
-"""The header line of a migration that runs outside a transaction block (module docstring)."""
 
 # The first statements of every run (see agent_core.record.migrate.SESSION_STATEMENTS): act as the login role
 # and resolve names only in pg_catalog, with pg_temp last.
@@ -141,31 +139,15 @@ def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
 
 
 def outside_transaction(migration: Migration) -> bool:
-    """The header of the migration - its leading lines that are comments or empty - holds `-- transaction: none`."""
-    for raw in migration.text.splitlines():
-        line = raw.strip()
-        if line and not line.startswith("--"):
-            return False
-        if OUTSIDE_TRANSACTION_RE.fullmatch(line) is not None:
-            return True
-    return False
+    """The header of the migration holds `-- transaction: none` (`agent_hub.db.migration_files.outside_transaction`)."""
+    return migration_files.outside_transaction(migration.text)
 
 
 def statements(migration: Migration) -> list[Migration]:
-    """The statements of a migration that runs outside a transaction, each as a migration of its own text: a statement
-    ends with a line that ends with `;` and is no comment (several statements sent at once would form one implicit
-    transaction). Lines after the last statement that are comments or empty are left out."""
-    found: list[Migration] = []
-    lines: list[str] = []
-    for raw in migration.text.splitlines():
-        lines.append(raw)
-        stripped = raw.strip()
-        if stripped.endswith(";") and not stripped.startswith("--"):
-            found.append(replace(migration, text="\n".join(lines)))
-            lines = []
-    if any(line.strip() and not line.strip().startswith("--") for line in lines):
-        found.append(replace(migration, text="\n".join(lines)))
-    return found
+    """The statements of a migration that runs outside a transaction, each as a migration of its own text
+    (`agent_hub.db.migration_files.split_statements`; several statements sent at once would form one implicit
+    transaction). `load` refused a file whose statements cannot be split (rule `outside`)."""
+    return [replace(migration, text=text) for text in migration_files.split_statements(migration.text)]
 
 
 def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]) -> list[Migration]:
