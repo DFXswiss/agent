@@ -17,8 +17,8 @@ runner device, which reads pull requests with a person's identity and derives tw
 (04-crypto.md section 4.11b), moves to the central executor of [ADR-538](538-a-runner-is-only-hardware.md) in
 task `01a2518c-af98-7b51-808d-c693b4c428b2` (ticket number 823, "ADR-538 P4: move the runner-device
 functions of #433, #524 and #608 to the central executor"); that finding is handled and fixed there, not here.
-Amended 2026-12-14 (rule E-83, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 6): for a pull request of a core repository a device's involvement row (ADR-650 section 1) also carries `pull: {repo, number}` in the clear, and the hub reads that pull request's merge state itself;
-the links, their tags and the conflict watch of this ADR stay as they are for every pull request, and the watch's reports remain the source of the notices to sessions.
+Amended 2026-12-14 (rule E-83): [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 6 decide that for a pull request of a core repository a device's involvement row (ADR-650 section 1) also carries `pull: {repo, number}` in the clear and that the hub reads that pull request's merge state itself;
+by that decision the links, their tags and the conflict watch of this ADR stay as they are for every pull request, and the watch's reports remain the source of the notices to sessions.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no

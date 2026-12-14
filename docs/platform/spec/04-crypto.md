@@ -957,8 +957,6 @@ The hub only compares them (an ordered merge is carried out only when the device
 
 ### 4.11c Sealed fields of the repository overview **(new, ADR-1035)**
 
-Retired by [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 9 (rule E-83, 2026-12-14): the core repositories' pull requests are kept in the clear (section 7); nothing is sealed under these keys any more, and the rows sealed before stay (E-66).
-
 Every key derives from the workgroup key `WK_e` of the watched entry's workgroup; `agent_runner.crypto.repos` and
 `web/src/core/crypto/repos.ts` implement them (the hub never opens them, no reference in `agent_hub/crypto`):
 
