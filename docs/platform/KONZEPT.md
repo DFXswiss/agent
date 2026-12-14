@@ -2575,8 +2575,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code).
   Ein Kontext-Checkpoint
   ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät.
-  Protokolle behalten
-  ihre eigene Grenze.
+  Protokolle behielten
+  ihre eigene Grenze; seit 2026-12-12 speichert der Hub keine vollständige Ausgabe mehr (Schärfung vom 2026-12-14
+  unten).
   Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden.
   Code, der
   Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
@@ -2635,6 +2636,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) §8) ist zurückgezogen; kein Gerät lädt mehr
     eine Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace` hoch.
     Früher gespeicherte Kopien bleiben (E-66), niemand liest sie.
+- **Geschärft am 2026-12-14 – der Hub speichert, was er bekommt, nicht was lokal passiert:** Was auf einem Gerät
+  oder in einer Arbeits-VM geschieht – die vollständige Ausgabe eines Testlaufs, eines CI-Checks oder eines Jobs –,
+  wird nicht in den Hub kopiert.
+  Alles, was der Hub bekommt, speichert er: keine empfangene Nachricht, kein Ereignis, kein Ergebnis und keine Antwort
+  wird aus Speichergründen verworfen, gekürzt oder abgelehnt.
+  Die Sitzung bekommt das Ende der Ausgabe mit der Antwort der Operation; die Aufgabe nennt die Grösse und wo die
+  vollständige Ausgabe liegt (die Maschine, solange sie lebt).
+  - **Wortlaut:** „nein, der hub speichert alles was der hub bekommt, nicht was local passiert“ (Entscheid des
+    Auftraggebers vom 2026-12-14, auf die Frage, ob vollständige Protokolle von Testläufen, CI-Checks und Jobs im Hub
+    gespeichert werden).
+  - **Umsetzung:** [ADR-080](adr/080-test-runs-as-operations.md), Nachtrag 2026-12-12 (mit dem Entscheid vom
+    2026-12-14): kein Protokoll-Objekt, die Referenz nennt Grösse und Ort.
 - **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
 
 <a id="e-68"></a>

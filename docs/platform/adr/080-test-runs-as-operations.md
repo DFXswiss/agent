@@ -187,6 +187,11 @@ Owner decision of 2026-12-12, binding, verbatim: "agent hub soll keine code kopi
 The complete output of a command often holds file contents (`cat`, `git diff`, compiler and test output), so a full log is a copy of code in the sense of that decision, also encrypted.
 Section 3 is withdrawn for new output; what the hub stored before stays (rule E-66: the hub deletes nothing).
 
+Owner decision of 2026-12-14 on the full logs, verbatim: „nein, der hub speichert alles was der hub bekommt, nicht was local passiert".
+What happens locally on a device or in a work VM - the full output of a test run, a CI check or a job - is not copied into the hub.
+Everything the hub does receive it stores: no received message, event, result or answer is dropped, shortened or refused for storage reasons.
+So this addendum rests on both decisions; the question whether full logs are still stored in the hub is settled and no open point any more.
+
 - **No log object any more.**
   The runner seals and uploads no output: test runs, work VM jobs, jobs on a dedicated Mac and CI checks write no object of kind `log` (`agent_runner/contexts/logs.py` is gone).
   A log an older runner sealed into its cache is never sent (`Checkpointer.upload` ends it `refused`, `upload_skipped code=log_not_kept`).
