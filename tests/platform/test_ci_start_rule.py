@@ -4288,6 +4288,7 @@ WORKAROUND = (
     "post the Review 1 comment again",
     "the Review 1 comment is posted again",
     "post the comment again",
+    "the comment is posted again",
     "Review-1-Kommentar erneut",
 )
 """The former workaround for the label `ci` set after the Review 1 comment - posting the same Review 1 again (the
@@ -4364,6 +4365,7 @@ def test_no_text_tells_to_post_the_review_1_comment_again() -> None:
     [
         *ORDER_DOCS,
         "docs/a38-guard.md",
+        "docs/platform/adr/889-one-ci-start-rule.md",  # Review 2 of #1145: its consequences named the old way out
         "docs/platform/adr/983-label-ci-only-after-a-defect-free-review-1.md",
         "docs/platform/adr/1145-one-review-comment-per-head.md",
         ".github/workflows/ci-after-review-1.yml",

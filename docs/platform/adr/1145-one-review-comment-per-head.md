@@ -30,17 +30,19 @@ Instead the platform starts the gate itself:
   The hub lets `ci` through only once a defect-free Review 1 comment names the head (ADR-983), and a dispatched gate looks for that comment among every comment of the pull request with the same parser as on a comment event.
   A repository without the gate answers `404` and gets nothing; a refused dispatch is logged and leaves the labels as they are.
   The App asks for `actions: write` for such an update.
-- After a person set `ci` on GitHub, the platform's CI controller starts the gate: it already polls the open pull requests, and for a pull request whose light checks may start (no draft, or a draft with `ci`) and whose current head has a Review 1 comment the A38 guard counts, it dispatches the gate once per pull request and head (kept in its ledger).
+- After a person set `ci` on GitHub, the platform's CI controller starts the gate: it already polls the open pull requests, and for a pull request whose light checks may start (no draft, or a draft with `ci`) and whose current head has a Review 1 comment the A38 guard counts, it dispatches the gate on the pull request's base branch once per pull request and head (kept in its ledger).
   It dispatches nothing when a light workflow (`platform-pr-check`, `platform-static`) has a run on the head already, because then the gate started them; a heavy suite a person started does not count.
   It dispatches only when the comment's own gate cannot have started them: the label `ci` came after the Review 1 comment, or the gate's own run of that comment has ended without a dispatch.
-  The gate names each run after its pull request and comment (`run-name`: `gate pr <n> comment <id>`), because a run of the comment event carries no pull request and every comment of the repository starts one; the controller pages the gate's runs since the comment until it finds that run, and while it is not listed nothing is due.
-  There is no time bound: only the run itself decides.
+  Only a comment of the first review run is the Review 1 comment: a defect-free Review 2 of the head is never taken for it.
+  The gate names each run after its pull request and comment (`run-name`: `gate pr <n> comment <id>`), because a run of the comment event carries no pull request and every comment of the repository starts one; the controller pages the gate's runs created within ten minutes of the comment until it finds that run (`GATE_RUN_CREATED_S`).
+  GitHub creates that run within seconds, and no number of later comment runs hides it from that window.
+  While that window is open and the run is not listed nothing is due; a run not listed once the window has passed - one GitHub never created, or one named before the gate's `run-name` - never comes, and the controller dispatches the gate once for the head.
   This also covers a Review 1 comment whose spaced JSON the gate's job condition skipped.
   The installation tokens of the platform App are not narrowed; where the installation does not grant Actions, GitHub refuses the start and the controller logs it and asks again on a later poll.
 
 ### 2. The platform's own Review 1 comes after the label
 
-`github.comment` with a defect-free first-run review the A38 guard counts, on an open draft without `ci`, adds `ci` (`POST /repos/{r}/issues/{n}/labels`) right before it posts the comment.
+`github.comment` with a defect-free first-run review the A38 guard counts whose machine block names the pull request's current head, on an open draft without `ci`, adds `ci` (`POST /repos/{r}/issues/{n}/labels`) right before it posts the comment.
 The label is set only after the A38 guard check of that very comment passed (`github.a38.check`: the guard's own parser, the current head, the pull request's author, the pass lanes with the provider, model and model number of the review session's model), so `ci` still comes only with a defect-free Review 1 of the current head, as ADR-983 intends.
 A guard refusal posts neither the label nor the comment.
 A refusal of the label fails the operation and posts nothing, since the order would be wrong again.
@@ -51,7 +53,8 @@ This is the one exception to ADR-983's rule that only a person sets `ci` before 
 A review comment is an A38 review record: the guard's marker anywhere in the text, or `a38_review: true`.
 Its kind is `first` or `second`: the lanes of the second review run make a second run, as the guard's `check_comment` reads them.
 Its result is the integer `defects` of its machine block.
-The hub refuses a review comment (check H3b of the registration, `agent_hub.operations.reviews`) with `review_duplicate` when the pull request already holds a review comment of the same kind for its current head whose `defects` are the same or unknown.
+The hub refuses a review comment (check H3b of the registration, `agent_hub.operations.reviews`) with `review_duplicate` when the pull request already holds a review comment of the same kind for the head the new review names whose `defects` are the same or unknown.
+The head is the one the review's machine block names, else the pull request's current head: the guard counts a Review 1 of an ancestor after markdown-only commits, so such a review is held and claimed under the head it names, never under the newer current head.
 A new review of the same kind passes only for a new head, or when every review of that kind for the head names another number of defects.
 Only the comments of the pull request's author count as held reviews, because only they count for the guard.
 
@@ -63,6 +66,7 @@ The registration names the pull request as the device names a link of one (`pull
 A second operation for a held row is refused with `review_duplicate` while the first one is pending, executing or succeeded; when the first one fails or expires its row is released, never deleted.
 A review comment whose machine block the guard's parser does not read, or that names no non-negative integer of defects, is refused in the runner's pre-check with `params_invalid` and the guard's reason, never with `review_duplicate`.
 A `web.request` is decoded as the label facts of ADR-983 decode a request - percent and form encodings, JSON at any depth with JSON inside strings and GraphQL variables, the query string -; one that carries the review marker in any of them, or that does not decode to the end, is a review whose other facts are unknown, so it is refused.
+So is a GraphQL mutation that names a comment (`addComment`, `updateIssueComment`, ...), since its strings may write the marker in GraphQL escapes.
 A comment whose post fails after the executor added `ci` takes the label back (`DELETE …/labels/ci`) and logs it.
 The platform has no operation that edits a comment.
 The runner names the existing comment in the message of the refusal; a guest without this change gets `params_invalid` with the same message.
