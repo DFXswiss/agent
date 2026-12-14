@@ -101,8 +101,9 @@ export function parseCapacity(body: unknown): Capacity {
 export const TOTAL_LINE = 'total';
 
 /** The most device lines the chart draws beside the total: with more devices it draws the total alone, the devices
- *  stay a matter of the page "Devices" (a calm chart, 06-web.md section 12.3c). */
-export const DEVICE_LINES = 6;
+ *  stay a matter of the page "Devices" (a calm chart, 06-web.md section 12.3c). With the total these are the four
+ *  series colours of the charts (`chart-series-1` … `-4`), so every line has a colour of its own. */
+export const DEVICE_LINES = 3;
 
 /** The chart of the capacity answer: x the steps of the total, the total line and - for at most `DEVICE_LINES`
  *  devices - one line per device in the hub's order, each value at its step (a step a line does not name is a gap). */
