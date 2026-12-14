@@ -41,7 +41,6 @@
   "pulls.count.one": "1 pull request",
   "pulls.count.other": "{count} pull requests",
   "pulls.none": "This task has no pull request yet.",
-  "pulls.more": "Show all {count}",
   "pulls.cut": "The newest {shown} of {total} are shown.",
   "pulls.all.title": "Pull requests of the task",
   "pulls.all.back": "Back to the task",

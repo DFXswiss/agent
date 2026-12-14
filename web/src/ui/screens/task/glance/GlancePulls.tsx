@@ -12,11 +12,12 @@
 // shows what the database holds"). At most `SHOWN` pull requests stand on the page (calm pages, C3); with more, "Show
 // all {n}" leads to the full list on the sub-page `/o/:org/t/:task/pulls` (C4, `GlancePullsScreen.tsx`).
 import { useId } from 'react';
-import { Link } from 'react-router-dom';
 import { LINK_REL } from '../../../../core/chat/links';
 import { parseTime } from '../../../../core/encoding/time';
 import type { GlancePull, GlanceReview, GlanceStage } from '../../../../core/tasks/glance';
+import { Overview, OverviewList } from '../../../calm/Overview';
 import { TimeLabel } from '../../../calm/TimeLabel';
+import type { RowProps } from '../../../lists/WindowedList';
 import type { Tone } from '../../../calm/tone';
 import { useI18n } from '../../../i18n';
 import { PullName } from '../../../pulls/PullRow';
@@ -251,17 +252,11 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
   );
 }
 
-/** The first pull requests on the task page: a fixed short list (at most `SHOWN`), the full one is the sub-page's. */
-function PullList({ pulls }: { readonly pulls: readonly GlancePull[] }) {
-  return (
-    <ul className="flex flex-col gap-3">
-      {pulls.map((pull) => (
-        <li key={`${pull.repo}#${pull.number}`}>
-          <PullCard pull={pull} />
-        </li>
-      ))}
-    </ul>
-  );
+const keyOf = (pull: GlancePull): string => `${pull.repo}#${pull.number}`;
+
+/** One row of the overview list: the card of the pull request. */
+function CardRow({ item }: RowProps<GlancePull>) {
+  return <PullCard pull={item} />;
 }
 
 /** The section "Pull requests" (module comment): the first `SHOWN`, and "Show all {n}" to the full list. */
@@ -307,16 +302,17 @@ export function GlancePulls({
         </p>
       ) : (
         <>
-          <PullList pulls={pulls.slice(0, SHOWN)} />
-          {total > SHOWN && (
-            <Link
-              className="inline-flex min-h-11 items-center self-start text-sm font-medium text-blue-800 underline"
-              to={glancePullsPath(org, task)}
-              data-testid="glance.pulls.all"
-            >
-              {t('glance.pulls.more', { count: total })}
-            </Link>
-          )}
+          {/* the calm overview (ADR-796): the first `SHOWN` and "Show all {n}" to the sub-page */}
+          <Overview total={total} limit={SHOWN} allTo={glancePullsPath(org, task)} testId="glance.pulls.overview">
+            <OverviewList
+              items={pulls}
+              getKey={keyOf}
+              Row={CardRow}
+              label={t('glance.pulls.heading')}
+              limit={SHOWN}
+              testId="glance.pulls.list"
+            />
+          </Overview>
           {merged && <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>}
         </>
       )}

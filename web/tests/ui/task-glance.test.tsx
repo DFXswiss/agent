@@ -619,7 +619,10 @@ describe('the pull requests', () => {
     // no disclosure on the landing page: the full list is the sub-page with its own address
     expect(screen.queryByTestId('glance.pulls.more.toggle')).toBeNull();
     expect(screen.queryByTestId('glance.pulls.cut')).toBeNull();
-    const all = screen.getByTestId('glance.pulls.all');
+    // the calm overview's list (`OverviewList`, no list markup of its own) and its link
+    expect(screen.getByTestId('glance.pulls.list')).toHaveAttribute('data-calm-list', '');
+    expect(screen.getAllByTestId('glance.pulls.list.item')).toHaveLength(10);
+    const all = screen.getByTestId('glance.pulls.overview.show-all');
     expect(all).toHaveTextContent('Show all 130');
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/pulls`);
   });
@@ -629,7 +632,7 @@ describe('the pull requests', () => {
     await glancePage({ glance: (w, row) => base(w, row, { pulls, pulls_total: 10 }) });
     await shown();
     expect(screen.getAllByTestId('glance.pull')).toHaveLength(10);
-    expect(screen.queryByTestId('glance.pulls.all')).toBeNull();
+    expect(screen.queryByTestId('glance.pulls.overview.show-all')).toBeNull();
   });
 });
 

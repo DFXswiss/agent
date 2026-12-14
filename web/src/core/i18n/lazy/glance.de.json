@@ -41,7 +41,6 @@
   "pulls.count.one": "1 Pull Request",
   "pulls.count.other": "{count} Pull Requests",
   "pulls.none": "Dieser Task hat noch keinen Pull Request.",
-  "pulls.more": "Alle {count} anzeigen",
   "pulls.cut": "Die neuesten {shown} von {total} sind angezeigt.",
   "pulls.all.title": "Pull Requests des Tasks",
   "pulls.all.back": "Zurück zum Task",

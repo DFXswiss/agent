@@ -218,7 +218,7 @@ test('more than ten pull requests: the head shows ten and "Show all" opens their
   await expect(page.getByTestId('glance.pull')).toHaveCount(10);
   // calm pages C3/C4: a link to the sub-page with its own address, never a disclosure on the landing page
   await expect(page.getByTestId('glance.pulls.more.toggle')).toHaveCount(0);
-  const all = page.getByTestId('glance.pulls.all');
+  const all = page.getByTestId('glance.pulls.overview.show-all');
   await expect(all).toHaveText(`Show all ${numbers.length}`);
   await all.click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/t/${task}/pulls$`));
