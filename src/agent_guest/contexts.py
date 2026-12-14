@@ -495,18 +495,51 @@ def codex_facts(line: bytes) -> tuple[str | None, bool | None]:
 ROLLOUT_IMAGE = "input_image"
 """The content item of a picture in the second program's rollout (a user message's picture, a tool's screenshot in a
 ``function_call_output``): ``{"type": "input_image", "image_url": "data:image/...;base64,..."}``."""
-_ROLLOUT_PICTURE_MARKS = (ROLLOUT_IMAGE.encode(), transcript.DATA_URL_MARK)
+MCP_IMAGE = "image"
+"""An MCP content item of a picture, ``{"type": "image", "data": <base64>, "mimeType": ...}`` (the guest's MCP server,
+``mcp._lifted``): the pinned version keeps a tool's raw MCP result in its records - the completed ``McpToolCall`` item
+of ``event_msg`` ``item_completed`` (recorded from 0.166.0 for Review 2 of #1072) and ``mcp_tool_call_end`` of the
+legacy history."""
+IMAGE_GENERATION = "image_generation_call"
+"""A generated picture, its ``result`` raw base64 (the feature is off, ``codex_runtime.DISABLED_FEATURES``)."""
+PICTURE_SIGNATURES = (b"iVBORw0KGgo", b"/9j/", b"R0lGOD", b"UklGR")
+"""How base64 of a PNG, JPEG, GIF and WebP picture starts."""
+_ROLLOUT_PICTURE_MARKS = (
+    ROLLOUT_IMAGE.encode(),
+    transcript.DATA_URL_MARK,
+    transcript.PICTURE_MARK,
+    IMAGE_GENERATION.encode(),
+    *PICTURE_SIGNATURES,
+)
 _DATA_URL_TEXT_RE = re.compile(r"data:image/[A-Za-z0-9.+-]{1,64};base64,[A-Za-z0-9+/=]*")
+_PICTURE_RUN = rb"(?:iVBORw0KGgo|/9j/|R0lGOD|UklGR)[A-Za-z0-9+/]{32,}={0,2}"
+_PICTURE_RUN_RE = re.compile(_PICTURE_RUN)
+_PICTURE_RUN_TEXT_RE = re.compile(_PICTURE_RUN.decode())
+"""Base64 of a picture in any text - a truncated text preview of an oversized result, a field no rule names - with at
+least 32 characters after its signature."""
+
+
+def _clean_text(value: str, placeholder: str) -> tuple[str, bool]:
+    """A text without the pictures written into it: data URLs and base64 runs of a picture become ``placeholder``."""
+    cleaned = _PICTURE_RUN_TEXT_RE.sub(placeholder, _DATA_URL_TEXT_RE.sub(placeholder, value))
+    return cleaned, cleaned != value
 
 
 def _rollout_clean(value: Any, placeholder: str) -> tuple[Any, bool]:
-    """``value`` of a rollout record without pictures and whether it changed: every ``input_image`` item becomes an
-    ``input_text`` item with ``placeholder`` (the program's own shape, so ``thread/resume`` reads it), and in every
-    other text each picture written as a data URL becomes ``placeholder``."""
+    """``value`` of a rollout record without pictures and whether it changed, in the program's own shapes (so
+    ``thread/resume`` reads it): an ``input_image`` item becomes an ``input_text`` item with ``placeholder``, an MCP
+    ``image`` item with a payload a ``text`` item with it, the ``result`` of an ``image_generation_call`` the
+    placeholder, and in every other text each data URL and base64 run of a picture becomes ``placeholder``
+    (``_clean_text``) - whatever record holds it, also one of a kind no rule names."""
     if isinstance(value, dict):
-        if value.get("type") == ROLLOUT_IMAGE:
+        kind = value.get("type")
+        if kind == ROLLOUT_IMAGE:
             return {"type": "input_text", "text": placeholder}, True
+        if kind == MCP_IMAGE and any(key in value for key in transcript.PICTURE_PAYLOADS):
+            return {"type": "text", "text": placeholder}, True
         changed = False
+        if kind == IMAGE_GENERATION and isinstance(value.get("result"), str):
+            value["result"], changed = placeholder, True
         for key, item in list(value.items()):
             value[key], found = _rollout_clean(item, placeholder)
             changed = changed or found
@@ -517,17 +550,18 @@ def _rollout_clean(value: Any, placeholder: str) -> tuple[Any, bool]:
             value[index], found = _rollout_clean(item, placeholder)
             changed = changed or found
         return value, changed
-    if isinstance(value, str) and "data:image/" in value:
-        return _DATA_URL_TEXT_RE.sub(placeholder, value), True
+    if isinstance(value, str):
+        return _clean_text(value, placeholder)
     return value, False
 
 
 def rollout_without_pictures(line: bytes, placeholder: str) -> bytes:
     """A rollout ``line`` of the second program (with its line feed) without pictures, for a context checkpoint
     (ADR-072 addendum 2026-12-12: a checkpoint holds no picture; ``placeholder`` is the order's ``image_placeholder``):
-    ``_rollout_clean``, the line written again as compact JSON; a line without a picture is returned as it is. A line
-    that names a picture but is no JSON is left out (``b""``): its bytes cannot be checked, and the program could not
-    read it anyway."""
+    ``_rollout_clean``, the line written again as compact JSON; a line without a mark of a picture is returned as it
+    is. Fail closed: a line that names a picture but is no JSON, or that still holds a data URL or base64 run of a
+    picture after the cleaning (in a key, say), is left out (``b""``) - its bytes cannot be made safe, and the program
+    tolerates a missing record of its own history."""
     if not any(mark in line for mark in _ROLLOUT_PICTURE_MARKS):
         return line
     try:
@@ -535,8 +569,11 @@ def rollout_without_pictures(line: bytes, placeholder: str) -> bytes:
     except (ValueError, RecursionError):
         return b""
     if not changed:
-        return line
-    return json.dumps(cleaned, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+        return line if _PICTURE_RUN_RE.search(line) is None and transcript.DATA_URL_MARK not in line else b""
+    written = json.dumps(cleaned, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+    if _PICTURE_RUN_RE.search(written) is not None or transcript.DATA_URL_MARK in written:
+        return b""
+    return written
 
 
 def codex_has_turn(lines: Iterable[bytes]) -> bool:

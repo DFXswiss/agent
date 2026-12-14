@@ -357,6 +357,114 @@ def test_a_checkpoint_of_the_second_program_holds_no_picture_and_restores_its_th
         os.close(fd)
 
 
+RECORDED = Path(__file__).parent / "fixtures" / "rollout-pictures-0.166.0.jsonl"
+"""A rollout the pinned version (0.166.0) wrote for one turn that took a screenshot through the guest's MCP server, with
+a model that takes pictures (probe for Review 2 of #1072): the raw MCP result in the ``McpToolCall`` item of an
+``event_msg`` ``item_completed`` record and the picture of the ``function_call_output`` as an ``input_image``."""
+SHOT = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGP4z8AARwzEcQCukw/x0F8jngAAAABJRU5ErkJggg=="
+"""The base64 of the screenshot in the recorded rollout."""
+
+
+def test_the_recorded_rollout_of_the_pinned_version_loses_every_picture() -> None:
+    """Review 2 of #1072: the pinned version keeps the raw MCP result (``{"type":"image","data":...}``) in its records,
+    not only the ``input_image`` of the tool's output - both leave the checkpoint in their own shape, every other line
+    stays byte for byte, and the turn stays complete."""
+    lines = RECORDED.read_bytes().splitlines(keepends=True)
+    assert sum(SHOT.encode() in line for line in lines) == 2
+    cleaned = [contexts.rollout_without_pictures(line, PLACEHOLDER) for line in lines]
+    assert all(cleaned)  # no line left out
+    assert not any(SHOT[:24].encode() in line or b"data:image/" in line for line in cleaned)
+    records = [json.loads(line) for line in cleaned]
+    [mcp_call] = [r for r in records if (r.get("payload") or {}).get("item", {}).get("type") == "McpToolCall"]
+    assert mcp_call["payload"]["item"]["result"]["content"][1] == {"type": "text", "text": PLACEHOLDER}
+    assert mcp_call["payload"]["item"]["result"]["content"][0]["type"] == "text"  # the tool's text stays
+    [output] = [r for r in records if (r.get("payload") or {}).get("type") == "function_call_output"]
+    assert output["payload"]["output"][2] == {"type": "input_text", "text": PLACEHOLDER}
+    untouched = [(line, clean) for line, clean in zip(lines, cleaned, strict=True) if SHOT.encode() not in line]
+    assert all(line is clean for line, clean in untouched)
+    assert contexts.codex_has_turn(cleaned)
+
+
+def record(payload: dict[str, Any], kind: str = "event_msg") -> bytes:
+    return line({"timestamp": "2026-12-14T10:00:00.000Z", "type": kind, "payload": payload})
+
+
+@pytest.mark.parametrize(
+    ("dirty", "where"),
+    [
+        # the legacy history's end of an MCP call, its result in an `Ok`
+        (
+            record(
+                {
+                    "type": "mcp_tool_call_end",
+                    "call_id": "c1",
+                    "result": {"Ok": {"content": [{"type": "image", "data": SHOT, "mimeType": "image/png"}]}},
+                }
+            ),
+            ("payload", "result", "Ok", "content", 0),
+        ),
+        # a generated picture (the feature is off; a rollout of an older configuration may hold one), here a bitmap
+        # whose base64 no signature of `PICTURE_SIGNATURES` names: only the rule of its record finds it
+        (
+            record(
+                {"type": "image_generation_call", "id": "ig_1", "status": "completed", "result": "Qk0" + "A" * 60},
+                "response_item",
+            ),
+            ("payload", "result"),
+        ),
+    ],
+    ids=["mcp_tool_call_end", "image_generation_call"],
+)
+def test_every_shape_of_a_picture_the_program_writes_leaves(dirty: bytes, where: tuple[Any, ...]) -> None:
+    cleaned = contexts.rollout_without_pictures(dirty, PLACEHOLDER)
+    assert SHOT[:24].encode() not in cleaned
+    assert b"Qk0AAAA" not in cleaned
+    value: Any = json.loads(cleaned)
+    for key in where:
+        value = value[key]
+    assert value in ({"type": "text", "text": PLACEHOLDER}, PLACEHOLDER)
+
+
+def test_base64_of_a_picture_in_any_text_or_record_leaves_and_what_cannot_be_cleaned_is_left_out() -> None:
+    """Fail closed (Review 2 of #1072): the text preview of an oversized result that cut a picture's JSON, and a record
+    of a kind no rule names, lose the base64 run of a picture; a line that would keep one - in a key, as a data URL the
+    rule cannot read, as no JSON - is left out of the checkpoint."""
+    preview = '{"content":[{"type":"image","data":"' + SHOT + '...(truncated)'
+    cut = json.loads(contexts.rollout_without_pictures(record({"type": "item_completed", "text": preview}), PLACEHOLDER))
+    assert cut["payload"]["text"] == '{"content":[{"type":"image","data":"' + PLACEHOLDER + '...(truncated)'
+    jpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD" + "B" * 64
+    other = json.loads(contexts.rollout_without_pictures(record({"type": "future_kind", "blob": jpeg}), PLACEHOLDER))
+    assert other["payload"]["blob"] == PLACEHOLDER
+    for gif in ("R0lGODlh" + "A" * 40, "UklGR" + "B" * 40):
+        assert gif not in contexts.rollout_without_pictures(record({"type": "x", "v": gif}), PLACEHOLDER).decode()
+    assert contexts.rollout_without_pictures(record({"type": "x", SHOT: 1}), PLACEHOLDER) == b""  # in a key
+    svg = record({"type": "x", "text": "data:image/svg+xml,<svg/>"})
+    assert contexts.rollout_without_pictures(svg, PLACEHOLDER) == b""  # a data URL it cannot read
+    assert contexts.rollout_without_pictures(b"{" + SHOT.encode() + b"\n", PLACEHOLDER) == b""  # no JSON
+    # no false alarm: an image object without a payload and a short run stay as they are
+    link = record({"type": "x", "content": [{"type": "image", "url": "https://example.com/a.png"}], "id": "/9j/abc"})
+    assert contexts.rollout_without_pictures(link, PLACEHOLDER) is link
+
+
+def test_a_checkpoint_of_the_recorded_rollout_holds_no_picture(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """The whole sealed path with the pinned version's own lines: export, the runner's inspection, stage, restore."""
+    build_codex_session(manager, context, lines=RECORDED.read_bytes())
+    reply = export(control_client)
+    assert reply.status == 200, reply.body
+    assert SHOT[:24].encode() not in reply.body
+    assert b"data:image/" not in reply.body
+    inspected = archive.inspect(io.BytesIO(reply.body), archive.limits_for(1 << 30, 1 << 30))
+    assert inspected.turn_ended
+    assert stage_raw(control_client, reply.body).status == 200
+    staged = contexts.staged(manager.paths.sessions_root, SESSION)
+    assert staged is not None
+    new = sandbox_of(manager)
+    contexts.restore(staged, str(new), recorder([]))
+    assert SHOT[:24].encode() not in (new / unit.CODEX_STATE_DIR / ROLLOUT).read_bytes()
+
+
 # -- stage and restore ----------------------------------------------------------------------------------------------
 
 

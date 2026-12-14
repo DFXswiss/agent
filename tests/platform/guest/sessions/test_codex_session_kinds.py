@@ -8,7 +8,6 @@ nothing real runs (``test_codex_lifecycle.py`` holds the rest of the program's l
 from __future__ import annotations
 
 import json
-import os
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -17,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import contexts, orchestrator, relay, sessions
+from agent_guest import orchestrator, relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import unit
@@ -166,19 +165,18 @@ def test_a_thread_that_is_no_uuid_is_not_recorded(manager: sessions.SessionManag
 
 
 def test_a_resume_continues_the_thread_and_the_first_prompt_carries_the_notice(
-    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+    manager: sessions.SessionManager, context: ControlContext
 ) -> None:
-    rollout = f"sessions/2026/12/14/rollout-2026-12-14T10-00-00-{THREAD}.jsonl"
-    monkeypatch.setattr(contexts, "rollout", lambda _base, thread, _uid: rollout if thread == THREAD else None)
     launcher = ThreadLauncher()
     enable(manager, launcher)  # type: ignore[arg-type]
     manager.create(codex_request(resume_claude_session_id=THREAD))
     assert manager.start(SESSION) is True
     wait_for(lambda: len(records(context, "session.output")) == 1)
     [resume] = [value for value in launcher.requests() if value.get("method") == "thread/resume"]
-    base = Path(manager.paths.sessions_root, SESSION)
     assert resume["params"]["threadId"] == THREAD
-    assert resume["params"]["path"] == f"{base}/{unit.CODEX_STATE_DIR}/{rollout}"
+    assert "path" not in resume["params"]  # the pinned version refuses it without an experimental API (Review 2)
+    [initialize] = [value for value in launcher.requests() if value.get("method") == "initialize"]
+    assert initialize["params"] == {"clientInfo": {"name": "agent-guest", "version": "1"}}  # no capabilities
     assert not [value for value in launcher.requests() if value.get("method") == "thread/start"]
     [first] = turns(launcher)
     assert sessions.CONTINUED_SENTENCE in first  # the notice of a resume into a new sandbox, once
@@ -199,19 +197,6 @@ def test_a_resume_the_program_answers_with_another_thread_fails_the_start(
     assert manager.start(SESSION) is True
     wait_for(lambda: state_of(context) == "failed")
     assert records(context, "session.state")[-1]["reason"] == "agent_start_failed"
-
-
-def test_the_rollout_path_is_the_threads_file_in_the_sessions_state_directory(
-    manager: sessions.SessionManager,
-) -> None:
-    assert manager._rollout_path(SESSION, os.getuid(), THREAD) is None  # no session directory
-    base = Path(manager.paths.sessions_root, SESSION)
-    day = base / unit.CODEX_STATE_DIR / "sessions" / "2026" / "12" / "14"
-    day.mkdir(parents=True)
-    assert manager._rollout_path(SESSION, os.getuid(), THREAD) is None
-    name = f"rollout-2026-12-14T10-00-00-{THREAD}.jsonl"
-    (day / name).write_text("{}\n")
-    assert manager._rollout_path(SESSION, os.getuid(), THREAD) == str(day / name)
 
 
 def test_the_claimed_orchestrator_runs_again_on_its_thread_with_the_second_server(
@@ -305,6 +290,98 @@ def test_a_reload_whose_launch_fails_fails_the_session(
     assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
     assert state_of(context) == "failed"
     assert records(context, "session.state")[-1]["reason"] == "sandbox_failed"
+
+
+class NoTurn:
+    """A protocol that must not run a turn (the prompt belongs to another worker)."""
+
+    def __init__(self) -> None:
+        self.turns: list[str] = []
+
+    def turn(self, prompt_id: str, _text: str) -> Any:
+        self.turns.append(prompt_id)
+        raise AssertionError("a stopped worker ran a turn")
+
+
+def test_a_prompt_that_meets_a_stopped_worker_goes_to_the_current_one(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """Review 2 of #1072: a worker that a reload told to stop checks that and accepts a prompt under the lock; the
+    prompt it took is run by the session's current worker - no turn on the torn-down protocol, no failed session."""
+    launcher = started(manager, context)
+    current = manager._codex[SESSION]
+    stale = sessions._CodexRunning(current.start, [], {})
+    stale.stop.set()
+    PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Late.", None)
+    spy = NoTurn()
+    manager._codex_turn(SESSION, spy, (FOLLOW_UP, "Late."), stale)  # type: ignore[arg-type]
+    assert spy.turns == []
+    assert state_of(context) != "failed"
+    wait_for(lambda: "Late." in turns(launcher))  # the current worker ran it
+    wait_for(lambda: state_of(context) == "idle")
+    manager.stop(SESSION)
+
+
+def test_the_hand_over_keeps_every_prompt_once(manager: sessions.SessionManager) -> None:
+    enable(manager, ThreadLauncher())  # type: ignore[arg-type]
+    manager.create(codex_request())
+    start = manager._starts[SESSION]
+    first, second = sessions._CodexRunning(start, [], {}), sessions._CodexRunning(start, [], {})
+    prompt = (FOLLOW_UP, "Once.")
+    manager._codex[SESSION] = first
+    manager._hand_over(SESSION, prompt, first)  # the stopped worker is still the session's: kept for the next
+    assert first.handed == [prompt]
+    manager._hand_over(SESSION, prompt, second)  # another one's prompt goes to the current worker's queue ...
+    manager._hand_over(SESSION, prompt, second)  # ... once
+    assert first.prompts.qsize() == 1
+    assert FOLLOW_UP in first.queued
+    del manager._codex[SESSION]
+    manager._hand_over(SESSION, prompt, second)  # no current worker yet: kept
+    assert second.handed == [prompt]
+
+
+def test_a_reload_hands_the_old_workers_prompts_to_the_new_one(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """A prompt the old worker had not taken yet and one it handed back after its stop both run on the new worker,
+    in that order of hand-over, the first with the reload's notice."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)  # type: ignore[arg-type]
+    manager.create(codex_request())
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, "idle")
+    manager._codex_thread(SESSION, THREAD)
+    old = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION, "p-handed", "Handed.", None)
+    registry.register(SESSION, "p-queued", "Queued.", None)
+    old.handed.append(("p-handed", "Handed."))
+    old.prompts.put(("p-queued", "Queued."))
+    manager._codex[SESSION] = old
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    assert old.stop.is_set()
+    assert old.handed == []
+    wait_for(lambda: len(turns(launcher)) == 2)
+    handed, queued = turns(launcher)
+    assert SENTENCE in handed
+    assert handed.endswith("Handed.")
+    assert queued == "Queued."
+    wait_for(lambda: state_of(context) == "idle")
+    manager.stop(SESSION)
+
+
+def test_a_reload_refuses_while_a_prompt_is_accepted(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """The acceptance makes the session ``working`` under the lock: a reload in that moment refuses."""
+    started(manager, context)
+    PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Now.", None)
+    with manager._lock:
+        accepted, _speaker = PromptRegistry(context.journal, context.state).decide(SESSION, "Now.")
+        assert accepted
+        assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
+    manager.stop(SESSION)
 
 
 def test_a_worker_told_to_stop_leaves_the_unit_to_the_one_that_stopped_it(

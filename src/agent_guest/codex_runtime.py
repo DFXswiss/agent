@@ -64,6 +64,7 @@ DISABLED_FEATURES: tuple[str, ...] = (
     "memories",
     "request_permissions_tool",
     "view_image",
+    "image_generation",
     "goals",
     "default_mode_request_user_input",
     "guardian_approval",
@@ -78,7 +79,9 @@ the persisted thread goals (``get_goal``, ``create_goal``, ``update_goal``) and 
 mode (``request_user_input``, also off by ``[tools.experimental_request_user_input]``) - and its risk reviewers
 (``guardian_approval``, ``guardianv2``, ``guardianv3``), which run a side model of the program's own catalog that the
 family's list does not hold; approvals go to the guest (``approvals_reviewer`` ``user``) and a review runs the session's
-model (``review_model``)."""
+model (``review_model``). The image generation (``image_generation``, a stable feature on by default in the pinned
+version) is off as well: its result is a picture as raw base64 in the conversation, which a checkpoint must never hold
+(ADR-072 addendum 2026-12-12; Review 2 of #1072)."""
 MCP_SERVER = settings.MCP_SERVER
 MCP_URL = "http://127.0.0.1:7700/mcp"
 MCP_STARTUP_SECONDS = 30
