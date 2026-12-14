@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from agent_runner import config as config_module
-from agent_runner import lifecycle
+from agent_runner import lifecycle, vm_size
 from agent_runner.config import (
     DEFAULT_LOGIN_ARGV,
     HUB_NAMES,
@@ -252,8 +252,8 @@ def test_root_key_invalid(value: str, base: dict[str, str]) -> None:
 
 
 INTEGER_CASES = {
-    "VM_POOL_CPUS": (1, 12),
-    "WORKVM_MAX_CPUS": (1, 12),
+    "VM_POOL_CPUS": (1, 16),  # 1 to the largest size of any class (M5); the class judges it in `with_class`
+    "WORKVM_MAX_CPUS": (1, 16),
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     "VM_LOAD_MAX_PERCENT": (10, 100),
     "VM_DISK_FREE_MIN_MIB": (256, 1_048_576),
@@ -915,7 +915,7 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     production = {key: value for key, value in base.items() if key != "AGENT_RUNNER_TEST_MODE"}
     production["AGENT_RUNNER_HUB_URL"] = "https://hub.example"
     refused({**production, "AGENT_RUNNER_WORKVM_SLOTS_SELF": "1"}, "WORKVM_SLOTS_SELF")
-    refused({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "13"}, "WORKVM_MAX_CPUS")
+    refused({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "17"}, "WORKVM_MAX_CPUS")
     refused({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "0"}, "WORKVM_MAX_CPUS")
     refused({**base, "AGENT_RUNNER_WORKVM_POOL_SIZE": "17"}, "WORKVM_POOL_SIZE")
     refused({**base, "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "599"}, "WORKVM_KEEP_STOPPED_SECONDS")
@@ -961,8 +961,9 @@ def test_a_former_workvm_max_size_that_is_no_name_or_comes_with_the_new_one_is_r
 def test_a_former_vm_size_that_is_a_package_is_translated(
     base: dict[str, str], cpus: str, memory: str, pool: int
 ) -> None:
-    """D6 of the sizes in cores: `VM_CPUS` / `VM_MEMORY_MIB` (defaults 4 / 8192) become `VM_POOL_CPUS` when the RAM
-    is exactly twice the cores in GiB and the cores are 1-12; a warning at every start until the setting is renamed."""
+    """D6 of the sizes in cores: `VM_CPUS` / `VM_MEMORY_MIB` (defaults 4 / 8192) become `VM_POOL_CPUS` when they are
+    one row of a class table (`contracts/vm/packages.json`: here M6, 1, 2, 4, 8 and 12 cores with 2 GiB per core); a
+    warning at every start until the setting is renamed."""
     old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
     cfg = load({**base, **{PREFIX + name: value for name, value in old.items()}})
     assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib) == (pool, 2048 * pool)
@@ -1006,6 +1007,40 @@ def test_a_former_vm_size_that_is_no_size_starts_with_the_fallback_and_a_warning
     assert "AGENT_RUNNER_VM_CPUS" not in env
     assert "AGENT_RUNNER_VM_POOL_CPUS" not in env  # the fallback is the default
     assert load(env).vm_pool_cpus == 4
+
+
+@pytest.mark.parametrize("cpus", ["3", "5", "6", "7", "9", "10", "11", "13", "14", "15"])
+def test_a_pool_size_that_is_no_size_of_any_class_starts_with_the_fallback(base: dict[str, str], cpus: str) -> None:
+    """Review 2 of #1085, ADR-1085 D6: a `VM_POOL_CPUS` within 1-16 that no class table holds is no refused start;
+    the pool has `POOL_CPUS_FALLBACK` cores and the daemon warns at every start."""
+    cfg = load({**base, "AGENT_RUNNER_VM_POOL_CPUS": cpus})
+    assert (cfg.vm_pool_cpus, cfg.translated, cfg.size_replaced) == (4, (), ("VM_POOL_CPUS",))
+    lines: list[tuple[str, dict[str, str | int]]] = []
+    lifecycle._announce(cfg, lambda event, fields: lines.append((event, fields)))
+    assert lines == [("config_size_replaced", {"name": "VM_POOL_CPUS", "to": "VM_POOL_CPUS", "cpus": 4})]
+
+
+@pytest.mark.parametrize(("cpus", "vm_class", "pool"), [("16", "M6", 4), ("12", "M5", 4), ("16", "M5", 16)])
+def test_a_pool_size_the_class_of_the_device_lacks_starts_with_the_fallback(
+    base: dict[str, str], cpus: str, vm_class: str, pool: int
+) -> None:
+    """Review 2 of #1085, ADR-1085 D6: once the device's class is read (`config.with_class`), a `VM_POOL_CPUS` that
+    class does not offer (16 on M6, 12 on M5) becomes `POOL_CPUS_FALLBACK` with the warning; the RAM of the pool is
+    then a row of the class, never an error at the first pool VM."""
+    cfg = config_module.with_class(load({**base, "AGENT_RUNNER_VM_POOL_CPUS": cpus}), vm_class)
+    assert cfg.vm_pool_cpus == pool
+    assert cfg.size_replaced == (() if pool == int(cpus) else ("VM_POOL_CPUS",))
+    assert cfg.vm_pool_memory_mib == vm_size.memory_mib(pool, vm_class)
+
+
+def test_a_former_size_the_class_of_the_device_lacks_names_the_former_setting(base: dict[str, str]) -> None:
+    """A former `VM_CPUS` / `VM_MEMORY_MIB` of 16 cores with 48 GiB (a row of M5) on an M6 device: the warning names
+    the settings that were set, and they are no longer reported as translated."""
+    cfg = load({**base, "AGENT_RUNNER_VM_CPUS": "16", "AGENT_RUNNER_VM_MEMORY_MIB": "49152"})
+    found = config_module.with_class(cfg, "M6")
+    assert (found.vm_pool_cpus, found.translated, found.size_replaced) == (4, (), ("VM_CPUS", "VM_MEMORY_MIB"))
+    kept = config_module.with_class(cfg, "M5")
+    assert (kept.vm_pool_cpus, kept.translated, kept.size_replaced) == (16, ("VM_CPUS", "VM_MEMORY_MIB"), ())
 
 
 def test_the_daemon_warns_of_every_former_setting_at_its_start(base: dict[str, str]) -> None:
