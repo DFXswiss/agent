@@ -371,14 +371,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
-  '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the charges total of a task (`charges.ts`): on the tab "Details", or as "Cost so far" in the head with the glance
+  '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
   // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
-  // and the cost so far in the head of the task page with the task at a glance (contracts/changes/TASK-GLANCE.md)
-  '?tab=consumption': [
-    'src/ui/screens/costs/parts.tsx',
-    'src/ui/screens/task/glance/TaskGlance.tsx',
-    'src/ui/task-tabs/details/DetailsTab.tsx',
-  ],
+  '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
   // the page "Monitors" (ADR-940 P4): the link "All monitors" of a task's monitor block, and the way back of its full

@@ -17,6 +17,8 @@
   "runtime": "Runtime",
   "runtime.none": "Not started",
   "cost": "Cost so far",
+  "cost.loading": "Being read…",
+  "cost.none": "Not available",
   "model": "Model",
   "model.default": "The owner's default",
   "subagents": "Subagents at work",

@@ -17,7 +17,6 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { putTaskTotals } from '../../src/core/store/slices/usage';
 import { glanceOf } from '../../src/core/tasks/glance';
 import { GLANCE_SETTLE_MS } from '../../src/ui/screens/task/glance/useGlance';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
@@ -284,8 +283,9 @@ describe('what the task is and what it does', () => {
     expect(screen.getByTestId('glance.step.state')).toHaveTextContent('Done');
     // 3. the figures
     expect(screen.getByTestId('glance.runtime')).toHaveTextContent('1 h 23 min');
-    expect(screen.getByTestId('glance.cost.link')).toHaveTextContent('$2.50');
-    expect(screen.getByTestId('glance.cost.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);
+    // what the task really cost: the charges total, not the glance's comparison value
+    expect(await screen.findByTestId('glance.cost.link')).toHaveTextContent('$1.23');
+    expect(screen.getByTestId('glance.cost.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=charges`);
     expect(screen.getByTestId('glance.model')).toHaveTextContent('Opus 5.5');
     expect(screen.getByTestId('glance.subagents')).toHaveTextContent('1 of 3');
     // nothing waits: no card
@@ -639,22 +639,34 @@ describe('edges', () => {
   });
 
   it.each([
-    ['the live totals are newer', '2026-11-21T12:10:00.000Z', '2026-11-21T12:04:00.000Z', '$9.00'],
-    ['the glance has no counter yet', '2026-11-21T12:10:00.000Z', null, '$9.00'],
-    ['the live totals have no counter', null, '2026-11-21T12:04:00.000Z', '$0.0015'],
-    ['the glance is newer', '2026-11-21T12:00:00.000Z', '2026-11-21T12:04:00.000Z', '$0.0015'],
-  ])('shows the newer cost when %s', async (_name, live, read, cost) => {
+    ['refused (forbidden)', new HubError('forbidden', 403), 'hidden'],
+    ['not known (not_found)', new HubError('not_found', 404), 'hidden'],
+    ['failed', new HubError('unavailable', 503), 'error'],
+  ])('shows a calm word as the cost when the charges are %s, never another figure', async (_name, failure, state) => {
     await glancePage({
-      glance: (w, row) => base(w, row, { usage: { ...(fixture('no-pull').usage as Json), updated_at: read } }),
       before: (w) =>
-        putTaskTotals(w.store, TASK, {
-          ...(fixture('no-pull').usage as Json),
-          value_micro_usd: 9_000_000,
-          updated_at: live,
+        w.client.on(`GET /v1/tasks/${TASK}/charges`, () => {
+          throw failure;
         }),
     });
     await shown();
-    expect(screen.getByTestId('glance.cost.link')).toHaveTextContent(cost);
+    const cost = screen.getByTestId('glance.cost.value');
+    await waitFor(() => expect(cost).toHaveAttribute('data-state', state));
+    expect(cost).toHaveTextContent(/^Not available$/);
+    expect(screen.queryByTestId('glance.cost.link')).toBeNull();
+  });
+
+  it('says that the cost is being read while the charges load', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    await glancePage({
+      before: (w) => w.client.on(`GET /v1/tasks/${TASK}/charges`, () => new Promise((resolve) => (answer = resolve))),
+    });
+    await shown();
+    const cost = screen.getByTestId('glance.cost.value');
+    expect(cost).toHaveAttribute('data-state', 'loading');
+    expect(cost).toHaveTextContent('Being read…');
+    await act(async () => answer({ sessions: [], total_micro_usd: 42_000_000, next_before: null }));
+    expect(screen.getByTestId('glance.cost.link')).toHaveTextContent('$42.00');
   });
 
   it('shows a wait without a record and without a next step', async () => {
@@ -738,12 +750,15 @@ describe('one presentation', () => {
     expect(within(summary).queryByTestId('task.details.title')).toBeNull();
     expect(within(summary).queryByTestId('task.details.created-by')).toBeNull();
     expect(within(summary).getByTestId('task.details.changed')).toBeInTheDocument();
-    // runtime and cost so far stand once, in the head: the consumption line keeps its other figures only
+    // runtime and the charges total stand once, in the head: the consumption line keeps its comparison value
     const consumption = await within(summary).findByTestId('task.details.consumption.link');
     expect(consumption).toHaveTextContent(
-      'USD equivalent $2.62 · tokens: 6,500 · CPU 1 min 30 s core time · memory peak 4.0 KiB',
+      'USD equivalent $2.62 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB',
     );
-    expect(consumption.textContent).not.toMatch(/runtime|comparison value/);
+    expect(consumption.textContent).not.toMatch(/runtime/);
+    expect(within(summary).queryByTestId('task.details.charges')).toBeNull();
+    expect(await screen.findByTestId('glance.cost.link')).toHaveTextContent('$1.23');
+    expect(screen.getAllByText('$1.23')).toHaveLength(1);
     expect(screen.getAllByText(/^Runtime$/)).toHaveLength(1);
     expect(screen.getAllByText(/^Cost so far$/)).toHaveLength(1);
     expect(within(summary).queryByTestId('task.details.number')).toBeNull();

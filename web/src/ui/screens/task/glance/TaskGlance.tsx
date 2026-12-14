@@ -8,7 +8,8 @@
 //    see the question and whom it waits for);
 // 3. what it does now: the one state word of the glance (working, waiting, done, failed) with an icon, since when,
 //    the hub's precise state line (`AgentStateLine`) and the last step as a link to the operation;
-// 4. its figures: runtime, cost so far (the link to the tab "Consumption"), model and the subagents at work;
+// 4. its figures: runtime, cost so far (what the task really cost: the total of its charges, the link to the tab
+//    "Costs"; a calm word while it is read or not available, never another figure), model and the subagents at work;
 // 5. its pull requests (`GlancePulls`).
 //
 // Every value is the hub's (the glance, the task row and the attention record in the store); the client derives no
@@ -26,17 +27,15 @@ import { formatDuration } from '../../../../core/monitoring/units';
 import { runtimeRuns, runtimeSeconds } from '../../../../core/sessions/runtime';
 import type { AttentionRow } from '../../../../core/store/slices/attention';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
-import type { TaskUsage } from '../../../../core/store/slices/usage';
 import type { Directory } from '../../../../core/tasks/directory';
 import type { Glance, GlanceState } from '../../../../core/tasks/glance';
 import { CLOCK_MS, TimeLabel } from '../../../calm/TimeLabel';
 import type { Tone } from '../../../calm/tone';
 import { operationLink, useTypeLabel } from '../../../chat-items/operation/Card';
 import { useNow } from '../../../countdown/useNow';
-import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { knownPersonName } from '../../../names/names';
-import { useAppEnv } from '../../../shell/context';
+import { chargesLink, useTaskCharges } from '../../../task-tabs/details/charges';
 import { RUNTIME_TICK_MS } from '../../../task-tabs/sessions/SessionsTab';
 import { Actions, Question } from '../../home/Actions';
 import { AgentStateLine } from '../../home/AgentStateLine';
@@ -96,19 +95,32 @@ function Figure({
   );
 }
 
-/** The totals that are newer: the live ones of the store (`session` frames) or the glance's. */
-function newerUsage(glance: TaskUsage, live: TaskUsage | undefined): TaskUsage {
-  if (live === undefined || live.updatedAt === null) return glance;
-  if (glance.updatedAt === null) return live;
-  return Date.parse(live.updatedAt) >= Date.parse(glance.updatedAt) ? live : glance;
+/** What the task really cost: the total of its charges as a link to the tab "Costs", else a calm word (`charges.ts`). */
+function Cost({ row }: { readonly row: TaskRow }) {
+  const { t, locale } = useI18n();
+  const [charges] = useTaskCharges(row);
+  return (
+    <span data-testid="glance.cost.value" data-state={charges.status}>
+      {charges.status === 'ready' ? (
+        <Link
+          className="inline-flex min-h-11 items-center text-blue-800 underline sm:min-h-0"
+          to={chargesLink(row.org_id, row.task_id)}
+          data-testid="glance.cost.link"
+        >
+          {formatUsd(charges.micro, locale)}
+        </Link>
+      ) : (
+        <span className="font-normal text-gray-600">
+          {t(charges.status === 'loading' ? 'glance.cost.loading' : 'glance.cost.none')}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function Figures({ row, glance }: { readonly row: TaskRow; readonly glance: Glance }) {
-  const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const now = useNow(runtimeRuns(row), RUNTIME_TICK_MS);
-  const live = useStore((state) => state.usage.byTask[row.task_id], app.store);
-  const usage = newerUsage(glance.usage, live);
   const seconds = runtimeSeconds(row, now);
   const { active, total } = glance.subagents;
   return (
@@ -121,13 +133,7 @@ function Figures({ row, glance }: { readonly row: TaskRow; readonly glance: Glan
         {seconds === null ? t('glance.runtime.none') : formatDuration(seconds)}
       </Figure>
       <Figure label={t('glance.cost')} testId="glance.cost">
-        <Link
-          className="inline-flex min-h-11 items-center text-blue-800 underline sm:min-h-0"
-          to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
-          data-testid="glance.cost.link"
-        >
-          {formatUsd(usage.valueMicroUsd, locale)}
-        </Link>
+        <Cost row={row} />
       </Figure>
       <Figure label={t('glance.model')} testId="glance.model">
         {glance.model_id === null ? t('glance.model.default') : modelName(glance.model_id)}
