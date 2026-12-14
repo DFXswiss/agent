@@ -4031,13 +4031,11 @@
   },
   "contracts/api/public-vm-offers.response.json": {
    "/properties/estimate/properties/disk_gib/maximum": "integer",
-   "/properties/estimate/properties/memory_gib/anyOf/0/maximum": "integer",
    "/properties/estimate/properties/memory_gib/maximum": "integer",
    "/properties/estimate/properties/packages_total/maximum": "integer",
    "/properties/estimate/properties/requested_packages/maximum": "integer",
    "/properties/mac_minimum_hours/maximum": "integer",
    "/properties/offers/items/properties/disk_gib/maximum": "integer",
-   "/properties/offers/items/properties/memory_gib/anyOf/0/maximum": "integer",
    "/properties/offers/items/properties/memory_gib/maximum": "integer",
    "/properties/offers/maxItems": "answer"
   },
