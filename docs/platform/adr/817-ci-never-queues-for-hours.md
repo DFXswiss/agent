@@ -101,9 +101,9 @@ same 20.
 ### 2. The platform CI runs the suites, GitHub delegates (built)
 
 1. **`.agent/ci.json`** (read by the controller on the base branch, so it takes effect once merged): four checks, each
-   `python3 -I scripts/agent_ci_check.py <suite>` - `platform` (size `xlarge`, 16 CPUs until #1173, since then `cpus`
-   8, E-78: the shards, the Linux guest tests and `combine` with the coverage gate in one VM), `legacy` (`large`, since
-   #1173 `cpus` 8), `static` and `web`.
+   `python3 -I scripts/agent_ci_check.py <suite>` - `platform` (size `xlarge`, 16 CPUs: the shards, the Linux guest
+   tests and `combine` with the coverage gate in one VM), `legacy` (`large`), `static` and `web`.
+   Note of 2026-12-14: since #1173 the checks name `cpus` (`platform` 8, `legacy` 8, `static` 4, `web` 8; E-78).
 2. **`scripts/agent_ci_check.py`** runs each suite with the steps, options and gates of its workflow, in the CI VM as
    root with the head's archive and no credential (the repository is public): it rebuilds the git history the archive
    leaves out (a partial fetch of the head and the base branch from the public repository, `git reset` of the index
@@ -287,9 +287,10 @@ needs a new push).
   and few, and its suites start when the platform has room - within the tick after the Review 1 comment is found when
   the device admits them (`tests/platform/runner/ci/test_controller.py`: ten reviewed heads with the four checks of
   `.agent/ci.json` all start in the first tick).
-  The room is the pool's: one `platform` check takes 16 CPUs and 32 GiB (8 CPUs and 16 GiB since #1173, E-78),
+  The room is the pool's: one `platform` check takes 16 CPUs and 32 GiB,
   so ten at once need the pool, not one device; the admission queues the rest and the alert of section 5 names a wait
   over 15 minutes.
+  Note of 2026-12-14: since #1173 one `platform` check takes 8 CPUs and 16 GiB (E-78).
   The platform's own start queue counts as well: on 2026-12-08 at 19:37 a work VM of this task waited
   at place 9 of its device's start queue (40 starts in the 21 minutes before, about five minutes of wait).
   How long
