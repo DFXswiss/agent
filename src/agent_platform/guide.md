@@ -45,7 +45,7 @@ A result with
 
 A typical task: `task create --wg <wg_id> --text -` (prompt on stdin), then
 `task follow --task <task_id> --after <next_after>` until the answer is there.
-Tell your user a task by its `url` (the link of its page), never by the bare ID.
+Whenever you name a task to your user, give its `url` (the link of its page), never the bare task ID.
 
 **Keep answers short**
 
@@ -2496,6 +2496,12 @@ outward-facing action, instructions that contradict each other): one question at
 Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
 own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
 destructive action with your user first.
+
+**Telling your user about a task.**
+Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.
+This holds for a task you created, captured, started, instructed, waited for or closed, for every task of a list you pass on, and for answers that reach your user over Telegram.
+A handle (`#42`), a key or a title may stand next to the link, never instead of it.
+Your user opens the link in a browser; signed out, the page leads through the sign-in and then back to the task.
 
 **Main agents, their helpers and their people.**
 The agent of a task is its main agent: it has a handle, `#42` (the

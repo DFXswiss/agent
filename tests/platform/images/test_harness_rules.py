@@ -622,13 +622,3 @@ def test_the_guide_of_the_agent_tool_says_the_same() -> None:
     ):
         assert statement in guide, statement
     assert "never decide for them." not in guide
-
-
-def test_the_hosted_orchestrator_reports_a_task_by_its_link(text: str) -> None:
-    """The user asked for a direct link to a task, not its ID: the rules and the guide say the same."""
-    section = orchestrator_section(text)
-    assert "13. When you tell the user about a task" in section
-    assert "you give its link, the `url` of the tool's result, never the bare task ID." in section
-    guide = " ".join((REPO_ROOT / "src" / "agent_platform" / "guide.md").read_text(encoding="utf-8").split())
-    assert "Tell your user a task by its `url` (the link of its page), never by the bare ID." in guide
-    assert "give this link, never the bare ID." in guide

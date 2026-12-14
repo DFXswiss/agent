@@ -41,6 +41,22 @@ def test_linked_names_the_task_of_a_row_under_the_one_field() -> None:
     assert weblinks.linked(hub, ORG, {}) == {"url": None}
 
 
+def test_the_guide_tells_an_agent_and_the_hosted_orchestrator_to_give_the_link() -> None:
+    """The guide is served as `/agents.md` and read first by the hosted orchestrator: its answers give the link."""
+    text = " ".join(lookup.guide("all")["guide"].split())
+    for statement in (
+        "Whenever you name a task to your user, give its `url` (the link of its page), never the bare task ID.",
+        "Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result",
+        "never the bare task ID.",
+        "and for answers that reach your user over Telegram.",
+        "A handle (`#42`), a key or a title may stand next to the link, never instead of it.",
+        "give this link, never the bare ID.",
+    ):
+        assert statement in text, statement
+    short = " ".join(lookup.guide(None)["guide"].split())
+    assert "never the bare task ID." in short
+
+
 @pytest.mark.parametrize("command", ["task create", "task capture", "task start"])
 def test_the_next_step_of_a_new_task_says_to_give_the_link(command: str) -> None:
     [hit] = [hit for hit in lookup.search(build_parser(), command)["results"] if hit["command"] == command]
