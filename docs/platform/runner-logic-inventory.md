@@ -468,7 +468,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, local-state, schedule
-  - Where: `src/agent_runner/model/gateways.py` `misbound` (518), `_ended_misbound` (531), `check_binding` (547), `refresh` (555), `refresh_all` (596, 600), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (596, 600), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
   - Decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
   - Package: WP-21
 - ID: EB-01
@@ -937,6 +937,7 @@ covers that.
   - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
   - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
     A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as no `access_observation`.
+    A `401`, `403` or `402` of a further subscription also names the record version the gateway held (`record_version`, `src/agent_runner/model/orders.py` `provisioned` (467), `version_at` (486)): a measurement, and the hub judges what it means (ADR-818 §6, amendment 2026-12-14).
   - Package: WP-21
 - ID: MQ-28
   - Risk: high
@@ -971,7 +972,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, schedule, admit
-  - Where: `src/agent_runner/model/ordered.py` `attempt` (251), `resolve` (297), `_waits` (335), `TRIES`, `NEXT_S`, `POLL_S`; `src/agent_runner/model/session_request.py` `amend` (22)
+  - Where: `src/agent_runner/model/ordered.py` `attempt` (305), `resolve` (351), `_waits` (394), `TRIES`, `NEXT_S`, `POLL_S`; `src/agent_runner/model/session_request.py` `amend` (22)
   - Decides: the access and the wait of a start are the hub's order (ADR-818); the device's own rules left: after its check refused an order it takes the hub's next order for up to `NEXT_S`, fails the session after `TRIES` refused orders, and polls for the next order every `POLL_S`; the first prompt of a waiting main session is held back.
   - Package: WP-SUB
 - ID: MQ-34
@@ -985,7 +986,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, estimate, local-state
-  - Where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (424)
+  - Where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (732)
   - Decides: refuses a platform session or subagent when the day's budget is spent; adds its own not yet counted cost to the hub's amount and never lets the amount fall within a day; a malformed budget counts as spent.
   - Package: WP-21
 - ID: MQ-42
@@ -1013,7 +1014,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406)
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (714)
   - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
   - Package: WP-24
 - ID: RV-02
@@ -1401,7 +1402,7 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: choose, fallback, schedule, admit
-  - Where: `src/agent_runner/model/gateways.py` `refresh_all` (356), `refresh` (316), `target` (114), `owner_target` (137), `operator_target` (175), `withdraw` (255), `_moved` (278), `on_purge` (380); `src/agent_runner/model/tasks.py` `tick` (37)
+  - Where: `src/agent_runner/model/gateways.py` `refresh_all` (663), `refresh` (621), `target` (169), `owner_target` (419), `operator_target` (175), `withdraw` (527), `_moved` (278), `on_purge` (688); `src/agent_runner/model/tasks.py` `tick` (37)
   - Decides: every 2 s and on every desired state: keep, re-provision, move the session to another pool entry, or take the access away and fail the session with `model_access_unavailable`.
   - Package: WP-21
 - ID: CR-49
@@ -3856,7 +3857,7 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/model/gateways.py` `credential_missing` (456), `reprovision` (477)
+  - Where: `src/agent_runner/model/gateways.py` `credential_missing` (764), `reprovision` (785)
   - Decides: a gateway that lost its credential gets it again at once, at most every 10 s.
   - Package: WP-21
 - ID: RV-06

@@ -291,6 +291,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   know which model an access does not cover).
   It marks nothing and moves nothing.
   Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as no `access_observation`.
+  Amended 2026-12-14 (record version): a `401`, `403` or `402` of a further subscription also names `record_version`, the version of the record the session's gateway held when the guest journaled the answer (see the amendment entry below "Limits in the hub").
   A **success** needs no item of its
   own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
   access the session runs on.
@@ -312,7 +313,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
   new version of the record.
-  A `401`/`403` of a record of the organization is judged by the record version it names (amendment 2026-12-14, below).
+  Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up

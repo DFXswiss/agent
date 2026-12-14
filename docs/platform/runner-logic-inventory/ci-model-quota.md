@@ -544,7 +544,7 @@
 - risk: medium
 
 ### MQ-38  Renewing, moving and withdrawing a running session's credential
-- where: `src/agent_runner/model/gateways.py` `refresh_all` (356), `refresh` (316), `target` (114), `owner_target` (137), `operator_target` (175), `withdraw` (255), `_moved` (278), `on_purge` (380); `src/agent_runner/model/tasks.py` `tick` (37)
+- where: `src/agent_runner/model/gateways.py` `refresh_all` (663), `refresh` (621), `target` (169), `owner_target` (419), `operator_target` (175), `withdraw` (527), `_moved` (278), `on_purge` (688); `src/agent_runner/model/tasks.py` `tick` (37)
 - names: `agent_runner.model.gateways:refresh_all`, `agent_runner.model.gateways:target`, `agent_runner.model.gateways:operator_target`, `agent_runner.model.gateways:withdraw`, `agent_runner.model.gateways:_moved`, `agent_runner.model.gateways:KEEP`, `agent_runner.model.gateways:ENDED`, `agent_runner.model.gateways:RENEWED`, `agent_runner.model.gateways:MOVABLE`, `agent_runner.model.tasks:TICK_S`
 - kind: choose, fallback, schedule, admit
 - decides: every 2 s and on every desired state: keep, re-provision, move the session to another pool entry, or take the access away and fail the session with `model_access_unavailable`.
@@ -557,7 +557,7 @@
 - risk: high
 
 ### MQ-39  Re-provisioning after a guest restart
-- where: `src/agent_runner/model/gateways.py` `credential_missing` (456), `reprovision` (477)
+- where: `src/agent_runner/model/gateways.py` `credential_missing` (764), `reprovision` (785)
 - names: `agent_runner.model.gateways:credential_missing`, `agent_runner.model.gateways:reprovision`, `agent_runner.model.gateways:COOLDOWN_S`
 - kind: retry-policy, threshold
 - decides: a gateway that lost its credential gets it again at once, at most every 10 s.
@@ -570,7 +570,7 @@
 - risk: low
 
 ### MQ-40  The platform budget: refusal and the device's estimate of uncounted cost
-- where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (424)
+- where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (732)
 - names: `agent_runner.model.provision:platform_budget`, `agent_runner.model.provision:budget_exhausted`, `agent_runner.model.access:BUDGET`, `agent_runner.model.uncounted:budget`, `agent_runner.model.uncounted:uncounted_micro`, `agent_runner.model.uncounted:Marks.keep`, `agent_runner.model.uncounted:MAX_ITEMS`, `agent_runner.model.gateways:platform_budget_spent`
 - kind: admit, estimate, local-state
 - decides: refuses a platform session or subagent when the day's budget is spent; adds its own not yet counted cost to the hub's amount and never lets the amount fall within a day; a malformed budget counts as spent.
@@ -713,7 +713,7 @@
 - risk: high
 
 ### MQ-51  Renewing refresh tokens and resolving write conflicts
-- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406)
+- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (714)
 - names: `agent_runner.quota.renewal:Renewer.renew`, `agent_runner.quota.renewal:RENEW_BEFORE_S`, `agent_runner.quota.renewal:RETRY_S`, `agent_runner.quota.renewal:DEFAULT_EXPIRES_IN`, `agent_runner.quota.renewal:flush`, `agent_runner.quota.renewal:_rebase`, `agent_runner.quota.renewal:Renewer._refused`, `agent_runner.model.gateways:hand_over`
 - kind: schedule, retry-policy, choose, local-state
 - decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.

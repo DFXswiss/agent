@@ -208,6 +208,7 @@ the pool, seconds later), can still be refused – the continuation above is the
 The same holds for a
 token file the operator replaces from outside (the runner sees the file only after the replacement) and for the
 owner's own subscription.
+(Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: a refusal of a further subscription names the record version the session's gateway held, so the hub blocks nothing for a refusal of the former token once the renewed version is written, and blocks only the former version for one that arrives before the write.)
 The marks live in memory only: a daemon restarted between refusal and continuation leaves
 the session as before HOT-26 (the error is visible, the next prompt is delivered); writing them to
 `runner.model_pause` would replace the row of a quota pause of the same session and lose its `released` cause.
