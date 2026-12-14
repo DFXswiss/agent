@@ -578,7 +578,9 @@ class VmManager:
                 except RunnerError as exc:
                     await self._unless_aside(exc, found)  # set aside: a fresh VM of the task's own below
         if not placement.decided:
-            raise RunnerError("vm_start_failed", vm_size.CODE)  # a fresh VM needs the size the hub did not name
+            # a running VM of the task is always taken above (no room check here), so this is reached only when the task
+            # has no usable VM of its own: a fresh VM needs the size the hub did not name
+            raise RunnerError("vm_start_failed", vm_size.CODE)
         golden = await records.ready_golden(env.db)
         if golden is None:
             await self._want_golden()
@@ -713,7 +715,12 @@ class VmManager:
             return found
         if not placement.decided:
             # the hub named no size for the session (Review 2 of #1085): another running VM, a restart of a stopped one
-            # and a new VM are each a choice by size - refused, never a VM of a guessed size
+            # and a new VM are each a choice by size. A preferred VM passed over (full, closed, of an older golden:
+            # `placement.left`) is a lack of room like any other - `capacity_exhausted`, which `_choose` turns into the
+            # resume's wait (`vm_full`) or its fallbacks and the hub into the child's next attempt (Review 1 of #1226);
+            # only without any preferred VM is the size missing - refused, never a VM of a guessed size
+            if placement.left:
+                raise RunnerError("capacity_exhausted", "room")
             raise RunnerError("vm_start_failed", vm_size.CODE)
         lost += gone
         # Room check before every placement (HOT-32): no fixed number of sessions per VM, the running VM's own measured
