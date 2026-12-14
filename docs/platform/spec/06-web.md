@@ -250,7 +250,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: its full list: every open pull request of the workgroup with search, the filters state and auto-merge and two orders (§5.6)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch`
-  - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`)
+  - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`).
+    Changed by ADR-1137 section 9: `/o/:org/repos/manage` is retired and `:watch` becomes `:owner/:name` (§5.5b)
   - Right: org:member (only readable workgroups; the list changes: org:admin)
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
@@ -2824,6 +2825,13 @@ one after a confirmation.
 Names and bodies are opened with the workgroup key; a row without its key reads "Not readable for you".
 Every frame
 `repo_overview` of the org reads the overview again; the pages compute no figure (owner rule 2026-12-10).
+
+Changed by [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 9 (rule E-83, 2026-12-14), built by the pull request that moves the page onto the hub's new routes:
+
+- The rows are the core repositories of `docs/a38.md`, read from `GET /v1/orgs/{org}/pulls/summary` without a feature switch; the column "ready" is `merge_ready`.
+- A repository is addressed as `/o/:org/repos/:owner/:name` instead of `:watch`; the class filter value `ready` is `merge_ready`.
+- `/o/:org/repos/manage` is retired; nothing is opened with a workgroup key, everything is read in the clear.
+- The pages reload on the frame `pulls` `{org_id}` instead of `repo_overview`.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 

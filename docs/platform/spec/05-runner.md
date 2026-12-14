@@ -2696,6 +2696,7 @@ Deltas of different subscriptions are not merged.
   rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill).
+  For a pull request of a core repository (the list of `GET /v1/device/core-repos`) the request also carries `pull: {repo, number}` in the clear (ADR-1137 section 6, rule E-83).
   A push or rebase finds its pull request through
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.

@@ -1124,7 +1124,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
 - Action: repo-overview
-  - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035)
+  - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035; ADR-1137 §9: core repositories, routes `/pulls*`, `merge_ready`)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
 - Action: task-watchers

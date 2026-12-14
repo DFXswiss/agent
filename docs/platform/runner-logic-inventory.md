@@ -5231,7 +5231,7 @@ covers that.
 - Module: `src/agent_runner/github/heavy.py`
   - Items: none - docstring only, removed
 - Module: `src/agent_runner/github/hints.py`
-  - Items: none - routes the content-free hints `github_events` and `repo_overview` to their tasks
+  - Items: none - routes the content-free hints `github_events` and `repo_overview` to their tasks (`repo_overview` retired by ADR-1137 section 9: the hub reads the core repositories itself)
 - Module: `src/agent_runner/github/identity.py`
   - Items: GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - Module: `src/agent_runner/github/issues.py`

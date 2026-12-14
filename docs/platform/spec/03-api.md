@@ -3242,6 +3242,9 @@ While the feature is off the routes do not exist (`404`).
 Names and pull request bodies are sealed under the workgroup
 key (`04-crypto.md` §4.11c); the hub counts the clear states.
 
+Retired by [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 9 (rule E-83, 2026-12-14): the watched list, the routes of this section, the device routes `GET`/`POST /v1/device/repo-overview`, the frame and hint `repo_overview` and the feature switch go.
+Their replacement are the clear routes per organization of ADR-1137 section 7 (`GET /v1/orgs/{org}/pulls/summary`, `/pulls`, `/pulls/{owner}/{name}/{number}`, `/pulls/changes`) and the frame `pulls` `{org_id}`, specified here by the pull request that builds them.
+
 - Method and path: `GET /v1/orgs/{org}/repo-watches`
   - Auth, right: browser, `org:member`
   - Answer: `{watches:[{id, wg_id, epoch, sealed, added_by, added_at, read_at, read_error}], max}` the active entries of the workgroups the caller reads, oldest first (read resource `org.repo_watches`)
@@ -3305,7 +3308,8 @@ A refused client waits the
 - Frame: `attention`
   - Data: `attention_row` after a change (KOR-39, §4.6.0), only to readers of the task's workgroup
 - Frame: `repo_overview`
-  - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
+  - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again.
+    Retired by ADR-1137 section 9: replaced by the frame `pulls` `{org_id}` to the readers of the organization (ADR-1137 section 7)
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup
@@ -3643,8 +3647,9 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `GET /v1/device/repo-overview` **(ADR-1035)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: `{entries:[{watch_id, org_id, wg_id, epoch, sealed, added_by, open:[{tag, epoch, sealed}]}], refresh_s, live_refresh_s, min_interval_s}`:
-    the watched entries of every organization whose reader the device is (the online valid central executor with the smallest ID that announced `central.repo_overview` and is an active member, §4.16a), with the pull requests the hub holds open and the timing the device follows; every other device `entries: []` (read resource `device.repo_overview`)
-- Endpoint: `POST /v1/device/repo-overview/{watch}` **(ADR-1035)**
+    the watched entries of every organization whose reader the device is (the online valid central executor with the smallest ID that announced `central.repo_overview` and is an active member, §4.16a), with the pull requests the hub holds open and the timing the device follows; every other device `entries: []` (read resource `device.repo_overview`).
+    Retired by [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 9: no device reads GitHub for the overview; the hub reads the core repositories itself
+- Endpoint: `POST /v1/device/repo-overview/{watch}` **(ADR-1035; retired by ADR-1137 section 9 like the route above)**
   - Right: device, `device` (the entry's reader, else `404 not_found`)
   - Request → Response: `{read_at, snapshot?:{private, open_issues, branches}, pulls?:[{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, fp, links}], error?}` → `{changed}` (at most 500 pull requests per report: a larger read is sent as several reports, the snapshot with the first;
     a body or link tag under an epoch the workgroup does not have `400 params_invalid`): a version only on a change (also of the link tags alone), the older one kept (`superseded_at`), every change appended (`hub.repo_change`); the entry's `read_*` updated; a changed answer sends the frame `repo_overview` (§5)
@@ -3774,6 +3779,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     the operation must be known with its end (`404 not_found` otherwise, so the runner retries while it is on its way), the session's and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`created` or, when it found the pull request open already, `adopted` - `github.create_pull_request`, `pushed` - `github.push`, `rebased` - `github.rebase`,
     `resolved_conflicts` - `github.merge_base`, `commented`/`reviewed` - `github.comment`, `reviewed` - `review.verdict`, `updated` - `github.update_pull_request`, `merged` - `github.merge`, `read` - `github.get_pull_request`/`list_commits`/`list_reviews`; `400` at `/role` otherwise).
     The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
+    Amended 2026-12-14 (rule E-83, [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6): for a pull request of a core repository the request also carries `pull: {repo, number}` in the clear, and the hub writes the task into `hub.core_pull_task`; for every other repository the request stays as above.
     **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
     a tag linked already, to whichever task, stays as it is
 
@@ -3981,7 +3987,7 @@ scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq
 `request {request_id}`, `ping {org_id,wg_id?,task_id?,level,entry_id}`, `decertified {}`, `browser {session_id}` (someone watches the session's browser, KOR-44: start the live frames),
 `github_events {}` (platform devices only: GitHub's webhooks delivered something new, read `GET /v1/device/github-events`,
 ADR-798 addendum 1), `repo_overview {}` (the reader of an organization's watched repositories: the list changed, and on every connection of
-a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035).
+a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035; retired by ADR-1137 section 9).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.

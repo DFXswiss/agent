@@ -30,6 +30,7 @@ Measured on 2026-12-04 with the agent tool:
 
 The hub cannot read which pull request an operation names: its parameters and results are sealed events (ADR-003,
 ADR-014).
+Changed by rule E-83 (2026-12-14) for the core repositories: the device names their repository and number in the clear (section 1, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
 Only a device (which executed the operation) and a member (who holds the workgroup key) can.
 
 ## Decision
@@ -63,6 +64,8 @@ their task.
 
 The device registers its row with `POST /v1/device/pr-involvement {session_id, operation_id, epoch, tag, role,
 sealed}` (`device:session`, a subagent's session too).
+Amended 2026-12-14 (rule E-83, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6): for a pull request of a core repository (the list the device reads from `GET /v1/device/core-repos`) the request also carries `pull: {repo, number}` in the clear.
+The hub then writes the row as before and the pull request's task also into `hub.core_pull_task`; for every other repository the request stays as above, with the sealed tag only.
 The row's ID is the operation's: the hub checks that the
 operation is the session's, `succeeded` and of a type that allows the role, and takes the time of its end from
 `hub.operation` - no device clock.
