@@ -247,7 +247,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: pull requests of the default / a workgroup, a calm landing page: the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all`
-  - Screen: its full list: every open pull request of the workgroup with search, the filters state and auto-merge and two orders (§5.6)
+  - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch`
   - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`)
@@ -2883,15 +2883,16 @@ Every frame
   person's link can be removed ("Unlink"); a device's link stays.
 - **Calm pages** (rule E-70, ADR-796, calm pages WP-6; `ui/screens/pulls/`, `core/pulls/order.ts`).
   The workgroup view is a landing page: the heading with one sentence, "Link a pull request" as one control that opens the form in a dialog (the task chosen with a search over the titles), the workgroup bar, the summary, the first ten rows and "Show all {n}".
-  The summary counts the delivered open links, those with a kept conflict, those the hub names past the bound of ADR-608 (`untold`) and those whose auto-merge waits; each is the number of delivered rows with one exact value of a field of the hub (rule E-58) and a link to the full list with that filter set.
-  While the hub has a further page the figures say that they count the loaded links, and the way on is "Show all pull requests" without a number.
+  The summary counts the open links of the workgroup, those with a kept conflict, those the hub names past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours ("should be 0", the bad tone while any; contracts/changes/PR-AGE-RESPONSIBLE.md); the figures are the hub's `counts` over every open link (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
+  From a hub before `counts` each figure is the number of delivered rows with one exact value of a field of the hub (rule E-58), and while the hub has a further page the figures say that they count the loaded links; the way on is "Show all pull requests" without a number while the hub has a further page.
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
-  The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, the filters "State" (`?state=conflict|untold|checking|clean|unknown`) and "Auto-merge" (`?auto=waiting|merging|stopped`), the orders "Needs action first" and "Newest first" (`?sort=newest`), and "Load more".
-  A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions; then the task, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, the filters "Age" (`?age=stale`: older than 24 hours, the hub's `stale`), "Responsible" (`?person=mine|nobody|<user>`), "State" (`?state=conflict|untold|checking|clean|unknown`) and "Auto-merge" (`?auto=waiting|merging|stopped`) - the last two behind "More filters" -, the orders "Needs action first", "Newest first" (`?sort=newest`) and "Oldest first" (`?sort=oldest`, the link's `created_at`), and "Load more"; a filtered list is an address that can be kept and sent.
+  Every pull request has one responsible person, the same concept as a task's (`core/pulls/person.ts`): the person a member set for the link by hand (`assignee_id`), else the responsible person of its task (its `assignee_id`, else the signed opener, `core/tasks/people.ts`); "nobody" only when it can never be known. While "Responsible" is set the page reads the task rows and openers of every loaded link, so the filter takes every loaded row.
+  A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions; then the task, the responsible person, the age ("Opened …" for a pull request a session opened, "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so), the migration check in one sentence, the review verdict, the auto-merge line and "Details".
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
-  "Details" holds who opened it, the migration check in full, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
+  "Details" holds who opened it, the migration check in full, for users who may write in the workgroup the responsible person by hand ("As the task" or a member, `PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`), the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
   ("Load more"); the landing page renders ten.
@@ -2906,7 +2907,9 @@ Every frame
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
   `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
   `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
-  `.rows`); ADR-650:
+  `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
+  (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
+  `pulls.person.saved`, `pulls.person.error`; ADR-650:
   `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
   `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
   `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,

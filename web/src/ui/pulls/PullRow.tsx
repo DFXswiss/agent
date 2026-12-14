@@ -13,14 +13,15 @@
 // - "Check again" (reads the state once more) in the quiet menu, and "Unlink" for a link a person made (users with
 //   write access to the workgroup) apart in it, in the danger tone.
 //
-// The second line: the task it is linked to (the workgroup's pages), the migration check in one sentence (HOT-54,
+// The second line: the task it is linked to (the workgroup's pages), its responsible person and its age (`Person.tsx`,
+// PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the migration check in one sentence (HOT-54,
 // ADR-504: "Not mergeable" or the new migrations), the task's newest review verdict with its head (marked when the head
 // has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), and "Details".
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
 // account or a company account, ADR-113, ADR-636), the migration check in full (what to rename, the new migrations,
-// late IDs, other pull requests taking the same number or ID), the auto-merge settings for writers, and "Who worked on
-// it" (ADR-650, `Involved`).
+// late IDs, other pull requests taking the same number or ID), the responsible person by hand and the auto-merge
+// settings for writers, and "Who worked on it" (ADR-650, `Involved`).
 //
 // What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
 // sentence for a fork, "Connect GitHub" right in the row for a read the device refused with `github_not_connected`
@@ -49,6 +50,7 @@ import { useAppEnv } from '../shell/context';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { Involved } from './Involved';
+import { AgeLine, PersonChange, PersonLine } from './Person';
 
 /** The tone of a state word: what is fine is green, what needs a person red, what is not known yet neutral. */
 const STATE_TONE: Readonly<Record<string, Tone>> = {
@@ -394,6 +396,8 @@ export function PullRow({
             </span>
           )}
           {showTask && <TaskLink org={org} task={task} />}
+          <PersonLine org={org} link={link} />
+          <AgeLine link={link} />
           {shownCheck(migrations) && <MigrationSummary check={migrations} />}
           {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
           <AutoMergeBlock link={link} writer={writer} part="line" />
@@ -405,6 +409,7 @@ export function PullRow({
                 </p>
               )}
               {shownCheck(migrations) && <MigrationLines check={migrations} />}
+              {writer && <PersonChange org={org} link={link} />}
               <AutoMergeBlock link={link} writer={writer} part="settings" />
               <Involved org={org} link={link} />
             </div>

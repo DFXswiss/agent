@@ -7,11 +7,12 @@
 //   with a search over the titles) in a dialog;
 // - the level bar with every workgroup the user reads (decrypted names, the default workgroup first), when there are
 //   several;
-// - the summary (C14): the open pull requests the hub delivered, those with a conflict the platform keeps, those whose
-//   conflict was not told or whose state was not read past the bound (ADR-608), and those whose auto-merge waits
-//   (ADR-695) – each the number of delivered rows with one exact value of a field of the hub (`core/pulls/order.ts`),
-//   each a link to the full list with that filter set. While the hub has a further page the figures say that they
-//   count the loaded ones;
+// - the summary (C14): the open pull requests of the workgroup, those with a conflict the platform keeps, those whose
+//   conflict was not told or whose state was not read past the bound (ADR-608), those whose auto-merge waits (ADR-695)
+//   and those older than 24 hours (PR-AGE-RESPONSIBLE; "should be 0", in the bad tone when any) – the hub's figures
+//   over every open link (`counts` of the first page), each a link to the full list with that filter set. From a hub
+//   before them the figures count the delivered rows with the same exact values (`core/pulls/order.ts`) and say so
+//   while the hub has a further page;
 // - the ten pull requests that need a person first (`byNeed`: a conflict, then past the bound, a stopped auto-merge, a
 //   state not known yet, then the clean ones; the hub's order, newest first, within each), one calm row each
 //   (`PullRow`), then "Show all {n}" to the full list (`PullsAllScreen`) – the rows of the overview are the first rows
@@ -94,12 +95,14 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
       ),
     [items, org, writer],
   );
-  const summary = summaryOf(items);
+  // the hub's figures over every open link of the workgroup; from a hub before them the loaded rows
+  const summary = summaryOf(items, list.counts ?? null);
   const read = list.status === 'ready' || items.length > 0;
   // the hub has a further page: the loaded rows are not the whole list
   const partial = list.nextCursor !== null;
   const all = scope.path(wg, true);
-  const figure = (id: keyof typeof summary, query: string): Figure => ({
+  type Counted = 'open' | 'conflict' | 'untold' | 'waiting' | 'stale';
+  const figure = (id: Counted, query: string): Figure => ({
     id,
     label: t(`pulls.summary.${id}`),
     value: read ? (
@@ -109,9 +112,12 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
     ) : (
       '–'
     ),
-    ...(id === 'conflict' && summary.conflict > 0 && { tone: 'bad' as const }),
-    // each figure counts the loaded rows only while the hub has a further page
-    ...(partial && { hint: t('pulls.summary.partial') }),
+    // a conflict and a pull request older than 24 hours need a person; the latter should never be there at all
+    ...((id === 'conflict' || id === 'stale') && summary[id] > 0 && { tone: 'bad' as const }),
+    // each figure counts the loaded rows only while the hub sent no figures and has a further page
+    ...(!summary.complete && partial
+      ? { hint: t('pulls.summary.partial') }
+      : id === 'stale' && { hint: t('pulls.summary.stale.goal') }),
   });
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="pulls.screen" data-wg={wg}>
@@ -133,6 +139,7 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
             figure('conflict', '?state=conflict'),
             figure('untold', '?state=untold'),
             figure('waiting', '?auto=waiting'),
+            figure('stale', '?age=stale'),
           ]}
           testId="pulls.summary"
           total={entries.length}

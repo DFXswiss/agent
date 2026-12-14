@@ -2,20 +2,38 @@
 // default workgroup) and `/o/:org/w/:wg/pulls/all`, the sub-page "Show all {n}" of the landing page leads to. In the
 // shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's name, the level bar of the
 // workgroups the user reads (the same list of another workgroup), a search over the pull requests (`owner/name#n`), the
-// filters "State" (a merge state the platform keeps, past the bound of ADR-608, or none kept yet) and "Auto-merge" (the
-// hub's states of ADR-695), the order ("Needs action first", the default and the order of the landing page, or "Newest
-// first", the hub's order), and every loaded row (`PullRow`) in the shared windowed list – only the rendered rows read
-// their state through a device –, with "Load more" while the hub has further pages. Search, filters and order stand in
-// the address, the search text in the fragment (D-796-4).
-import { useMemo } from 'react';
+// filters "Age" (older than 24 hours, the hub's `stale`, PR-AGE-RESPONSIBLE), "Responsible" (mine, nobody, or one
+// person: the person of the link, else of its task, `core/pulls/person.ts`), "State" (a merge state the platform keeps,
+// past the bound of ADR-608, or none kept yet) and "Auto-merge" (the hub's states of ADR-695), the order ("Needs action
+// first", the default and the order of the landing page, "Newest first", the hub's order, or "Oldest first"), and every
+// loaded row (`PullRow`) in the shared windowed list – only the rendered rows read their state through a device –, with
+// "Load more" while the hub has further pages. Search, filters and order stand in the address, the search text in the
+// fragment (D-796-4), so a filtered list is a link that can be kept and sent.
+//
+// While "Responsible" is set, the task rows and openers of every loaded link are read (`readPeople`), so the filter
+// takes every loaded row, not only the rendered ones; a row whose person is not read yet passes no person.
+import { useEffect, useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
-import { AUTO_FILTERS, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
+import {
+  AGE_FILTERS,
+  AUTO_FILTERS,
+  byAge,
+  matchesFilters,
+  needRank,
+  STATE_FILTERS,
+} from '../../../core/pulls/order';
+import { matchesPerson, readPeople, selectLinkPeople } from '../../../core/pulls/person';
+import { idOf } from '../../../core/pulls/state';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
+import { useQueryParam } from '../../calm/useQuery';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
+import { usePeople } from '../tasks/tickets';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 
 export function PullsAllScreen() {
@@ -25,16 +43,22 @@ export function PullsAllScreen() {
 /** What the search matches: the pull request's address (a link without details has none). */
 const searchText = (entry: LinkEntry): string => (entry.link.pull === null ? '' : pullLabel(entry.link.pull));
 
-const matches = (entry: LinkEntry, values: Readonly<Record<string, string>>): boolean =>
-  matchesFilters(entry.link, values);
-
 function All({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
+  const { app } = useAppEnv();
   const { org, wg, writer } = scope;
   const locked = useLocked(org, wg);
   // read once the workgroup's key is there: a body read without it never opens (Review 2, defect 1)
   const links = useLinks(org, wg, null, !locked);
   const { list, items } = links;
+  const me = useStore((state) => state.me.userId, app.store);
+  const people = usePeople(org);
+  const [personFilter] = useQueryParam('person');
+  const selectPeople = useMemo(() => selectLinkPeople(items), [items]);
+  const persons = useStore(selectPeople, app.store);
+  useEffect(() => {
+    if (personFilter !== '') void readPeople(app.tasks, items);
+  }, [app, items, personFilter]);
   // a failure after rows were loaded (a failed "Load more" or new read) stands above them (Review 2, defect 2)
   const failedAbove = !locked && list.status === 'error' && items.length > 0;
   const intro =
@@ -48,8 +72,30 @@ function All({ scope }: { readonly scope: PullsScope }) {
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
     [items, org, writer],
   );
+  const matches = useMemo(
+    () =>
+      (entry: LinkEntry, values: Readonly<Record<string, string>>): boolean =>
+        matchesFilters(entry.link, values) &&
+        // `persons` is read from the same items as the entries: every entry has its person
+        matchesPerson(persons.get(idOf(entry.link))!, values.person, me),
+    [persons, me],
+  );
   const filters = useMemo(
     (): FilterDef[] => [
+      {
+        key: 'age',
+        label: t('pulls.filter.age'),
+        options: AGE_FILTERS.map((value) => ({ value, label: t(`pulls.filter.age.${value}`) })),
+      },
+      {
+        key: 'person',
+        label: t('pulls.filter.person'),
+        options: [
+          { value: 'mine', label: t('pulls.filter.person.mine') },
+          { value: 'nobody', label: t('pulls.filter.person.nobody') },
+          ...people.map((person) => ({ value: person.id, label: person.name })),
+        ],
+      },
       {
         key: 'state',
         label: t('pulls.filter.state'),
@@ -61,13 +107,14 @@ function All({ scope }: { readonly scope: PullsScope }) {
         options: AUTO_FILTERS.map((value) => ({ value, label: t(`pulls.filter.auto.${value}`) })),
       },
     ],
-    [t],
+    [t, people],
   );
   const sorts = useMemo(
     (): SortDef<LinkEntry>[] => [
       { id: 'need', label: t('pulls.sort.need'), compare: (a, b) => needRank(a.link) - needRank(b.link) },
       // the hub's order is newest first: a stable sort that compares nothing keeps it
       { id: 'newest', label: t('pulls.sort.newest'), compare: () => 0 },
+      { id: 'oldest', label: t('pulls.sort.oldest'), compare: (a, b) => byAge(a.link, b.link) },
     ],
     [t],
   );

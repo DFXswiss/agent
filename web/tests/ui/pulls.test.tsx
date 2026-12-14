@@ -42,6 +42,8 @@ import { names } from './org-world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
+/** A person set for a link by hand who is no member of the test world. */
+const SOMEONE = '0190f000-0000-7000-8000-0000000000e1';
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
 const A: PullRef = { repo: 'Org/App', number: 7 };
 const B: PullRef = { repo: 'Org/Lib', number: 8 };
@@ -1642,6 +1644,10 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       4: { watch: kept('clean'), untold: { since: ENDED_AT, basis: 'read', reason: 'unread' } },
       5: { watch: kept('clean'), auto_merge: auto('stopped') },
       6: { watch: kept('clean'), auto_merge: auto('waiting') },
+      // older than 24 hours as the hub decided it, and a person set for the link by hand (PR-AGE-RESPONSIBLE)
+      7: { stale: true, assignee_id: null },
+      8: { stale: false, assignee_id: SOMEONE },
+      12: { created_at: '2026-11-20T12:00:00.000Z' },
     };
     const items = [];
     for (let number = 1; number <= 12; number += 1)
@@ -1678,11 +1684,16 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(figure('conflict').querySelector('[data-tone]')).toHaveAttribute('data-tone', 'bad');
     expect(figure('untold')).toHaveTextContent(/Not told or not read\s*1/);
     expect(figure('waiting')).toHaveTextContent(/Auto-merge waiting\s*1/);
+    // older than 24 hours: should be 0, in the bad tone while it is not
+    expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*1/);
+    expect(figure('stale')).toHaveTextContent('should be 0');
+    expect(figure('stale').querySelector('[data-tone]')).toHaveAttribute('data-tone', 'bad');
     const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
     expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('href', all);
     expect(screen.getByTestId('pulls.summary.link.conflict')).toHaveAttribute('href', `${all}?state=conflict`);
     expect(screen.getByTestId('pulls.summary.link.untold')).toHaveAttribute('href', `${all}?state=untold`);
     expect(screen.getByTestId('pulls.summary.link.waiting')).toHaveAttribute('href', `${all}?auto=waiting`);
+    expect(screen.getByTestId('pulls.summary.link.stale')).toHaveAttribute('href', `${all}?age=stale`);
     const more = screen.getByTestId('pulls.summary.show-all');
     expect(more).toHaveTextContent('12');
     expect(more).toHaveAttribute('href', all);
@@ -1698,9 +1709,10 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('pulls.all.count')).toHaveTextContent('1 of 12');
   });
 
-  it('shows the full list with its search, its filters and its two orders, and leads back', async () => {
+  it('shows the full list with its search, its filters and its three orders, and leads back', async () => {
     const t = await taskWorld();
-    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    // the task's person is the user: every link follows it, except the one with a person of its own
+    base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
     const items = await twelve(t);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
     const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all`);
@@ -1713,17 +1725,35 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fireEvent.change(screen.getByTestId('pulls.all.sort'), { target: { value: 'newest' } });
     await waitFor(() => expect(shown().slice(0, 3)).toEqual(['o/r#1', 'o/r#2', 'o/r#3']));
     expect(router.state.location.search).toBe('?sort=newest');
+    // oldest first: the time of the link
+    fireEvent.change(screen.getByTestId('pulls.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown().slice(0, 2)).toEqual(['o/r#12', 'o/r#1']));
+    expect(router.state.location.search).toBe('?sort=oldest');
     // the search matches the pull request's address
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#12' } });
     await waitFor(() => expect(shown()).toEqual(['o/r#12']));
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(shown()).toHaveLength(12));
+    // the age and the responsible person stand in the bar; the state and auto-merge behind "More filters"
+    const filter = (key: string, value: string) => {
+      const find = () => screen.queryAllByTestId('calm.filter.select').find((node) => node.dataset.key === key);
+      if (find() === undefined) fireEvent.click(screen.getByTestId('calm.filter.more'));
+      fireEvent.change(find()!, { target: { value } });
+    };
+    filter('age', 'stale');
+    await waitFor(() => expect(shown()).toEqual(['o/r#7']));
+    expect(router.state.location.search).toContain('age=stale');
+    filter('age', '');
+    filter('person', 'mine');
+    await waitFor(() => expect(shown()).toHaveLength(11));
+    expect(shown()).not.toContain('o/r#8');
+    filter('person', 'nobody');
+    expect(await screen.findByTestId('pulls.all.none')).toBeInTheDocument();
+    filter('person', t.me.id);
+    await waitFor(() => expect(shown()).toHaveLength(11));
+    filter('person', '');
+    await waitFor(() => expect(shown()).toHaveLength(12));
     // the filters: the kept state, past the bound, none kept yet, and the hub's auto-merge state
-    const filter = (key: string, value: string) =>
-      fireEvent.change(
-        screen.getAllByTestId('calm.filter.select').find((node) => node.dataset.key === key)!,
-        { target: { value } },
-      );
     filter('state', 'untold');
     await waitFor(() => expect(shown()).toEqual(['o/r#4']));
     filter('state', 'unknown');
@@ -1741,6 +1771,131 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('pulls.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
     fireEvent.click(screen.getByTestId('pulls.all.back'));
     expect(await screen.findByTestId('pulls.screen')).toBeInTheDocument();
+  });
+
+  it("counts every open pull request with the hub's figures, not only the loaded page", async () => {
+    // the owner's order of 2026-12-14: no "of the pull requests loaded so far" while the hub sends its figures
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    const counts = { open: 250, conflict: 4, untold: 3, waiting: 2, stale: 0 };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: 'c1', counts }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(10));
+    const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
+    expect(figure('open')).toHaveTextContent(/Open\s*250/);
+    expect(figure('open')).not.toHaveTextContent('loaded so far');
+    expect(figure('conflict')).toHaveTextContent(/With a conflict\s*4/);
+    expect(figure('untold')).toHaveTextContent(/Not told or not read\s*3/);
+    expect(figure('waiting')).toHaveTextContent(/Auto-merge waiting\s*2/);
+    // none older than 24 hours: the goal, in no bad tone
+    expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*0/);
+    expect(figure('stale')).toHaveTextContent('should be 0');
+    expect(figure('stale').querySelector('[data-tone="bad"]')).toBeNull();
+  });
+
+  it("refuses a list answer with malformed figures", async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    const counts = { open: 1, conflict: 4, untold: 0, waiting: 0, stale: 0 };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, counts }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('shows the age and the responsible person of a row, and a writer changes the person by hand', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
+    const own = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, assignee_id: null };
+    const linked = {
+      ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
+      stale: false,
+      assignee_id: SOMEONE,
+    };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, linked], next_cursor: null }));
+    const put = vi.fn((body: unknown) => body);
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${own.tag}/assignee`, (body) => put(body));
+    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await waitFor(() => expect(item(A)).toBeDefined());
+    const row = item(A);
+    // the age: opened by a session, older than 24 hours in the warning tone; a person's link says "Linked"
+    const age = within(row).getByTestId('pulls.age');
+    expect(age).toHaveAttribute('data-stale', 'yes');
+    expect(age).toHaveTextContent(/^Opened/);
+    expect(within(age).getByTestId('pulls.age.stale')).toHaveAttribute('data-tone', 'warn');
+    expect(within(item(B)).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
+    expect(within(item(B)).getByTestId('pulls.age')).toHaveAttribute('data-stale', 'no');
+    // a person set by hand who is no member any more is still named and stays the chosen value
+    expect(within(item(B)).getByTestId('pulls.person')).toHaveAttribute('data-person', SOMEONE);
+    expect(within(item(B)).getByTestId('pulls.person')).toHaveAttribute('data-own', 'yes');
+    fireEvent.click(within(item(B)).getByTestId('pulls.details.toggle'));
+    expect(within(item(B)).getByTestId('pulls.person.select')).toHaveValue(SOMEONE);
+    // the responsible person follows the task's person
+    const person = within(row).getByTestId('pulls.person');
+    await waitFor(() => expect(person).toHaveAttribute('data-person', t.me.id));
+    expect(person).toHaveAttribute('data-own', 'no');
+    // a writer sets another person in the details; the hub's answer enters the row
+    fireEvent.click(within(row).getByTestId('pulls.details.toggle'));
+    const select = within(row).getByTestId('pulls.person.select');
+    expect(select).toHaveValue('');
+    fireEvent.change(select, { target: { value: t.me.id } });
+    expect(await within(row).findByTestId('pulls.person.saved')).toHaveTextContent('Saved');
+    expect(put).toHaveBeenCalledWith({ assignee_id: t.me.id });
+    await waitFor(() => expect(within(item(A)).getByTestId('pulls.person')).toHaveAttribute('data-own', 'yes'));
+    // "As the task" returns it to the task's person
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${own.tag}/assignee`, () => ({ assignee_id: null }));
+    fireEvent.change(within(item(A)).getByTestId('pulls.person.select'), { target: { value: '' } });
+    await waitFor(() => expect(within(item(A)).getByTestId('pulls.person')).toHaveAttribute('data-own', 'no'));
+    // a refusal is said in the row
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${own.tag}/assignee`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    fireEvent.change(within(item(A)).getByTestId('pulls.person.select'), { target: { value: t.me.id } });
+    expect(await within(item(A)).findByTestId('pulls.person.error')).toHaveAttribute('data-code', 'forbidden');
+    // an answer of another form is refused
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${own.tag}/assignee`, () => ({ assignee_id: 'someone' }));
+    fireEvent.change(within(item(A)).getByTestId('pulls.person.select'), { target: { value: t.me.id } });
+    await waitFor(() =>
+      expect(within(item(A)).getByTestId('pulls.person.error')).toHaveAttribute('data-code', 'unavailable'),
+    );
+  });
+
+  it('says "nobody" for a link whose task opener can never be known, and "being read" before', async () => {
+    const t = await taskWorld();
+    const THIRD = '0190f000-0000-7000-8000-000000000003';
+    // TASK: its task.meta is read and its author is no member of the log - nobody, ever (`attributionOf`);
+    // THIRD: its opener is not read yet; OTHER: its row cannot be read
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow, taskRow(t, { task_id: THIRD }) as TaskRow]);
+    putEvents(t.store, t.wg, [
+      {
+        org: t.org,
+        scopeId: t.wg,
+        scopeSeq: 1,
+        receivedAt: null,
+        event: { header: { id: 'm1' } },
+        status: 'verified',
+        code: null,
+        header: { id: 'm1', kind: 'task.meta', task: TASK, author: SOMEONE, ts: '2026-12-12T00:00:00.000Z' },
+        body: { title: 'a task' },
+      } as EventEntry,
+    ]);
+    const nobody = await sealedRow(t, { task: TASK, ref: A });
+    const pending = await sealedRow(t, { task: THIRD, ref: B });
+    const unread = await sealedRow(t, { task: OTHER, ref: { repo: 'Org/App', number: 9 } });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [nobody, pending, unread], next_cursor: null }));
+    t.client.on(`GET /v1/tasks/${OTHER}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    mount(t, SCREEN, `/o/${t.org}/pulls/all?person=nobody`);
+    await screen.findByTestId('pulls.all');
+    // only the link whose person can never be known is "nobody"; one not read yet passes no person filter
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item').map((node) => node.dataset.pull)).toEqual(['Org/App#7']));
+    expect(within(item(A)).getByTestId('pulls.person')).toHaveTextContent('Responsible: nobody');
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(3));
+    expect(within(item(B)).getByTestId('pulls.person')).toHaveAttribute('data-person', 'pending');
+    expect(within(item(B)).getByTestId('pulls.person')).toHaveTextContent('being read');
   });
 
   it('shows a failed "Load more" of the full list above the rows it loaded, with "Try again"', async () => {

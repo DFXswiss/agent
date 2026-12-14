@@ -1,7 +1,7 @@
 // The order, the filters and the summary of the open pull requests of a workgroup (calm pages WP-6,
 // `core/pulls/order.ts`): only what the hub serves on a link decides them (E-58).
 import { describe, expect, it } from 'vitest';
-import { byNeed, hasState, matchesFilters, needRank, summaryOf } from '../../../src/core/pulls/order';
+import { byAge, byNeed, hasState, matchesFilters, needRank, summaryOf } from '../../../src/core/pulls/order';
 import type { PullLink } from '../../../src/core/pulls/state';
 import type { AutoMerge, PullWatch } from '../../../src/core/store/slices/pulls';
 
@@ -91,8 +91,41 @@ describe('filters and summary', () => {
     expect(hasState(links[3]!, 'clean')).toBe(false);
   });
 
-  it('counts the delivered rows per value, as the filters select them', () => {
-    expect(summaryOf(links)).toEqual({ open: 5, conflict: 1, untold: 1, waiting: 1 });
-    expect(summaryOf([])).toEqual({ open: 0, conflict: 0, untold: 0, waiting: 0 });
+  it('filters by the age the hub decided (PR-AGE-RESPONSIBLE)', () => {
+    const aged = [link('old', { stale: true }), link('new', { stale: false }), link('older-hub')];
+    const pass = (values: Record<string, string>) =>
+      aged.filter((item) => matchesFilters(item, values)).map((item) => item.tag);
+    expect(pass({ age: 'stale' })).toEqual(['old']);
+    expect(pass({ age: '' })).toEqual(['old', 'new', 'older-hub']);
+    expect(pass({ age: 'unknown-value' })).toEqual([]);
+  });
+
+  it('counts the delivered rows per value, as the filters select them, from a hub without figures', () => {
+    const counted = [...links, link('f', { stale: true })];
+    expect(summaryOf(counted)).toEqual({
+      open: 6,
+      conflict: 1,
+      untold: 1,
+      waiting: 1,
+      stale: 1,
+      complete: false,
+    });
+    expect(summaryOf([])).toEqual({ open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0, complete: false });
+  });
+
+  it("takes the hub's figures over every open link when it sends them", () => {
+    const counts = { open: 250, conflict: 3, untold: 2, waiting: 4, stale: 7 };
+    expect(summaryOf(links, counts)).toEqual({ ...counts, complete: true });
+  });
+});
+
+describe('byAge', () => {
+  it('orders the oldest link first', () => {
+    const items = [
+      link('b', { createdAt: '2026-12-14T09:00:00.000Z' }),
+      link('a', { createdAt: '2026-12-13T09:00:00.000Z' }),
+      link('c', { createdAt: '2026-12-14T09:00:00.000Z' }),
+    ];
+    expect([...items].sort(byAge).map((item) => item.tag)).toEqual(['a', 'b', 'c']);
   });
 });
