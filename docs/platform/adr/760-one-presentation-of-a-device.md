@@ -21,7 +21,8 @@ network, uptime, free capacity) with the buttons "VMs (n)" and "Charts". ADR-642
 of the same devices"; on screen they were the same devices twice, with the same facts in different words.
 
 The memory said two different things for one device. The card's bar is the hub's `memory_use`: what the host really
-uses (`vm_stat`: active + wired + compressor) of the RAM above the device's reserve (`vm_memory_budget_mib`, the
+uses (`vm_stat`: active + wired + compressor; amended by ADR-953 decision 1: anonymous less purgeable + wired +
+compressor) of the RAM above the device's reserve (`vm_memory_budget_mib`, the
 installed RAM less the host's base need of 4 GiB); a Mac mini of 32 GiB shows "18 of 28 GiB". The monitoring cell was
 the same measurement against the whole installed RAM (`mem_limit_bytes` = `hw.memsize`): "18 GiB / 32 GiB (57.6 %)".
 Both were right and neither said which total it meant. "Free capacity" was a third wording of the same figure (the

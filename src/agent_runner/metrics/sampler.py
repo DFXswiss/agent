@@ -65,11 +65,11 @@ def github_sample(context: Any) -> Sample | None:
     return found.sample() if isinstance(found, github_client.GitHubSettings) else None
 
 
-def queue_report(context: Any, at: datetime) -> dict[str, Any] | None:
+def queue_report(context: Any) -> dict[str, Any] | None:
     """The device's VM start queue (VM-QUEUE, `admission.Admission.report`); None before an area created the
     admission (the hub then shows the queue as not available)."""
     found = admission.existing(context)
-    return None if found is None else found.report(at)
+    return None if found is None else found.report()
 
 
 class Sampler:
@@ -246,7 +246,7 @@ class Sampler:
             store=store,
             starts=start_queue(context),
             github=github_sample(context),
-            vm_queue=queue_report(context, at),
+            vm_queue=queue_report(context),
             hub=hub_lanes(context),
         )
 

@@ -1,21 +1,24 @@
 // Workgroups (06-web.md section 7.2, route `/o/:org/workgroups`, right org:member, edit: admin): names (decrypted
 // `wg.profile`), my access, devices, archived flag. Admins create a workgroup (one batch: `wg_create`, grants for the
 // chosen members, assignments of chosen devices, WK_1 for every reader, `wg.profile`), rename it and archive it (never
-// the default workgroup), and rename the organization (its default workgroup follows, `core/org/orgname.ts`). Writers of a workgroup set its default device (and VM) for new tasks, shown in its row
-// (`PUT /v1/workgroups/{wg}/placement`, 06-web.md section 7.3, ADR-075 section 6). Controls the user's verified rights
+// the default workgroup), and rename the organization (its default workgroup follows, `core/org/orgname.ts`). A workgroup has no default device (rules
+// E-78 and E-79): its row shows "Automatic", and writers mark it a test workgroup (`PUT /v1/workgroups/{wg}/placement`
+// with no device, 06-web.md section 7.3, ADR-112). Controls the user's verified rights
 // do not allow are not rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MAX_ROWS`
 // rendered), built once per log change; the members and devices of the create dialog are searchable pickers that
 // render a bounded number of choices (`lists/Picker.tsx`). A VM of the workgroup that its device reports outdated
 // shows why it waits (or that it moves when its sessions are paused) and offers "Switch now" with a preview of the
 // paused sessions that move along (`POST /v1/workgroups/{wg}/vms/{vm}/switch`, ADR-093; the hub refuses members without
-// administration rights).
+// administration rights). A device a platform operator retired (ADR-1006 C6, marked in the hub's device list) is in no
+// device count of a row and no device choice of the create dialog; the default device and the composer read the
+// workgroup's devices from the hub, which lists only active devices.
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
-import { type Placement, setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
+import { setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
 import { type OutdatedVm, outdatedVms, requestVmSwitch, shortId } from '../../../core/tasks/vmswitch';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { useNow } from '../../countdown/useNow';
-import { PlacementSelect, useWorkgroupDevices } from '../../composer/DeviceChoice';
+import { useWorkgroupDevices } from '../../composer/DeviceChoice';
 import { Dialog } from '../members/Dialog';
 import { Link, useParams } from 'react-router-dom';
 import { uuid7 } from '../../../core/encoding/ids';
@@ -44,6 +47,7 @@ import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { memberName } from '../members/MembersScreen';
 import { NoName } from '../../names/names';
 import { useDeviceNames } from '../devices/labels';
+import { useRetiredDevices } from '../devices/retired';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/workgroups';
@@ -116,10 +120,12 @@ interface CreateProps {
   readonly state: OrgState;
   readonly userId: string;
   readonly directory: Directory;
+  /** The devices a platform operator retired: no choice (ADR-1006 C6). */
+  readonly retired: ReadonlySet<string>;
   readonly onClose: () => void;
 }
 
-function CreateDialog({ org, state, userId, directory, onClose }: CreateProps) {
+function CreateDialog({ org, state, userId, directory, retired, onClose }: CreateProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const nameId = useId();
@@ -133,7 +139,7 @@ function CreateDialog({ org, state, userId, directory, onClose }: CreateProps) {
     () => memberRows(state, userId, directory).filter((row) => !row.isMe),
     [state, userId, directory],
   );
-  const choices = useMemo(() => assignableDevices(state, platform), [state, platform]);
+  const choices = useMemo(() => assignableDevices(state, platform, retired), [state, platform, retired]);
   // devices by their label (`device.profile`, read with the org's profiles), else a sentence – never an ID (ADR-073)
   useDeviceNames([org]); // pulls the org's device labels once
   const labels = useStore(selectDeviceLabels(org), app.store);
@@ -298,29 +304,26 @@ function OrgRenameDialog({
   );
 }
 
-/** The default device of a workgroup: "Automatic" or a device and optionally a VM. */
+/** Where the tasks of a workgroup run: always a device the platform chooses (rules E-78 and E-79, no default device;
+ * saving clears one stored before), and whether every task gets a fresh VM of its own (ADR-112). */
 function PlacementDialog(props: {
-  readonly org: string;
   readonly row: WorkgroupRow;
   readonly onSaved: () => void;
   readonly onClose: () => void;
 }) {
-  const { org, row, onSaved, onClose } = props;
+  const { row, onSaved, onClose } = props;
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const devices = useWorkgroupDevices(row.id);
-  const [picked, setPicked] = useState<{ value: Placement | null } | null>(null);
   const [perTask, setPerTask] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  // a picked "Automatic" (null) stands: only without a pick the hub's effective default is preselected
-  const value = picked !== null ? picked.value : (devices?.effective ?? null);
   const vmPerTask = perTask ?? devices?.vmPerTask ?? false;
   const save = async () => {
     setBusy(true);
     setCode(null);
     try {
-      await setWorkgroupPlacement(app.tasks, row.id, value, vmPerTask);
+      await setWorkgroupPlacement(app.tasks, row.id, vmPerTask);
       onSaved();
     } catch (failure) {
       setCode(actionErrorCode(failure));
@@ -330,18 +333,7 @@ function PlacementDialog(props: {
   return (
     <Dialog title={t('workgroups.placement.title')} testId="workgroups.placement" busy={busy} onClose={onClose}>
       <p className="text-sm text-gray-700">{t('workgroups.placement.note')}</p>
-      {devices === null ? (
-        <p data-testid="workgroups.placement.loading">{t('workgroups.placement.loading')}</p>
-      ) : (
-        <PlacementSelect
-          org={org}
-          devices={devices}
-          value={value}
-          onChange={(next) => setPicked({ value: next })}
-          testId="workgroups.placement"
-          disabled={busy}
-        />
-      )}
+      {devices === null && <p data-testid="workgroups.placement.loading">{t('workgroups.placement.loading')}</p>}
       {devices !== null && (
         <label className="flex items-start gap-2 text-sm">
           <input
@@ -380,7 +372,8 @@ function PlacementDialog(props: {
   );
 }
 
-/** The row's default device ("Default device: Automatic" or "… <device> · vm-…"), read from the hub. */
+/** The row's placement as the hub serves it (`effective_placement`: "Automatic" for null, else the device and VM; a
+ * default stored before rule E-78 named as no longer applied; a test workgroup marked). */
 function PlacementLine({ org, devices }: { readonly org: string; readonly devices: WorkgroupDevices }) {
   const { t } = useI18n();
   const name = useDeviceNames([org]);
@@ -393,6 +386,7 @@ function PlacementLine({ org, devices }: { readonly org: string; readonly device
   return (
     <span data-testid="workgroups.item.placement" data-device={placement?.device_id ?? ''}>
       {t('workgroups.placement.line', { device: text })}
+      {devices.stale && <span data-testid="workgroups.item.stale">{` · ${t('workgroups.placement.stale')}`}</span>}
       {devices.vmPerTask && (
         <span data-testid="workgroups.item.vm_per_task">{` · ${t('workgroups.placement.vm_per_task')}`}</span>
       )}
@@ -492,7 +486,7 @@ function VmSwitchList(props: {
   );
 }
 
-/** The facts of a row the viewer can read: access, devices, default device and the outdated VMs (one hub read). */
+/** The facts of a row the viewer can read: access, devices, placement and the outdated VMs (one hub read). */
 function AccessFacts({ item }: { readonly item: WorkgroupEntry }) {
   const { org, row, version, requested, onOpen } = item;
   const devices = useWorkgroupDevices(row.id, version);
@@ -528,9 +522,10 @@ interface WorkgroupEntry {
   readonly org: string;
   readonly row: WorkgroupRow;
   readonly admin: boolean;
-  /** `wg:write`: the user sets the workgroup's default device. */
+  /** `wg:write`: the user marks the workgroup a test workgroup and clears a default device stored before rule E-78
+   * (`PUT /v1/workgroups/{wg}/placement` with no device). */
   readonly writer: boolean;
-  /** Changes after a saved default (the row reads it again). */
+  /** Changes after the placement dialog saved (the row reads it again). */
   readonly version: number;
   /** When a switch of a VM was requested here (VM ID -> time). */
   readonly requested: Readonly<Record<string, string>>;
@@ -612,9 +607,10 @@ export function WorkgroupList(props: {
   readonly org: string;
   readonly rows: readonly WorkgroupRow[];
   readonly admin: boolean;
-  /** `wg:write` of the user (sets a workgroup's default device). */
+  /** `wg:write` of the user (marks a workgroup a test workgroup and clears a default device stored before rule E-78,
+   * `PUT /v1/workgroups/{wg}/placement` with no device). */
   readonly writable: (wg: string) => boolean;
-  /** Changes after a saved default (the rows read it again). */
+  /** Changes after the placement dialog saved (the rows read it again). */
   readonly version: number;
   readonly requested?: Readonly<Record<string, string>>;
   readonly onOpen: (open: Open) => void;
@@ -652,10 +648,12 @@ export function WorkgroupsScreen() {
   const [open, setOpen] = useState<Open | null>(null);
   const [version, setVersion] = useState(0);
   const [requested, setRequested] = useState<Readonly<Record<string, string>>>(NONE_REQUESTED);
-  // rebuilt only when the verified log, the user or the names change, not on every render
+  // the devices a platform operator retired are in no count and no choice (ADR-1006 C6)
+  const retired = useRetiredDevices(org, state === null ? null : state.head);
+  // rebuilt only when the verified log, the user, the names or the retired devices change, not on every render
   const rows = useMemo(
-    () => (state === null || userId === null ? [] : workgroupRows(state, userId, directory)),
-    [state, userId, directory],
+    () => (state === null || userId === null ? [] : workgroupRows(state, userId, directory, retired)),
+    [state, userId, directory, retired],
   );
   if (state === null) {
     return (
@@ -706,11 +704,10 @@ export function WorkgroupsScreen() {
         onOpen={setOpen}
       />
       {open?.kind === 'create' && (
-        <CreateDialog org={org} state={state} userId={userId} directory={directory} onClose={close} />
+        <CreateDialog org={org} state={state} userId={userId} directory={directory} retired={retired} onClose={close} />
       )}
       {open?.kind === 'placement' && (
         <PlacementDialog
-          org={org}
           row={open.row}
           onSaved={() => {
             setVersion((n) => n + 1);

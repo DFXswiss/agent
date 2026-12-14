@@ -71,8 +71,8 @@ def device(device_id: str, report: Reported, *, vm: bool = False, age: int = 0, 
     return Candidate(device_id=device_id, online=True, capacity=report.capacity, vms=vms, load=load, **fields)
 
 
-def chosen(*candidates: Candidate, pinned: bool = False) -> Placement:
-    decision = choose(candidates, now=NOW, pinned=pinned)
+def chosen(*candidates: Candidate, preferred: str | None = None) -> Placement:
+    decision = choose(candidates, now=NOW, preferred=preferred)
     assert isinstance(decision, Placement)
     return decision
 
@@ -162,7 +162,7 @@ def test_a_stale_score_keeps_the_idle_device_out() -> None:
 
 
 def test_a_chosen_device_keeps_its_rule() -> None:
-    """A device a person chose is the only candidate: its score decides nothing."""
-    decision = chosen(device(SMALL, reported(), vm=True), pinned=True)
+    """A device an operator chose is taken while it is eligible among all candidates: its score decides nothing."""
+    decision = chosen(device(SMALL, reported(), vm=True), preferred=SMALL)
     assert decision.device_id == SMALL
     assert decision.detail == f"score=99 new_vm=no pinned=yes candidates={SMALL}:99 not_eligible=-"

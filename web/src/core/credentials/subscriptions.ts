@@ -228,9 +228,10 @@ export function readingOf(value: unknown): SubscriptionReading | null {
   };
 }
 
-/** `GET /v1/me/subscriptions`; a malformed answer is `unavailable`. */
+/** `GET /v1/me/subscriptions` (its own records only: the rows of other owners without their use and tasks,
+ *  `shared=brief`, SUB-SHARED-BRIEF); a malformed answer is `unavailable`. */
 export async function listSubscriptions(context: RequestsContext): Promise<Meta[]> {
-  const body = await context.client.request('GET', '/v1/me/subscriptions');
+  const body = await context.client.request('GET', '/v1/me/subscriptions?shared=brief');
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !body.subscriptions.every(isMeta)) {
     throw new HubError('unavailable', 200);
   }

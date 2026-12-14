@@ -496,10 +496,9 @@ describe('sendTask', () => {
     ]);
   });
 
-  it('creates the task without a device when none can be assigned, and sends the chosen placement', async () => {
+  it('creates the task without a device when none can be assigned, and never names a device', async () => {
     const t = await taskWorld();
     const prepared = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x' });
-    expect(prepared.placement).toBeNull();
     expect(prepared.body).not.toHaveProperty('placement');
     t.client.on(WG_PATH(t), () => ({ devices: [] })).on(CANDIDATES(t), () => ({ candidates: [] }));
     t.client.on('POST /v1/tasks', () =>
@@ -512,17 +511,6 @@ describe('sendTask', () => {
     expect(sent.estimateMs).toBeNull();
     expect(t.store.getState().tasks.launches[prepared.taskId]!.assignedMs).toBeNull();
     expect(t.ingested).toEqual([]);
-    const device = { device_id: 'd1', vm_id: null };
-    const chosen = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x', placement: device });
-    expect(chosen.placement).toEqual(device);
-    expect(chosen.body.placement).toEqual({ device_id: 'd1' });
-    const vm = await prepareTask(t.context, {
-      org: t.org,
-      wg: t.wg,
-      prompt: 'x',
-      placement: { device_id: 'd1', vm_id: 'vm-1a2b3c4d' },
-    });
-    expect(vm.body.placement).toEqual({ device_id: 'd1', vm_id: 'vm-1a2b3c4d' });
   });
 
   it('refuses malformed answers and answers about another task', async () => {

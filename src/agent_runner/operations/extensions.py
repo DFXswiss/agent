@@ -79,6 +79,8 @@ OPERATION_ERROR_CODES = frozenset(
         "mode_not_instructed",
         "mode_needs",
         "device_short",
+        "host_offline",
+        "label_forbidden",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""

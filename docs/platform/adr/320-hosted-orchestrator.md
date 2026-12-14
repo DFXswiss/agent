@@ -85,7 +85,9 @@ developing itself.
 `GET /v1/me/orchestrator` carries for each hosted orchestrator the **`status`** the hub computes (`agent_hub.agents.hosted.status`): `phase`
 (`closed`, `ended`, `stopping`, `waiting` - its device failed and the platform continues it, ADR-087 -, `starting`,
 `paused`, `connecting`, `running`), the `step` of a start (the session state), `since` when (the watchdog's
-`SINCE_SQL`), the `reason` (the failure reason, the pause reason or the task's waiting reason), `until` (when a
+`SINCE_SQL`), the `reason` (the failure reason, the pause reason, the task's waiting reason, or `claim_missing` for
+`connecting` while the agent is active and the session's device measured its claim missing in the session's VM - the
+hub restores it, so the page waits and pairs nothing anew, §4), `until` (when a
 model-quota pause ends by itself), `prompt_waiting` (a prompt already waits undelivered for the session) and
 `resumable` (a prompt of the user continues it now: an ended one, a closed one - the prompt reopens its task, ADR-763
 §5 (not a prompt with `running_only`, e.g. a Telegram text, ADR-706) -, or a paused one unless only new credit ends the pause
@@ -282,9 +284,40 @@ session still writes no context checkpoint. Instead:
   the epoch (`runner.orchestrator_state`, migration `0049`). The row stays on the device; it never goes to the hub
   (an open deviation from [E-78](../KONZEPT.md#e-78), no permission). A
   paused orchestrator session whose state is kept is vouched for (`orchestrator.state` retire hook), so the golden
-  switch moves it; when the session runs on the new VM the runner opens the state and the new guest takes it
+  switch moves it; once the hub orders the restore (below) the runner opens the state and the new guest takes it
   (`.../orchestrator/import`): the same agent continues, no new approval. The conversation continues from the task's
   messages (the session has no transcript checkpoint by design).
+- **The claim is measured, the hub orders the restore (change of 2026-12-12).** Observed in production 2026-12-12:
+  after a golden switch the hosted orchestrator's agent stayed active at the hub while the new VM served no claim, so
+  every Telegram text was held and then not delivered, the session had only read tools, and the page skipped the
+  pairing because the hub's status said `running`. Owner's requirement, verbatim: „es darf nicht sein dass ein vm
+  wechsel zu einer verlorenen verbindung führt!" Decided, within the device-only state above (kept working, not
+  extended): the runner keeps the state again whenever the guest's state changed (not only the read at the claim) and
+  before the golden switch pauses the session; a session with a handed-over orchestrator whose state is not kept is
+  never moved by the golden switch, also not by a switch by hand or of an outgrown guest (a binding hold). At every
+  reconcile the runner measures the claim in the session's VM and reports a change to the hub (outbox item
+  `orchestrator_claim`); the hub stores it (`hub.agent.vm_claim`), answers the status `connecting` while the claim is
+  `missing`, and orders the restore (`orchestrators` step `restore`), which the guest of the new VM takes and then
+  serves the tool's MCP server, so the orchestrator's tools and its Telegram channel come back by themselves. The device
+  decides none of this (rule E-76, ADR-820): it measures and carries out the hub's order. A claim that is missing and
+  that nothing kept can restore is `lost`: the hub revokes the agent (`session_ended`), so the page "Orchestrator"
+  connects the session anew instead of showing a running orchestrator that serves nothing. A kept state that cannot be
+  opened on this device - one that does not open (`state_invalid`) or one sealed under a credential key epoch the
+  device does not hold (`cred_key_missing`) - is nothing kept: the device reports it missing with nothing kept. The hub
+  also bounds a restore that keeps failing: a claim still `missing` `RESTORE_BOUND_SECONDS` (1800 s) of ordered restore
+  becomes `lost` and revokes the agent - at the next report, else by the job `agents.restore_bound` (every 60 s), since
+  the device reports a claim only when it or its outcome changed. The bound counts only while the hub orders the
+  restore, that is while the session is `working` or `idle`: it runs from the later of the hub's time of the first
+  `missing` report and the session's last return into `working` or `idle` (`hub.agent.vm_claim_missing_since`, cleared
+  by a `claimed` report, restarted by the resume), and a paused session (credit, quota, idle suspend) is never revoked
+  by it - the device keeps the state, and after the resume a further full bound applies. The bound is the hub's, never
+  the device's. The device view of
+  the session (`GET /v1/device/sessions/{id}/orchestrator`) names the stored claim (`pairing.claim`: `claimed`,
+  `missing` or null): the Telegram channel answers a text "reconnecting" at once (ADR-706) only for an `active`
+  pairing whose claim the hub stores as `missing`; without that measurement - the first connection, a claim that
+  failed in the guest, a hub before the field - the text is kept as before. The page waits while the status is
+  `connecting` with the reason `claim_missing` and starts no pairing, and only one tab of the browser starts the
+  orchestrator at a time (a Web Lock).
 - Why `CK` and why only on the device: `CK` is the user's own key; its readers are the user, the user's agent and the
   devices eligible for the user's credentials (`key-model.md` §2) – the same devices that already hold the user's
   GitHub and model credentials. Keeping the sealed state only in the executing device's store adds no reader beyond

@@ -432,8 +432,9 @@ class Review:
 
 @dataclass
 class CheckRun:
-    """A check run of a commit (``POST …/check-runs``, KOR-51); ``app`` the slug of the GitHub App that created it,
-    ``external_id`` its integrator's reference (agent CI: the definition's digest), both None when unset."""
+    """A check run of a commit (``POST …/check-runs``, KOR-51); ``app`` the slug and ``app_id`` the ID of the GitHub App
+    that created it (a run posted with a seeded App's installation token records both), ``external_id`` its
+    integrator's reference (agent CI: the definition's digest), each None when unset."""
 
     id: int
     name: str
@@ -442,6 +443,7 @@ class CheckRun:
     conclusion: str | None
     app: str | None = None
     external_id: str | None = None
+    app_id: int | None = None
 
 
 @dataclass
@@ -559,6 +561,19 @@ class Repo:
     parent: Repo | None = None
     """The repository this one is a fork of (HOT-33); a fork shares its parent's object store, like GitHub's network."""
     allow_forking: bool = True
+    merge_settings: dict[str, bool] = field(
+        default_factory=lambda: {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True}
+    )
+    """The repository's merge settings; a method switched off is refused by a merge (`_r_merge_pull`, `405`), as GitHub
+    does. `GET /repos/{r}` shows them only while `shows_merge_settings` is set."""
+    shows_merge_settings: bool = False
+    """GitHub shows the merge settings in `GET /repos/{r}` only to an admin of the repository; its recorded answer to
+    the platform's accounts carries none (`tests/platform/doubles/github/test_shapes.py`), so a test sets this to play
+    an admin."""
+    branch_rules: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """The active rules of a branch as `GET …/rules/branches/{branch}` lists them, by branch name (none by default);
+    tests add them. A rule of type `pull_request` with `allowed_merge_methods` limits the methods of a merge into that
+    branch (`_r_merge_pull`)."""
     pushed: int | None = None
     """When a branch or tag of the repository last moved (``pushed_at``; None: since its creation). GitHub changes the
     repository's answer with every push, so its ``ETag`` changes too (ADR-798)."""

@@ -66,18 +66,17 @@ describe('workgroup screen', () => {
     expect(within(items[2]!).getByTestId('workgroups.item.name').tagName).toBe('SPAN');
     expect(screen.queryByTestId('workgroups.create.open')).toBeNull();
     expect(screen.queryByTestId('workgroups.item.rename')).toBeNull();
-    // bob writes only the default workgroup, so only there he sets the default device
+    // bob writes only the default workgroup, so only there he opens its placement
     expect(screen.getAllByTestId('workgroups.placement.open').map((node) => node.dataset.wg)).toEqual([
       w.world.defaultWg,
     ]);
   });
 
-  it('sets the default device of a workgroup and shows it in the row (ADR-075)', async () => {
+  it('shows "Automatic" for a workgroup and saves no device (E-78, ADR-075)', async () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;
-    let stored: unknown = { device_id: 'gone', vm_id: null };
-    // the hub's `effective_placement`: the stored default whose device is gone counts as automatic (KONZEPT E-58)
-    let effective: unknown = null;
+    // an old default the hub no longer applies (rule E-78): the row and the dialog show "Automatic" only
+    const stored = { device_id: dev1.id, vm_id: null };
     let release: () => void = () => undefined;
     const devices = [
       { device_id: dev1.id, online: true, vms: [{ vm_id: 'vm-1a2b3c4d', state: 'running', sessions: 1 }] },
@@ -85,16 +84,13 @@ describe('workgroup screen', () => {
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
     w.client.on(`GET /v1/workgroups/${one}`, async () => {
       await new Promise<void>((resolve) => (release = resolve));
-      return { devices, placement: stored, effective_placement: effective, default_stale: stored !== effective };
+      return { devices, placement: stored, effective_placement: null, default_stale: true };
     });
     let puts = 0;
     w.client.on(`PUT /v1/workgroups/${one}/placement`, (body) => {
       puts += 1;
-      if (puts === 1) throw new HubError('placement_forbidden', 403);
-      stored = body;
-      const { device_id, vm_id } = body as { device_id: string; vm_id: string | null };
-      effective = { device_id, vm_id };
-      return { placement: body, effective_placement: effective, default_stale: false };
+      if (puts === 1) throw new HubError('unavailable', 503);
+      return { placement: null, effective_placement: null, default_stale: false, ...(body as object) };
     });
     names(w, {}, { [one]: 'One' });
     mount(w, at, `/o/${w.org}/workgroups`);
@@ -102,66 +98,57 @@ describe('workgroup screen', () => {
     const opener = within(row()).getByTestId('workgroups.placement.open');
     expect(opener).toHaveAttribute('data-wg', one);
     act(() => release());
-    // a default whose device is no longer a candidate: the hub serves automatic, the row shows it
     await waitFor(() =>
-      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Default device: Automatic'),
+      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Device: Automatic'),
+    );
+    expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', '');
+    // the hub's `default_stale`: the old default is named as no longer applied
+    expect(within(row()).getByTestId('workgroups.item.stale')).toHaveTextContent(
+      'an old default device is no longer applied',
     );
     fireEvent.click(opener);
     expect(screen.getByTestId('workgroups.placement.loading')).toBeVisible();
     expect(screen.getByTestId('workgroups.placement.save')).toBeDisabled();
     act(() => release());
-    await waitFor(() => expect(screen.getByTestId('workgroups.placement.device')).toHaveValue('auto'));
-    fireEvent.change(screen.getByTestId('workgroups.placement.device'), { target: { value: dev1.id } });
-    fireEvent.change(screen.getByTestId('workgroups.placement.vm'), { target: { value: 'vm-1a2b3c4d' } });
+    await waitFor(() => expect(screen.getByTestId('workgroups.placement.vm_per_task')).toBeVisible());
+    // no device to choose, also with devices assigned
+    expect(screen.queryByTestId('workgroups.placement.device')).toBeNull();
+    expect(screen.queryByTestId('workgroups.placement.vm')).toBeNull();
     fireEvent.click(screen.getByTestId('workgroups.placement.save'));
     await waitFor(() =>
-      expect(screen.getByTestId('workgroups.placement.error')).toHaveAttribute('data-code', 'placement_forbidden'),
+      expect(screen.getByTestId('workgroups.placement.error')).toHaveAttribute('data-code', 'unavailable'),
     );
     fireEvent.click(screen.getByTestId('workgroups.placement.save'));
     await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
-    expect(stored).toEqual({ device_id: dev1.id, vm_id: 'vm-1a2b3c4d', vm_per_task: false });
-    act(() => release());
+    // saving names no device: it clears the old default
+    expect(w.client.of(`PUT /v1/workgroups/${one}/placement`).at(-1)!.body).toEqual({
+      device_id: null,
+      vm_id: null,
+      vm_per_task: false,
+    });
+  });
+
+  it('shows the placement the hub serves, also one that names a device (CONTRIBUTING, database truth)', async () => {
+    const { w, one } = await wgWorld();
+    const { dev1 } = w.others;
+    // a hub of another release that still serves a placement: the row shows it as served, it decides nothing itself
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({
+      devices: [{ device_id: dev1.id, online: true, vms: [] }],
+      placement: { device_id: dev1.id, vm_id: 'vm-1a2b3c4d' },
+      effective_placement: { device_id: dev1.id, vm_id: 'vm-1a2b3c4d' },
+      default_stale: false,
+    }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
     await waitFor(() =>
       expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(
-        'Default device: Device without a name · vm-1a2b3c4d',
+        'Device: Device without a name · vm-1a2b3c4d',
       ),
     );
     expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', dev1.id);
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
-    act(() => release());
-    await waitFor(() => expect(screen.getByTestId('workgroups.placement.device')).toHaveValue(dev1.id));
-    fireEvent.click(screen.getByText('Cancel'));
-    expect(screen.queryByTestId('workgroups.placement')).toBeNull();
-    // the device without a VM
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
-    act(() => release());
-    await waitFor(() => expect(screen.getByTestId('workgroups.placement.vm')).toHaveValue('vm-1a2b3c4d'));
-    fireEvent.change(screen.getByTestId('workgroups.placement.vm'), { target: { value: 'any' } });
-    fireEvent.click(screen.getByTestId('workgroups.placement.save'));
-    await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
-    act(() => release());
-    await waitFor(() =>
-      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(
-        'Default device: Device without a name',
-      ),
-    );
-    expect(within(row()).getByTestId('workgroups.item.placement')).not.toHaveTextContent('vm-');
-    // "Automatic" over a default that holds: the pick stands and clears the default
-    fireEvent.click(within(row()).getByTestId('workgroups.placement.open'));
-    act(() => release());
-    await waitFor(() => expect(screen.getByTestId('workgroups.placement.device')).toHaveValue(dev1.id));
-    fireEvent.change(screen.getByTestId('workgroups.placement.device'), { target: { value: 'auto' } });
-    expect(screen.getByTestId('workgroups.placement.device')).toHaveValue('auto');
-    fireEvent.click(screen.getByTestId('workgroups.placement.save'));
-    await waitFor(() => expect(screen.queryByTestId('workgroups.placement')).toBeNull());
-    expect(w.client.of(`PUT /v1/workgroups/${one}/placement`).at(-1)!.body).toMatchObject({
-      device_id: null,
-      vm_id: null,
-    });
-    act(() => release());
-    await waitFor(() =>
-      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent('Default device: Automatic'),
-    );
+    expect(within(row()).queryByTestId('workgroups.item.stale')).toBeNull();
   });
 
   it('marks a workgroup as a test workgroup with a VM of its own per task (ADR-112)', async () => {
@@ -385,6 +372,63 @@ describe('workgroup screen', () => {
     fireEvent.click(screen.getByTestId('workgroups.archive.confirm'));
     await waitFor(() => expect(within(row()).getByTestId('workgroups.item.archived')).toBeInTheDocument());
     expect(w.world.state.writable(created)).toBe(false);
+  });
+
+  it('leaves a retired device out of the device counts and the device choices (ADR-1006 C6)', async () => {
+    const { w, one } = await wgWorld({ private: true });
+    const { dev1, pdev } = w.others;
+    const retired = { at: '2026-12-12T10:15:30.123Z', by: '01930003-0000-7000-8000-000000000009', reason: 'broken' };
+    const device = (id: string, mark: unknown) => ({
+      device_id: id,
+      kind: 'org',
+      state: mark === null ? 'active' : 'removed',
+      online: false,
+      last_seen_at: null,
+      agent_version: '0.1.0',
+      capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
+      capacity_low: false,
+      capacity_reasons: [],
+      memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
+      load: null,
+      session_limit: null,
+      assigned_wgs: [],
+      retired: mark,
+    });
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [device(dev1.id, retired), device(pdev.id, null)],
+    }));
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = (wg: string) => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === wg)!;
+    await waitFor(() =>
+      expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 0'),
+    );
+    expect(within(row(w.world.defaultWg)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 1');
+    fireEvent.click(screen.getByTestId('workgroups.create.open'));
+    expect(screen.queryByTestId(`workgroups.create.device.${dev1.id}`)).toBeNull();
+    expect(screen.getByTestId(`workgroups.create.device.${pdev.id}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('workgroups.create.cancel'));
+    // a log change reads the list again; a failed read keeps what was read before
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await w.world.batch(w.me, [{ type: 'wg_create', wg: await idOf('wg later'), epoch: 1 }]);
+    act(() => setLog(w.store, w.org, w.world.log!));
+    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2));
+    await act(async () => undefined);
+    expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 0');
+  });
+
+  it('hides nothing while the device list cannot be read', async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1));
+    const row = screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    expect(within(row).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 1');
+    fireEvent.click(screen.getByTestId('workgroups.create.open'));
+    expect(screen.getByTestId(`workgroups.create.device.${w.others.dev1.id}`)).toBeInTheDocument();
   });
 
   it('searches the member choices of the create dialog by name once there are more than fit (ADR-086)', async () => {

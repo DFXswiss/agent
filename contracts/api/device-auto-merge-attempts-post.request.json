@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-auto-merge-attempts-post.request.json",
+  "title": "POST /v1/device/auto-merge-attempts request",
+  "description": "Body of POST /v1/device/auto-merge-attempts (03-api.md section 6.1, contracts/changes/ADR-695.md): the IDs of the auto-merge attempts the device holds rows of that are not reported yet (its oldest first, at most 100).",
+  "type": "object",
+  "properties": {
+    "ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    }
+  },
+  "required": [
+    "ids"
+  ],
+  "additionalProperties": false
+}

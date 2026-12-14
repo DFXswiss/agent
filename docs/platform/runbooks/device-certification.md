@@ -43,6 +43,7 @@ Prerequisite on the device: the runner is installed ([runner-installation.md](ru
 |---|---|---|
 | Platform device retired or suspected compromised | `agent-hub platform decertify --key-file <key> --hub https://<hub> --device <id>` | appends `device_decertify`; the hub refuses the device at once; the runner, once the refusal is confirmed for 60 s, stops all sessions, deletes its workgroup VMs and all scope keys and records `device_revoked` (doctor `sync device_revoked`) |
 | Org device removed by an org | org admin unassigns or removes the device (Devices); browsers then send the rotation batch automatically ([06 §11](../spec/06-web.md#11-background-jobs-corejobs) job 4) | the device loses its workgroups; it deletes the VMs and the scope keys of that org |
+| Device (platform or org) that is offline and will never return | a platform operator: `agent-platform device retire --device <id> --reason "<why>"`, or "Retire device" on the device's page of the platform overview ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); feature `device_retirement`) | the hub refuses the device at once, ends its sessions, marks its VMs deleted and lists it nowhere; still owed: for a platform device the root's `decertify` (above) and `agent-hub platform key`, for an org device the removal by an admin of its organization (Devices, "Remove from the organization") |
 | Device taken out of service | after decertification/removal, on the device: `agent-runner uninstall` | removes the service, every VM the runner created, the store and (without `--keep-identity`) the identity |
 
 After a decertification every organization that had the device assigned must rotate the keys the device held
@@ -80,10 +81,9 @@ operator and reason - to change the reason, resume and pause again). Each change
 
 **What changes.** The scheduler reads the switch on every placement (every hub, also after a restart) and counts the
 device exactly as an offline device: no new task, no follow-up after a stop, no next attempt after a refusal, no
-waiting session re-placed onto it, no move of a failed device's tasks onto it. A task whose chosen device (its own, or
-the workgroup default) is the closed device waits with `placement_offline`, as for a chosen device that is offline,
-until the device is opened or a person chooses "Automatic"; choosing the closed device anew is refused
-(`placement_invalid`). When every device of a workgroup is closed, its new tasks wait with `device_offline`, as when
+waiting session re-placed onto it, no move of a failed device's tasks onto it. A task whose chosen device is the closed device goes to
+another device (a chosen device is a preference, changed by rule E-78 point 6, pull request #960); a workgroup default is
+never applied; choosing the closed device anew is refused (`placement_invalid`). When every device of a workgroup is closed, its new tasks wait with `device_offline`, as when
 every device is offline.
 
 **What does not change.** Sessions that run there go on, take prompts and resume on their own VM; a new subagent starts

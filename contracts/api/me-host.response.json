@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-host.response.json",
+  "title": "GET /v1/me/host response",
+  "description": "The caller's laptop bridge as the hub holds it (03-api.md section 4.1, ADR-904 section 4): the switch, the last poll of the bridge, whether it counts as connected (the hub's rule) and the releases to workgroups, newest first.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "seen_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "online": {
+      "type": "boolean"
+    },
+    "releases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "set_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "wg_id",
+          "org_id",
+          "enabled",
+          "set_at"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "enabled",
+    "seen_at",
+    "online",
+    "releases"
+  ],
+  "additionalProperties": false
+}

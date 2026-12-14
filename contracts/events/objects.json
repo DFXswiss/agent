@@ -21,7 +21,7 @@
         "name": {
           "type": "string",
           "description": "file name: no control character, no / or \\, not . or ..",
-          "pattern": "^(?:[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.[^\u0000-\u001f/\\\\.][^\u0000-\u001f/\\\\]*|\\.\\.[^\u0000-\u001f/\\\\]+)$",
+          "pattern": "^(?:[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.[^\u0000-\u001f\u007f/\\\\.][^\u0000-\u001f\u007f/\\\\]*|\\.\\.[^\u0000-\u001f\u007f/\\\\]+)$",
           "minLength": 1,
           "maxLength": 255
         },
@@ -120,7 +120,7 @@
           ]
         },
         "ref": {
-          "$ref": "../common.json#/$defs/uuid_or_empty"
+          "$ref": "../common.json#/$defs/event_ref"
         },
         "ts": {
           "$ref": "../common.json#/$defs/time"
@@ -201,7 +201,7 @@
           "const": "operation.params"
         },
         "ref": {
-          "$ref": "../common.json#/$defs/uuid_or_empty"
+          "$ref": "../common.json#/$defs/event_ref"
         },
         "ts": {
           "$ref": "../common.json#/$defs/time"
@@ -1025,7 +1025,7 @@
         },
         "mine": {
           "type": "boolean",
-          "description": "only the tasks of the person who applies the view"
+          "description": "only the tasks of the person who applies the view (\"My tasks\"): the tasks that person created or is assigned to, as the hub filters them with mine=1 (contracts/changes/MY-TASKS.md; before it: the tasks that person owns, filtered by the client)"
         },
         "search": {
           "type": "string",
@@ -2160,7 +2160,15 @@
               "const": "workvm.request"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_workvm_request"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_workvm_request"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_workvm_request"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2208,7 +2216,15 @@
               "const": "test.run"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_test_run"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_test_run"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_test_run"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2808,7 +2824,151 @@
               "const": "web.request"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_web_request"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_web_request"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_web_request"
+                }
+              ]
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "mail.draft"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mail_draft"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "mail.send"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mail_send"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "mail.label"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_mail_label"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.exec"
+            },
+            "params": {
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_exec"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_exec"
+                }
+              ]
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.file"
+            },
+            "params": {
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_file"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_file"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2893,7 +3053,7 @@
               "const": "succeeded"
             },
             "result": {
-              "$ref": "../ops/objects.json#/$defs/result"
+              "$ref": "../ops/objects.json#/$defs/stored_result"
             }
           },
           "required": [
@@ -3261,7 +3421,7 @@
     },
     "body_workvm_run": {
       "type": "object",
-      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3)",
+      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3); no output and only the command's program name with its size, SHA-256 and line count (stored_command, owner decision of 2026-12-12)",
       "properties": {
         "workvm_id": {
           "anyOf": [
@@ -3285,7 +3445,18 @@
         },
         "command": {
           "type": "string",
+          "description": "the program name (stored_command: the first word, at most 64 characters, empty when it is no plain word); the whole command only in events written before 2026-12-12",
           "maxLength": 4096
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the whole command's size in UTF-8 bytes (absent in events written before 2026-12-12)"
+        },
+        "command_sha256": {
+          "$ref": "../ops/objects.json#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
         },
         "state": {
           "type": "string",
@@ -3327,6 +3498,7 @@
         },
         "output": {
           "type": "string",
+          "description": "only in events written before 2026-12-12: the hub stores no output (owner decision of 2026-12-12)",
           "maxLength": 65536
         },
         "output_bytes": {
@@ -3349,7 +3521,6 @@
         "started_at",
         "ended_at",
         "duration_ms",
-        "output",
         "output_bytes"
       ],
       "additionalProperties": false
@@ -3591,7 +3762,7 @@
     },
     "body_test_run": {
       "type": "object",
-      "description": "a test run of the operation test.run, written when it starts and when it ends (13-work-vm.md section 12, ADR-080)",
+      "description": "a test run of the operation test.run, written when it starts and when it ends (13-work-vm.md section 12, ADR-080); no output and only the command's program name with its size, SHA-256 and line count (stored_command, owner decision of 2026-12-12)",
       "properties": {
         "run_id": {
           "$ref": "../ops/objects.json#/$defs/test_run_id"
@@ -3604,7 +3775,18 @@
         },
         "command": {
           "type": "string",
+          "description": "the program name (stored_command: the first word, at most 64 characters, empty when it is no plain word); the whole command only in events written before 2026-12-12",
           "maxLength": 4096
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the whole command's size in UTF-8 bytes (absent in events written before 2026-12-12)"
+        },
+        "command_sha256": {
+          "$ref": "../ops/objects.json#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
         },
         "cwd": {
           "type": "string",
@@ -3655,6 +3837,7 @@
         },
         "tail": {
           "type": "string",
+          "description": "only in events written before 2026-12-12: the hub stores no output (owner decision of 2026-12-12)",
           "maxLength": 8192
         },
         "reason": {
@@ -3679,7 +3862,6 @@
         "ready_ms",
         "summary",
         "log",
-        "tail",
         "reason"
       ],
       "additionalProperties": false
@@ -4275,6 +4457,63 @@
         "summary",
         "log"
       ]
+    },
+    "body_workflow_profile": {
+      "type": "object",
+      "description": "The names of a workflow of the organization and of its statuses and transitions (ADR-906 section 1); header ref = the workflow ID, the newest verified event of a ref wins. The hub holds the structure in IDs and codes (hub.workflow) and never a name. A status the newest profile does not name is shown by its category, a transition without a name by its target status. The bounds are the hub's stored bounds of a workflow, so the largest body stays below the event size limit.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        },
+        "statuses": {
+          "type": "object",
+          "description": "status ID -> its name, at most 100: the stored statuses of a workflow, archived ones included",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "description": "1-60 characters, single line",
+            "pattern": "^[^\r\n]{1,60}$"
+          },
+          "maxProperties": 100
+        },
+        "transitions": {
+          "type": "object",
+          "description": "transition ID -> its name, at most 400: the stored transitions of a workflow, archived ones included",
+          "propertyNames": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "description": "1-60 characters, single line",
+            "pattern": "^[^\r\n]{1,60}$"
+          },
+          "maxProperties": 400
+        }
+      },
+      "required": [
+        "name",
+        "statuses"
+      ],
+      "additionalProperties": false
+    },
+    "body_resolution_profile": {
+      "type": "object",
+      "description": "The name of a resolution of the organization (ADR-906 section 1); header ref = the resolution ID, the newest verified event of a ref wins. The built-in resolution has no event: its name is the client's.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
     }
   }
 }

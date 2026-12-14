@@ -282,6 +282,8 @@ describe('periods and days', () => {
     expect(formatTokens(950, 'en')).toBe('950');
     expect(formatTokens(12_345, 'en')).toBe('12.3K');
     expect(formatTokens(4_100_000, 'en')).toBe('4.1M');
+    // German does not shorten thousands; they are grouped like the chart axis
+    expect(formatTokens(2_500, 'de')).toBe('2.500');
   });
 
   it('loads through the client', async () => {

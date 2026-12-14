@@ -34,7 +34,23 @@ def covered(scene: Scene) -> list[tuple[Any, ...]]:
 def test_the_job_is_registered() -> None:
     [job] = [job for job in JOBS if job.name == "audit.event_batch"]
     assert (job.interval_seconds, job.run) == (eventbatch.INTERVAL_SECONDS, run_summary)
-    assert {"session.output", "session.tool", "session.hook", "session.file"} == BATCHED_KINDS
+    assert {"session.output", "session.tool", "session.hook", "session.file", "platform.read"} == BATCHED_KINDS
+
+
+def test_a_platform_read_is_counted_in_the_batch_not_audited_again(scene: Scene) -> None:
+    """ADR-063 section 4, addendum of 2026-12-12: the read a `platform.read` event records is audited as
+    `read.session.<tool>`; the event gets no `event.append` row of its own, the job counts it. A prompt keeps its
+    row."""
+    task, session = scene.start_session()
+    [read] = scene.append(scene.device, scene.session_event(scene.device, session, "platform.read", ref="tasks.list"))
+    [prompt] = scene.append(scene.writer, scene.prompt(scene.writer, task))
+    own = "SELECT event_id::text, detail->>'kind' FROM hub.audit WHERE action = 'event.append' AND event_id = ANY(%s)"
+    assert scene.rows(own, [UUID(read.id), UUID(prompt.id)]) == [(prompt.id, "prompt")]
+    hub = scene.world.hub
+    assert run_summary(hub.app.state.hub) == 1
+    [row] = scene.rows(SUMMARY)
+    assert row[:5] == ("device", scene.device.id, session, task, read.id)
+    assert (row[5]["count"], row[5]["first_scope_seq"], row[5]["last_scope_seq"]) == (1, read.scope_seq, read.scope_seq)
 
 
 def test_session_events_are_summarised_per_session_once(scene: Scene) -> None:

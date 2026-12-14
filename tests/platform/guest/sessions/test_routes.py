@@ -29,10 +29,12 @@ def test_create_answers_sandbox_ready(
     body = request()
     assert schemas.errors("guest/sessions-create.request.json", body) == []
     reply = control_client.request("POST", "/v1/sessions", body)
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"})
+    # the answer names the public key of this control process' boot key (ADR-538 section 3)
+    answer = {"state": "sandbox_ready", "boot_key": context.boot_key.public_text}
+    assert (reply.status, reply.json()) == (200, answer)
     assert schemas.errors("guest/sessions-create.response.json", reply.json()) == []
     again = control_client.request("POST", "/v1/sessions", body)
-    assert (again.status, again.json()) == (200, {"state": "sandbox_ready"})
+    assert (again.status, again.json()) == (200, answer)
     session = context.state.session(SESSION)
     assert session is not None
     assert session.state == "sandbox_ready"
@@ -68,7 +70,7 @@ def test_create_renders_the_personal_rules_into_the_harness_file(
     body["harness"] = {**body["harness"], "personal_rules": "# Mine\n\n- Answer in German.\n"}
     assert schemas.errors("guest/sessions-create.request.json", body) == []
     reply = control_client.request("POST", "/v1/sessions", body)
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"})
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready")
     text = (tmp_path / "run" / "harness" / f"{SESSION}.md").read_text(encoding="utf-8")
     assert text.endswith("\n\n# Personal rules of the task owner\n\n# Mine\n\n- Answer in German.\n")
 

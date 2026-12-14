@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-run-put.request.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/runs/{run} request",
+  "description": "The report of a run the hub ordered for the calling device (ADR-940 section 3): the outcome (an error_code only for error and timeout, hits only for ok), the times, the hits by their digests (HMAC-SHA-256 under the check's sealed salt, b64u) with their severity, the number of operations the run requested, and the result and the new state sealed under the task's workgroup key (b64u), which the hub stores and never opens. A repeat of a report the hub stored changes nothing and answers the stored wake.",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "error",
+        "timeout"
+      ]
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "started_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "ended_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "hits": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "fingerprint": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warn",
+              "critical"
+            ]
+          }
+        },
+        "required": [
+          "digest",
+          "fingerprint",
+          "severity"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "operations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "result_sealed": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/b64u"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state_sealed": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/b64u"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "outcome",
+    "started_at",
+    "ended_at",
+    "hits",
+    "operations"
+  ],
+  "additionalProperties": false
+}

@@ -9,6 +9,14 @@
 | `GET /v1/device/mailboxes?wg_id=` | `device_eligible`: the records released to the workgroup the device can open |
 | `POST /v1/device/mailboxes/{id}/use` | `device_eligible`: may this device use the provider sign-in (ADR-904 S2c) |
 | `PUT /v1/device/mailboxes/{id}` | `device_eligible`: the next version after a rotated refresh token (ADR-904 S2c) |
+| `PUT /v1/mailboxes/{id}/write` | `user`: the writing settings of an own mailbox (`writing.set_write`) |
+| `POST /v1/device/mailboxes/{id}/write-use` | `device:session`: the hub's decision on one writing use (`writing.use`) |
+
+The writing routes are those of ADR-904 stage S2a (`agent_hub.mailboxes.writing`): a refused use is `403 forbidden` with
+`detail.reason`, answered after its audit row was committed. Their device decision has its own address (`write-use`),
+apart from stage S2c's `use` of the provider sign-in, which has another body, right and answer. A held `mail.send` is
+listed and decided with the held `telegram.send` of stage S2b (`GET /v1/me/vault-confirmations`,
+`PUT /v1/vault/items/{id}/confirmations/{operation}` with the mailbox as `{id}`, `agent_hub.vault.hold`).
 
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
 under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with kind `mailbox`): a user's first
@@ -37,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -46,13 +55,16 @@ from agent_hub.agents.notify import account_change
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.credentials import notices, records
 from agent_hub.credentials.routes import user_author
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.mailboxes import store
+from agent_hub.mailboxes import store, writing
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
+from agent_hub.vault import hold
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -161,6 +173,67 @@ async def list_device_mailboxes(
 ) -> dict[str, Any]:
     device, wg = device_id(principal), _path(wg_id or "")
     return {"mailboxes": await _in_transaction(context, lambda c: store.released_to(c, device, wg))}
+
+
+# --- writing (ADR-904 stage S2a) ---
+
+
+class WriteBody(BaseModel):
+    """Body of `PUT /v1/mailboxes/{id}/write`."""
+
+    model_config = ConfigDict(extra="forbid")
+    business: bool = Field(strict=True)
+    confirm: bool = Field(strict=True)
+
+
+class UseRequest(BaseModel):
+    """Body of `POST /v1/device/mailboxes/{id}/write-use`."""
+
+    model_config = ConfigDict(extra="forbid")
+    session_id: Uuid
+    operation_id: Uuid
+
+
+@router.put("/v1/mailboxes/{id}/write", auth="browser", right="user")
+async def put_mailbox_write(context: Context, principal: CurrentPrincipal, id: str, body: WriteBody) -> dict[str, Any]:
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    wanted = writing.Write(body.business, body.confirm)
+
+    def work(connection: Any) -> tuple[writing.Write, list[Notification]]:
+        stored = writing.set_write(connection, store.own(connection, record_id, user), wanted, now=now)
+        return stored, account_change(connection, user, "credential_changed", now, target=KIND)
+
+    stored, account = await _in_transaction(context, work)
+    await publish_rows_async(context, account)
+    return {"write": stored.as_json()}
+
+
+@router.post("/v1/device/mailboxes/{id}/write-use", auth="device", right="device:session")
+async def post_mailbox_use(context: Context, principal: ActiveDevice, id: str, body: UseRequest) -> dict[str, Any]:
+    device, record_id, now = device_id(principal), _path(id), context.clock()
+    root_key = context.config.platform_root_key
+
+    def work(connection: Any) -> tuple[str | None, datetime | None]:
+        return writing.use(
+            connection,
+            record_id,
+            view=device_view(connection, device, root_key),
+            device=device,
+            session_id=body.session_id,
+            operation_id=body.operation_id,
+            now=now,
+            root_key=root_key,
+        )
+
+    reason, held = await _in_transaction(context, work)
+    if reason is not None:
+        raise HubError("forbidden", detail={"reason": reason})
+    if held is None:
+        return {"held_until": None, "retry_after_seconds": None}
+    return {"held_until": format_time(held), "retry_after_seconds": hold.ASK_AGAIN_SECONDS}
+
+
+# --- the provider's own sign-in (ADR-904 stage S2c) ---
 
 
 class DeviceUseBody(BaseModel):

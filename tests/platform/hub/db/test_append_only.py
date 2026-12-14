@@ -167,6 +167,25 @@ def _row(table: str) -> dict[str, Any]:
             "memory_use_pct": 41,
             "score": 63,
         },
+        # a monitor's sealed check version and a telling of a hit by a wake (ADR-940, migration
+        # 20261211141501_monitor)
+        "monitor_check": {
+            "task_id": new(),
+            "version": 1,
+            "sealed": b"sealed",
+            "sha256": HASH,
+            "size": 6,
+            "set_by_session": new(),
+            "set_at": NOW,
+        },
+        "monitor_tell": {
+            "wake_id": new(),
+            "hit_id": new(),
+            "task_id": new(),
+            "before_at": None,
+            "before_wake": None,
+            "told_at": NOW,
+        },
     }
     return rows[table]
 
@@ -228,6 +247,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
+    # and the workflow status of a task (a status_id that is no live status of its category in its topic's workflow
+    # cleared, the resolution cleared outside completed, status_at set) before every insert and update (ADR-906
+    # section 1, migration 20261211180655_workflows)
+    expected.append(("task", "task_workflow_status", "O", 1 | 2 | 4 | 16, "task_workflow_status"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...
@@ -249,6 +272,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
     # 0101_session_model_binding; 16 = update)
     expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
+    # and the subject of the one hold of a send before its insert, also for an insert of the previous hub code (ADR-904
+    # stages S2a and S2b, migration 20261212090949_hold_subjects)
+    expected.append(("vault_send", "vault_send_subject", "O", 1 | 2 | 4, "vault_send_subject"))
     assert sorted(rows) == sorted(expected)
 
 

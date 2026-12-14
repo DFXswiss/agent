@@ -10,6 +10,8 @@ rebuilt state agree:
   certified keys (a new row also takes version, OS, architecture and capacity of the entry; an existing row keeps the
   values its heartbeats report), the enrollment's `certified_at`, the device invitation's `used_at`/`used_by`;
 - `device_decertify`: device state `decertified` (the gate refuses the device with `key_revoked`, HUB-08);
+- a retired device (`retired_at`, ADR-1006, `agent_hub.platform.retire`) is left as it is by both: a later
+  `device_certify` or `device_decertify` of it, appended or replayed, never changes its row (it stays `removed`);
 - `role_grant` / `role_revoke`: `platform_role` (`granted_seq`, `revoked_seq`);
 - `org_platform_access`: `org.platform_access_grant` and `org.platform_access` (a private org keeps `true`, ADR-026);
 - `platform_policy` (ADR-079): `platform_policy`; the switch `open_platform_access` derives `org.platform_access` of
@@ -64,7 +66,7 @@ def _certify(connection: psycopg.Connection[Any], body: dict[str, object], seq: 
         " VALUES (%s, 'platform', %s, %s, NULL, 'active', %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (id) DO UPDATE SET kem_pub = EXCLUDED.kem_pub, sig_pub = EXCLUDED.sig_pub, state = 'active',"
         " certified_seq = EXCLUDED.certified_seq, updated_at = GREATEST(hub.device.updated_at, EXCLUDED.updated_at)"
-        " WHERE hub.device.kind = 'platform'",
+        " WHERE hub.device.kind = 'platform' AND hub.device.retired_at IS NULL",
         (
             device,
             b64u_decode(pub["kem"], 32),
@@ -92,7 +94,7 @@ def _certify(connection: psycopg.Connection[Any], body: dict[str, object], seq: 
 def _decertify(connection: psycopg.Connection[Any], body: dict[str, object], seq: int, at: datetime) -> None:
     connection.execute(
         "UPDATE hub.device SET state = 'decertified', updated_at = GREATEST(updated_at, %s)"
-        " WHERE id = %s AND kind = 'platform'",
+        " WHERE id = %s AND kind = 'platform' AND retired_at IS NULL",
         (at, body["device"]),
     )
 

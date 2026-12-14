@@ -159,7 +159,9 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
   `checksum`; runner `migration_checksum_mismatch` and `migration_unknown`). The hub's prefix rule becomes this set
   rule.
 - Pending = files whose version is not applied, in version order. The hub applies them in one transaction (as today),
-  the runner each in its own (as today). The output line stays `applied <n>` / `unchanged <n>` / `failed <step>`; `n`
+  the runner each in its own (as today). The output line stays `applied <n>` / `unchanged <n>` / `failed <step>`
+  (correction of 2026-12-10: the hub's step `files` adds `: <rule>: <file> ...`, every file that breaks the rule -
+  before, a duplicate named neither of its two files; the runner's `migration_invalid` still names one file); `n`
   is what the code prints today - on the hub the number of migration files, on the runner the number applied or
   present - and no longer reads as a schema version (HUB-01 §3 is corrected accordingly). A pending migration below
   the highest applied ID ("late") is applied like any other and gets no line of its own. Which migrations are

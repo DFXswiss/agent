@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/mail.send.params.json",
+  "title": "operation mail.send params",
+  "description": "Parameters of the operation type mail.send (03-api.md section 9, ADR-904 stage S2a): send a plain-text mail as the mailbox's owner; additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_mail_send"
+}

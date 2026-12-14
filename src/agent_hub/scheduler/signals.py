@@ -3,7 +3,10 @@
 Subscribers of `device.presence` (`device_id`, `online`) and `device.capacity` (`device_id`) from the stream area
 (HUB-07) and of `wraps.stored` (`device_id`, a key reached a device: ADR-075 `keys_pending`) re-run the scheduler
 for the waiting sessions of the device's workgroups, and so does `device.pause` (`device_id`: a platform operator
-opened a closed device again, `agent_hub.platform.pause`); `log.appended` (`org_id`, `seq`) from the orgs area does it
+opened a closed device again, `agent_hub.platform.pause`). `device.retired` (`device_id`: a platform operator retired
+the device, `agent_hub.platform.retire`, ADR-1006) first runs one pass of the device-failure sweep
+(`agent_hub.failover.sweep.sweep`: the sessions of a retired device move or end at once) and then the same
+re-scheduling, both on the one background thread. `log.appended` (`org_id`, `seq`) from the orgs area does it
 for the org's workgroups (a `device_assign` makes a device a candidate), and so does `credit.changed` (`org_id`) from
 the billing area (credit used up or added, KOR-31, ADR-062). Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
@@ -22,6 +25,7 @@ from typing import Any
 
 from agent_hub import signals
 from agent_hub.db.pool import transaction
+from agent_hub.failover.sweep import sweep as failover_sweep
 from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, reschedule, waiting_wgs
 
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -59,6 +63,27 @@ def on_device(_name: str, ids: Mapping[str, Any]) -> None:
     _queue(BY_DEVICE, (ids["device_id"],))
 
 
+def retired(where: str, params: tuple[Any, ...]) -> None:
+    """After a retirement: one pass of the device-failure sweep, then the waiting sessions of the device's workgroups
+    (each logged on failure; the 15 s job `failover.sweep` is the fallback)."""
+    context = _context.get("hub")
+    if context is None or context.pool.closed:
+        return
+    try:
+        failover_sweep(context)
+    except Exception:
+        LOG.error("the sessions of a retired device could not be swept", exc_info=True)
+    run(where, params)
+
+
+def on_retired(_name: str, ids: Mapping[str, Any]) -> None:
+    """`device.retired` (ADR-1006): the device-failure sweep at once (a retired device has failed), then the
+    device's workgroups, on the one background thread in this order."""
+    if _context.get("hub") is not None:
+        _pending[:] = [future for future in _pending if not future.done()]
+        _pending.append(_worker.submit(retired, BY_DEVICE, (ids["device_id"],)))
+
+
 def on_log(_name: str, ids: Mapping[str, Any]) -> None:
     """`log.appended`: the org's workgroups."""
     _queue(BY_ORG, (ids["org_id"],))
@@ -75,6 +100,7 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "device.capacity": [on_device],
     "wraps.stored": [on_device],
     "device.pause": [on_device],
+    "device.retired": [on_retired],
     "log.appended": [on_log],
     "credit.changed": [on_log],
 }

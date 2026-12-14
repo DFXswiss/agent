@@ -87,7 +87,7 @@ fixture or commit names internal host names, IP addresses or secrets.
 | HUB | Hub | `agent-core`: `src/agent_hub/` | hub device | Authentication (passkey session keys, device keys), membership-log enforcement, rights, ciphertext storage, plaintext metadata (tasks, sessions, operations, metrics), deterministic duplicate detection on opaque tags, device scheduling, live fan-out, audit and read log, serving the web build. Never sees confidential content, except the parameters and the relayed result of a `loki.query` (ADR-775, §3). |
 | WEB | Web client | `agent-core`: `web/` | browser | All user flows; encryption and decryption of user content; identity bundle, PRF, recovery; membership-log verification; key wrapping and rotation; countdown and live views. |
 | RUN | Runner (host daemon) | `agent`: `src/agent_runner/` | runner device (macOS) | Device enrollment and identity, scope keys, outbox/inbox sync with resume, VM lifecycle (golden image, pool, clone, stop, delete), session start/stop, prompt delivery, operation validation and execution (GitHub, subagents, task title), credential handling, model-gateway credential provisioning, metrics. |
-| GST | Guest agent | `agent`: `src/agent_guest/` (stdlib only) | inside each Lima VM | Session sandboxes, MCP platform API, HTTP hooks with deterministic policy, model gateway, prompt-origin check, transcript and terminal capture, append-only journal, control endpoint for RUN. |
+| GST | Guest agent | `agent`: `src/agent_guest/` (stdlib only; the boot key's module is the stated exception, section 4) | inside each Lima VM | Session sandboxes, MCP platform API, HTTP hooks with deterministic policy, model gateway, prompt-origin check, transcript and terminal capture, append-only journal, control endpoint for RUN. |
 | SBX | Sandbox profile | `agent`: `images/` + `src/agent_guest/sandbox/` | inside each Lima VM | Golden image definition, managed Claude Code settings, harness text, Landlock launcher, systemd unit properties, nftables rules, mounts. |
 | DBL | Test doubles | `agent`: `src/agent_doubles/` (stdlib only) | test machines | Model double (Anthropic Messages API), GitHub double (REST + device flow + Git Data API), mail double (SMTP in, IMAP out), login-CLI double. |
 | E2E | End-to-end suite | `agent-core`: `e2e/platform/` | test machines | Orchestrates hub, runner, VMs, doubles and Playwright across topologies T1 and T2. |
@@ -143,7 +143,7 @@ the memory of the request that relays it, never stored.
 | Web crypto | WebCrypto only (X25519, Ed25519, HKDF, AES-GCM, P-256); no JS crypto dependency except OPAQUE through `@serenity-kit/opaque` (ADR-563 §11.1, `04-crypto.md` §1) | Proven byte-identical with pyca `cryptography` in Spike D. |
 | Runner | Python ≥ 3.12, asyncio, httpx, websockets, psycopg 3, `cryptography`; LaunchDaemon on macOS | Same stack as `agent`; reuse of `pg.py` patterns, key file handling, mailbox polling, usage parsing. |
 | Runner store | Own local PostgreSQL cluster under `$AGENT_RUNNER_HOME/pg` | Same as `agent`; separate from any existing `agent` installation. |
-| Guest agent | Python 3.12 **standard library only** (`http.server`, `sqlite3`, `ctypes`); installed into the golden image | Boot speed, no package manager in the hot path, small audit surface; Spike B prototype is stdlib. |
+| Guest agent | Python 3.12 **standard library only** (`http.server`, `sqlite3`, `ctypes`); installed into the golden image. One stated exception ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3, step P3; [key model](../key-model.md) KM-37): the control process loads the pinned pyca `cryptography` wheel for its boot key (`agent_guest/bootkey.py`, `05-runner.md` §5.1) | Boot speed, no package manager in the hot path, small audit surface; Spike B prototype is stdlib. X25519 and HPKE are not in the standard library. |
 | VMs | Lima ≥ 2.3, `vmType: vz`, Ubuntu 24.04 arm64, golden image + warm pool | Spike A: 0.1 s pool assignment, ≤ 6.0 s clone fallback. |
 | Session sandbox | per-session UID, transient systemd unit with hardening, Landlock launcher (Python, stdlib `ctypes`), noexec mounts, nftables per UID, Claude Code managed settings + `--restricted` + HTTP hooks | Spike B: each layer alone stopped all 27 scripted and 42 model-driven attacks. |
 | Agent software | Claude Code, pinned version (baseline 2.1.330), interactive TUI in tmux | KONZEPT §4/§6 (native terminal view); auto-update disabled; upgrades gated by the attack suite. |
@@ -197,7 +197,7 @@ src/agent_runner/              host daemon and CLI `agent-runner`
   vm/ (lima, golden, pool) guestlink/ (control client) sessions/ operations/ github/ credentials/
   model/ (credential selection, quota polling) login/ (setup-token relay, mailbox automation)
   metrics/ service/ (launchd) cli.py
-src/agent_guest/               in-VM agent, stdlib only
+src/agent_guest/               in-VM agent, stdlib only (bootkey.py: pinned cryptography, section 4)
   server.py (127.0.0.1:7700: /mcp /hooks /model) control.py (unix socket API) journal.py policy.py
   mcp.py gateway.py sessions.py sandbox/ (landlock.py, unit.py) recorder.py transcript.py
 src/agent_doubles/             model/, github/, mail/, login_cli/ (stdlib only)

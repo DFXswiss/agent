@@ -41,7 +41,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   FreeChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-  HoursChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
+  // renders as `TokenUseChart`
+  HoursChart: 'src/ui/subscriptions/WorkspaceHoursChart.tsx',
+  TokenUseChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -66,6 +69,14 @@ const VIEWS: Readonly<Record<string, string>> = {
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there
   DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
   DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
+  // ADR-1006: the removals the admins of an organization owe for retired org devices, above the device list only
+  RetiredNotices: 'src/ui/screens/devices/DevicesScreen.tsx',
+  // ADR-1006 C9: the one place of the retirement is the page of one device of the platform overview, at its end, with
+  // its confirmation; the landing page of the overview shows what the retirement left owed, once, after it
+  RetireSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  RetireDialog: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  RetireError: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  RetiredNotice: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
@@ -125,6 +136,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
+      'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
   },
@@ -248,6 +260,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the way back of its sub-pages while the subscriptions are read
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+  ],
+  // the full list of the people of "Who used how much" (ADR-796): from its landing page and from the people above the
+  // bars of a workspace (ADR-896 section 8)
+  '/subscriptions/usage/people': [
+    'src/ui/subscriptions/UsageOverview.tsx',
+    'src/ui/subscriptions/WorkspaceHoursChart.tsx',
   ],
   '/subscriptions/manage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -500,7 +518,8 @@ describe('every view in one place', () => {
       for (const match of file.links.matchAll(/(["'`])(\/[^"'`\s]*|[^"'`\s]*\?tab=[a-z]+[^"'`\s]*)\1/g)) {
         const literal = match[2]!.replace(/\$\{[^}]*\}/g, ':p');
         const tab = /\?tab=([a-z]+)/.exec(literal)?.[1];
-        const path = literal.split(/[?#]/)[0]!;
+        // an interpolation glued to the end of a segment is the query of the link (`/subscriptions/usage/people${query}`)
+        const path = literal.split(/[?#]/)[0]!.replace(/([^/]):p$/, '$1');
         const target =
           tab !== undefined
             ? `?tab=${tab}`

@@ -1,0 +1,5 @@
+{
+  "outcome": "failed",
+  "code": "host_offline",
+  "message": "The owner's laptop bridge is not connected."
+}

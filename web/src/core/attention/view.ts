@@ -5,9 +5,8 @@
 // - the next step of an entry, as the hub names it on the record (`next_action`, contracts/changes/
 //   ATTENTION-STATE.md; the client derives none): an answer field, approve / decline, connect GitHub, assign a
 //   computer, the model settings, "Continue" after an empty balance, "Continue with DFX access" while the own
-//   subscription is used up (ADR-081 section 5), "Choose automatically" while a task pinned to a failed device waits
-//   for it (ADR-087 section 3), "Try again" only where a new attempt can help, nothing else ("Open task" is always
-//   offered);
+//   subscription is used up (ADR-081 section 5), "Try again" only where a new attempt can help, nothing else ("Open
+//   task" is always offered; a task on a failed device moves by itself, rule E-78 point 6);
 // - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`,
 //   `model_retry`) names that time
 //   (`reason-text.ts`, only for the lazily loaded view);

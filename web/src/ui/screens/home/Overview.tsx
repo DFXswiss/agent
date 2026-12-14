@@ -2,8 +2,10 @@
 // every organization of the user and every workgroup they read, one set of tiles with one way of counting – one per
 // situation of the open tasks (HOT-53), their sum "open", and beside them "Finished today". A tile is a
 // switch: the list right below shows exactly its tasks of this org (`?show=`), and the other organizations whose tasks
-// it counts are named, each a link to the same tile there. In the head the link to the dashboard of all tasks and the
-// switch "By situation | By person" (section 4.0a) of the same overview. "Needs a decision" also counts the user's
+// it counts are named, each a link to the same tile there. In the head the link to the dashboard of all tasks, while
+// the hub has work management on the link to the same dashboard grouped by responsible person with only the open tasks
+// (section 5.1a: every open task, also one without an agent), and the switch "By situation | By person" (section 4.0a:
+// the open main agents per owner) of the same overview. "Needs a decision" also counts the user's
 // subscriptions that need their owner (`requests`, 2026-12-01); the sum "open" counts only tasks.
 //
 // Every number is the hub's (`GET /v1/me/attention/summary`, HOME-TOTALS, rule E-58: the sums over the orgs,
@@ -17,6 +19,8 @@ import { refreshAcross } from '../../../core/attention/load';
 import { OPEN_TILES, TILE_FIELD, type Tile } from '../../../core/attention/tiles';
 import { formatNumber } from '../../../core/i18n';
 import { orgEntry } from '../../../core/store/slices/orgs';
+import { PERSON } from '../../../core/tasks/people';
+import { workManagementOn } from '../../../core/work/features';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -102,6 +106,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const across = useStore((state) => state.attention.across, app.store);
+  const people = useStore(workManagementOn, app.store);
   const changes = useStore((state) => state.attention.changes, app.store);
   useEffect(() => {
     refreshAcross(app.tasks);
@@ -134,14 +139,26 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
               : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
           </p>
         </div>
-        {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
-        <Link
-          className="flex min-h-11 items-center text-sm text-blue-800 underline"
-          to={`/o/${encodeURIComponent(org)}/tasks`}
-          data-testid="home.dashboard"
-        >
-          {t('home.dashboard')}
-        </Link>
+        <div className="flex flex-col items-start">
+          {/* the task dashboard with every task of every organization, one click away (ADR-108) */}
+          <Link
+            className="flex min-h-11 items-center text-sm text-blue-800 underline"
+            to={`/o/${encodeURIComponent(org)}/tasks`}
+            data-testid="home.dashboard"
+          >
+            {t('home.dashboard')}
+          </Link>
+          {/* the same dashboard grouped by responsible person with only the open tasks (06-web.md section 5.1a) */}
+          {people && (
+            <Link
+              className="flex min-h-11 items-center text-sm text-blue-800 underline"
+              to={`/o/${encodeURIComponent(org)}/tasks?group=${PERSON}`}
+              data-testid="home.dashboard.people"
+            >
+              {t('home.dashboard.people')}
+            </Link>
+          )}
+        </div>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-4" data-testid="overview.counts">
         <ul

@@ -123,8 +123,6 @@
   "model": "Connect your Claude subscription",
   "credit.hint": "Credit has been requested from DFX. The task goes on once it is set.",
   "continue": "Continue",
-  "automatic": "Choose a computer automatically",
-  "automatic.hint": "This task is tied to the failed computer and waits for it. Chosen automatically, it continues on another one.",
   "retry": "Try again",
   "open": "Open task",
   "sent": "Sent. The agent continues.",

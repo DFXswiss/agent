@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +23,6 @@ from .kit import ORG, START, TASK, TASK_B, WG, World, session
 
 TASK_C = "0193000a-0000-7000-8000-0000000000c1"
 TASK_D = "0193000a-0000-7000-8000-0000000000d1"
-WALL = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -68,7 +66,7 @@ async def until(check: Callable[[], bool], what: str) -> None:
 
 
 def entries(vms: WorkVms) -> list[dict[str, Any]]:
-    found = vms.deps.admission.report(WALL)["entries"]
+    found = vms.deps.admission.report()["entries"]
     assert isinstance(found, list)
     return found
 

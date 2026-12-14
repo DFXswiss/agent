@@ -43,9 +43,11 @@ plain value into its output, a log or an error (ADR-101 decision 5).
   item of kind `telegram_account` or as the new fields of one (`--id`, sign in again); sessions then use it with
   `telegram.find` and `telegram.send` once its policy allows the tool `telegram`.
 - `vault send --id [--confirm]`: the owner's confirmation per message of `telegram.send` with the item, on or off
-  (ADR-904 decision 8; `PUT /v1/vault/items/{id}/send`); `vault held` lists the sends the hub holds for the user with
-  their chat and text, opened from the operation's sealed parameters and verified (`null` when none opens); `vault
-  decide --operation [--deny]` sends or declines one (`PUT /v1/vault/items/{id}/confirmations/{operation}`).
+  (ADR-904 decision 8; `PUT /v1/vault/items/{id}/send`); `vault held` lists the sends the hub holds for the user -
+  Telegram messages with their chat and text, and (stage S2a) mails with their recipients, subject and body (subject
+  `mailbox`) - opened from the operation's sealed parameters and verified (`null` when none opens); `vault decide
+  --operation [--id] [--deny]` sends or declines one (`PUT /v1/vault/items/{id}/confirmations/{operation}`, `{id}` the
+  item or mailbox; `--id` only where one operation is held for more than one of them).
 
 After a rotation of the user's `CK` (`credentials rotate`, `credkey.FURTHER`) `reseal_personal` seals every personal
 item again under the new epoch (`vault_resealed`, `vault_rewrap_error`), and re-signs every personal item a replaced
@@ -639,21 +641,30 @@ def send(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return {"item_id": item_id, "send": answer.get("send")}
 
 
+MAIL_FIELDS = ("to", "cc", "bcc", "subject", "body")
+"""The fields of a held `mail.send` that `vault held` shows (ADR-904 stage S2a)."""
+MAILBOX = "mailbox"
+"""The subject of a held `mail.send` (`agent_hub.vault.hold`); a hold without a subject is a vault item's."""
+
+
 def _message(account: Account, held: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The chat, text and reply of a held send, opened from its operation's sealed parameters in the task's events and
-    verified (`tasks.open_verified`, as `mailbox confirmations` of stage S2a); None when none opens."""
+    """The message of a held send, opened from its operation's sealed parameters in the task's events and verified
+    (`tasks.open_verified`): chat, text and reply of a `telegram.send` with the held item, or recipients, subject and
+    body of a `mail.send` (subject `mailbox`); None when none opens."""
     from agent_platform.reader import scope_events  # noqa: PLC0415 - only the held sends read the events
     from agent_platform.tasks import open_verified  # noqa: PLC0415
 
+    mail = held.get("subject") == MAILBOX
+    kind, fields = ("mail.send", MAIL_FIELDS) if mail else ("telegram.send", MESSAGE_FIELDS)
     org, wg, task, ref = (str(held[key]) for key in ("org_id", "wg_id", "task_id", "operation_id"))
     for event in scope_events(account, wg, {"kinds": "operation.params", "task": task, "ref": ref}):
         opened = open_verified(account, org, wg, event)
         body = None if opened is None or opened.get("task") != task else opened.get("body")
-        if not isinstance(body, dict) or body.get("operation_id") != ref or body.get("type") != "telegram.send":
+        if not isinstance(body, dict) or body.get("operation_id") != ref or body.get("type") != kind:
             continue
         params = body.get("params")
-        if isinstance(params, dict) and params.get("item") == held.get("item_id"):
-            return {name: params[name] for name in MESSAGE_FIELDS if name in params}
+        if isinstance(params, dict) and (mail or params.get("item") == held.get("item_id")):
+            return {name: params[name] for name in fields if name in params}
     return None
 
 
@@ -663,18 +674,28 @@ def _held(account: Account) -> list[dict[str, Any]]:
 
 
 def held(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    """`vault held`: the sends the hub holds for the user's confirmation, each with its message (chat and text)."""
+    """`vault held`: the sends the hub holds for the user's confirmation - Telegram messages and mails - each with its
+    message."""
     return {"confirmations": [{**entry, "message": _message(account, entry)} for entry in _held(account)]}
 
 
 def decide(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    """`vault decide --operation [--deny]`: send (or decline) one held message; the answer names it again."""
+    """`vault decide --operation [--id] [--deny]`: send (or decline) one held message or mail; `--id` names the item or
+    mailbox when the operation is held for more than one of the user's (`invalid_argument` `id` otherwise); the answer
+    names the message again."""
     operation = uuid_argument(args.operation)
-    found = next((entry for entry in _held(account) if entry.get("operation_id") == operation), None)
-    if found is None:
+    wanted = None if args.id is None else uuid_argument(args.id)
+    found = [
+        entry
+        for entry in _held(account)
+        if entry.get("operation_id") == operation and wanted in (None, entry.get("item_id"))
+    ]
+    if not found:
         raise PlatformError("not_found")
-    message = _message(account, found)
-    path = f"/v1/vault/items/{segment(str(found['item_id']))}/confirmations/{segment(operation)}"
+    if len(found) > 1:
+        raise PlatformError("invalid_argument", reason="id")
+    message = _message(account, found[0])
+    path = f"/v1/vault/items/{segment(str(found[0]['item_id']))}/confirmations/{segment(operation)}"
     answer = account.call("PUT", path, {"allow": not args.deny})
     return {"confirmation": answer.get("confirmation"), "message": message}
 
@@ -807,19 +828,20 @@ def register(tree: Tree) -> None:
         group,
         "held",
         held,
-        "the Telegram messages sessions want to send that wait for your confirmation, with chat and text",
+        "the Telegram messages and mails sessions want to send that wait for your confirmation, with their content",
         example="agent-platform vault held",
-        words="tresor telegram offene nachrichten bestätigungen vault held pending messages confirmations",
+        words="tresor telegram postfach offene nachrichten mails bestätigungen vault held pending confirmations",
         then="agent-platform vault decide --operation <operation_id>",
     )
     sub = tree.command(
         group,
         "decide",
         decide,
-        "send a held Telegram message (or --deny: do not send it)",
+        "send a held Telegram message or mail (or --deny: do not send it)",
         writes=True,
         example="agent-platform vault decide --operation <operation_id>",
-        words="tresor telegram nachricht senden ablehnen vault decide send deny message",
+        words="tresor telegram postfach nachricht mail senden ablehnen vault decide send deny message mail",
     )
-    sub.add_argument("--operation", required=True, help="the telegram.send operation of vault held")
+    sub.add_argument("--operation", required=True, help="the telegram.send or mail.send operation of vault held")
+    sub.add_argument("--id", help="the item or mailbox of vault held, when the operation is held for more than one")
     sub.add_argument("--deny", action="store_true", help="decline the message: it is not sent")

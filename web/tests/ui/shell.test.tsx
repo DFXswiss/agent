@@ -194,7 +194,10 @@ describe('boot', () => {
     const store = createStore();
     const container = document.createElement('div');
     window.history.replaceState(null, '', '/login');
-    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store });
+    // with the page's sharing of the live stream (it starts with the sign-in, not before)
+    const share = { locks: { request: vi.fn() }, channel: vi.fn(), lifecycle: null };
+    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store, share });
+    expect(share.locks.request).not.toHaveBeenCalled();
     expect(store.getState().session.phase).toBe('anonymous');
     expect(store.getState().config.config).toEqual(CONFIG);
     await waitFor(() => expect(container.textContent).toContain('Sign in with passkey'));
@@ -208,8 +211,10 @@ describe('layout', () => {
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
     expect(screen.getByTestId('shell.layout')).toHaveClass(
       'grid-rows-[4rem_auto_auto_minmax(0,1fr)]',
+      // from `md` the navigation is a column at the left: the icon rail, from `lg` the full sidebar (12.1)
+      'md:grid-cols-[4.5rem_minmax(0,1fr)]',
+      'md:grid-rows-[4rem_auto_minmax(0,1fr)]',
       'lg:grid-cols-[15rem_minmax(0,1fr)]',
-      'lg:grid-rows-[4rem_auto_minmax(0,1fr)]',
     );
     expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
     const brand = screen.getByTestId('shell.brand');
@@ -296,6 +301,24 @@ describe('layout', () => {
     expect(screen.getByTestId('shell.connection.reconnecting')).toHaveTextContent('(3 s)');
     act(() => vi.advanceTimersByTime(1000));
     expect(screen.getByTestId('shell.connection.reconnecting')).toHaveTextContent('(2 s)');
+    // the hub refused the stream: the banner says why and counts down to the next attempt
+    act(() =>
+      setLiveState(store, {
+        status: 'reconnecting',
+        retryAt: Date.now() + 15_000,
+        attempt: 1,
+        error: 'stream_limited',
+      }),
+    );
+    expect(screen.queryByTestId('shell.connection.reconnecting')).toBeNull();
+    expect(screen.getByTestId('shell.connection.limited')).toHaveTextContent(
+      'Too many open windows or devices – the live connection waits for a free place (15 s left)',
+    );
+    expect(screen.getByTestId('shell.connection.announce')).toHaveTextContent(
+      'Too many open windows or devices, the live connection waits for a free place',
+    );
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('shell.connection.limited')).toHaveTextContent('(14 s left)');
     vi.useRealTimers();
     act(() => setLiveState(store, { status: 'idle', retryAt: null, attempt: 0, error: null }));
     expect(screen.queryByTestId('shell.connection.connecting')).toBeNull();
@@ -385,7 +408,7 @@ describe('layout', () => {
       'grid-cols-[4rem_minmax(0,1fr)]',
       'sm:grid-cols-[10rem_minmax(0,1fr)]',
     );
-    expect(own.getByTestId('shell.header.notices')).toHaveClass('row-start-2', 'lg:col-start-2');
+    expect(own.getByTestId('shell.header.notices')).toHaveClass('row-start-2', 'md:col-start-2');
     expect(own.getByTestId('shell.settings')).toHaveAccessibleName('Account and settings');
     expect(own.getByTestId('shell.settings')).toHaveClass('h-11', 'w-11');
     expect(within(own.getByTestId('shell.settings')).getByTestId('shell.icon.account')).toHaveClass('h-6', 'w-6');

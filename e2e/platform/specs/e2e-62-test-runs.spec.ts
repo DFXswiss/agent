@@ -56,7 +56,8 @@ interface RunResult {
   readonly ready_ms: number;
   readonly duration_ms: number;
   readonly log: { object_id: string; bytes: number; stored_bytes: number; truncated: boolean } | null;
-  readonly tail: string;
+  /** Only in results stored before 2026-12-12: the hub keeps no output (owner decision of 2026-12-12). */
+  readonly tail?: string;
 }
 
 interface VmRow {
@@ -127,13 +128,15 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, the
   expect(red.log!.bytes).toBeGreaterThan(1024 * 1024);
   expect(red.log!.bytes).toBeGreaterThan(expectedBytes);
   expect(red.log!.truncated).toBe(false);
-  expect(red.tail).toContain('FAILED (failures=1)');
+  // the hub stores no output (owner decision of 2026-12-12): neither the stored result nor the run's events carry it
+  expect(results.map((result) => result.tail)).toEqual([undefined, undefined]);
   const events = (await taskBodies(page, orchestrator, onboarded, task, 'test.run')).filter(
     (body) => body.state !== 'running',
   );
   expect(events.map((body) => [body.run_id, body.state])).toEqual(
     results.map((result) => [result.run_id, result.state]),
   );
+  expect(events.map((body) => 'tail' in body)).toEqual([false, false]);
 
   // Both run VMs went right after their runs; the work VM still runs.
   await expect

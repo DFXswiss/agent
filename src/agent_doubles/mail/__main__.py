@@ -6,13 +6,13 @@
 INBOX and a ``Junk`` folder (``\\Junk``); ``--accounts-file`` reads a JSON list of accounts instead (keeps passwords
 out of the process list; keys as for ``POST /_double/accounts``).
 
-- ``--smtp-port``, ``--imap-port``, ``--imaps-port``: protocol ports (0: free ports).
-- ``--no-tls``: no IMAPS listener and no CA.
+- ``--smtp-port``, ``--imap-port``, ``--imaps-port``, ``--smtps-port``: protocol ports (0: free ports).
+- ``--no-tls``: no IMAPS and SMTPS listener and no CA.
 - ``--ca-dir``: keep the runtime CA in a directory and reuse a CA already there (default: a temporary one, removed at
   exit); ``--ca-name`` adds certificate names (for doubles that share the CA but are reached under another address).
 - ``--junk-sender``: deliver mail of this envelope sender into the spam folder.
-- ``--info-file``: receives the endpoints as JSON (``smtp``, ``imap``, ``imaps``, ``ca_file``, ``spki_sha256``,
-  ``control``).
+- ``--info-file``: receives the endpoints as JSON (``smtp``, ``imap``, ``imaps``, ``smtps``, ``ca_file``,
+  ``spki_sha256``, ``control``).
 
 Common options and exit codes as for every double (`agent_doubles.common.cli`); ``--port`` and ``--port-file`` refer
 to the control server.
@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--smtp-port", type=int, default=0)
     parser.add_argument("--imap-port", type=int, default=0)
     parser.add_argument("--imaps-port", type=int, default=0)
+    parser.add_argument("--smtps-port", type=int, default=0)
     parser.add_argument("--no-tls", action="store_true", help="no IMAPS listener and no CA")
     parser.add_argument(
         "--ca-dir", type=Path, help="directory of the runtime CA (reused when present, kept after exit)"
@@ -64,6 +65,7 @@ def main(argv: Sequence[str] | None = None, *, wait: Callable[[Event], None] = p
             smtp_port=args.smtp_port,
             imap_port=args.imap_port,
             imaps_port=args.imaps_port,
+            smtps_port=args.smtps_port,
             tls=not args.no_tls,
             ca_dir=args.ca_dir,
             journal_path=args.journal,

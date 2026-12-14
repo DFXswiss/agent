@@ -1,7 +1,8 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
-autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); the deletion rule of 1 December is replaced by
+autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 2026-12-12 (stored operations carry
+no file contents); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08)
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
@@ -124,11 +125,12 @@ Since E-66 (section 7) every "go", "pruned" and "retention" of this section mean
 `hub.<table>_removed`; nothing is deleted.
 - **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
   `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
-  transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
-  (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
+  transcript, its workspace and git. **`workvm.run`** kept the first 2048 and the last characters of a job's output
+  (8192 in all) until the addendum of 2026-12-12, since which it keeps none of it (only its size); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
   newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
-  `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
+  `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
+  none of them; the caps and the reduction act on everything new.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`). Receipts below that position go an hour after they were stored (7
@@ -180,7 +182,13 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
   `request_nonce` is moved into its typed archive twin `hub.<table>_removed` (migration `20261210092541_removed_archives`). No API reads an archive.
 - **Every other delete or overwrite is kept by a trigger.** `hub.keep_row()` copies the old row into the append-only
   table `hub.row_history` before a delete or update of a kept table loses it (migration `20261210092540_row_history`), also for
-  older hub code during a rollout and for `ON DELETE CASCADE` children. A removed passkey, credential, agent or link
+  older hub code during a rollout and for `ON DELETE CASCADE` children. An update writes a row only when a kept column
+  changed; an optional seventh trigger argument names bump columns, a time the writer sets anew with every write, whose
+  change alone keeps nothing (migration `20261212095639_row_history_bumps`, task 01a2699c: only
+  `dfx_issuer.announced_at` and `personal_rules_use.set_at`). Where such a time carries information it is no bump
+  column: `vm.state_at` (when a VM entered its state), and `set_at` of `subscription_use` and `mailbox_use` (no insert
+  is kept, so the first update's version keeps when a release began) - their writers update the row only when a value
+  other than `set_at` changed (`set_use`), so a mirror sent again with the same value writes nothing. A removed passkey, credential, agent or link
   stays unusable; only its data stays. Secret columns are never copied. The triggers are named `<table>_history` and
   `<table>_removed`; their functions run `SECURITY DEFINER`, and the writer holds only `SELECT` on the keep tables, so
   the hub code cannot write or forge a kept row (`02-data-model.md` §2.10).
@@ -208,7 +216,7 @@ samples every 15 s ([08-monitoring.md](../spec/08-monitoring.md)). Expected grow
 | `request_nonce_removed` | one per signed request | about 0.2 KB per signed request, kept for ever and exported with the owner of its key | every signed request inserts one nonce (`agent_hub/auth/gate.py:146` → `agent_hub/http/nonces.py:26-35`), which moves to the archive 600 s later; row from the column list: tuple header 24 B, `removed_seq` 8, `removed_at` 8, `seen_at` 8, `key_id` (`session.` and 32 hex, about 41 B), `nonce` (about 23 B) plus the primary key and the `(owner_kind, owner_id)` index plus `owner_kind`/`owner_id`, about 0.2 KB. The repository has no count of signed requests: the audit (300 000 rows, 224 MB, section 5) is no proxy, because it writes one `read.<resource>` row per distinct read in 300 s and none for most writes of a device |
 | `row_history`: `usage_counter` (`context_used_tokens` and the other latest values) | at most 8 640 per session that makes requests all day | at most 2.9 MB per such session | one `usage` item per session at most every 10 s (`agent_runner/model/merge.py:53`, `WINDOW_S`), each an UPSERT that sets the latest values (`agent_hub/usage/outbox.py:82`, `UPSERT_COUNTER`); 0.33 KB a row |
 | `row_history`: `device.capacity` | at most 5 760 per device | at most 2.9 MB per device | a heartbeat every 15 s (`agent_hub/scheduler/jobs.py:6`, 03-api.md §6.2) writes the capacity only when it changed (`agent_hub/stream/presence.py:160-163`); 0.5 KB a row (the capacity object of about ten counters) |
-| `row_history`: `device_vm_queue` | at most 5 760 per device | at most about 115 MB per device whose full queue changes at every sample; 0 while it is empty or unchanged | one device sample every 15 s (`agent_runner/metrics/tasks.py:30`) replaces the queue, a row only when `counts` or `entries` changed; up to 100 entries of about 0.2 KB (kind, task, size, since, reason), about 20 KB a row before TOAST compression |
+| `row_history`: `device_vm_queue` | at most 5 760 per device | at most about 115 MB per device whose full queue changes at every sample; 0 while it is empty or unchanged | one device sample every 15 s (`agent_runner/metrics/tasks.py:30`) replaces the queue, a row only when `counts` or `entries` changed; up to 100 entries of about 0.2 KB (kind, task, size, since, reason), about 20 KB a row before TOAST compression. Note (task 01a2699c): runners before that task derived each `since` anew at every sample from two clocks, a few milliseconds off each time, so every non-empty queue counted as changed and reached the upper bound; the hub now keeps the stored entries when only `since` moved by less than 1 s (`agent_hub.outbox.handlers_metrics.steady_entries`), which absorbs that jitter, and the runner reports a wall time stored once per request |
 | `row_history`: session placement | 1 per placement, plus 1 per wait, retry or move, plus 1 per release request, answer or clearing of a capacity move and 1 per change of a task's move marks | about 0.4 KB per placement | the watched placement and release columns of `session` (`agent_hub.storage.history.SESSION_PLACEMENT`, `SESSION_RELEASE`) and `moved_at`, `move_after_turn` of `task` |
 | `row_history`: quota readings | at most 96 per window of a primary record (`five_hour`, `seven_day`, `weekly:<model>`), per further subscription and per platform device | about 34 KB per window, 58 KB per further subscription, 96 × (0.2 + 0.3 per token file) KB per platform device | a reading every 900 s (`agent_runner/quota/subscription.py:79`, `agent_runner/quota/operator.py:29`), a row only when a watched value changed; 0.35 KB (one window), 0.6 KB (the windows of a subscription) |
 | `row_history`: `subscription_sample`, `operator_sample`, from day 90 | 96 per subscription or token file (at most 288) | about 86 KB per subscription or file (at most 0.26 MB) | one sample per reading (900 s) in a 300 s bucket (`agent_hub/subscriptions/history.py:18-20`, `:65`), leaving the live table after 90 days; 0.9 KB a row (reading, state, `fable_state`) |
@@ -458,3 +466,40 @@ section 1) stays the owner's decision under rule E-66.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
+
+## Addendum 2026-12-12: stored operations carry no file contents
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git". The rule of this ADR - only what git does not hold is stored -
+holds for every event and row of the hub, not only for checkpoints, and without exception: the hub stores no copy of
+code or of a file's content in any form, also not sealed. What the hub needs to show what happened is metadata.
+
+1. **Operations.** The `operation.params` and `operation.result` events carry a stored form
+   (`agent_runner.operations.contentfree`, 03-api.md section 10 "Stored forms"): a standard input, a content to write, a
+   request body, an output, a content read, a response body by its size and SHA-256; a command by its program name only (its
+   first whitespace-separated word, at most 64 characters, and only when it is a plain word `[A-Za-z0-9._/+-]`, else
+   nothing - already a first line can be code: `python3 -c`, `echo '...' >> f.py`, `sed -i`, `printf`) with the whole
+   command's size, SHA-256 and line count (`host.exec`, `test.run`, and `workvm.request`, whose script sizes the VM); the patches of `github.get_pull_request` and the log excerpts of
+   `github.get_job_logs` are left out (with the number of excerpts). The session gets the whole result with its
+   answer from the device that ran the operation, which keeps it only in its own store sealed with the task's key.
+2. **Runs.** `test.run` and `workvm.run` events carry no output (`tail`, `output`), only its size, and the command's
+   program name as above with the whole command's size, SHA-256 and line count. A longer output is still kept as the run's `log` object; that object is outside this addendum.
+3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
+   through the hub's memory only.
+4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on
+   another device and a `test.run` handed to another device (ADR-631 section 8) answer the stored form with every missing content marked (an output or a body empty and `truncated`, a
+   pull request whose patches were left out `truncated`, a job's excerpts empty and `cut`, a `host.file` read's
+   content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that ran it). This
+   marking holds only on updated runners: until every runner of an organization runs this change, an older runner
+   answers a duplicate or a handed `test.run` with an updated runner's stored form unmarked
+   (`contracts/changes/stored-forms-without-file-contents.md`, "Roll-out"). An operation that a
+   central executor runs (ADR-538 step P4, not yet taken by the runners) would reach its session only through the
+   hub: before that step its content needs a path through the hub's memory like the bridge's.
+5. **Nothing stored is deleted** (E-66): events and rows written before keep their content; the contracts accept both
+   forms. Tests prove that the stored events of these paths carry no content (`tests/platform/runner/operations/
+   test_contentfree.py`, the producers' tests, `tests/platform/hub/hostbridge`).
+6. **Open conflict with E-78, for the owner.** [KONZEPT E-78](../KONZEPT.md#e-78) point 2 wants everything a device
+   holds, except the disks of its VMs and its sign-in key, to reach the hub through the background synchronisation,
+   content the hub must not read as ciphertext. Since this addendum the whole parameters and results of an operation
+   stay only in the runner's own store (point 1; 03-api.md section 10 "Stored forms"), because the owner's decision of
+   2026-12-12 forbids the hub even a sealed copy. The two rules contradict each other for this content; this addendum
+   does not decide between them and changes no code for it - the owner decides.

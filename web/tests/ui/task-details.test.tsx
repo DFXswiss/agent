@@ -146,7 +146,7 @@ describe('the tab Details', () => {
     expect(router.state.location.search).toBe('?tab=details');
     expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.tabs.details')).toHaveTextContent('Details');
-    // the light page with the header, not the terminal over the whole window
+    // the light page with the header, not the dark page of the protocol
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
     const summary = screen.getByTestId('task.details.summary');
     expect(within(summary).getByRole('heading', { name: 'About this task' })).toBeInTheDocument();

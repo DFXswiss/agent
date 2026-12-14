@@ -188,8 +188,9 @@ def test_the_first_reading_gives_no_cpu_figure_and_every_reading_is_kept() -> No
 
 
 def test_the_ram_use_of_a_mac_comes_from_the_memory_in_use_of_the_installed_ram() -> None:
-    """macOS: used is active + wired + compressor of `vm_stat` (handed in by the caller, None when its newest probe
-    failed) over `hw.memsize`; a reading that cannot be true gives no figure."""
+    """macOS: used is anonymous less purgeable + wired + compressor of `vm_stat` (ADR-953 decision 1; the file cache is
+    free; handed in by the caller, None when its newest probe failed) over `hw.memsize`; a reading that cannot be true
+    gives no figure."""
     load = HostLoad(platform="darwin")
     assert isinstance(load.cpu, MachCpu)
     assert load.memory() is None

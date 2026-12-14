@@ -210,6 +210,33 @@ def _set_state(
     connection: Connection, row: RequestRow, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
 ) -> None:
     connection.execute("UPDATE hub.device_request SET state = %s WHERE id = %s", (state, row.id))
+    audit_state(connection, row, state, now=now, actor=actor, error_code=error_code)
+
+
+def fail_device(connection: Connection, device_id: UUID) -> list[RequestRow]:
+    """Lock the device's active requests and set them `failed`, without their audit rows (the retirement of a device,
+    `agent_hub.platform.retire`, which writes them with `audit_state` after its other row locks, so that the audit lock
+    comes last); the failed requests as they were."""
+    rows = [
+        _row(record)
+        for record in connection.execute(
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE device_id = %s AND state IN ('pending', 'delivered')"
+            " ORDER BY created_at, id FOR UPDATE",
+            (device_id,),
+        )
+    ]
+    if rows:
+        connection.execute(
+            "UPDATE hub.device_request SET state = %s WHERE id = ANY(%s::uuid[])",
+            (FAILED, [str(row.id) for row in rows]),
+        )
+    return rows
+
+
+def audit_state(
+    connection: Connection, row: RequestRow, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
+) -> None:
+    """The audit row `device_request.<state>` of a transition of `row` (every transition is audited)."""
     append_audit(
         connection,
         AuditRow(

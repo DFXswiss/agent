@@ -395,6 +395,18 @@
       "action": "Keine Aktion nötig."
     }
   },
+  "device_outdated": {
+    "en": {
+      "title": "No device of the workgroup runs the chosen model yet",
+      "body": "A model is chosen for this task, and no device of the workgroup has a runner version that knows chosen models. The task starts as soon as one does.",
+      "action": "Update a device of the workgroup, or set the task's model back to the default."
+    },
+    "de": {
+      "title": "Noch kein Gerät der Workgroup führt das gewählte Modell aus",
+      "body": "Für diese Aufgabe ist ein Modell gewählt, und kein Gerät der Workgroup hat eine Runner-Version, die gewählte Modelle kennt. Die Aufgabe startet, sobald eines das tut.",
+      "action": "Aktualisiere ein Gerät der Workgroup oder setze das Modell der Aufgabe auf den Standard zurück."
+    }
+  },
   "device_shutdown": {
     "en": {
       "title": "Execution device shut down",
@@ -525,6 +537,18 @@
       "title": "Sicherheitsprüfung ausgefallen",
       "body": "Die Prüfung, die jeden Schritt der Session vor der Ausführung freigibt, war nicht erreichbar. Die Session wurde deshalb beendet, damit nichts ungeprüft läuft.",
       "action": "Starte den Task noch einmal."
+    }
+  },
+  "host_offline": {
+    "en": {
+      "title": "Laptop bridge not connected",
+      "body": "The owner's laptop bridge is switched off or has not reached the platform recently, so the command or file operation did not run.",
+      "action": "Run agent-platform host on on the laptop, then try again."
+    },
+    "de": {
+      "title": "Laptop-Brücke nicht verbunden",
+      "body": "Die Laptop-Brücke der Besitzerin oder des Besitzers ist ausgeschaltet oder hat die Plattform länger nicht erreicht; der Befehl oder die Dateioperation lief nicht.",
+      "action": "Starte auf dem Laptop agent-platform host on und versuche es noch einmal."
     }
   },
   "hpke_short": {
@@ -1022,13 +1046,25 @@
   "model_not_allowed": {
     "en": {
       "title": "Model not allowed",
-      "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
-      "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
+      "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with. A subagent is refused with it as well while the device its parent runs on does not run the task's chosen model – until the device is updated or the model cleared.",
+      "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session. For a refused subagent: update the device its parent runs on, or set the task's model back to the default."
     },
     "de": {
       "title": "Modell nicht erlaubt",
-      "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
-      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
+      "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde. Auch ein Subagent wird damit abgelehnt, solange das Gerät, auf dem sein Hauptagent läuft, das gewählte Modell der Aufgabe nicht ausführt – bis das Gerät aktualisiert oder das Modell zurückgesetzt ist.",
+      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter. Für einen abgelehnten Subagenten: Aktualisiere das Gerät, auf dem sein Hauptagent läuft, oder setze das Modell der Aufgabe auf den Standard zurück."
+    }
+  },
+  "model_outdated": {
+    "en": {
+      "title": "Moved for the chosen model",
+      "body": "The model of the task was chosen while this session was still waiting to start on a device whose runner does not know chosen models. The platform ended it there. The task continues in a new session on a device that runs the model – by itself when an instruction was waiting, otherwise with your next prompt. A subagent ended this way is not continued: its main agent sees it failed and may ask for it again.",
+      "action": "No action needed. If no device of the workgroup runs the model yet, update one, or set the task's model back to the default."
+    },
+    "de": {
+      "title": "Für das gewählte Modell verschoben",
+      "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht in einer neuen Session auf einem Gerät weiter, das das Modell ausführt – von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt. Ein so beendeter Subagent wird nicht fortgesetzt: sein Hauptagent sieht ihn als fehlgeschlagen und kann ihn neu anfordern.",
+      "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf den Standard zurück."
     }
   },
   "access_order_missing": {
@@ -1286,13 +1322,13 @@
   "placement_forbidden": {
     "en": {
       "title": "Device not available",
-      "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
-      "action": "Choose another device or “Automatic”."
+      "body": "Only a platform operator chooses a device for a task, a workgroup has no default device, and only a device assigned to the workgroup that runs tasks (no central executor of the platform) can be chosen.",
+      "action": "Let the platform choose (“Automatic”)."
     },
     "de": {
       "title": "Gerät nicht verfügbar",
-      "body": "Dieses Gerät ist der Workgroup nicht zugewiesen oder führt keine Aufgaben aus (ein zentraler Ausführungsdienst der Plattform), deshalb können Aufgaben der Workgroup nicht darauf laufen.",
-      "action": "Wähle ein anderes Gerät oder „Automatisch“."
+      "body": "Nur ein Betreiber der Plattform wählt ein Gerät für eine Aufgabe, eine Workgroup hat kein Standardgerät, und wählbar ist nur ein Gerät, das der Workgroup zugewiesen ist und Aufgaben ausführt (kein zentraler Ausführungsdienst der Plattform).",
+      "action": "Lass die Plattform wählen („Automatisch“)."
     }
   },
   "placement_full": {
@@ -1863,12 +1899,12 @@
     "en": {
       "title": "Cancelled because the device failed",
       "body": "The device this ran on failed. The task continues from the last saved checkpoint once the device is back or another suitable device can take it over.",
-      "action": "Nothing to do – the task continues by itself. If it is tied to that device, let the platform choose one automatically."
+      "action": "Nothing to do – the task continues by itself."
     },
     "de": {
       "title": "Wegen Geräteausfall abgebrochen",
       "body": "Das Gerät, auf dem dies lief, ist ausgefallen. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
-      "action": "Nichts zu tun – die Aufgabe geht von selbst weiter. Ist sie an dieses Gerät gebunden, lass die Plattform automatisch eines wählen."
+      "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
     }
   },
   "device_short": {
@@ -1881,6 +1917,18 @@
       "title": "Für einen Umzug auf ein Gerät mit Platz beendet",
       "body": "Diese Session wurde beendet, weil ihr Gerät keinen Platz hatte und die Aufgabe auf ein Gerät mit Platz umziehen soll. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter.",
       "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
+    }
+  },
+  "label_forbidden": {
+    "en": {
+      "title": "The label ci is set only after Review 1",
+      "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+      "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
+    },
+    "de": {
+      "title": "Das Label ci erst nach Review 1",
+      "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
+      "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
     }
   },
   "mode_needs": {

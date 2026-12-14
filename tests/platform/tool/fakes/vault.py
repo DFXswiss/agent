@@ -16,7 +16,8 @@
   call kept in `confirms`;
 - ADR-904 S2b: `PUT /v1/vault/items/{id}/send` (the setting on the item, every body in `sends`), `GET
   /v1/me/vault-confirmations` (the undecided entries of `held`) and `PUT /v1/vault/items/{id}/confirmations/{operation}`
-  (decides one of `held`, else `404`).
+  (decides one of `held`, else `404`); since S2a `held` also carries held `mail.send` entries (subject `mailbox`,
+  `item_id` the mailbox), as the hub keeps one hold for both.
 
 `conflicts` answers the next PUTs of a record `409 version_conflict` regardless; `refuse_put` answers them
 `403 forbidden`.

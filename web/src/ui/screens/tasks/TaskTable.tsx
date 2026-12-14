@@ -5,20 +5,21 @@
 //
 // Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window; "Load more" loads the next
 // page on request only (no automatic infinite scroll). Titles, owners and attention records come from one selector
-// each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search and
-// "only mine" load at most `SCAN_PAGES` further pages per request and then say how many tasks were searched (`scan.ts`).
+// each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
+// at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`); "My tasks" is
+// a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { selectCountsSignature } from '../../../core/tasks/counts';
-import { byOverview, FIGURE_ORDERS, parseFilter } from '../../../core/tasks/filters';
+import { FIGURE_ORDERS, hubDecides, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
 import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
 import { useNotUnique } from './fieldkit';
-import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
+import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import { type ColumnFilter, sealedColumn } from '../../../core/tasks/table';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -33,7 +34,9 @@ import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
-import { type GroupProps, GroupHeader } from './Grouping';
+import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import { useOpenerPulls } from './usePeopleCounts';
+import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 import '../../../core/i18n/lazy/tasks';
@@ -57,10 +60,9 @@ export interface TaskTableProps {
   readonly listId?: ListId;
   /** The workgroups to list (only ones the user can read). */
   readonly wgs: readonly string[];
-  /** The hub filters as a list key (`core/tasks/filters.ts`: the state alone, or with the ticket fields; null: all). */
+  /** The hub filters as a list key (`core/tasks/filters.ts`: the state alone, or with the ticket fields and "My
+   * tasks"; null: all). */
   readonly state: string | null;
-  /** Only the tasks of this owner (null: everyone's). */
-  readonly mine?: string | null;
   /** Title search (empty: none). */
   readonly search?: string;
   /** GitHub organisation and repository of the sealed `task.meta` (empty: any; ADR-107). */
@@ -100,7 +102,11 @@ function GroupedRows({
     useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
     app.store,
   );
-  const groups = groupRows(items, group.by, (item) => keys.get(item.row.task_id)!, group.name);
+  useOpenerPulls(rows, group.by === PERSON);
+  const keyOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
+  const groups = arranged(groupRows(items, group.by, keyOf, group.name), group);
+  // by person: the tasks no group takes (their opener can never be known) are named, never hidden in a group
+  const unresolved = ungrouped(items, keyOf).map((item) => item.row);
   // the entries in the order shown (collapsed groups have none): one per group and task
   const entries = groups
     .filter((item) => !group.collapsed.includes(item.key))
@@ -109,6 +115,7 @@ function GroupedRows({
   const rendered = new Set(entries.slice(at.first, at.end));
   return (
     <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
+      <UnresolvedOpeners rows={unresolved} />
       {groups.map(({ key, rows: members }) => {
         const collapsed = group.collapsed.includes(key);
         return (
@@ -119,6 +126,8 @@ function GroupedRows({
               count={members.length}
               collapsed={collapsed}
               onToggle={() => group.onToggle(key)}
+              person={group.people?.counts.get(key) ?? null}
+              shown={openRows(members.map((item) => item.row))}
             />
             {!collapsed && (
               <ul className="flex flex-col">
@@ -149,7 +158,6 @@ export function TaskTable({
   listId = 'tasks.list',
   wgs,
   state,
-  mine = null,
   search = '',
   githubOrg = '',
   githubRepo = '',
@@ -170,8 +178,8 @@ export function TaskTable({
   const wgsKey = JSON.stringify(wgs);
   const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
   const query = useMemo(
-    () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo, columns }),
-    [org, lists, state, mine, search, githubOrg, githubRepo, columns],
+    () => ({ org, wgs: lists, state, search, githubOrg, githubRepo, columns }),
+    [org, lists, state, search, githubOrg, githubRepo, columns],
   );
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
@@ -185,7 +193,7 @@ export function TaskTable({
   const info = useRowInfo(rows);
   const attention = useStore((store) => store.attention.rows, app.store);
   const now = useNow(true, 30_000);
-  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a filter of
+  // the search needs the titles of every merged row, not only of the shown ones; a filter of
   // sealed columns and a grouping by labels or a field their `task.fields` (a grouping by topic, status, urgency or
   // person groups by the row itself and reads none)
   useTitles(view.merged);
@@ -196,10 +204,11 @@ export function TaskTable({
   useEffect(() => {
     void loadOverview(app.tasks, lists, state);
   }, [app, lists, state]);
-  // a list by overview of the open tasks loads again when a row of its workgroups appears or changes its state (a row
-  // does not carry its attention record, so the store cannot move it between such lists itself; ADR-108)
+  // a list by overview of the open tasks, and "My tasks", load again when a row of their workgroups appears or changes
+  // its state, status, urgency or person (a row does not carry its attention record, and whose task it is the hub
+  // decides for the reader, so the store cannot move it between such lists itself; ADR-108, `hubDecides`)
   const selectSignature = useMemo(
-    () => selectCountsSignature(byOverview(state) ? lists.join(',') : ''),
+    () => selectCountsSignature(hubDecides(state) ? lists.join(',') : ''),
     [state, lists],
   );
   const signature = useStore(selectSignature, app.store);

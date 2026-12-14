@@ -10,7 +10,7 @@ import type { Ordered } from '../core/registry';
 export interface NavCategory extends Ordered {
   /** Message key of the label. */
   readonly labelKey: string;
-  /** Shown in the main navigation (sidebar, row, "More"); false for a category reached from the header. */
+  /** Shown in the main navigation (sidebar, icon rail, "More"); false for a category reached from the header. */
   readonly menu: boolean;
 }
 

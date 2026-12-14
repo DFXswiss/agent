@@ -86,7 +86,14 @@ pairing). The contracts change additively (`contracts/changes/KOR-40.md`).
   `{action, repeats, first_seq, window_s}`; `first_seq` links it to the first row. Distinct keys are bounded
   (`MAX_KEYS`, 50 000): beyond that the oldest windows are closed early – nothing is dropped.
 - What can still be lost: the repeat count of windows open when the process is killed (not stopped). The fact that the
-  actor read that target in that window is durable; documented as accepted.
+  actor read that target in that window is durable; documented as accepted. Also lost: a repeat of an outbox read
+  whose window ended before the push committed and whose own row (the fallback `ReadLog.admit` of `ReadLog.count`)
+  then fails to write; the failure is logged (`Outcome.follow`) and the count dropped, the key's first row stays.
+- The reads a session's runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`)
+  use the same keys and windows (addendum of 2026-12-12, task 01a2699c): the first read of a key is appended in the
+  push's transaction, an identical read while its window is open is counted after the push's commit. Before, every
+  poll of `get_operation` or `get_subagent_result` was a row of its own (390 000 rows in one workgroup by
+  2026-12-12).
 - `GET /v1/stream` gets read rows: `read.stream` per opened stream (the organization) and `read.stream.terminal` per
   watched session (its terminal output). The route declaration allows `read_resource` on streaming `GET` routes; the
   rows are written when the stream is accepted, before the first frame; the watched set is fixed for the stream.
@@ -101,6 +108,10 @@ head up to which the job has looked; per scope the events commit in `scope_seq` 
 twice, and a hub that stops only delays the rows. The job takes the global audit lock only for its appends at the
 end of a pass. Whiteboard events keep their own row (the projection orders them by it). The source limit of file
 events (ADR-057) stays.
+- Addendum of 2026-12-12 (task 01a2699c): `platform.read` joins the summarised kinds. The event records a session's
+  read of the platform, which the runner audits already as `read.session.<tool>` (03-api.md section 10); its own
+  `event.append` row was a second audit row of the same read (about 16 % of the `event.append` rows of the production
+  hub's busiest workgroup on 2026-12-11). Every other kind keeps its own row.
 
 ### 5. Blocked attempts of sessions
 Hook denials are audited (`hook.denied`, unchanged). Blocks of the second layer (sandbox) are not observable as such

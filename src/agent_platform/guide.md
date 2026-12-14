@@ -283,8 +283,10 @@ agent-platform subscriptions summary            # add --fable for what is left f
 ```
 
 and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
-hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, and
-every subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
+hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, the
+subscriptions that do not recover without an action - "not recovering without an action (left out of the preview):
+3 refused by the provider (a new login), 1 not usable without a known end", as data `not_recovering` - and every
+subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
 
@@ -305,7 +307,7 @@ agent-platform device assign --wg <wg_id>               # a DFX execution device
 agent-platform device assign --org <org_id> [--device <device_id>]   # a device for every workgroup (admins)
 agent-platform device unassign --org <org_id> --device <device_id>  # end that (rotates the keys it held)
 agent-platform device list [--org <org_id>]             # devices, their VMs, sessions, load and limits
-agent-platform wg placement --wg <wg_id> [--device <device_id> [--vm <vm_id>] | --auto]  # default for new tasks
+agent-platform wg placement --wg <wg_id> [--auto] [--vm-per-task on|off]  # clear an old default device; test workgroup
 agent-platform wg vm-switch --wg <wg_id> --vm <vm_id> [--preview]  # move a VM to the newest version now
 agent-platform github connect                           # opens GitHub for your user (see below)
 ```
@@ -316,20 +318,19 @@ provisional) until the person's own name replaces it, which happens by itself wh
 name with `org member-name`. An admitted account's open invitation is closed by `org admit` itself.
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
-of the platform). The commands and options of this guide that still choose one (`wg placement --device`, `--device` and
-`--vm` of a task, `--device` of `device assign` but for your organization's own device) are going away: do not use them. Assigning devices to an organization or a workgroup is how the
-platform works today and is going away as well.
+of the platform). Only a platform operator places a single task on a device by hand (`task create … --device
+<device_id> [--vm <vm_id>]`; anyone else gets `placement_forbidden`), and even then the platform takes another device
+when that one cannot take the task. A workgroup has no default device: `wg placement --device` is refused, and an
+old default is never applied (`wg placement` prints it as `placement` with `effective_placement` null and
+`default_stale: true`; `--auto` clears it). `--device` of `device assign` but for your organization's own device is
+going away: do not use it. Assigning devices to an organization or a workgroup is how the platform works today and is
+going away as well.
 
 A device given to the whole organization runs tasks of every workgroup, also of later ones, and therefore holds
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
-device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; the
-form going away that chooses them for one task is `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
-(`device list` shows the IDs), and `task create … --auto` to let the platform choose for one task although the
-workgroup has a default device. A task is always created: when every device is full or none is assigned it waits
-(`task show` prints `waiting` with the reason, `diagnose --task` the next step) and starts by itself.
-`wg placement` prints the stored default (`placement`) and the one new tasks really get (`effective_placement`, as the
-hub decides it: a default whose device is no longer assigned counts as automatic, one whose VM is gone as the device
-alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
+device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself. A task
+is always created: when every device is full or none is assigned it waits (`task show` prints `waiting` with the
+reason, `diagnose --task` the next step) and starts by itself. `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
 `switching`, `held`) and `without_state`, the sessions a switch now would continue without the VM's state.
 
 **Tasks.** When your user says "put this into agent.dfx.swiss as a task":
@@ -377,9 +378,10 @@ access of your user offers it, the start fails `model_access_unavailable`. `task
 (`main_session.binding`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
-with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
-choosing one (not clearing it) is refused with `hub_error: peer_outdated`, which names the `devices` that need a newer
-runner first; tell your user, or create the task without `--model`.
+with `task_owner_only`. A task with a chosen model runs only on an execution device whose runner knows chosen models;
+while no device of its workgroup does, the task waits with the reason `device_outdated`: tell your user that a device
+needs a newer runner, or clear the model (`task model --task <task_id> --model default`). A subagent of a session that
+runs on a device without it is refused with `model_not_allowed` until the device is updated or the model cleared.
 
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
@@ -445,7 +447,43 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
+agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
+agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
+agent-platform task watchers --task <task_id> --add <user_id>   # another person watches (needs the right to write)
+agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"
+# sends the text as a prompt and tells the hub whom it mentions (the hub cannot read the text): they watch the task
+# and are notified. For a text you wrote before: --event <event_id> (the event_id `whiteboard add` answers)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
+```
+
+Workflows, statuses and resolutions (work management; where the hub has it switched off every command below ends with
+`work_management_off`). The three statuses `todo`, `inProgress`, `completed` are the categories of a status: a topic
+uses the built-in default workflow, whose statuses are the three categories, or a workflow of its own with further
+statuses, transitions and conditions, which the hub enforces. `task edit --status` moves a task to the default status
+of a category; `task move` to any status of the workflow of its topic.
+
+```sh
+agent-platform task transitions --task <task_id>   # the moves the task may take now and what blocks each
+agent-platform task move --task <task_id> --to "In review"            # a status by name or ID
+agent-platform task move --task <task_id> --to Done --resolution "Won't do"   # or --resolution none
+# refused: transition_not_allowed, or condition_failed with `conditions` (assignee_required, resolution_required)
+agent-platform workflow list --org <org_id>                           # --archived: the archived ones as well
+agent-platform workflow show --org <org_id> --workflow <workflow_id>
+# admins: a workflow as a JSON file {name, statuses: [{name, category, default?}], transitions: [{from, to, name?,
+# conditions?}]}; exactly one default status per category; --workflow writes the next version of a stored one
+agent-platform workflow save --org <org_id> --file workflow.json
+agent-platform workflow archive --org <org_id> --workflow <workflow_id>      # only while no topic uses it
+agent-platform workflow unarchive --org <org_id> --workflow <workflow_id>
+agent-platform resolution list --org <org_id>
+agent-platform resolution save --org <org_id> --name "Won't do"       # --resolution <id> renames or moves one
+agent-platform resolution archive --org <org_id> --resolution <resolution_id>   # stays on the tasks that hold it
+agent-platform resolution unarchive --org <org_id> --resolution <resolution_id>
+agent-platform topic work --org <org_id> --topic <topic_id>           # the workflow a topic uses
+agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
+# --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
+# names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
 ```
 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
@@ -507,17 +545,20 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
 # Europe/Zurich (default: this machine's zone, the answer names it as tz; tz_invalid: name the zone under its
 # current name, --tz Asia/Kolkata and not the old Asia/Calcutta, which the hub does not list); an instant is written
-# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state|workflow_status|resolution:
 # also the hub's count per value (a query without a client part); a field under its name or an alias (project)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
-#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
+#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation, and with work
+#   management workflow_status (a task's own status by name or ID; empty in the default status of its category,
+#   which is asked as status = todo AND workflow_status IS EMPTY), resolution (empty also for the built-in one) and
+#   status_changed (the time of the last status change)
 # fields evaluated here over the rows the hub answers: title (summary), description, text, label (labels),
 #   repository (repo), github_org, cf["<custom field>"] (or cf[<name>] for a name of letters, digits, _ . -)
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
 #   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
-#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
-#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   four with an optional duration, startOfDay(-1d) - and after IN the lists linkedTasks(#12[, relates|blocks|
+#   duplicates]) and watchedBy(<person>|currentUser()), the tasks a person watches; tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
@@ -604,6 +645,7 @@ agent-platform device profile --device <device_id> --target control --vm arp-48c
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
 agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
+agent-platform device retire --device <device_id> --reason "Mac mini broken for good"  # an offline device that will not return, for good (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window new --model <model_id>     # the same on a chosen model (the desktop program asks nothing)
@@ -612,7 +654,7 @@ agent-platform window open <task_id> --session <session_id>   # one session of t
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, log, memory (end of the output: runs before 2026-12-12)
 agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
@@ -621,6 +663,15 @@ agent-platform browser show --session <session_id> [--browser <browser_id>] [--l
 agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
+
+**Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
+`hub_refused` `device_retirement_off` and nothing is sent): `device retire` is for an offline device that will never
+come back, and it cannot be undone. The hub refuses the device from then on, ends its sessions, marks its VMs deleted,
+revokes its keys at the hub and takes it out of every list; the device can only return as a new device with a new
+enrollment. An online device is refused (`device_online`): use `device pause` for maintenance. What the hub cannot sign
+stays owed and is named in `owed` and `next`: for a platform device the platform root's `agent-hub platform decertify`,
+for a device of an organization `agent-platform member remove --org <org_id> --user <device_id>`, run by an admin of
+that organization. `device list` leaves a retired device out and shows such an admin the owed removal under `retired`.
 
 **A cloud task in your terminal** (KONZEPT E-51 and E-56, ADR-484, ADR-544): `window install` puts the program "DFX
 Cloud Task" on your user's desktop. A double click asks nothing: it starts a new task on the platform and, once its
@@ -687,7 +738,7 @@ session has not ended). `task show` names the state of
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
-`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
+`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, or null), the step of a
 task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
 number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
 pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
@@ -702,7 +753,9 @@ session runs only targeted tests of the changed files (ADR-655). The one excepti
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) only for a run whose event was written
+before 2026-12-12 (the platform stores no output since; the session got it with the run's answer, and a longer
+output is in the run's `log`) and, once the run ended, its memory
 timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM
@@ -744,9 +797,10 @@ first.
 **Pull requests** (the pull requests your user's tasks created, and those linked to a task by their address):
 
 ```sh
-agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
+agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
+agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
@@ -755,7 +809,8 @@ agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch 
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
-once every condition holds on its current head (the A38 guard green, a second review without defects, the checks, no
+once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
+approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria). It is never on by default and only a person switches it on: for a task with the working
 mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
 auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins). Nothing merges while the
@@ -1134,6 +1189,59 @@ agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only f
 agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
 ```
 
+**The laptop bridge** (ADR-904 section 4, stage S4a; only on your own computer, only if you want it)
+
+```sh
+agent-platform host release --wg <wg_id>        # release the bridge to a workgroup of your private organization
+agent-platform host on                          # switch it on and serve (a LaunchAgent keeps it running, below)
+agent-platform host status                      # the hub's view (on, last seen, releases) and this computer's gate
+agent-platform host off                         # stop at once: a running command or question is stopped too
+agent-platform host confirm on                  # ask before every operation (the default); `off` stops asking
+agent-platform host allow --task <task_id> --category shell --minutes 30   # no question for this task's commands
+agent-platform host revoke --task <task_id>     # end its standing permissions (no --task: all of them)
+```
+
+With the bridge on, a session of one of your own tasks can act on this computer: `host.exec` runs a command in your
+account (`request_operation {type: "host.exec", params: {command, cwd?, timeout_seconds?, stdin?, wait_seconds?}}`)
+and `host.file` reads or writes one file (`{action: "read"|"write", path, content?, encoding?}`, at most 128 KiB).
+The hub serves only your own tasks, in a workgroup you released the bridge to, of your private organization in which
+you are the only writer (decision 13), and - until the platform seals session content (ADR-538 package P7) - only
+tasks that run on an own device of that organization (decision 5): a platform device would see every command and
+output. The hub never sees them; it audits type, time, outcome and duration only.
+
+Before anything runs, this computer asks you (on macOS a dialog with the command and Allow/Deny, which denies after
+3 minutes without an answer; elsewhere the program named in `AGENT_PLATFORM_HOST_CONFIRMER`, which gets the question
+on standard input and allows with exit code 0 - without one every operation is denied). A standing permission per task
+and category (`shell`, `files`) for at most 8 hours skips the question. These settings live only on this computer, on
+purpose: nobody else - not the hub, not the platform - can open your computer. There is no keychain and no hardware-key
+category. The bridge refuses the credential tools it knows (the GitHub CLI, `git push`, the model CLIs, `ssh`,
+`security`, the password manager CLI, this tool) and their stores below your home directory - a best-effort list: a
+shell can always find another way to a credential your account holds. Sessions use GitHub, model access and SSH only
+through the platform's operations, never through the bridge.
+
+When the computer is off, asleep or logged out, or the bridge is off, an operation answers `host_offline` at once with
+the time the bridge was last seen; with `wait_seconds` (at most 300) it waits that long for the computer. A command is
+never queued for later. One-time setup on a Mac: a LaunchAgent in your login session (AppleScript, Chrome and your
+files are reachable only from there), for example `~/Library/LaunchAgents/<label>.plist` with `ProgramArguments`
+`agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. Switching the
+bridge off - `host off` here, or `host off` with the agent tool on another computer (the hub's switch; a browser
+cannot switch it) - stops a running command or question and leaves the off marker on this computer: at once for
+`host off` here, within seconds for a switch at the hub once the hub answers (it is asked in the background, so a hub
+that is slow or out of reach never delays `host off` here or the command's own timeout; while it does not answer, the
+command runs to its own timeout unless you run `host off` here). A start with `--respect-off` never switches the
+bridge on: it ends at once while the marker is there, and otherwise asks the hub first - off there (also a `host off`
+on another computer while this one was asleep) writes the marker and ends, and while the hub cannot be asked it serves
+nothing and asks again. Only your own `host on` (without `--respect-off`) switches it on again.
+
+What the question shows is what runs: the whole command and directory, the size and the first 2000 characters of
+standard input or of a file's new content, with every newline, tab, control, invisible or direction-changing character
+written out (for example `\n` or `\u{202E}`), blank letters such as the Hangul fillers too, and four or more spaces in a
+row as `\u{20}*<count>`. An operation is run at most once (this computer keeps the IDs of verified requests for 20 minutes),
+and one whose request the session's device signed more than 15 minutes earlier is refused. A command gets your
+environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.file` never touches this tool's state
+directory, so a session cannot change these settings through it; a command you allow runs as you and could still write
+them, like any file of your account - allow only what you would type yourself.
+
 **Your Telegram account** (ADR-904 stage S2b): sessions read your own chats (`telegram.find`) and send plain-text
 messages as you (`telegram.send`) with your Telegram account from the vault, which they never see. Register an app once
 at my.telegram.org (it gives `api_id` and `api_hash`), then sign in once on your computer - the tool asks for `api_id`,
@@ -1176,6 +1284,21 @@ for a sign-in mail and read its link:
 
 The answer is `{mailbox, messages: [{id, folder, from, to, subject, date, size, text, links}], waited_seconds,
 timed_out}`; the sign-in link is in `messages[0].links`.
+
+**Write with a mailbox** (ADR-904 stage S2a): `mail.draft` (a plain-text draft in the drafts folder), `mail.send` (a
+plain-text mail as the mailbox's owner, with a copy in the sent folder) and `mail.label` (flags of one mail of a
+`mail.find` answer, a move to inbox, spam, archive or trash). No attachments. A mailbox sends only with an SMTP server
+in its record, and it is personal unless its owner marks it business: a personal mailbox writes only in the owner's
+own tasks in a workgroup of the owner's private organization where the owner alone writes. With `--confirm` every
+send waits (at most 15 minutes) until the owner confirmed it - in the same list as held Telegram messages, with
+recipients, subject and body first:
+
+```sh
+agent-platform mailbox change --id <mailbox_id> --smtp-host smtp.example.com          # port 465, implicit TLS
+agent-platform mailbox write --id <mailbox_id> --business --confirm
+agent-platform vault held                                        # held mails and messages, with their content
+agent-platform vault decide --operation <operation_id>           # send it (or --deny)
+```
 
 **DFX debug endpoint**
 
@@ -1297,6 +1420,7 @@ whole platform (`limit_exceeded`).
 ```sh
 agent-platform notifications list [--unread]                     # each row with the hub's detail and target
 agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
+agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
@@ -1306,8 +1430,9 @@ agent-platform subscriptions summary --fable --sort least-free   # only Fable; s
 agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
-agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days
+agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
+agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
@@ -1634,7 +1759,7 @@ agent-platform diagnose --task <task_id>
 ```
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
-the Claude login expired, the device is offline, every device is full, the chosen device is full or offline).
+the Claude login expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended. Another pairing never disconnects you. The one step: pair again, only if your user asks

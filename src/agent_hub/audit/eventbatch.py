@@ -1,8 +1,10 @@
 """The audit of the session's own events (ADR-063 section 4): one `event.append_batch` row per session and scope
 instead of one `event.append` row per event.
 
-Events of `BATCHED_KINDS` - what a running session produces in bulk: output, tool and hook records, file changes -
-are stored without an audit row of their own (`agent_hub.events.store`). `summarise` (the job
+Events of `BATCHED_KINDS` - what a running session produces in bulk: output, tool and hook records, file changes, and
+the record `platform.read` of a read of the platform, which is audited already as `read.session.<tool>`
+(`agent_hub.outbox.handlers_audit`; one read was two audit rows before) - are stored without an audit row of their own
+(`agent_hub.events.store`). `summarise` (the job
 `audit.event_batch`, every `INTERVAL_SECONDS`) finds the scopes whose head moved past `hub.event_audit_cover`, reads
 their new events up to the head it saw, and appends for every (session, author) of them one row: actor and device the
 author device, the organization, workgroup, task and session of the events, target the first event, detail
@@ -22,7 +24,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 
-BATCHED_KINDS = frozenset({"session.output", "session.tool", "session.hook", "session.file"})
+BATCHED_KINDS = frozenset({"session.output", "session.tool", "session.hook", "session.file", "platform.read"})
 INTERVAL_SECONDS = 60.0
 EVENT_BATCH_LOCK = 742180104
 """Advisory lock of the job (next to the checkpoint lock 742180103)."""

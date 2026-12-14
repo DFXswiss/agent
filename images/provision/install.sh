@@ -244,6 +244,45 @@ x25519.X25519PrivateKey.generate()
 PY
 )" || die "the agent tool does not load as agent-orch"
 
+# The cryptography library of the guest agent's boot key (ADR-538 section 3, key-model.md KM-37): the pinned wheels
+# that X25519 and HPKE need, the same ones the agent tool gets, unpacked once more for the control process alone. It
+# runs as root, and the tree is root's with no access for group or others, so neither the API process (platform) nor
+# agent-orch nor a session account can import the library from it or read it.
+log "guest cryptography"
+GUEST_WHEELS="cffi cryptography pycparser"
+crypto_dir=/opt/agent-guest/crypto
+rm -rf "$crypto_dir.part"
+install -d -m 0700 -o root -g root "$crypto_dir.part"
+for wheel in $GUEST_WHEELS; do
+  file=$(fetch "$(version "tool_wheel_${wheel}_url")" "$(version "tool_wheel_${wheel}_sha256")" "$wheel.whl")
+  python3 -I -m zipfile -e "$file" "$crypto_dir.part"
+done
+python3 -I -m compileall -q "$crypto_dir.part"
+chown -R root:root "$crypto_dir.part"
+chmod -R go-rwx "$crypto_dir.part"
+rm -rf "$crypto_dir"
+mv "$crypto_dir.part" "$crypto_dir"
+# as the control process starts (agent-guest-control.service): the boot key is made with the pinned library and opens
+# what is sealed to it
+(cd /opt/agent-guest && /usr/bin/python3 -E -s -c "$(cat <<'PY'
+from agent_guest import bootkey
+key = bootkey.create("/opt/agent-guest/crypto")
+import cryptography
+from cryptography.hazmat.primitives import hpke
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+assert cryptography.__file__.startswith("/opt/agent-guest/crypto/"), cryptography.__file__
+suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
+sealed = suite.encrypt(b"golden", X25519PublicKey.from_public_bytes(key.public), info=b"agent-golden")
+assert key.open(b"agent-golden", sealed) == b"golden"
+PY
+)") || die "the guest agent cannot make its boot key"
+for account in platform agent-orch nobody; do
+  if runuser -u "$account" -- /usr/bin/test -r "$crypto_dir" ||
+    runuser -u "$account" -- /usr/bin/test -x "$crypto_dir"; then
+    die "$account can reach $crypto_dir"
+  fi
+done
+
 log "managed settings"
 install -d -m 0755 -o root -g root /etc/claude-code
 (cd /opt/agent-guest && python3 -E -s -m agent_guest.sandbox.settings --output /etc/claude-code/managed-settings.json)

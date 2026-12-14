@@ -39,6 +39,7 @@ from agent_hub.placement.service import shown as placement_shown
 from agent_hub.requests import purposes
 from agent_hub.scheduler.load import Pin
 from agent_hub.sessions import rows as hub_rows
+from agent_hub.tasks.routes import MINE
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -189,8 +190,7 @@ class HubFake:
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}
         self.placements: dict[str, Any] = {}
-        self.effective_placements: dict[str, Pin | None] = {}
-        """What still holds of a workgroup's stored default (`_placement_answer`; absent: all of it)."""
+        """A workgroup's default device stored before rule E-78 (served, never applied)."""
         self.vm_per_task: set[str] = set()
         """The test workgroups (ADR-112)."""
         self.logs_released: dict[str, tuple[str, str]] = {}
@@ -201,9 +201,6 @@ class HubFake:
         self.logs_refusal: tuple[int, Json] | None = None
         """A refusal of the next `PUT /v1/workgroups/{wg}/logs`."""
         self.no_device: set[str] = set()
-        self.model_outdated: list[str] = []
-        """The devices of the orgs that have not announced the feature `task.model` (ADR-641, the hub's
-        `agent_hub.models.allowed.require_feature`): choosing a model is `409 peer_outdated` naming them."""
         self.tasks: dict[str, Json] = {}
         self.attention: dict[str, Json] = {}
         """Attention records by task (KOR-39): the hub derives them; tests set them."""
@@ -1029,13 +1026,11 @@ class HubFake:
         return 200, {"candidates": self.candidates.get(wg, [])}
 
     def _placement_answer(self, wg: str) -> Json:
-        """The answer of the placement routes, built by the hub's own `placement.service.shown` (KONZEPT E-58). The
-        double does not model candidacy: a test names what still holds of a stored default in `effective_placements`
-        (absent: all of it)."""
+        """The answer of the placement routes, built by the hub's own `placement.service.shown` (KONZEPT E-58): a
+        default stored before rule E-78 (`placements`, set by a test) is served and never applied."""
         stored = self.placements.get(wg)
         pin = None if stored is None else Pin(stored["device_id"], stored["vm_id"])
-        effective = self.effective_placements.get(wg, pin)
-        return {**placement_shown(pin, effective), "vm_per_task": wg in self.vm_per_task}
+        return {**placement_shown(pin, None), "vm_per_task": wg in self.vm_per_task}
 
     def r_placement_get(self, request: Request, body: Any, wg: str) -> tuple[int, Any]:
         return 200, self._placement_answer(wg)
@@ -1048,11 +1043,11 @@ class HubFake:
             or not isinstance(per_task, bool | None)
         ):
             return 400, {"error": "request_invalid"}
-        chosen = {"device_id": body["device_id"], "vm_id": body["vm_id"]}
-        self.placements[wg] = None if body["device_id"] is None else chosen
+        if body["device_id"] is not None:  # rule E-78: a workgroup has no default device
+            return 403, {"error": "placement_forbidden", "detail": {"pointers": ["/device_id"]}}
+        self.placements[wg] = None
         if per_task is not None:  # ADR-112: a test workgroup; absent: unchanged
             (self.vm_per_task.add if per_task else self.vm_per_task.discard)(wg)
-        self.effective_placements.pop(wg, None)  # a default just stored holds (the hub checked it)
         return 200, self._placement_answer(wg)
 
     def _logs_release(self, wg: str) -> Json:
@@ -1122,15 +1117,11 @@ class HubFake:
 
     def model_refused(self, model: object) -> tuple[int, Json] | None:
         """The hub's checks of a chosen model (ADR-641): `400 params_invalid` at `/model_id` for a model the catalog
-        does not allow (`agent_hub.models.allowed.check`), then `409 peer_outdated` with the devices while one has not
-        announced `task.model` (`require_feature`); None (clearing, or a model that passes) goes on."""
-        if model is None:
+        does not allow (`agent_hub.models.allowed.check`); None (clearing, or a model that passes) goes on. A device
+        without the feature `task.model` refuses nothing (ADR-641 section 2 as amended 2026-12-12)."""
+        if model is None or model in CATALOG_MODELS:
             return None
-        if model not in CATALOG_MODELS:
-            return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
-        if self.model_outdated:
-            return 409, {"error": "peer_outdated", "detail": {"devices": list(self.model_outdated)}}
-        return None
+        return 400, {"error": "params_invalid", "detail": {"pointers": ["/model_id"]}}
 
     def r_task_create(self, request: Request, body: Json) -> tuple[int, Any]:
         wg, task = body["wg_id"], body["task_id"]
@@ -1151,8 +1142,8 @@ class HubFake:
             return 400, {"error": "invalid"}
         if wg in self.no_device:
             return 409, {"error": "no_device"}
-        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`, behind
-        # the feature gate `task.model` (`agent_hub.tasks.service.create`: the catalog first, then the gate)
+        # ADR-641 section 1: a model of the catalog the platform can run, else `params_invalid` at `/model_id`
+        # (`agent_hub.tasks.service.create`)
         model = body.get("model_id")
         refused = self.model_refused(model)
         if refused is not None:
@@ -1196,11 +1187,27 @@ class HubFake:
         state = request.query.get("state")
         if state is not None and state not in TASK_STATES:  # the hub filters by its task states only
             return 400, {"error": "request_invalid", "detail": {"pointers": ["/state"]}}
+        if request.query.get("mine") not in MINE:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/mine"]}}
         rows = [t["task"] for t in reversed(self.tasks.values()) if t["task"]["wg_id"] == wg]
         rows = [r for r in rows if state is None or r["state"] == state]
+        rows = self._mine(request, rows)
         start = int(request.query.get("before", "0"))
         end = start + int(request.query.get("limit", "50"))
         return 200, {"tasks": rows[start:end], "next_before": str(end) if end < len(rows) else None}
+
+    def _mine(self, request: Request, rows: list[Json]) -> list[Json]:
+        """The rows of "My tasks" when the request asks for them (`mine=1`, contracts/changes/MY-TASKS.md), else every
+        row: the tasks the caller created or is assigned to - their owner or their person is the caller or an agent
+        account of the caller (`agent_hub.tasks.read.MINE_SQL`; the caller of an agent is its user)."""
+        if not MINE[request.query.get("mine")]:
+            return rows
+        caller = cast(str, request.user)
+        own = {caller}
+        for org in self.orgs.values():
+            principals = org.log.state.principals
+            own |= {name for name in principals if org.log.state.acting(name) == caller}
+        return [row for row in rows if row["owner_id"] in own or row.get("assignee_id") in own]
 
     @staticmethod
     def _tally(rows: list[Json]) -> Json:
@@ -1217,23 +1224,28 @@ class HubFake:
         """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds, of one workgroup with `wg`."""
         if self._member(request, org) is None:
             return 404, {"error": "not_found"}
+        if request.query.get("mine") not in MINE:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/mine"]}}
         wg = request.query.get("wg")
         rows = [
             t["task"]
             for t in self.tasks.values()
             if self.org_of_wg(t["task"]["wg_id"]) == org and wg in (None, t["task"]["wg_id"])
         ]
-        return 200, self._tally(rows)
+        return 200, self._tally(self._mine(request, rows))
 
     def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
         """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user but the ones
         `exclude_org` names, or over the workgroups `wg` names (each in an org of the user, else 404), as the hub
         counts them."""
+        if request.query.get("mine") not in MINE:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/mine"]}}
         chosen = request.lists.get("wg", [])
         if chosen:
             if any(self._member(request, self.org_of_wg(wg) or "") is None for wg in chosen):
                 return 404, {"error": "not_found"}
-            return 200, self._tally([t["task"] for t in self.tasks.values() if t["task"]["wg_id"] in chosen])
+            rows = [t["task"] for t in self.tasks.values() if t["task"]["wg_id"] in chosen]
+            return 200, self._tally(self._mine(request, rows))
         excluded = request.lists.get("exclude_org", [])
         each = [
             self.r_task_counts(request, body, org.id)[1]
@@ -1254,10 +1266,7 @@ class HubFake:
     def served(self, task: Json, row: Json) -> Json:
         """A stored record as the hub serves it: with what `agent_hub.attention.store.attention_json` derives on every
         read (the hub's own `served`, so the double never drifts from it)."""
-        pinned = isinstance(task.get("placement"), dict)
-        derived = served(
-            row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"), pinned=pinned
-        )
+        derived = served(row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"))
         return {**row, **derived}
 
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:

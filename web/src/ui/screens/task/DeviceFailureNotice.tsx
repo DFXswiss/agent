@@ -1,18 +1,19 @@
 // The device failure notice of a task (ADR-087 sections 2, 3 and 6, KOR-58): while the current main session is
 // interrupted (its device failed while it was active and the session has not ended), a visible notice names since when
 // the device is unreachable and that the task continues by itself – once the device is back or another suitable
-// device can take it over; a task pinned to that device offers "Choose automatically" to writers (E-05,
-// `Waiting.tsx`). A main session that continues a session lost to a device failure gets one unobtrusive line, like a
+// device can take it over; the box offers no action, since no task is tied to a chosen device any more (rule E-78:
+// the hub moves it by itself). A main session that continues a session lost to a device failure gets one unobtrusive line, like a
 // restored context (`ContextNotice`). A main session the platform started again by itself after a failure of its own
 // (ADR-371, HOT-51) gets one line as well: why, which automatic attempt it is and, while the attempt waits for its
 // time, when it continues by itself (`recovery_not_before`). Old hubs report none of it, then
 // nothing is shown. A main session that repeats a turn cut on a device short of room (`failover_of` with `cut`,
-// ADR-631 section 6) gets no device failure line: the move note shows it (`TaskMoveNote`).
+// ADR-631 section 6) gets no device failure line: the move note shows it (`TaskMoveNote`). A main session that
+// continues a start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as
+// amended) gets its own line instead of the device failure line.
 import { localTimeZone, formatClock, formatEventTime } from '../../../core/i18n';
 import { deviceFailure } from '../../../core/sessions/failover';
 import { recovery } from '../../../core/sessions/recovery';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { WaitingAction } from '../../countdown/Waiting';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -42,7 +43,6 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
             time: formatEventTime(failure.interruptedAt, { locale, timeZone: localTimeZone(), now }),
           })}
         </p>
-        <WaitingAction task={row} />
       </div>
     );
   if (restarted !== null) {
@@ -66,6 +66,13 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
   }
   // a session that repeats a turn cut for a move did not follow a device failure: `TaskMoveNote` shows the move
   if (failure === null || failure.cut) return null;
+  // a session ended on a device that does not run the task's chosen model did not fail with its device (ADR-641)
+  if (failure.modelOutdated)
+    return (
+      <p className="text-xs text-gray-600" data-testid="task.model-outdated" data-from={failure.failoverOf!}>
+        {t('resume.model-outdated')}
+      </p>
+    );
   return (
     <p className="text-xs text-gray-600" data-testid="task.device-failure.failover" data-from={failure.failoverOf!}>
       {t('resume.failover')}

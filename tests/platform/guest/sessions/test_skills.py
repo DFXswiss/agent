@@ -55,7 +55,7 @@ def test_a_create_installs_the_skills_read_only(
     body["harness"] = {**body["harness"], "skills": [skill(files={"SKILL.md": SKILL_MD, "notes/a.md": b"- tests\n"})]}
     assert schemas.errors("guest/sessions-create.request.json", body) == []
     reply = control_client.request("POST", "/v1/sessions", body)
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"})
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready")
     root = tmp_path / "srv" / SESSION / "home" / ".claude" / "skills"
     assert (root / "review-rules" / "SKILL.md").read_bytes() == SKILL_MD
     assert (root / "review-rules" / "notes" / "a.md").read_bytes() == b"- tests\n"

@@ -1,0 +1,5 @@
+{
+  "action": "write",
+  "path": "/tmp/out.bin",
+  "bytes": 3
+}

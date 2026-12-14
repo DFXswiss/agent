@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/mail.draft.params.json",
+  "title": "operation mail.draft params",
+  "description": "Parameters of the operation type mail.draft (03-api.md section 9, ADR-904 stage S2a): store a plain-text draft in the drafts folder of a released mailbox; additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_mail_draft"
+}

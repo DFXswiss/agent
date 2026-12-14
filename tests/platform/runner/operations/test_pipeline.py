@@ -8,13 +8,14 @@ schema; every outbox item against `outbox/<kind>.json` when it is pushed.
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.operations import contentfree, records
 from agent_runner.operations import pipeline as pipeline_module
-from agent_runner.operations import records
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -888,6 +889,28 @@ def test_an_interrupted_telegram_send_is_not_retried(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize("op_type", ["mail.send", "mail.draft"])
+def test_an_interrupted_mail_write_is_not_retryable_and_says_what_to_check(rig: Rig, op_type: str) -> None:
+    """ADR-904 stage S2a: the daemon may have stopped after the mail left the device (or while the hub held it) or the
+    draft reached the mailbox, so a retry could send or draft it twice; the answer says what to check first."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', type = %s WHERE id = %s", (op_type, op_id)
+            )
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", False)
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == pipeline_module.INTERRUPTED_TEXTS[op_type]
+
+    run(rig, body)
+
+
 def test_wg_scope_of_the_result_event(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await comment_kit(env)
@@ -898,5 +921,70 @@ def test_wg_scope_of_the_result_event(rig: Rig) -> None:
         header = event["header"]
         assert (header["scope"], header["scope_id"], header["wg"], header["session"]) == ("wg", WG, WG, sid)
         assert header["ref"] == op.id
+
+    run(rig, body)
+
+
+PATCH = "@@ -1 +1 @@\n-print('old file content')\n+print('new file content')\n"
+
+
+def test_the_result_event_carries_no_file_contents_and_the_answer_the_whole_result(rig: Rig) -> None:
+    """Owner decision of 2026-12-12: the `operation.result` event that goes to the hub holds the stored form (a pull
+    request's files without patches); the session's answer, given by this device, keeps the patches."""
+
+    async def body(env: Any) -> None:
+        whole = {
+            "number": 7,
+            "title": "Fix",
+            "body": None,
+            "state": "open",
+            "draft": False,
+            "head": {"ref": "fix", "sha": SHA},
+            "base": {"ref": "main", "sha": "d" * 40},
+            "url": "https://github.com/example-org/example-repo/pull/7",
+            "files": [{"path": "a.py", "status": "modified", "additions": 1, "deletions": 1, "patch": PATCH}],
+            "comments": [],
+            "truncated": False,
+        }
+
+        async def read(_ctx: OperationContext) -> dict[str, Any]:
+            return whole
+
+        kit_, _ = await comment_kit(env, executors={"github.get_pull_request": read})
+        sid = await kit_.session()
+        op = await kit_.run(sid, "github.get_pull_request", {"repo": REPO, "number": 7, "brief": False})
+        assert op.state == "succeeded"
+        assert op.answer == {"operation_id": op.id, "status": "succeeded", "result": whole}
+        assert kit_.answers()[-1] == {"operation_id": op.id, "status": "succeeded", "result": whole}
+        (event,) = [b for k, b in await kit_.outbox() if k == "event" and b["header"]["kind"] == "operation.result"]
+        assert event["body"]["result"] == contentfree.result("github.get_pull_request", whole)
+        assert event["body"]["result"]["files"] == [
+            {"path": "a.py", "status": "modified", "additions": 1, "deletions": 1}
+        ]
+        assert "file content" not in json.dumps(event)
+
+    run(rig, body)
+
+
+def test_the_params_event_carries_the_stored_form_of_a_command(rig: Rig) -> None:
+    """Owner decision of 2026-12-12: the `operation.params` event of a `test.run` keeps the command's program name with
+    its size and SHA-256, never a heredoc's body; the executor gets the whole command."""
+
+    async def body(env: Any) -> None:
+        seen: list[Any] = []
+
+        async def test_run(ctx: OperationContext) -> dict[str, Any]:
+            seen.append(ctx.params["command"])
+            return {}
+
+        kit_, _ = await comment_kit(env, executors={"test.run": test_run})
+        sid = await kit_.session()
+        command = "cat > conftest.py <<'EOF'\nSECRET_FIXTURE = 1\nEOF\npytest -q"
+        await kit_.run(sid, "test.run", {"kind": "unit", "command": command})
+        _, opened = kit_.hub.params_event()
+        assert opened["params"] == contentfree.params("test.run", {"kind": "unit", "command": command})
+        assert opened["params"]["command"] == "cat"
+        assert "SECRET_FIXTURE" not in json.dumps(opened)
+        assert seen == [command]
 
     run(rig, body)

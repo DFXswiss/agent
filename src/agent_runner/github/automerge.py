@@ -10,7 +10,24 @@ with no other identity.
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
 `release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key}`). An order that misses a field or holds
 one out of form is no order: its facts are reported null (ADR-820 section 4, `decision_missing`), never filled with a
-default of the device's own, and its attempt is not carried out.
+default of the device's own, and its attempt is not carried out. An `identity_id` null, which the hub sends only for a
+link whose attempt's outcome it has not taken while the workgroup holds the link (switch off, no valid merge account),
+names no account: the device reads nothing and carries nothing out (with an `attempt` such an order is out of form).
+
+**Pending attempt** (`pending_attempt`, `unbegun`): for a link whose outcome is pending and that may not carry it out
+(no candidate any more, or restarted by a person's setting) the hub sends `attempt` null and only the attempt's ID.
+The device carries nothing out for it and reads no facts; an ID it has no row for it never began, so it writes the
+row as `outdated` - the fact of its records, written as `begin` writes a row, so a later order of the same ID is never
+carried out either - and a row it has stays as it is.
+The oldest outcome the hub has not taken is reported as always (`outcome_of`), also without facts. A link the device
+cannot open (`unopened_item`: no record of its session, no key of its epoch) carries nothing out and reads nothing: the
+attempt its item names - `attempt` or `pending_attempt` - is taken as a pending one, and its report carries the oldest
+outcome the hub has not taken, with facts null.
+
+**Settled** (`unreported`, `settle`): after each round the watch names the device's unreported attempt rows to the hub
+(`POST /v1/device/auto-merge-attempts`, at most `SETTLE_PAGE`) and marks reported, also without an outcome, exactly
+those the hub answers it no longer awaits - it took their outcomes (the answer of the report was lost) or no link waits
+for them any more (no auto-merge any more, another device, the link removed). The hub decides; the device records it.
 
 **Facts** (`read_facts`), every one a flag, a state word, a count or a time - no name, path or text of the repository
 reaches the hub; the head and the facts only as opaque keys (`crypto.prnotice.head_key`, `facts_key`). A fact that
@@ -31,7 +48,12 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   on a ready pull request that is `none`, as reconciliation lets it hold, `hold_state`), else `unavailable`;
 - `guard`: the newest commit status `A38 / report (<base>)` on the head that one of the guard's accounts posted
   (`approval_policy` `a38.accounts`, `approval_gate.trusted_states`): `success`, `failure` (also `error`), `pending`,
-  `missing`; unread `failure`;
+  `missing`; unread `failure`. For a repository whose guard workflows are removed (`a38.guard_removed` of the shipped
+  approval policy, ADR-871 section 7 phase 3) the gate judges A38 itself, so the fact is the gate's verdict instead
+  (`approval_state`): the newest check run `agent/approval` (`check_name`) on the head that the approval App
+  (`check_app_id`, the rulesets' `integration_id`) created - `success` for a completed run that succeeded, `pending`
+  while it is not completed, `failure` for any other conclusion, `missing` without such a run; a run of that name from
+  another App counts for nothing, and a list that does not read whole is `failure`;
 - `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`, the selection
   of `evaluate_review_gate`): `clean` with defects 0, `defects` with any (also a blocking one), `waived` for an opener
   in `one_review_authors` of the trusted file with no second run (or only a stale one), else `missing` - also when it
@@ -95,7 +117,12 @@ call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` 
 the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no refusal of
 the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
-the pull request itself: `merged` when GitHub reports it merged, else `outdated`.
+the pull request itself, read with the merge account: `merged` when GitHub reports it merged, else `outdated` - so
+while the order names no merge account (`identity_id` null), or the device cannot open the link, it is reported only
+once the account is valid again and the link opens, and nothing merges meanwhile - unless the hub answers that it no
+longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows until each is reported
+(`agent_runner.taskwipe.wipe`, gate `auto_merge`), unless the device recorded the task `gone`: the hub never ends an
+attempt of a task the device may no longer read, so those rows go with the wipe.
 
 Nothing is logged with a repository, branch or path.
 """
@@ -136,6 +163,9 @@ READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 commits and timeline, the head's check runs, statuses and workflow runs (the repository activity is `contents`)."""
 WORKFLOW_PAGES = 10
 """At most this many pages of a commit's workflow runs; a longer list does not read (`failure`)."""
+APPROVAL_PAGES = 10
+"""At most this many pages of a head's check runs named `agent/approval` (`approval_state`); a longer list does not
+read (`failure`)."""
 MAX_FILES = 3000
 """GitHub lists at most this many files of a pull request: a list that long may be cut (`protected`)."""
 FILE_PAGES = MAX_FILES // 100
@@ -180,11 +210,13 @@ class Attempt:
 class Order:
     """The hub's `auto_merge` of an assignment item (module docstring, "Order")."""
 
-    identity_id: str
+    identity_id: str | None
     protected_paths: tuple[str, ...]
     release_bases: frozenset[str]
     checks: tuple[str, ...]
     attempt: Attempt | None
+    pending: str | None = None
+    """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
 
 
 @dataclass(frozen=True)
@@ -246,22 +278,36 @@ def attempt_of(value: object) -> Attempt | None:
     return Attempt(ident, head, facts) if KEY_RE.fullmatch(facts) else None
 
 
+def pending_of(value: object) -> str | None:
+    """The ID of a `pending_attempt` `{id}` in its form, else None."""
+    if not isinstance(value, Mapping) or set(value) != {"id"}:
+        return None
+    ident = value["id"]
+    return ident if isinstance(ident, str) and UUID_RE.fullmatch(ident) else None
+
+
 def order_of(value: object) -> Order | None:
-    """The order of an item's `auto_merge` (module docstring), None when a field is missing or out of form."""
+    """The order of an item's `auto_merge` (module docstring), None when a field is missing or out of form: also an
+    `attempt` without a merge account, or with a `pending_attempt`."""
     if not isinstance(value, Mapping):
         return None
-    identity, attempt = value.get("identity_id"), value.get("attempt", ...)
+    identity, attempt = value.get("identity_id", ...), value.get("attempt", ...)
     paths = _names(value.get("protected_paths"), 1, 64)
     bases = _names(value.get("release_bases"), 1, 16)
     checks = _names(value.get("checks"), 0, 20)
-    if not isinstance(identity, str) or not UUID_RE.fullmatch(identity) or attempt is ...:
+    if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    if paths is None or bases is None or checks is None:
+    if attempt is ... or paths is None or bases is None or checks is None:
         return None
     ordered = attempt_of(attempt)
-    if attempt is not None and ordered is None:
+    if attempt is not None and (ordered is None or identity is None):
         return None
-    return Order(identity, paths, frozenset(bases), checks, ordered)
+    pending = None
+    if "pending_attempt" in value:
+        pending = pending_of(value["pending_attempt"])
+        if pending is None or ordered is not None:
+            return None
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -334,11 +380,42 @@ def release_rule_bases() -> frozenset[str] | None:
     return frozenset(name for name, base in policy.rule.bases.items() if base.heads is not None)
 
 
+async def approval_state(client: GitHubClient, repo: str, head: str, policy: approval_policy.Policy) -> str:
+    """The gate's verdict on the head (module docstring, `guard` of a repository whose guard is removed): the newest
+    check run `check_name` that the App `check_app_id` created; a run of that name from any other App counts for
+    nothing."""
+    runs = await client.items(
+        f"/repos/{repo}/commits/{head}/check-runs",
+        key="check_runs",
+        max_pages=APPROVAL_PAGES,
+        query={"check_name": policy.check_name, "filter": "all"},
+    )
+    newest: Mapping[str, Any] | None = None
+    for raw in runs:
+        run = ops.obj(raw)
+        app_data = run.get("app")
+        app_id = app_data.get("id") if isinstance(app_data, dict) else None
+        ident = run.get("id")
+        if run.get("name") != policy.check_name or type(app_id) is not int or app_id != policy.check_app_id:
+            continue
+        if type(ident) is not int:
+            return "failure"  # a run of the App without an ID cannot be ordered: no verdict to rely on
+        if newest is None or ident > newest["id"]:
+            newest = run
+    if newest is None:
+        return "missing"
+    if newest.get("status") != "completed":
+        return "pending"
+    return "success" if newest.get("conclusion") == "success" else "failure"
+
+
 async def guard_state(client: GitHubClient, repo: str, head: str, base_ref: str) -> str:
-    """The guard's status on the head (module docstring)."""
+    """The guard's status on the head, or the gate's verdict where the policy removed the guard (module docstring)."""
     name = approval_policy.GUARD_CHECK.replace(approval_policy.BASE_TOKEN, base_ref)
     try:
         policy = approval_policy.load()
+        if policy.a38_for(repo)[1]:
+            return await approval_state(client, repo, head, policy)
         found = await approval_gate.trusted_states(client, repo, head, (name,), policy.a38_accounts)
     except (GitHubError, approval_policy.PolicyInvalid):
         return "failure"
@@ -446,23 +523,29 @@ def required_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses:
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
     """The required workflows over the workflow runs of the head and the merge commit (`_workflow_runs`): the newest run
     of each (`created_at`, then ID) decides, except a skipped one while an older run of it did work; only `success`
-    passes, another conclusion is `failure`, a workflow without a run or whose run still goes `pending`."""
+    passes, another conclusion is `failure`, a workflow without a run or whose run still goes `pending`. So the newest
+    run that did work decides, and only without one the newest skipped run (`_newest`; of two runs at the same time the
+    one GitHub listed first)."""
     states: list[str] = []
     for path in paths:
-        own = sorted((run for run in runs if run["path"] == path), key=lambda run: run["order"], reverse=True)
-        deciding = next(
-            (
-                run
-                for index, run in enumerate(own)
-                if not (_skipped(run) and any(not _skipped(older) for older in own[index + 1 :]))
-            ),
-            None,
-        )
+        own = [run for run in runs if run["path"] == path]
+        worked = [run for run in own if not _skipped(run)]
+        deciding = _newest(worked or own)
         if deciding is None or deciding["status"] != "completed":
             states.append("pending")
         else:
             states.append(str(deciding["conclusion"]))
     return _worst(states)
+
+
+def _newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The run with the latest `created_at`, then the highest ID (`_workflow_runs`), read in GitHub's listing; None
+    without a run."""
+    found: dict[str, Any] | None = None
+    for run in runs:
+        if found is None or run["order"] > found["order"]:
+            found = run
+    return found
 
 
 def _skipped(run: Mapping[str, Any]) -> bool:
@@ -1068,6 +1151,10 @@ BEGIN = (
     "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (id) DO NOTHING RETURNING id"
 )
+UNBEGUN = (
+    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, outcome, done_at)"
+    " VALUES (%s, %s, %s, %s, %s, 'outdated', now()) ON CONFLICT (id) DO NOTHING RETURNING id"
+)
 FINISH = "UPDATE runner.auto_merge_attempt SET outcome = %s, code = %s, done_at = now() WHERE id = %s"
 UNREPORTED = (
     "SELECT id::text, outcome, code FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s AND tag = %s"
@@ -1077,12 +1164,27 @@ ACKNOWLEDGE = (
     "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = ANY(%s::uuid[]) AND outcome IS NOT NULL"
     " AND reported_at IS NULL"
 )
+SETTLED_TARGET = "/v1/device/auto-merge-attempts"
+"""The hub's route that names the attempts it no longer awaits (module docstring, "Settled")."""
+SETTLE_PAGE = 100
+"""The IDs of one question (the route's `ids`, at most 100)."""
+OPEN = "SELECT id::text FROM runner.auto_merge_attempt WHERE reported_at IS NULL ORDER BY created_at, id LIMIT %s"
+SETTLE = "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = ANY(%s::uuid[]) AND reported_at IS NULL"
 
 
 async def begin(env: SessionEnv, target: Target, attempt: Attempt) -> bool:
     """Write the attempt's row; False when it has one already (carried out before: never again)."""
     async with env.transaction() as conn:
         cur = await conn.execute(BEGIN, (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag))
+        return await cur.fetchone() is not None
+
+
+async def unbegun(env: SessionEnv, target: Target, attempt_id: str) -> bool:
+    """A pending attempt this device has no row for was never begun here: its row is written `outdated` (module
+    docstring, "Pending attempt"), so `begin` refuses the ID ever after; True when it was written, False when the
+    device has a row for it (kept as it is)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(UNBEGUN, (attempt_id, target.task_id, target.wg_id, target.epoch, target.tag))
         return await cur.fetchone() is not None
 
 
@@ -1097,6 +1199,21 @@ async def acknowledge(env: SessionEnv, ids: list[str]) -> None:
     if ids:
         async with env.transaction() as conn:
             await conn.execute(ACKNOWLEDGE, (ids,))
+
+
+async def unreported(env: SessionEnv) -> list[str]:
+    """The IDs of the attempt rows the hub has not taken yet, the oldest first (at most `SETTLE_PAGE`)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(OPEN, (SETTLE_PAGE,))
+        return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def settle(env: SessionEnv, ids: list[str]) -> None:
+    """The hub no longer awaits these attempts (module docstring, "Settled"): their rows are reported no more - also a
+    row without an outcome - and stay, so an ID is never carried out twice."""
+    if ids:
+        async with env.transaction() as conn:
+            await conn.execute(SETTLE, (ids,))
 
 
 # -- the merge account -------------------------------------------------------------------------------------------------
@@ -1129,7 +1246,9 @@ async def merger_client(
     env: SessionEnv, target: Target, order: Order, op_type: str, reads: tuple[str, ...] = ()
 ) -> AsyncIterator[tuple[GitHubClient, WorkgroupSettings]]:
     """A client of the merge account scoped to the link's repository (`op_type`, with `reads` to read), and the
-    workgroup's settings; `ops.NotConnected` when there is none."""
+    workgroup's settings; `ops.NotConnected` when there is none (also when the order names no merge account)."""
+    if order.identity_id is None:
+        raise ops.NotConnected
     scope = await scope_of(env, target)
     data = None if scope is None else await identity_data(env.context, order.identity_id)
     if scope is None or data is None:
@@ -1303,11 +1422,30 @@ async def outcome_of(env: SessionEnv, target: Target, order: Order | None) -> di
 
 async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
     """The `auto_merge` of the link's report item: an ordered attempt carried out first, then the facts of the head as
-    it is now, and the outcome the hub has not taken yet (module docstring)."""
+    it is now, and the outcome the hub has not taken yet (module docstring); for a pending attempt nothing is carried
+    out or read, an attempt without a row is recorded `outdated` (`unbegun`), and the outcome is reported."""
     order = order_of(raw)
     found = None
     if order is not None:
-        if order.attempt is not None:
+        if order.pending is not None:
+            await unbegun(env, target, order.pending)
+        elif order.attempt is not None:
             await carry_out(env, target, order, order.attempt)
-        found = await facts_of(env, target, order)
+        if order.pending is None and order.identity_id is not None:
+            found = await facts_of(env, target, order)
     return {"facts": None if found is None else found.facts, "attempt": await outcome_of(env, target, order)}
+
+
+async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any] | None:
+    """The `auto_merge` of the report of a link this device cannot open (module docstring, "Pending attempt"); None for
+    an item without an order in its form, which then carries no `auto_merge`. The attempt it names - ordered or
+    pending - is never carried out: like a pending attempt, one without a row is recorded `outdated` (`unbegun`) and the
+    oldest outcome the hub has not taken is reported; a row without an outcome stays unreported (no pull request is
+    read)."""
+    order = order_of(raw)
+    if order is None:
+        return None
+    named = order.pending if order.attempt is None else order.attempt.id
+    if named is not None:
+        await unbegun(env, target, named)
+    return {"facts": None, "attempt": await outcome_of(env, target, None)}

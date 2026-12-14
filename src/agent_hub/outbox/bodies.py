@@ -54,6 +54,7 @@ ITEM_KINDS = (
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -97,6 +98,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.context_fact",
     "vault.ssh",
     "vault.telegram",
+    "mail.write",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -136,6 +138,8 @@ OPERATION_ERROR_CODES = (
     "mode_not_instructed",
     "mode_needs",
     "device_short",
+    "host_offline",
+    "label_forbidden",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -160,6 +164,7 @@ ItemKind = Literal[
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
 ]
 Time = Annotated[
     str,
@@ -217,6 +222,8 @@ OperationErrorCode = Literal[
     "mode_not_instructed",
     "mode_needs",
     "device_short",
+    "host_offline",
+    "label_forbidden",
 ]
 
 
@@ -609,6 +616,19 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+class OrchestratorClaimBody(Strict):
+    """`orchestrator_claim` (ADR-320 section 4): what the device measured of the claim of the session's orchestrator
+    `pairing_id` in the session's VM - `claimed`, or `missing` with `kept` (the device keeps the orchestrator's state
+    for a restore) - and `outcome`, the outcome of the device's last restore the hub ordered (null: none)."""
+
+    session_id: Uuid7
+    pairing_id: Uuid7
+    claim: Literal["claimed", "missing"]
+    kept: bool
+    outcome: ErrorCode | None
+    at: Time
+
+
 class AccessObservationBody(Strict):
     """`access_observation` (ADR-818 section 6): the provider's answer to a request a session sent on the access of
     its order `seq` - a refused credential (`401`, `403`), a limit (`429`), the limit of the per-device DFX key (`402`)
@@ -992,6 +1012,19 @@ class MailRead(Strict):
     result: Literal["ok", "not_found", "upstream_error", "timeout", "rights_denied", "hub_unreachable"]
 
 
+class MailWrite(Strict):
+    """`mail.write` (ADR-904 stage S2a): a session drafted, sent or labelled mail in a mailbox - which of the three,
+    the number of recipients and the outcome, never an address, the subject, the body, a flag or a folder."""
+
+    operation_id: Uuid7
+    owner_id: Uuid7
+    action: Literal["draft", "send", "label"]
+    recipients: Annotated[int, Field(ge=0, le=50)]
+    result: Literal[
+        "ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout", "hub_unreachable"
+    ]
+
+
 class DfxRead(Strict):
     """`dfx.read` (ADR-110 section 6): a session queried the DFX debug endpoint - table, a filter summary of columns
     and operators, the number of rows and the outcome, never a value."""
@@ -1163,6 +1196,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.model_switched": ModelSwitched,
     "session.prompt_withdrawn": NoDetail,
     "mail.read": MailRead,
+    "mail.write": MailWrite,
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
     "vault.web_request": VaultWebRequest,
@@ -1226,6 +1260,7 @@ class AuditBody(Strict):
         "session.context_fact",
         "vault.ssh",
         "vault.telegram",
+        "mail.write",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None
@@ -1264,6 +1299,7 @@ BODIES: dict[str, type[Strict]] = {
     "access_observation": AccessObservationBody,
     "access_refused": AccessRefusedBody,
     "job_memory": JobMemoryBody,
+    "orchestrator_claim": OrchestratorClaimBody,
 }
 
 

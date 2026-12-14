@@ -1,0 +1,6 @@
+{
+  "state": "running",
+  "reason": null,
+  "from_state": "degraded",
+  "from_reason": "error"
+}

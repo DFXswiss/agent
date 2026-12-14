@@ -57,7 +57,7 @@ def test_clean_series_pass(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
 @pytest.mark.parametrize(
     ("files", "line"),
     [
-        (["0001_a.sql", "0002_b.sql", "0002_c.sql"], "hub: duplicate: 0002_c"),
+        (["0001_a.sql", "0002_b.sql", "0002_c.sql"], "hub: duplicate: 0002_b 0002_c"),
         (["0001_a.sql", "0003_c.sql"], "hub: gap: 0003_c"),
         (["0001_a.sql", "0002-b.sql"], "hub: name: 0002-b.sql"),
     ],
@@ -85,7 +85,7 @@ def test_the_encoding_and_requirement_rules_fail(tmp_path: Path, content: bytes,
 
 def test_every_broken_series_is_named(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"hub": ["0001_a.sql", "0001_b.sql"], "runner": ["0002_r.sql"]})
-    assert TOOL.problems(root) == (2, ["hub: duplicate: 0001_b", "runner: gap: 0002_r"])
+    assert TOOL.problems(root) == (2, ["hub: duplicate: 0001_a 0001_b", "runner: gap: 0002_r"])
 
 
 def test_a_missing_directory_fails(tmp_path: Path) -> None:
@@ -195,7 +195,7 @@ def test_the_duplicate_of_develop_is_found(tmp_path: Path) -> None:
     hub = _copy_of_this_repository(tmp_path)["hub"]
     assert (hub / "0079_pr_link_session.sql").is_file()
     (hub / "0079_github_app.sql").write_bytes((hub / "0080_github_app.sql").read_bytes())
-    assert TOOL.problems(tmp_path) == (2, ["hub: duplicate: 0079_pr_link_session"])
+    assert TOOL.problems(tmp_path) == (2, ["hub: duplicate: 0079_github_app 0079_pr_link_session"])
 
 
 @pytest.mark.parametrize(
@@ -213,7 +213,7 @@ def test_the_duplicates_of_develop_after_667_are_found(
     directory = _copy_of_this_repository(tmp_path)[series]
     assert (directory / f"{stays}.sql").is_file()
     (directory / f"{moved}.sql").rename(directory / f"{old}.sql")
-    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {stays}"])
+    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {' '.join(sorted([stays, old]))}"])
 
 
 @pytest.mark.parametrize("series", ["hub", "runner"])
@@ -223,9 +223,8 @@ def test_a_duplicate_of_the_newest_number_is_found_in_each_series(tmp_path: Path
     newest = max(path.stem for path in directory.glob("[0-9][0-9][0-9][0-9]_*.sql"))
     added = f"{newest[:4]}_parallel_branch"
     (directory / f"{added}.sql").write_text("SELECT 1;\n", encoding="utf-8")
-    # the loader names the second of the pair in (version, name) order
-    second = sorted([newest, added])[1]
-    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {second}"])
+    # the loader names both files of the pair in (version, name) order
+    assert TOOL.problems(tmp_path) == (2, [f"{series}: duplicate: {' '.join(sorted([newest, added]))}"])
 
 
 def test_this_repository_passes() -> None:
@@ -241,7 +240,7 @@ def test_the_script_runs_as_make_runs_it(tmp_path: Path) -> None:
     bad = subprocess.run(
         [sys.executable, str(SCRIPT), "--root", str(root)], capture_output=True, text=True, check=False
     )
-    assert (bad.returncode, bad.stdout, bad.stderr) == (1, "", "hub: duplicate: 0001_b\n")
+    assert (bad.returncode, bad.stdout, bad.stderr) == (1, "", "hub: duplicate: 0001_a 0001_b\n")
 
 
 def test_make_platform_lint_runs_the_check() -> None:

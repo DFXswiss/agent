@@ -30,6 +30,18 @@ workgroup with the operation `mail.find`.
   sealed as `oauth` into a new mailbox, or into the mailbox `--id` in place of its password. `mailbox list` names the
   sign-in (`sign_in`: `password` or `provider`), never a token or secret.
 - `mailbox delete`: `DELETE /v1/mailboxes/{id}` (`404` counts as done).
+
+Writing to a mailbox (ADR-904 stage S2a; sessions use `mail.draft`, `mail.send` and `mail.label`):
+- `mailbox add` and `mailbox change` take the SMTP server of `mail.send` (`--smtp-host`, `--smtp-port`, default
+  `DEFAULT_SMTP_PORT`, implicit TLS with the IMAP user and password) and `--smtp-saves-sent` (the server keeps a copy
+  of every sent mail itself); `change --no-smtp` removes the SMTP server.
+- `mailbox write`: the owner's settings, `PUT /v1/mailboxes/{id}/write` - `--business` (the mailbox serves every task
+  of a workgroup it is released to; without it it is personal: only the owner's own tasks in a workgroup of the
+  owner's private organization where the owner alone writes, decision 13) and `--confirm` (every `mail.send` waits for
+  the owner's confirmation, decision 8; optional, E-11); both are replaced.
+- A `mail.send` held for the owner's confirmation is listed and decided with the held Telegram messages: `vault held`
+  and `vault decide` (`agent_platform.vault`; `GET /v1/me/vault-confirmations`, `PUT /v1/vault/items/{id}/
+  confirmations/{operation}` with the mailbox as `{id}`), which show its recipients, subject and body.
 """
 
 from __future__ import annotations
@@ -55,7 +67,9 @@ KIND = "mailbox"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 DEFAULT_PORT = 993
 DEFAULT_WAIT_S = 60
-SHOWN = ("name", "email", "purpose", "imap_host", "imap_port", "imap_user")
+SHOWN = ("name", "email", "purpose", "imap_host", "imap_port", "imap_user", "smtp_host", "smtp_port", "smtp_saves_sent")
+DEFAULT_SMTP_PORT = 465
+SMTP_FIELDS = ("smtp_host", "smtp_port", "smtp_saves_sent")
 
 
 class Unverifiable(Exception):
@@ -176,8 +190,11 @@ def _entry(meta: dict[str, Any], body: dict[str, Any] | str, hint: dict[str, str
         # only when it re-signs this record (a replaced agent of the user wrote it)
         return {**entry, "status": "unverifiable", "code": body, **hint}
     wgs = _wgs(body)
+    shown = {name: body.get(name) for name in SHOWN if name in body or name not in SMTP_FIELDS}
     sign_in = "provider" if "oauth" in body else "password"
-    entry.update({name: body.get(name) for name in SHOWN}, status="verified", wgs=wgs, sign_in=sign_in)
+    entry.update(shown, status="verified", wgs=wgs, sign_in=sign_in)
+    if isinstance(meta.get("write"), dict):  # ADR-904 stage S2a: the writing settings, from a hub that sends them
+        entry["write"] = meta["write"]
     mirror = (meta.get("use") or {}).get("wgs", [])
     if sorted(mirror) != sorted(wgs):
         entry["mirror"] = mirror
@@ -290,6 +307,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
         body["purpose"] = args.purpose
     if wgs:
         body["use"] = {"wgs": wgs}
+    body.update(_smtp(args.smtp_host, args.smtp_port, args.smtp_saves_sent))
     if not valid_mailbox(body):
         raise PlatformError("invalid_argument", reason="mailbox")
     _unique(account, args.name, "")
@@ -314,10 +332,52 @@ def change_command(account: Account, args: Any, context: Context) -> dict[str, A
         "imap_password": context.read_stdin().removesuffix("\n") if args.password_stdin else None,
     }
     changes = {name: value for name, value in given.items() if value is not None}
-    if not changes:
+    if args.no_smtp and (args.smtp_host is not None or args.smtp_port is not None or args.smtp_saves_sent is not None):
+        raise PlatformError("invalid_argument", reason="smtp")
+    saves = None if args.smtp_saves_sent is None else args.smtp_saves_sent == "yes"
+    smtp = {"smtp_port": args.smtp_port, "smtp_saves_sent": saves}
+    changes.update({name: value for name, value in smtp.items() if value is not None})
+    if args.smtp_host is not None:
+        changes["smtp_host"] = args.smtp_host.strip()
+    if not changes and not args.no_smtp:
         raise PlatformError("invalid_argument", reason="nothing_to_change")
-    result = change(account, record_id, lambda body: body.update(changes))
-    return {**result, "changed": sorted("password" if name == "imap_password" else name for name in changes)}
+
+    def edit(body: dict[str, Any]) -> None:
+        if args.no_smtp:
+            for name in SMTP_FIELDS:
+                body.pop(name, None)
+        body.update(changes)
+        if "smtp_host" in body:
+            body.setdefault("smtp_port", DEFAULT_SMTP_PORT)
+        elif any(name in body for name in SMTP_FIELDS):
+            raise PlatformError("invalid_argument", reason="smtp")  # a port or the copy setting without a server
+
+    result = change(account, record_id, edit)
+    named = sorted("password" if name == "imap_password" else name for name in changes)
+    return {**result, "changed": [*named, *(["smtp_removed"] if args.no_smtp else [])]}
+
+
+def _smtp(host: str | None, port: int | None, saves_sent: bool) -> dict[str, Any]:
+    """The SMTP fields of a new mailbox (module docstring): none without a host."""
+    if host is None:
+        if port is not None or saves_sent:
+            raise PlatformError("invalid_argument", reason="smtp")
+        return {}
+    found: dict[str, Any] = {"smtp_host": host.strip(), "smtp_port": DEFAULT_SMTP_PORT if port is None else port}
+    if saves_sent:
+        found["smtp_saves_sent"] = True
+    return found
+
+
+# --- writing (ADR-904 stage S2a) ---
+
+
+def write(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`mailbox write` (module docstring)."""
+    record_id = uuid_argument(args.id)
+    body = {"business": bool(args.business), "confirm": bool(args.confirm)}
+    answer = account.call("PUT", f"/v1/mailboxes/{segment(record_id)}/write", body)
+    return {"mailbox_id": record_id, "write": answer.get("write")}
 
 
 def release(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -544,6 +604,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-user", required=True)
     sub.add_argument("--purpose", help="what it is for (up to 500 characters)")
     sub.add_argument("--wg", action="append", help="release it to this workgroup ID (repeatable)")
+    _smtp_arguments(sub)
     sub = tree.command(
         group,
         "change",
@@ -561,6 +622,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-user")
     sub.add_argument("--purpose")
     sub.add_argument("--password-stdin", action="store_true", help="read a new password from stdin")
+    _smtp_change_arguments(sub)
     sub = tree.command(
         group,
         "release",
@@ -619,3 +681,39 @@ def register(tree: Tree) -> None:
         words="postfach löschen entfernen delete remove mailbox",
     )
     sub.add_argument("--id", required=True)
+    _register_writing(tree, group)
+
+
+def _register_writing(tree: Tree, group: Any) -> None:
+    """The commands of the writing mail operations (ADR-904 stage S2a)."""
+    sub = tree.command(
+        group,
+        "write",
+        write,
+        "how sessions may write with a mailbox: business or personal, and a confirmation per sent mail (optional)",
+        writes=True,
+        example="agent-platform mailbox write --id <mailbox_id> --confirm",
+        words="postfach schreiben senden geschäftlich persönlich bestätigen mailbox send business personal confirm",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--business", action="store_true", help="every task of a released workgroup may write with it")
+    sub.add_argument("--confirm", action="store_true", help="every mail.send waits for your confirmation")
+
+
+def _smtp_arguments(sub: Any) -> None:
+    """The SMTP options of mailbox add (ADR-904 stage S2a)."""
+    sub.add_argument("--smtp-host", help="the SMTP server of mail.send (implicit TLS, the IMAP user and password)")
+    sub.add_argument("--smtp-port", type=int, help=f"default {DEFAULT_SMTP_PORT} with --smtp-host")
+    sub.add_argument("--smtp-saves-sent", action="store_true", help="the SMTP server keeps a copy of sent mail itself")
+
+
+def _smtp_change_arguments(sub: Any) -> None:
+    """The SMTP options of mailbox change (ADR-904 stage S2a)."""
+    sub.add_argument("--smtp-host", help="the SMTP server of mail.send (implicit TLS, the IMAP user and password)")
+    sub.add_argument("--smtp-port", type=int)
+    sub.add_argument(
+        "--smtp-saves-sent",
+        choices=("yes", "no"),
+        help="yes: the SMTP server keeps a copy of sent mail itself; no: mail.send stores it",
+    )
+    sub.add_argument("--no-smtp", action="store_true", help="remove the SMTP server (the mailbox sends nothing)")

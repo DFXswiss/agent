@@ -214,6 +214,13 @@ def test_requests_are_read_only_from_a_hub_that_sends_capacity_move() -> None:
         Request(sid, "device_short", 60, False, None, ASKED),
         Request(prompt, "device_short", 60, True, prompt, ASKED),
     ]
+    # ADR-953: a hub that sends only `queue_move` (the move of a task whose work VM start had waited longer than 600 s
+    # in the queue) is read the same way
+    assert parse_requests({"queue_move": {"api": 1}, "sessions": sessions}) == parse_requests(
+        {"capacity_move": {"api": 1}, "sessions": sessions}
+    )
+    assert release.answers({"queue_move": {"api": 1}})
+    assert not release.answers({"queue_move": None})
     for wrong in (
         {**plain, "prompt_event_id": prompt},
         {**plain, "cut": True},
@@ -1942,6 +1949,10 @@ def test_the_releaser_is_built_once_per_daemon_and_the_step_skips_a_state_withou
         # a hub without `capacity_move`: the step builds nothing (an older hub asks nothing, nothing is sent)
         await step.release_step(SimpleNamespace(desired={"sessions": []}, context=r.env.context))  # type: ignore[arg-type]
         assert release.existing(r.env.context) is None
+        # a hub that sends only `queue_move` (ADR-953) asks for releases as well: the step builds the releaser
+        queued = {"queue_move": {"api": 1}, "sessions": []}
+        await step.release_step(SimpleNamespace(desired=queued, context=r.env.context))  # type: ignore[arg-type]
+        assert release.existing(r.env.context) is not None
         built = release.releaser_for(r.env.context)
         assert built is not None
         assert release.releaser_for(r.env.context) is built

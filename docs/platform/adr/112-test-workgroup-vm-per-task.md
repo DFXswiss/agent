@@ -50,8 +50,8 @@ of this workgroup run*. It therefore goes the same way, and nothing new is inven
   task). The pool task deletes it (`dedicated_pass`) once no session on it lives any more - the hub stops the
   sessions of a closed task, so this is the task's end - and it was not used for 5 minutes (a resume names its new VM
   on the session row only once the guest took it); a running one first gets its final checkpoints.
-- **CLI:** `agent-platform wg placement --wg <wg> --vm-per-task on|off` (alone it keeps the default device).
-- **Web:** the workgroup screen's "Default device" dialog has the checkbox "Test workgroup: a VM of its own per task"
+- **CLI:** `agent-platform wg placement --wg <wg> --vm-per-task on|off` (it clears a default device stored before rule E-78, which is never applied; changed by rule E-78 point 6, pull request #960).
+- **Web:** the workgroup screen's "Where tasks run" dialog has the checkbox "Test workgroup: a VM of its own per task"
   with one sentence of explanation; the row shows the mark.
 
 ### 3. The operational test

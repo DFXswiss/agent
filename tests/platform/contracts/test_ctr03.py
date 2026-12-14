@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.passkey.certificate import build_statement
+from agent_runner.operations import contentfree
 from tests.platform.contracts.harness import CONTRACTS, ID_BASE, Contracts, StrictValidator, load_json
 
 # 03-api.md section 6.2 (hints from hub to device, in the order of the specification).
@@ -32,6 +33,7 @@ SPEC_SSE_FRAMES = (
     "hello event task session operation log wraps notification device_response metrics community resync"
     " attention"
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
+    " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
@@ -109,7 +111,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # platform key; ADR-478: the personal rules of a workgroup; ADR-544: the device's end of a terminal tunnel; CI-02:
     # one pull-request link of an assigned workgroup for the CI controller; ADR-608: the central conflict watch;
     # ADR-631: the handover of a CI check to a device with room; ADR-650: every operation that touched a pull
-    # request; ADR-706: the state of the owner's Telegram bot)
+    # request; ADR-706: the state of the owner's Telegram bot; ADR-695: the settled auto-merge attempts of a device)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -134,6 +136,8 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "LOKI-01",  # ADR-775: the hub runs a session's log query
         "LOKI-02",  # ADR-775 section 3: a device claims a start outside the permitted model access
         "ADR-904",  # stage S1a: a device asks for a vault item for one session's task and a tool
+        "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
+        "ADR-940",  # the report of a monitor's run and of a delivered wake
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -230,6 +234,9 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "view.profile",
             "filter.profile",
             "task.fields",
+            # the names of workflows and resolutions (ADR-906 section 1): read by members, never pulled by a device
+            "workflow.profile",
+            "resolution.profile",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
@@ -282,8 +289,16 @@ def test_operation_bodies_cover_every_type_and_read_tool(contracts: Contracts) -
     params = events["body_operation_params"]["oneOf"]
     assert [v["properties"]["type"]["const"] for v in params] == types
     for variant in params:
-        name = variant["properties"]["type"]["const"].replace(".", "_")
-        assert variant["properties"]["params"] == {"$ref": f"../ops/objects.json#/$defs/params_{name}"}
+        op_type = variant["properties"]["type"]["const"]
+        name = op_type.replace(".", "_")
+        whole = {"$ref": f"../ops/objects.json#/$defs/params_{name}"}
+        if op_type in contentfree.CONTENT_PARAMS:  # the stored form, or the whole parameters of an older event (E-66)
+            assert variant["properties"]["params"]["anyOf"] == [
+                {"$ref": f"../ops/objects.json#/$defs/stored_params_{name}"},
+                whole,
+            ]
+        else:
+            assert variant["properties"]["params"] == whole
     tools = [
         t["tool"]
         for t in load_json(CONTRACTS / "mcp" / "INDEX.json")["tools"]

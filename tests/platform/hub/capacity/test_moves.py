@@ -46,6 +46,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.outbox.support import Outbox, item
+from tests.platform.hub.placement.test_placement import operator_choice
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
 MIB = 1024 * 1024
@@ -633,15 +634,15 @@ def test_a_device_with_its_warning_on_or_without_a_fresh_score_is_no_room(moves:
 # --- what keeps a task between its turns (section 2 and 5) ---
 
 
-def test_a_pinned_task_stays(moves: Moves) -> None:
-    """Its only candidate is the device it is pinned to, and it is bound to that device."""
+def test_a_task_chosen_onto_the_short_device_moves_like_any_other(moves: Moves) -> None:
+    """Rule E-78 point 6: a device an operator chose binds nothing; the task leaves the short device."""
     task, session = moves.task()
-    moves.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", moves.short.id, task)
+    operator_choice(moves.desk, moves.fleet, task, moves.short.id)
     moves.make_short()
-    assert moves.run() == 0
-    assert moves.mark(session).requested_at is None
     with moves.desk.hub.pool.connection() as connection:
-        assert marks.bound_to_device(connection, task, session) == "pinned"
+        assert marks.bound_to_device(connection, task, session) is None
+    assert moves.run() == 1
+    assert moves.mark(session).target == moves.room.id
 
 
 def test_a_dedicated_mac_keeps_the_task_until_it_is_released(moves: Moves) -> None:
@@ -2024,19 +2025,16 @@ def test_busy_to_a_cut_moves_the_task_after_its_turn(moves: Moves) -> None:
 
 
 def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_booked(moves: Moves) -> None:
-    """`S` short with four idle tasks, one of them pinned; `B` has the lowest load score among the devices with room
-    and has room for one task (4 GiB each), `C` has room for two, `D`'s capacity warning is on, so its still lower
-    score counts for nothing. Round one: the longest unused task books `B`, the second goes to `C`
-    (`B` is booked), the pinned one stays, the fourth waits for the next round (two per device and round); round two
-    asks for it on `C`, where one task is booked already."""
+    """`S` short with three idle tasks; `B` has the lowest load score among the devices with room and has room for one
+    task (4 GiB each), `C` has room for two, `D`'s capacity warning is on, so its still lower score counts for nothing.
+    Round one: the longest unused task books `B`, the second goes to `C` (`B` is booked), the third waits for the next
+    round (two per device and round); round two asks for it on `C`, where one task is booked already."""
     second = moves.device()
     full = moves.device()
     tasks = []
-    for _index in range(4):
+    for _index in range(3):
         tasks.append(moves.task(away=(second, full)))
         moves.desk.hub.clock.advance(1)
-    pinned_task, pinned = tasks[2]
-    moves.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", moves.short.id, pinned_task)
 
     def report() -> None:
         moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7}, load=(20, 10))
@@ -2047,12 +2045,11 @@ def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_boo
     report()
     assert moves.run() == 2
     targets = [moves.mark(session).target for _task, session in tasks]
-    assert targets == [moves.room.id, second.id, None, None]
+    assert targets == [moves.room.id, second.id, None]
     moves.desk.hub.clock.advance(rebalance.INTERVAL_SECONDS)  # the next round
     report()
     assert moves.run() == 1
-    assert moves.mark(tasks[3][1]).target == second.id
-    assert moves.mark(pinned).requested_at is None
+    assert moves.mark(tasks[2][1]).target == second.id
 
 
 def _need(moves: Moves, task: str) -> int:

@@ -7,6 +7,7 @@ import { register } from '../../../src/core/account/register';
 import { AppSession, exclusiveOf, meOrgs, RENEW_EVERY_MS, settingsLocale } from '../../../src/core/account/session';
 import { Identity } from '../../../src/core/crypto/keys';
 import type { LiveConnection, LiveWiring } from '../../../src/core/net/live';
+import type { LiveShare } from '../../../src/core/net/shared';
 import { Persist } from '../../../src/core/persist';
 import { DeviceKeys } from '../../../src/core/persist/device-key';
 import { createStore } from '../../../src/core/store';
@@ -28,7 +29,13 @@ class MemoryStorage implements PrefStorage {
   }
 }
 
-async function setup(options: { now?: () => number; live?: (wiring: LiveWiring) => Promise<LiveConnection> } = {}) {
+async function setup(
+  options: {
+    now?: () => number;
+    live?: (wiring: LiveWiring) => Promise<LiveConnection>;
+    share?: LiveShare;
+  } = {},
+) {
   const hub = new SimHub();
   const auth = new FakeAuthenticator();
   const store = createStore();
@@ -43,6 +50,7 @@ async function setup(options: { now?: () => number; live?: (wiring: LiveWiring) 
     prefs: new Prefs(storage),
     now: options.now ?? (() => T0),
     ...(options.live && { live: options.live }),
+    ...(options.share && { share: options.share }),
   });
   return { hub, auth, store, persist, storage, app };
 }
@@ -585,24 +593,55 @@ describe('AppSession', () => {
     await expect(context.app.installOrg(prepared)).rejects.toMatchObject({ code: 'decrypt_failed' });
   });
 
-  it('runs the live channel of the active org only while unlocked', async () => {
+  it('runs the live channel of the active org only while unlocked, stopping the old one before the next starts', async () => {
     const stops: string[] = [];
-    const live = vi.fn(async (wiring: LiveWiring) => ({ channel: {} as never, stop: () => stops.push(wiring.org) }));
+    const order: string[] = [];
+    const live = vi.fn(async (wiring: LiveWiring) => {
+      order.push(`start ${wiring.org}`);
+      return {
+        channel: {} as never,
+        stop: () => {
+          stops.push(wiring.org);
+          order.push(`stop ${wiring.org}`);
+        },
+      };
+    });
     const context = await setup({ live });
     const { app, store } = context;
     app.activate('early');
     expect(live).not.toHaveBeenCalled();
     expect(store.getState().session.activeOrg).toBe('early');
-    const { prepared } = await onboarded(context);
+    const { prepared, registration } = await onboarded(context);
     app.activate(prepared.org);
     app.activate(prepared.org);
-    expect(live).toHaveBeenCalledTimes(1);
-    expect(live.mock.calls[0]![0].org).toBe(prepared.org);
+    await vi.waitFor(() => expect(live).toHaveBeenCalledTimes(1));
+    expect(live.mock.calls[0]![0]).toMatchObject({ org: prepared.org, share: null, user: registration.userId });
     app.activate('other');
-    await vi.waitFor(() => expect(stops).toEqual([prepared.org]));
+    // a quick switch back and forth: each channel stops before the next one starts
+    app.activate('third');
+    await vi.waitFor(() => expect(stops).toEqual([prepared.org, 'other']));
+    expect(order).toEqual([
+      `start ${prepared.org}`,
+      `stop ${prepared.org}`,
+      'start other',
+      'stop other',
+      'start third',
+    ]);
     expect(app.landingOrg()).toBe(prepared.org);
     await app.signOut();
-    await vi.waitFor(() => expect(stops).toEqual([prepared.org, 'other']));
+    await vi.waitFor(() => expect(stops).toEqual([prepared.org, 'other', 'third']));
+  });
+
+  it("hands the browser profile's sharing to the live channel", async () => {
+    const share = { locks: {} as never, channel: () => ({}) as never, lifecycle: null };
+    const live = vi.fn(async (_wiring: LiveWiring) => ({ channel: {} as never, stop: () => undefined }));
+    const context = await setup({ live, share });
+    const { app } = context;
+    const { prepared } = await onboarded(context);
+    app.activate(prepared.org);
+    await vi.waitFor(() => expect(live).toHaveBeenCalledOnce());
+    expect(live.mock.calls[0]![0].share).toBe(share);
+    await app.signOut();
   });
 
   it('survives a live channel that does not start', async () => {

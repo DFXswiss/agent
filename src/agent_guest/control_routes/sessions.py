@@ -1,7 +1,9 @@
 """``POST /v1/sessions`` and ``POST /v1/sessions/{id}/control`` (03-api.md section 7.1, 05-runner.md §6.1, §6.3).
 
 * ``POST /v1/sessions`` - body ``guest/sessions-create.request.json``; creates the sandbox (``agent_guest.sessions``)
-  and answers ``{"state": "sandbox_ready"}``; the agent starts when the runner provisioned the credential. Errors:
+  and answers ``{"state": "sandbox_ready", "boot_key"}``: ``boot_key`` is the public X25519 key of this start of the
+  control process (``agent_guest.bootkey``, ADR-538 section 3), so an item can be sealed to this guest; the agent
+  starts when the runner provisioned the credential. Errors:
   ``400 request_invalid`` (schema, ``depth``/``parent_session_id`` disagree, model environment for another access
   than ``platform``, NUL characters), ``409 id_conflict`` (same ID, different request, session active),
   ``409 state_conflict`` (session stopped or failed), ``500 sandbox_failed`` (user, directories or harness could not
@@ -34,7 +36,7 @@ def create(context: ControlContext, request: Request) -> Response:
         sessions.manager(context).create(request.data)
     except sessions.SessionError as error:
         raise HttpError(error.code) from None
-    return json_response({"state": "sandbox_ready"})
+    return json_response({"state": "sandbox_ready", "boot_key": context.boot_key.public_text})
 
 
 def control(context: ControlContext, request: Request) -> Response:

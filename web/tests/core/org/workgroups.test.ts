@@ -78,6 +78,22 @@ describe('workgroup rows and devices', () => {
     expect(assignableDevices(plain.w.world.state, null).length).toBe(2);
   });
 
+  it('leaves the devices a platform operator retired out of the counts and the choices (ADR-1006 C6)', async () => {
+    const { w, a, one } = await setup({ private: true });
+    const platform = w.store.getState().orgs.platform!.state;
+    const ids = (list: { id: string }[]) => list.map((d) => d.id);
+    const retired = new Set([a.dev1!.id, a.pdev!.id]);
+    // retired org and platform devices alike: no choice of a new workgroup
+    expect(ids(assignableDevices(w.world.state, platform, retired))).toEqual([a.dev2!.id]);
+    // and in no device count of a row; the other assignments stay
+    const rows = workgroupRows(w.world.state, a.ada!.id, EMPTY_DIRECTORY, retired);
+    expect(rows.find((row) => row.id === one)!.devices).toEqual([]);
+    expect(rows.find((row) => row.id === w.world.defaultWg)!.devices).toEqual([]);
+    const all = workgroupRows(w.world.state, a.ada!.id, EMPTY_DIRECTORY, new Set([a.dev2!.id]));
+    expect(all.find((row) => row.id === one)!.devices).toEqual([a.dev1!.id]);
+    expect(all.find((row) => row.id === w.world.defaultWg)!.devices).toEqual([a.pdev!.id]);
+  });
+
   it('checks names', () => {
     expect(workgroupName('  Ops  ')).toBe('Ops');
     expect(workgroupName('   ')).toBeNull();

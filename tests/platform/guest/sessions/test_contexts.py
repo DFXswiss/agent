@@ -794,7 +794,7 @@ def test_restore_moves_transcript_and_workspace_into_the_new_sandbox(
 ) -> None:
     old, base = staged_from_export(manager, context, control_client)
     reply = control_client.request("POST", "/v1/sessions", restore_request())
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"}), reply.body
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
     work = base / "work"
     key, old_key = cwd_key(str(work)), cwd_key(str(old / "work"))
     claude = base / "home" / ".claude"
@@ -1160,7 +1160,7 @@ def test_create_with_restore_does_no_heavy_work(
     monkeypatch.setattr(contexts, "replace_bytes", forbidden)
     monkeypatch.setattr(transcript, "baseline_keys", forbidden)
     reply = control_client.request("POST", "/v1/sessions", restore_request())
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"}), reply.body
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
     manager.stop(SESSION)
 
 
@@ -1191,7 +1191,7 @@ def test_a_suspended_session_restored_under_its_own_id_gets_the_staged_state(
     )
     assert stage_raw(control_client, raw).status == 200
     reply = control_client.request("POST", "/v1/sessions", restore_request())
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"}), reply.body
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
     assert (work / "a.txt").read_text() == "from elsewhere\n"
     assert not (work / "left-over.txt").exists()
     assert json.loads(conversation.read_text())["message"]["content"] == "elsewhere"

@@ -60,7 +60,7 @@ describe('joined notice', () => {
     expect(actions).not.toContainElement(screen.getByTestId('bell.toasts'));
     expect(notices).toContainElement(screen.getByTestId('shell.joined'));
     expect(notices).toContainElement(screen.getByTestId('bell.toasts'));
-    expect(notices).toHaveClass('col-span-2', 'lg:col-span-1', 'lg:col-start-2');
+    expect(notices).toHaveClass('col-span-2', 'md:col-span-1', 'md:col-start-2');
   });
 
   it('puts the credential rotation toast in the notice row below the bar', async () => {

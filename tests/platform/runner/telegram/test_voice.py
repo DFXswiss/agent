@@ -227,6 +227,34 @@ def test_a_voice_message_over_a_bound_telegram_names_is_answered_before_any_down
         assert "getFile" not in rig.bot.calls
         assert delivery.env.voices == []
         assert (await updates(rig))[1][0] == store.ANSWERED
+        assert f"answered owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason=too_long_or_large" in (
+            rig.env.log()
+        )
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_download_that_fails_for_now_then_for_good_logs_its_not_fetched_settle(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A voice message whose download fails for now (a server error) and then for good (`404`): held, then "could not
+    be fetched" as a reply to it, and the settle is logged with the download's kind."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        guest(rig, monkeypatch)
+        rig.bot.files["v1"] = AUDIO
+        rig.bot.scripted["download"] = [httpx.Response(502, content=b"bad gateway"), httpx.Response(404)]
+        rig.bot.updates = [voice(1)]
+        assert await poll(rig) > 0
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.NOT_FETCHED)]
+        assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]
+        settled = [line for line in rig.env.log().splitlines() if "not_fetched owner=" in line]
+        assert len(settled) == 1
+        prefix = f"runner.telegram not_fetched owner={ALICE} update_id=1 session_id={MAIN}"
+        assert settled == [f"{prefix} attempts=2 reason=download_invalid"]  # a `404` is of the kind `invalid`
 
     run(store_dsn, monkeypatch, body)
 
@@ -265,7 +293,11 @@ def test_exactly_the_bounds_are_transcribed(store_dsn: str, monkeypatch: pytest.
     ],
 )  # fmt: skip
 def test_a_voice_message_telegram_will_not_give_gets_its_text(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, scripted: dict[str, list[Any]], text: str | None
+    store_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    scripted: dict[str, list[Any]],
+    text: str | None,
 ) -> None:
     """Larger than Telegram's bound by `getFile`'s size, by the download's `Content-Length` (refused before its body),
     by the cap that counts a body without a length as it arrives, or by Telegram's own refusal: "too large"; any other
@@ -292,8 +324,28 @@ def test_a_voice_message_telegram_will_not_give_gets_its_text(
         assert rig.bot.sent == [(CHAT, text)]
         assert delivery.env.voices == []
         assert (await updates(rig))[1] == (store.ANSWERED, 1, None)  # the pass, counted before its download
+        # the settle is logged with the download's reason
+        word = "answered" if text == texts.FILE_TOO_LARGE else "not_fetched"
+        reason = DOWNLOAD_REASONS[request.node.callspec.id]
+        assert f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason={reason}\n" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
+
+
+DOWNLOAD_REASONS = {
+    "get_file_size": "download_too_large",
+    "download_length": "download_too_large",
+    "download_cap": "download_too_large",
+    "too_big": "download_too_large",
+    "wrong_file": "download_bad_request",
+    "download_refused": "download_bad_request",
+    "download_gone": "download_invalid",
+    "file_gone": "download_invalid",
+    "ok_false_404": "download_invalid",
+    "no_file_path": "download_file_unavailable",
+}
+"""The reason of each settle of a download that failed for good (`test_a_voice_message_telegram_will_not_give_...`):
+the kind of Telegram's answer (a `404` is `invalid`), or a file too large or unavailable."""
 
 
 @pytest.mark.parametrize("failure", ["unreachable", "timeout", "server", "rate_limited"])
@@ -323,6 +375,10 @@ def test_a_download_that_fails_for_now_keeps_the_update(
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 1, False)]
         assert "voice_download_failed owner=" in rig.env.log()
+        line = next(line for line in rig.env.log().splitlines() if "held owner=" in line)
+        assert line.startswith("runner.telegram held owner=")
+        kind = {"timeout": "unreachable"}.get(failure, failure)  # a timeout is a download that did not reach Telegram
+        assert line.endswith(f" attempt=1 reason=download_{kind}")
         rig.env.clock.now += 3
         if spaced:  # within the voice hold's wait: kept, not downloaded again
             assert await poll(rig) == inbound.VOICE_HOLD_S - 3
@@ -400,11 +456,14 @@ def test_a_failed_call_of_the_transcription_holds_the_voice_message(
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 1, False)]
         assert rig.bot.sent == []
+        held = f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1"
+        assert f"{held} reason=guest_unavailable_transcriber_unavailable" in rig.env.log()
         rig.env.clock.now += inbound.VOICE_HOLD_S - 1  # a pass before the wait ran out: nothing downloaded
         assert await poll(rig) == bridge.HOLD_S  # the poller's own pause is longer than the 1 s left
         assert (rig.bot.calls.count("download"), len(delivery.env.voices)) == (1, 1)
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 2, False)]
+        assert f"{held.replace('attempt=1', 'attempt=2')} reason=voice_wait" in rig.env.log()  # that pass, logged too
         rig.env.clock.now += 1
         assert await poll(rig) == 0.0
         assert (await updates(rig))[1][0] == store.ACCEPTED
@@ -436,6 +495,9 @@ def test_a_transcription_that_keeps_failing_ends_after_its_failed_calls_in_a_row
         assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_UNAVAILABLE_HOLDS
         assert rig.env.clock.now - start == (inbound.MAX_UNAVAILABLE_HOLDS - 1) * inbound.VOICE_HOLD_S
         assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
+        assert rig.bot.replies == [{"message_id": 1, "allow_sending_without_reply": True}]  # to the voice message
+        assert f"not_delivered owner={ALICE} update_id=1 session_id={MAIN} attempts=" in rig.env.log()
+        assert "reason=guest_unavailable_transcriber_unavailable" in rig.env.log().split("not_delivered")[-1]
         assert [text for _session, text in delivery.env.handed] == ["later"]
         found = await updates(rig)
         assert (found[1][0], found[2][0]) == (store.ANSWERED, store.ACCEPTED)
@@ -532,6 +594,7 @@ def test_a_pass_in_the_bots_pause_neither_downloads_nor_counts(store_dsn: str, m
         assert ("getFile" in rig.bot.calls, delivery.env.voices) == (False, [])
         found = await rig.rows("SELECT state, attempts FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 0)]
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
         paused[0] = False
         rig.env.clock.now += bridge.HOLD_S
         assert await poll(rig) == 0.0
@@ -774,12 +837,17 @@ def test_another_voice_message_being_transcribed_holds_this_one_without_an_unkno
         assert await poll(rig) == inbound.VOICE_HOLD_S - 1  # the rest of its wait
         found = await rig.rows("SELECT state, attempts, unknown FROM runner.telegram_update WHERE update_id = 1")
         assert found == [(store.HELD, 2, False)]
+        reason = "reason=guest_state_conflict_transcriber_busy"
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 {reason}" in rig.env.log()
         rig.env.clock.now += inbound.VOICE_HOLD_S
         while (wait := await poll(rig)) != 0.0:
             assert rig.bot.sent == []
             rig.env.clock.now += wait
         assert rig.bot.sent == [(CHAT, texts.NOT_DELIVERED)]
         assert (await updates(rig))[1][0] == store.ANSWERED
+        settled = [line for line in rig.env.log().splitlines() if "not_delivered owner=" in line]
+        assert len(settled) == 1
+        assert settled[0].endswith(reason)
 
     run(store_dsn, monkeypatch, body)
 
@@ -805,6 +873,10 @@ def test_a_restart_does_not_make_the_voice_hold_endless(store_dsn: str, monkeypa
         assert len(delivery.env.voices) == rig.bot.calls.count("download") == inbound.MAX_VOICE_HOLDS - 1
         assert rig.bot.sent == [(CHAT, texts.MAY_NOT_HAVE_ARRIVED)]
         assert (await updates(rig))[1][0] == store.UNCERTAIN
+        last = f"uncertain owner={ALICE} update_id=1 session_id={MAIN} attempts={inbound.MAX_VOICE_HOLDS}"
+        assert f"{last} reason=max_voice_holds" in rig.env.log()
+        assert "reason=guest_state_conflict_voice_in_progress" in rig.env.log()
+        assert "not_delivered owner=" not in rig.env.log()  # it may have arrived: only `uncertain` is logged
 
     run(store_dsn, monkeypatch, body)
 
@@ -979,12 +1051,25 @@ def test_a_text_after_a_hand_over_kept_for_the_pause_is_owed_without_a_new_hand_
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         (owed,) = inbound._voice_waits(rig.context).values()
         assert owed.owed == text
+        word, reason = (
+            ("answered", "guest_request_invalid_untranscribable")
+            if failure.error == "request_invalid"
+            else ("not_running", "guest_state_conflict_not_orchestrator")
+        )
+        settle = f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts="
+        assert settle not in rig.env.log()  # kept for the pause: not settled yet
+        # Telegram refused the text for the pause (`429`): its hold is logged
+        assert f"held owner={ALICE} update_id=1 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
         rig.env.clock.now += 3
         assert await poll(rig) == 0.0
         assert rig.bot.sent == [(CHAT, text)]
         assert (len(delivery.env.voices), rig.bot.calls.count("download")) == (1, 1)
         assert (await updates(rig))[1][0] == store.ANSWERED
         assert inbound._voice_waits(rig.context) == {}
+        # the settle of the guest's refusal is logged once, after its owed text went
+        logged = [line for line in rig.env.log().splitlines() if settle in line]
+        assert len(logged) == 1
+        assert logged[0].endswith(f"reason={reason}")
 
     run(store_dsn, monkeypatch, body)
 

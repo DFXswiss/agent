@@ -69,7 +69,7 @@ def stage_and_restore(rig: Rig, raw: bytes, target: str, claude_id: str, **chang
     body = request(session_id=target, restore={"claude_session_id": claude_id, "object_id": OBJECT}, **changes)
     body.pop("initial_prompt")
     reply = rig.client.request("POST", "/v1/sessions", body)
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"}), reply.body
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
 
 
 def as_user(path: Path, uid: int, data: bytes | None = None) -> None:

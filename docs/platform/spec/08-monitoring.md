@@ -104,8 +104,9 @@ reserve, the light and the alarms are judgements of one sample and stay in the r
 Work VM start waits (owner, 2026-12-03): a work VM request that waited longer than 60 s in the device's capacity queue
 logs `runner.alert workvm_start_wait workvm_id=… queue_s=… held_back=… outcome=…` (what held it back last: `turn`,
 `cpu`, `memory`, `disk` or `slot`; `started`, or `timeout`, `cancelled`, `failed` when it ended without a VM) and writes the audit row `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}`
-with target the work VM; `agent-runner doctor` fails `workvm_queue` while a request has waited longer than 60 s. The
-release's operational check reads both (13-work-vm.md §7, runbooks/work-vms.md §4).
+with target the work VM; `agent-runner doctor` fails `workvm_queue` while a request has waited longer than 60 s, with
+`granted_s`, the time since the queue's last grant: the runner release's preflight lets a queue that granted within
+900 s pass as normal load (ADR-953). The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms.md §4).
 
 ## 2. Sampling pipeline (runner)
 
@@ -276,7 +277,10 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   admission judges holds it back), and whether it is a refused session's hold (the hub places its next attempt, here
   or on another device, unless the session was placed here meanwhile). No name, no title, no text.
 - The hub keeps the newest queue of each device (`device_vm_queue`, `02-data-model.md` §2.8; an older sample never
-  replaces it; a replaced queue is kept in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
+  replaces it; a newer sample always moves its time and counts, but entries that differ from the stored ones only by
+  less than 1 s in `since` are not replaced - the jitter of runners that derived `since` anew at every sample, task
+  01a2699c; the runner now reports the wall time each request stored when it began to wait; a replaced queue is kept
+  in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
   longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;

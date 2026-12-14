@@ -7,7 +7,8 @@ keeps the parts apart is checked here on the source (every `import`, also inside
   modules 00-overview.md section 5 allows;
 - the runner and the agent tool import nothing of the hub or the legacy hub; the runner reaches the legacy CLI only
   through the modules section 5 allows;
-- guest and doubles use the standard library only (they run inside the VM or as separate processes);
+- guest and doubles use the standard library only (they run inside the VM or as separate processes); the one stated
+  exception is the guest's boot key module, which imports pyca `cryptography` (key-model.md KM-37, ADR-538 section 3);
 - the hub image installs `agent_hub` and `agent_core` only, with the `hub` extra: every module the hub reaches lies in
   these two packages and every third-party import it reaches is covered by that extra.
 """
@@ -71,6 +72,10 @@ NATIVE = {"agent_opaque": "native/opaque"}
 DISTRIBUTION_OF = {"yaml": "pyyaml", "psycopg_pool": "psycopg-pool"}
 PROVIDED_BY = {"starlette": "fastapi", "pydantic": "fastapi"}
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
+# The one module of the guest that imports a third-party library (key-model.md KM-37, ADR-538 section 3, step P3): the
+# boot key needs X25519 and HPKE, which the standard library lacks. The golden installs the pinned wheel for the
+# control process only (`/opt/agent-guest/crypto`, root, 0700), readable by no session account.
+GUEST_THIRD_PARTY = {"agent_guest.bootkey": {"cryptography"}}
 
 
 def module_name(path: Path, src: Path = SRC) -> str:
@@ -185,10 +190,34 @@ def test_runner_and_tool_import_nothing_of_the_hub(package: str) -> None:
 
 @pytest.mark.parametrize("package", ["agent_guest", "agent_doubles"])
 def test_guest_and_doubles_use_the_standard_library_only(package: str) -> None:
+    """The stated exception (key-model.md KM-37, ADR-538 section 3): the boot key module of the guest imports pyca
+    `cryptography`, the wheel the golden pins for the control process, and nothing else does."""
     for path in files_of(package):
         names = imports_of(path)
-        assert third_party(names) == set(), path
+        assert third_party(names) == GUEST_THIRD_PARTY.get(module_name(path), set()), path
         assert {name.split(".")[0] for name in first_party(names)} <= {package}, path
+    assert {name.split(".")[0] for name in GUEST_THIRD_PARTY} == {"agent_guest"}
+
+
+def test_the_guests_cryptography_is_imported_only_when_a_boot_key_is_made() -> None:
+    """Every other process that loads the guest package (the API process, the agent tool in `/opt/agent-orch`, the
+    sandbox helpers) must stay without the library: the exception's module imports it inside its functions only, and
+    only the control process imports that module."""
+    path = SRC / "agent_guest" / "bootkey.py"
+    tree = ast.parse(path.read_text("utf-8"))
+    top = {
+        alias.name if isinstance(node, ast.Import) else (node.module or "")
+        for node in tree.body
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    }
+    assert third_party(top) == set()
+    importers = {
+        module_name(file)
+        for file in files_of("agent_guest")
+        if any(name in ("agent_guest.bootkey", "agent_guest.bootkey.create") for name in imports_of(file))
+    }
+    assert importers == {"agent_guest.control"}
 
 
 def test_hub_image_needs_only_its_packages_and_the_hub_extra() -> None:

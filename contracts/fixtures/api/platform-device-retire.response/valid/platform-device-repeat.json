@@ -1,0 +1,15 @@
+{
+  "device_id": "01a2104e-0000-7000-8000-000000000001",
+  "changed": false,
+  "retired": {
+    "at": "2026-12-12T10:15:30.123Z",
+    "by": "01a2091c-0000-7000-8000-000000000000",
+    "reason": "power supply dead"
+  },
+  "kind": "platform",
+  "owner_org": null,
+  "owed": {
+    "platform_decertify": true,
+    "org_removal": []
+  }
+}

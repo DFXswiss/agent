@@ -231,6 +231,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_vm_queue", OWNED_DEVICE_ROWS, columns=QUEUE_ENTRIES),
     TableRule("outbox_receipt", DEVICE_ROWS),
     TableRule("outbox_receipt_removed", DEVICE_ROWS, append_only=True),
+    # the workflows of the org with their statuses and transitions, its resolutions and the workflow of each topic
+    # (ADR-906 section 1): before the task rows, whose own status and resolution refer to them
+    TableRule("workflow", ORG_ROWS),
+    TableRule("workflow_status", ORG_ROWS),
+    TableRule("workflow_transition", ORG_ROWS),
+    TableRule("resolution", ORG_ROWS),
+    TableRule("topic_workflow", ORG_ROWS),
     TableRule("task", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
@@ -244,10 +251,21 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_transition", TASK_ROWS, append_only=True),
     # the working modes of the org's tasks (ADR-098 section 3)
     TableRule("task_mode", TASK_ROWS),
+    # the monitors of the org's tasks (ADR-940, migration 20261211141501_monitor): the record, its sealed check
+    # versions and every telling of a hit (append-only), its runs, hits and wakes
+    TableRule("monitor", ORG_ROWS),
+    TableRule("monitor_check", TASK_ROWS, append_only=True),
+    TableRule("monitor_run", TASK_ROWS),
+    TableRule("monitor_hit", TASK_ROWS),
+    TableRule("monitor_wake", TASK_ROWS),
+    TableRule("monitor_tell", TASK_ROWS, append_only=True),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
     TableRule("task_pin", ORG_ROWS),
+    # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
+    TableRule("task_watcher", ORG_ROWS),
+    TableRule("task_mention", ORG_ROWS, append_only=True),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -284,6 +302,11 @@ RULES: tuple[TableRule, ...] = (
     # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
+    # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
+    # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)
+    TableRule("host_bridge", USER_ROWS),
+    TableRule("host_release", "wg_id = ANY(%(wgs)s)"),
+    TableRule("host_request", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
@@ -307,6 +330,8 @@ RULES: tuple[TableRule, ...] = (
     # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
     # and work VM - kept after the rollups, so a restore keeps it too
     TableRule("usage_model_counter", SESSION_ROWS),
+    # the tokens of the org's sessions per slot, person and access kind (ADR-896 section 8), by token_usage_org
+    TableRule("token_usage", ORG_ROWS),
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
@@ -322,6 +347,7 @@ RULES: tuple[TableRule, ...] = (
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
+    TableRule("mailbox_write", "owner_id = ANY(%(users)s)"),  # ADR-904 stage S2a
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
     # the agent vault (ADR-101, ADR-904 S1a): the items of the org's, its workgroups' and its users' collections
     TableRule("vault_item", SCOPE_ROWS),

@@ -8,6 +8,8 @@ Started by the unit ``agent-guest-control.service`` as ``python3 -m agent_guest.
   at the first boot of a clone) and compared through SHA-256 digests with ``hmac.compare_digest``; a missing or
   empty file authorizes nobody.
 * ``/run/agent-guest/api.sock`` (root:``platform`` 0660): JSON lines for the API process (``apisock.py``).
+* the boot key (``bootkey.py``, ADR-538 section 3): drawn at every start of this process, held in its memory only;
+  a start without the pinned library fails (``bootkey_unavailable``).
 * the journal (``journal.py``), the session cache and assignment (``state.py``), pending calls; acknowledged
   records are pruned, and pending calls expired (``guest.error pending_expired``), at start and every
   ``PRUNE_SECONDS``.
@@ -46,7 +48,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from agent_guest import __version__, journalseal, memory, registry
+from agent_guest import __version__, bootkey, journalseal, memory, registry
 from agent_guest.apisock import ApiSockServer, PromptShutdown
 from agent_guest.authguard import AuthGuard
 from agent_guest.clock import Clock, SystemClock
@@ -101,6 +103,8 @@ class ControlContext:
     state: State
     pending: Pending
     info: GuestInfo
+    boot_key: bootkey.BootKey
+    """The key pair of this start of the process (ADR-538 section 3); its private key stays in this process."""
     guard: AuthGuard = field(default_factory=lambda: AuthGuard(time.monotonic))
     closers: list[Callable[[], None]] = field(default_factory=list)
     closed: bool = False
@@ -320,6 +324,10 @@ class ControlService:
         except SchemaError:
             raise StartupError("contracts_missing", self.config.contracts) from None
         info = load_info(self.config)
+        try:
+            boot_key = bootkey.create(self.config.crypto_lib)
+        except bootkey.BootKeyError as error:
+            raise StartupError(error.code, self.config.crypto_lib) from None
         routes = registry.control_routes()
         hooks = startup_hooks() if self.startup is None else list(self.startup)
         ops: dict[str, Any] = dict(CORE_API_OPS)
@@ -333,7 +341,7 @@ class ControlService:
         journal.sealer = journalseal.Sealer(unit.session_dir, marks=journalseal.MARK_DIR)
         try:
             state = State(journal)
-            context = ControlContext(self.config, schemas, journal, state, Pending(journal, state), info)
+            context = ControlContext(self.config, schemas, journal, state, Pending(journal, state), info, boot_key)
             journal.prune()
             journal.prune_pending()
             control = bind_unix(

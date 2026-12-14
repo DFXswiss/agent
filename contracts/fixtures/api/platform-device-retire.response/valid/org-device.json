@@ -1,0 +1,17 @@
+{
+  "device_id": "01a2104e-0000-7000-8000-000000000000",
+  "changed": true,
+  "retired": {
+    "at": "2026-12-12T10:15:30.123Z",
+    "by": "01a2091c-0000-7000-8000-000000000000",
+    "reason": "Mac mini in office 2 is broken for good"
+  },
+  "kind": "org",
+  "owner_org": "01a20d8c-0000-7000-8000-000000000000",
+  "owed": {
+    "platform_decertify": false,
+    "org_removal": [
+      "01a20d8c-0000-7000-8000-000000000000"
+    ]
+  }
+}

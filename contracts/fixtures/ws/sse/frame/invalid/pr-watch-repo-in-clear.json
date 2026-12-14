@@ -1,0 +1,16 @@
+{
+  "event": "pr_watch",
+  "data": {
+    "wg_id": "01930033-0000-7000-8000-000000000002",
+    "epoch": 1,
+    "tag": "AbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbA",
+    "watch": {
+      "state": "conflict",
+      "checked_at": "2026-12-12T10:00:00.000Z",
+      "conflict_since": "2026-12-12T10:00:00.000Z",
+      "told_at": null,
+      "current": true
+    },
+    "repo": "Org/App"
+  }
+}

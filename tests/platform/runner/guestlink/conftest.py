@@ -16,6 +16,7 @@ import pytest
 
 from agent_guest.config import load_config
 from agent_guest.control import ControlContext, ControlService
+from tests.platform.guest import cryptolib
 
 TOKEN = "Z3Vlc3RsaW5rLXRlc3QtdG9rZW4tMDEyMzQ1Njc4OWFi"
 BOOT_ID = "0b6f7f2c-8d1e-4f3a-9c5b-7a6e5d4c3b2a"
@@ -50,6 +51,8 @@ def guest(repo_root: Path) -> Iterator[Guest]:
             "AGENT_GUEST_CLAUDE_INSTALL_FILE": str(base / "install.json"),
             "AGENT_GUEST_BOOT_ID_FILE": str(base / "boot_id"),
             "AGENT_GUEST_CONTRACTS": str(repo_root / "contracts"),
+            # the boot key's library, which a guest takes from its configured directory only (ADR-538 section 3)
+            "AGENT_GUEST_CRYPTO_LIB": cryptolib.shared(),
         }
     )
     service = ControlService(config)

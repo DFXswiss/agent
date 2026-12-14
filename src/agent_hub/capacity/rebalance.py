@@ -33,9 +33,11 @@
   watchdog) and at the next follow-up (`agent_hub.sessions.prompts.move_plan`, `task_move_plan`) - compute the
   candidates and their room without a lock (`room.plan`); under the audit lock only the bookings are read again
   (`room.pick`).
-- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off nothing is asked or refused, an open mark holds nothing back, and
-  the after-turn path writes nothing; the job still clears the marks nobody answered, so switching the gate off strands
-  no mark, and a session `stopping` for a move still holds its prompts for the next session (`marks.held`).
+- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off the job and the prompt path ask nothing, no operation is refused,
+  an open mark holds nothing back, and the after-turn path writes nothing for a flag of ADR-631; the job still clears
+  the marks nobody answered, so switching the gate off strands no mark, and a session `stopping` for a move still holds
+  its prompts for the next session (`marks.held`). The queue rule of ADR-953 (`agent_hub.capacity.stuck`) asks whatever
+  the gate says, and the end of a turn it flagged asks for the release as well (`marks.QUEUE_FLAG_SQL`).
 """
 
 from __future__ import annotations
@@ -98,19 +100,19 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     """Under the audit lock: the state of the main session when the task and the session are free (`SKIP LOCKED`),
     the task is open, the session still runs on the device without a mark, the task is not bound to its device, and -
     between turns - it did not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
-    the end of that turn asks without the cooldown, and so does the round that finds it between turns); None
-    otherwise."""
+    the end of that turn asks without the cooldown, and so does the round that finds it between turns - but not a flag
+    the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves it); None otherwise."""
     task_id, session_id = pair
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     task = connection.execute(_TASK + " FOR UPDATE SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
-        f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn FROM hub.session s"
-        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",
+        f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"
+        " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",
         (session_id,),
     ).fetchone()
     if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:
         return None
-    cools = session[4] is None and cooling(session[3], now)
+    cools = (session[4] is None or bool(session[5])) and cooling(session[3], now)
     if (session[0] in WAITING and cools) or marks.bound_to_device(connection, task_id, session_id) is not None:
         return None
     return str(session[0])
@@ -166,11 +168,13 @@ def consider(
     *,
     online: int,
     effects: Effects,
+    chosen: room.Plan | None = None,
 ) -> bool:
     """Ask the device to release the main session of `pair` (task, session) (module docstring, the job); whether it
-    was asked."""
+    was asked. `chosen` is the room the caller computed already (the queue rule of ADR-953, `stuck`)."""
     task_id, session_id = pair
-    chosen = room.plan(connection, _task(connection, task_id), device, now, online)
+    if chosen is None:
+        chosen = room.plan(connection, _task(connection, task_id), device, now, online)
     state = _locked(connection, device, pair, now) if chosen.candidates else None
     if state is not None and requested_lately(connection, device.device_id, now) >= REBALANCE_PER_ROUND:
         return False
@@ -199,7 +203,8 @@ def consider(
 
 def run(context: Any) -> int:
     """One round of the job (module docstring); the number of releases asked. The marks nobody answered are cleared
-    also while the gate is off, so switching it off strands no mark; only the requests need the gate."""
+    also while the gate is off, so switching it off strands no mark; the requests need the gate, except those of the
+    queue rule of ADR-953 (`stuck.run`), which runs first in every round."""
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
         stale = marks.overdue(connection, context.clock())
@@ -208,8 +213,13 @@ def run(context: Any) -> int:
         with transaction(context.pool) as connection:
             marks.expire(connection, session_id, context.clock(), effects)
         effects.flush()
+    # ADR-953: a work VM start that is stuck (waited 600 s, before the runner's time-out of 900 s) moves its task
+    # whatever the gate says
+    from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
+
+    moved = stuck.run(context)
     if not context.config.capacity_move:
-        return 0
+        return moved
     with transaction(context.pool) as connection:
         now = context.clock()
         short = [item for item in room.devices(connection, now, online).values() if room.is_short(item)]
@@ -225,7 +235,7 @@ def run(context: Any) -> int:
                 count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
             effects.flush()
         asked += count
-    return asked
+    return moved + asked
 
 
 @dataclass(frozen=True)
@@ -297,26 +307,35 @@ class AfterTurn:
 
     plan: room.Plan | None
     now: datetime
+    queue: bool = False
+    """The flag was set by the queue rule of ADR-953 during this turn (`marks.QUEUE_FLAG_SQL`,
+    `QUEUE_FLAG_CURRENT_SQL`): the move goes whatever the gate says and whether the device is short, it is recorded
+    (`task.queue_wait`), and without a target the flag is cleared."""
 
 
 def prepare_after_turn(
     connection: Connection, session_id: UUID | str, now: datetime, *, gate: bool, online: int
 ) -> AfterTurn | None:
-    """Without a lock, before an `idle` of a main session is applied: the room of its task when the gate is on and the
-    task carries `move_after_turn` (module docstring, "After a turn"); None otherwise."""
-    if not gate:
-        return None
+    """Without a lock, before an `idle` of a main session is applied: the room of its task when it carries
+    `move_after_turn` and the gate is on, or the queue rule of ADR-953 set the flag on this session during this very
+    turn (whatever the gate says; module docstring, "After a turn"); `AfterTurn` without a plan - the flag is cleared
+    and nothing moves - for a flag of the queue rule left from an earlier turn (`marks.QUEUE_FLAG_CURRENT_SQL`) or,
+    with the gate on, a device that is not short any more; None otherwise."""
     row = connection.execute(
-        "SELECT s.device_id, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.session s"
-        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s AND s.depth = 0 AND t.move_after_turn IS NOT NULL",
+        f"SELECT s.device_id, {marks.QUEUE_FLAG_SQL}, {marks.QUEUE_FLAG_CURRENT_SQL}, t.id, t.org_id, t.wg_id,"
+        " t.owner_id, t.state, t.state_reason FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+        " WHERE s.id = %s AND s.depth = 0 AND t.move_after_turn IS NOT NULL",
         (session_id,),
     ).fetchone()
-    if row is None:
+    if row is None or not (gate or row[1]):
         return None
-    source = room.device(connection, row[0], now)
-    if not room.is_short(source):
+    queue = bool(row[1])
+    if queue and not row[2]:  # a leftover flag of the queue rule: never a move at a later turn's end
         return AfterTurn(None, now)
-    return AfterTurn(room.plan(connection, TaskRow(*row[1:]), source, now, online), now)
+    source = room.device(connection, row[0], now)
+    if not queue and not room.is_short(source):
+        return AfterTurn(None, now)
+    return AfterTurn(room.plan(connection, TaskRow(*row[3:]), source, now, online), now, queue)
 
 
 def after_turn(
@@ -324,7 +343,9 @@ def after_turn(
 ) -> bool:
     """The main session `session` (`SessionRow`) of a task with `move_after_turn` became `idle` (module docstring);
     under the transition's locks only the bookings are read again (`room.pick` of the plan `prepared` computed before
-    them). Nothing happens without `prepared` (the gate is off, or no move was due); whether the release was asked."""
+    them). Nothing happens without `prepared` (the gate is off and the queue rule set no flag, or no move was due);
+    whether the release was asked. A flag of the queue rule (`AfterTurn.queue`) is cleared when no target has room,
+    and its request is recorded as `task.queue_wait` `moving`, which lists it to the device also with the gate off."""
     if prepared is None:
         return False
     row = connection.execute(
@@ -340,7 +361,15 @@ def after_turn(
     now = prepared.now
     target = room.pick(connection, prepared.plan, now) if _movable(connection, task.id, session.id) else None
     if target is None:
+        if prepared.queue:  # a flag of the queue rule never stays behind (ADR-953 decision 4)
+            connection.execute("UPDATE hub.task SET move_after_turn = NULL WHERE id = %s", (task.id,))
         return False
+    if prepared.queue:
+        from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck builds on this module's `consider`
+
+        stuck.after_turn_moving(
+            connection, task, session, now, need_mib=prepared.plan.need_mib, target=target.device_id
+        )
     marks.request(
         connection,
         target.device_id,

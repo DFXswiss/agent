@@ -1,0 +1,12 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "mail.draft",
+  "params": {
+    "mailbox": "office",
+    "to": [
+      "alice@example.com"
+    ],
+    "subject": "Draft",
+    "body": "Text"
+  }
+}

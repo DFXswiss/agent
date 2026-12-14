@@ -1,0 +1,11 @@
+{
+  "mailbox": "office",
+  "to": [
+    "alice@example.com"
+  ],
+  "cc": [
+    "a=?b@example.com"
+  ],
+  "subject": "x",
+  "body": "y"
+}

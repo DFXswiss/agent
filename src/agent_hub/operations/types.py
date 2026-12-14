@@ -51,6 +51,9 @@ OPERATION_TYPES = frozenset(
         "security.report",
         "github.merge",
         "mail.find",
+        "mail.draft",
+        "mail.send",
+        "mail.label",
         "mac.request",
         "mac.release",
         "dfx.debug",
@@ -64,6 +67,8 @@ OPERATION_TYPES = frozenset(
         "cloudflare.pages_rollback",
         "loki.query",
         "web.request",
+        "host.exec",
+        "host.file",
         "telegram.find",
         "telegram.send",
     }

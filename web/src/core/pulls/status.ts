@@ -36,7 +36,7 @@ import {
   submitRequest,
 } from '../requests/client';
 import { ended, watchRequest } from '../requests/watch';
-import { pullStatus, type PullStatus, setStatuses, statusKey } from './state';
+import { pullStatus, type PullStatus, setStatuses, statusKey, unread } from './state';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { type PullRef, pullKey } from './address';
@@ -167,7 +167,7 @@ export function checkPulls(
   const pulls = store.getState().pulls;
   const fresh = refs.filter((ref) => {
     const status = pullStatus(pulls, target.wg, pullKey(ref));
-    return status === null || (options.force === true && status.status !== 'checking');
+    return unread(status) || (options.force === true && status!.status !== 'checking');
   });
   if (fresh.length === 0) return;
   const key = groupKey(target);

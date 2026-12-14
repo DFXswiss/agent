@@ -10,23 +10,28 @@ whose wipe made an attempt it also deletes the copies the task's key no longer o
 destroyed the key and its commit failed). The desired state
 lists only sessions that have not ended, in workgroups the device serves; so `sweep` also learns the closed tasks
 without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
-for the state of up to `SWEEP_BATCH` tasks the device still holds rows of (`HELD`: sessions, checkpoints and logs, and
-the kept chat, task whiteboard, title and agent name of a task that never ran here - `read_event`, `profile_event`
-kinds `task.meta` and `task.agent_name` - and every task it holds a key of, `taskkeys.TaskKeys.tasks`), none of them
+for the state of up to `SWEEP_BATCH` tasks the device still holds rows of (`HELD`: sessions, checkpoints and logs, the
+kept chat, task whiteboard, title and agent name of a task that never ran here - `read_event`, `profile_event` kinds
+`task.meta` and `task.agent_name` -, auto-merge attempts - `auto_merge_attempt`, also the row the watch writes for a
+link it cannot open of a task the device holds nothing else of - and every task it holds a key of,
+`taskkeys.TaskKeys.tasks`), none of them
 listed and none recorded, in turn by task ID: an open task is
 asked again only after every other candidate was, so the requests stay at `SWEEP_BATCH` per `SWEEP_S` however many
 tasks the device holds rows of. `closed` records the task, and so does `gone` - the hub does not let the device read
 it any more (`404`: the device was unassigned from its workgroup, or the task does not exist): what the device may no
-longer read, it no longer keeps. `open` and an unreachable hub change nothing. This covers a task whose sessions all
-ended before the close, a task that never ran on this device but whose chat, whiteboard or title it received, a device
-unassigned from the workgroup, and the tasks closed before this change. The row keeps
+longer read, it no longer keeps (also its unreported auto-merge attempts: the gate `auto_merge` holds no task learned
+`gone`). `open` and an unreachable hub change nothing. This covers a task whose sessions all
+ended before the close, a task that never ran on this device but whose chat, whiteboard or title it received, a task
+the device holds only the auto-merge attempts of, a device unassigned from the workgroup, and the tasks closed before
+this change. The row keeps
 how the task was learned (`learned`): the hub refuses an audit item naming a task the device may not read, so the
 audits of a `gone` task name it only as their target (`audit_body`) and the hub stores them as rows of the device. The
 device may leave the workgroup while the wipe waits, so a task learned `closed` that the desired state no longer names
-is asked about once more (`naming`), and recorded `gone` on that answer - only where an attempt writes an audit: before
-its deleting transaction, once every precondition and the guests let it through, and before a failure with a new
-reason. An attempt that waits asks nothing, so these questions follow the retry back-off (`retry_delay`), at most one
-per attempt.
+is asked about once more (`naming`), and recorded `gone` on that answer - only where an attempt writes an audit or the
+gate `auto_merge` holds it: before its deleting transaction, once every precondition and the guests let it through,
+before a failure with a new reason, and before every failure `held_auto_merge`, also with the same reason. An attempt
+that waits asks nothing and an attempt asks at most once, so these questions follow the retry back-off
+(`retry_delay`).
 
 **Preconditions** (`GATES`, checked before every attempt and again inside the deleting transaction). The wipe waits
 (`state` `waiting`, `reason` the first one that holds) while the desired state still lists a session of the task
@@ -36,10 +41,22 @@ or not uploaded, while the hub does not hold its newest checkpoint (a checkpoint
 or a hub without the route, is the only copy: `upload` holds, it is never deleted silently), while usage of its
 sessions is not written to the outbox, while the outbox still holds an item of the task (`outbox`: by its `task_tag`;
 also an item the hub acknowledged, until the retention prunes it after `outbox.RETAIN_S`, and one held for a newer key
-epoch - the item is sealed with the task's key, and a restored hub may ask for it again), and while a pull-request
-link or involvement of its operations is not registered at the hub. Ending those is the work of the existing paths
-(the reconcile step `workvm` deletes the task's VMs at once, the sessions stop, the checkpoint and its upload run, the
-registrations retry, the retention prunes the outbox); the wipe only waits for them. It also waits (`guest`, step 2)
+epoch - the item is sealed with the task's key, and a restored hub may ask for it again), while a pull-request link or
+involvement of its operations is not registered at the hub, and while an auto-merge attempt of the task
+(`runner.auto_merge_attempt`) is not reported (`auto_merge`: an outcome the hub has not taken, or none yet; ADR-695
+section 10). The watch ends such a row: it reports the outcome with the link's next report, and it names its
+unreported rows to the hub after each round (`github.watch.settled`), which answers those it no longer awaits - their
+outcomes taken although the report's answer was lost, or no link waiting for them any more (no auto-merge any more,
+another device, the link removed) -, and marks those reported. Only a row the hub still awaits holds the wipe, and only
+of a task learned `closed`: of a task learned `gone` the hub never ends the attempt (it assigns links only in workgroups
+the device serves and answers no report of another), so its rows hold nothing and go with the wipe - what the device
+may no longer read, it no longer keeps. A task learned `closed` whose workgroup the device left meanwhile is held until
+a failure `held_auto_merge` asks about it again (`naming`, on every such failure) and records it `gone`; the next
+attempt wipes it. Ending
+those is the work of the existing paths (the reconcile step `workvm` deletes the task's VMs at once, the sessions stop,
+the checkpoint and its upload run, the registrations retry, the retention prunes the outbox, the watch reports the
+auto-merge outcomes and asks which the hub no longer awaits); the wipe only waits for them. It also waits (`guest`,
+step 2)
 while a guest still holds a session of the task: its workgroup VM is stopped, its guest does not know the purge yet,
 the guest asks to be asked again, or it did not answer within the control timeout. A precondition that still holds
 `HOLD_MAX_S` after the device first saw the task closed counts as a failed attempt (`held_<gate>`), retried like any
@@ -95,7 +112,9 @@ blobs another task of the device also used (step 3; an archive taken by a caller
 goes with the first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and
 codes only, rotated), the rows of open tasks that refer to the closed one and the merge gate's references with
 session tags (`merge_gate_fact`, step 4: a rejection by a closed reviewing task still blocks its head, and a session
-that wrote the pull request is still kept apart from its verdicts). The runner's PostgreSQL keeps
+that wrote the pull request is still kept apart from its verdicts). No auto-merge attempt row of the task stays: each
+goes in step 4 once the gate `auto_merge` lets the wipe through, also the row of a link the watch could not open of a
+task the device holds nothing else of (`HELD` finds that task). The runner's PostgreSQL keeps
 deleted rows as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM
 FULL`, which would not reach the WAL or a clone either); of an operation's result and answer, and of the task's event
 copies, they hold only the ciphertext under the destroyed key next to the reference keys of its type
@@ -163,11 +182,13 @@ HELD = (
     " UNION SELECT task_id::text FROM runner.context_object"
     " UNION SELECT task_id::text FROM runner.read_event WHERE task_id IS NOT NULL"
     " UNION SELECT object_id::text FROM runner.profile_event WHERE kind = ANY(%(profile_kinds)s)"
+    " UNION SELECT task_id::text FROM runner.auto_merge_attempt"
 )
 """The tasks the device holds rows of (the sweep's candidates): sessions, checkpoints and logs, and - for a task that
 never ran here - its kept chat and task whiteboard (`read_event`) and its title and agent name (`profile_event` kinds
-`task.meta`, `task.agent_name`). The sweep adds every task the device holds a key of (`TaskKeys.tasks`): its event
-copies are sealed with it."""
+`task.meta`, `task.agent_name`), and its auto-merge attempts (`auto_merge_attempt`: the watch records the attempt of a
+link it cannot open under the link's task, also of a task the device holds nothing else of; ADR-695 section 10). The
+sweep adds every task the device holds a key of (`TaskKeys.tasks`): its event copies are sealed with it."""
 STATES = frozenset({"closed", "gone", "open"})
 """The answers of a sweep's question: closed, gone (the device does not read the task: unassigned from its workgroup,
 or the task does not exist) or open; None while the hub cannot be asked."""
@@ -218,6 +239,16 @@ GATES: tuple[tuple[str, str], ...] = (
     (
         "pr_involvement",
         f"SELECT 1 FROM runner.context_pr_involvement WHERE state = 'pending' AND operation_id IN {_OPERATIONS}",
+    ),
+    # an auto-merge attempt not reported yet (`github.automerge`, ADR-695 section 10): the row is the only record of a
+    # merge the device may have made; it is reported once the hub took its outcome or answered it no longer awaits it.
+    # Not for a task learned `gone`: the hub never ends an attempt of a task the device may no longer read (it assigns
+    # links only in workgroups the device serves), so the row would hold the wipe for ever - what it may not read, the
+    # device no longer keeps
+    (
+        "auto_merge",
+        "SELECT 1 FROM runner.auto_merge_attempt WHERE task_id = %(task)s AND reported_at IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM runner.task_wipe w WHERE w.task_id = %(task)s AND w.learned = 'gone')",
     ),
 )
 """The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
@@ -806,13 +837,20 @@ class Wiper:
         self, row: Row, listed: frozenset[str], *, named: frozenset[str] | None = None, ask: Ask | None = None
     ) -> str:
         """One attempt: `done`, `waiting`, `failed` or `reopened` (the row went meanwhile). With `named` and `ask` the
-        task's naming in its audits is checked (`naming`) only where the attempt writes an audit: right before the
-        deleting transaction, once every gate and the guests let it through, and before a failure with a new reason. An
-        attempt that waits asks nothing, so the hub is asked at most once per attempt that wipes or fails anew - as
-        often as the retry back-off allows (`retry_delay`), never per `WAIT_S`."""
+        task's naming in its audits is checked (`naming`) only where the attempt writes an audit or the gate
+        `auto_merge` holds it: right before the deleting transaction, once every gate and the guests let it through,
+        before a failure with a new reason, and before every failure `held_auto_merge` (a task learned `gone` is held
+        by no unreported attempt). An attempt that waits asks nothing, and an attempt asks at most once (the first
+        answer serves its later step), so the hub is asked as often as the retry back-off allows (`retry_delay`), never
+        per `WAIT_S`."""
+        asked: list[Row] = []
 
         async def audited(current: Row) -> Row:
-            return current if named is None else await self.naming(current, named, ask)
+            if named is None:
+                return current
+            if not asked:
+                asked.append(await self.naming(current, named, ask))
+            return asked[0]
 
         try:
             if row.task_id in listed:
@@ -912,8 +950,11 @@ class Wiper:
     async def _fail(self, row: Row, reason: str, audited: Callable[[Row], Awaitable[Row]]) -> None:
         attempts = row.attempts + 1
         audits = (row.state, row.reason) != ("failed", reason)
-        if audits:
-            row = await audited(row)  # only a failure with a new reason writes an audit: only then is the hub asked
+        if audits or reason == "held_auto_merge":
+            # only a failure with a new reason writes an audit, so only then is the hub asked - and on every failure
+            # `held_auto_merge`: of a task whose workgroup the device left after the first one, the hub never ends the
+            # attempt, and only the answer `gone` lets the gate through
+            row = await audited(row)
         async with self.pool.connection() as conn, conn.transaction():
             cursor = await conn.execute(
                 "UPDATE runner.task_wipe SET state = 'failed', reason = %s, attempts = %s, next_at = %s"

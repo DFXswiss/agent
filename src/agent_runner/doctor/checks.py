@@ -88,8 +88,11 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   (`agent_runner.files`, stored under `files.STATE_KEY`); ok `enough`, fail `too_small` (the limit is below the need),
   warn `unknown` (no daemon start of this version yet, or the store cannot be read); value `limit=<n>,need=<n>`.
 - `workvm_queue` (owner, 2026-12-03): ok `empty` / `moving`, fail `stuck` when a work VM request has waited longer
-  than 60 s (value `waiting=<n>,oldest_s=<s>`); warn `unknown` without the store. The release's operational check
-  runs it after the restart; the runner log names what held a request back (`runner.alert workvm_start_wait`).
+  than 60 s (value `waiting=<n>,oldest_s=<s>`, for `stuck` also `,granted_s=<s>`: the seconds since the queue last
+  granted a request its VM - new, pooled or resumed, `runner.sync_state` `workvm_granted`; `none` before the first;
+  a fact the device reports, ADR-953: the runner release's preflight judges whether such a queue still moves); warn
+  `unknown` without the store. The release's operational check runs it after the restart; the runner log names what
+  held a request back (`runner.alert workvm_start_wait`).
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
   repairs itself (`sync.push`); a `sync_fatal` is therefore a real conflict.
@@ -145,6 +148,7 @@ from agent_runner.workvm import firewall, volume
 from agent_runner.workvm import image as workvm_image
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
 from agent_runner.workvm.manager import SLOW_QUEUE_SECONDS
+from agent_runner.workvm.records import GRANTED_KEY
 
 OK = "ok"
 WARN = "warn"
@@ -279,6 +283,10 @@ class StoreFacts:
     workvm_waiting: tuple[int, int] = (0, 0)
     """The work VM requests waiting in the queue now (`runner.workvm_wait` without a hold) and the seconds the oldest of
     them has waited."""
+    workvm_granted_s: int | None = None
+    """The seconds since the queue last granted a request its VM - a new VM, a pool entry or a stopped VM started
+    again (`runner.sync_state` key `workvm.records.GRANTED_KEY`, written by the daemon at every grant); None before the
+    first. A fact the doctor reports with `stuck` (ADR-953); it judges nothing by it."""
     credentials: list[str] = field(default_factory=list)
     """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-62."""
 
@@ -290,8 +298,10 @@ def check_workvm_queue(facts: StoreFacts) -> Check:
     """`workvm_queue` (owner, 2026-12-03: no session waits minutes for a work VM; the release's operational check runs
     it after the restart): ok `empty` when no work VM request waits, ok `moving` while the oldest has waited at most
     `SLOW_QUEUE_SECONDS` (the bound of the runner's own alarm), fail `stuck` when it waited longer (value
-    `waiting=<n>,oldest_s=<s>`); warn `unknown` when the store cannot be read. The runner log names what held it back
-    (`runner.alert workvm_start_wait`)."""
+    `waiting=<n>,oldest_s=<s>`, for `stuck` also `,granted_s=<s>`: the time since the queue's last grant, `none` before
+    the first - a fact for the runner release's preflight, which judges whether such a queue still moves, ADR-953);
+    warn `unknown` when the store cannot be read. The runner log names what held it back (`runner.alert
+    workvm_start_wait`)."""
     if not facts.reachable:
         return Check(WORKVM_QUEUE, WARN, "unknown")
     waiting, oldest = facts.workvm_waiting
@@ -299,7 +309,8 @@ def check_workvm_queue(facts: StoreFacts) -> Check:
     if waiting == 0:
         return Check(WORKVM_QUEUE, OK, "empty", value)
     if oldest > SLOW_QUEUE_SECONDS:
-        return Check(WORKVM_QUEUE, FAIL, "stuck", value)
+        granted = facts.workvm_granted_s
+        return Check(WORKVM_QUEUE, FAIL, "stuck", f"{value},granted_s={'none' if granted is None else granted}")
     return Check(WORKVM_QUEUE, OK, "moving", value)
 
 
@@ -368,10 +379,16 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 "SELECT count(*), COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint"
                 " FROM runner.workvm_wait WHERE until IS NULL AND kind <> 'session'"
             ).fetchone()
+            started = conn.execute(
+                "SELECT max(EXTRACT(EPOCH FROM now())::bigint - value::bigint) FROM runner.sync_state"
+                " WHERE key = %s AND value ~ '^[0-9]{1,12}$'",
+                (GRANTED_KEY,),
+            ).fetchone()
             credentials = held_credentials(conn)
     except psycopg.Error:
         return StoreFacts()
     assert waiting is not None  # an aggregate always has its row
+    assert started is not None
     return StoreFacts(
         reachable=True,
         golden=None if row is None else str(row[0]),
@@ -380,6 +397,7 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
         goldens=goldens,
         work_image=None if work is None else str(work[0]),
         workvm_waiting=(int(waiting[0]), int(waiting[1])),
+        workvm_granted_s=None if started[0] is None else max(int(started[0]), 0),
         credentials=credentials,
     )
 

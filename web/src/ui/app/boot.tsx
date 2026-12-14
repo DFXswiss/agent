@@ -9,6 +9,7 @@ import type { Credentials } from '../../core/account/ceremony';
 import { Prefs, type PrefStorage } from '../../core/account/prefs';
 import { AppSession, exclusiveOf } from '../../core/account/session';
 import { checkConfig, type ConfigResult } from '../../core/config/check';
+import type { LiveShare } from '../../core/net/shared';
 import { createI18n, pickLocale } from '../../core/i18n';
 import { Persist } from '../../core/persist';
 import { appStore, type Store } from '../../core/store';
@@ -35,6 +36,8 @@ export interface BootInput {
   readonly storage: PrefStorage | null;
   /** `navigator.locks` of the page: one tab renews a session that stays signed in (absent: each tab on its own). */
   readonly locks?: Parameters<typeof exclusiveOf>[0];
+  /** Web Locks and BroadcastChannel of the page: its tabs share one live stream (absent or null: each tab its own). */
+  readonly share?: LiveShare | null;
   /** What the browser lacks (default: `missingFeatures` of the page). */
   readonly missing?: () => Promise<readonly Feature[]>;
   readonly store?: Store;
@@ -94,6 +97,7 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
     prefs: new Prefs(input.storage),
     device: () => deviceKeys(input.indexedDB),
     exclusive: exclusiveOf(input.locks),
+    share: input.share ?? null,
   });
   await app.restore();
   root.render(

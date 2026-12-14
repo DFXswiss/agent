@@ -123,8 +123,6 @@
   "model": "Claude-Abo verbinden",
   "credit.hint": "Guthaben ist bei DFX beantragt. Die Aufgabe geht weiter, sobald es gesetzt ist.",
   "continue": "Weitermachen",
-  "automatic": "Rechner automatisch wählen",
-  "automatic.hint": "Diese Aufgabe ist an den ausgefallenen Rechner gebunden und wartet auf ihn. Automatisch gewählt läuft sie auf einem anderen weiter.",
   "retry": "Erneut versuchen",
   "open": "Task öffnen",
   "sent": "Gesendet. Der Agent macht weiter.",

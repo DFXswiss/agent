@@ -1,9 +1,10 @@
 // The app shell (06-web.md sections 2.4, 2.6, 12.1, 12.5, 12.6): header and sign-in link, guarded routes, the
-// connection banner (offline, reconnecting), the "Sign in again" prompt after `session_expired`, mobile layout.
+// connection banner (offline, reconnecting), the "Sign in again" prompt after `session_expired`, mobile layout, the
+// icon rail of the main navigation from `md` to `lg` and the full sidebar from `lg`.
 import { devices } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
-import { onboard } from './helpers/onboard.ts';
+import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { appendPlatform } from './helpers/platform.ts';
 import { PageUser } from './helpers/user.ts';
 
@@ -155,4 +156,74 @@ test('the header actions of a platform member fit the fixed bar at 360 and 375 p
   await page.getByTestId('shell.bottom.more').click();
   await expect(page.getByTestId('shell.more.platform')).toHaveAttribute('href', '/platform/fleet');
   await page.getByTestId('shell.more.close').click();
+});
+
+test('the main navigation is an icon rail from md to lg that never wraps, and the full sidebar from lg', async ({
+  page,
+  baseURL,
+}) => {
+  await addAuthenticator(page);
+  const done = await onboard(page, { origin: baseURL! });
+  const user = await PageUser.open(page, done.recoveryCode);
+  // the platform roles show every item of the top level, Platform included
+  await appendPlatform(baseURL!, [
+    { type: 'role_grant', subject: user.userId, role: 'operator' },
+    { type: 'role_grant', subject: user.userId, role: 'inviter' },
+  ]);
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('shell.nav.platform')).toBeAttached();
+  await navigateInApp(page, (await page.getByTestId('shell.nav.work').getAttribute('href'))!);
+  await expect(page.getByTestId('shell.nav.work')).toHaveAttribute('aria-current', 'page');
+  const nav = page.getByTestId('shell.nav');
+  // the shell's left column that holds the navigation (its right border included)
+  const column = nav.locator('xpath=..');
+  const links = nav.getByRole('list').first().getByRole('link');
+  const boxes = async () => {
+    const found = [];
+    for (const link of await links.all()) found.push((await link.boundingBox())!);
+    return found;
+  };
+  for (const width of [768, 900, 1023]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByTestId('shell.bottom')).toBeHidden();
+    const rail = (await column.boundingBox())!;
+    const header = (await page.getByTestId('shell.header').boundingBox())!;
+    const main = (await page.locator('#content').boundingBox())!;
+    // a 72 px column at the left, directly below the 64 px header, with the content next to it
+    expect(rail.x).toBe(0);
+    expect(rail.width).toBe(72);
+    expect(rail.y).toBe(header.y + header.height);
+    expect(header.height).toBe(64);
+    expect(main.x).toBeGreaterThanOrEqual(rail.x + rail.width);
+    // one column, one entry per row, never a second row of entries next to the first: every link has the same x and
+    // stands below the one before it, each a target of at least 44 × 44 px with the label as its tooltip
+    const all = await boxes();
+    expect(all.length).toBeGreaterThanOrEqual(8);
+    for (const [index, box] of all.entries()) {
+      expect(box.x).toBe(all[0]!.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(rail.x + rail.width);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      if (index > 0) expect(box.y).toBeGreaterThanOrEqual(all[index - 1]!.y + all[index - 1]!.height);
+    }
+    // the name of every entry is exactly its label, which is also its tooltip; without a badge it has no description
+    for (const link of await links.all()) {
+      const title = (await link.getAttribute('title'))!;
+      expect(title.length).toBeGreaterThan(0);
+      await expect(link).toHaveAccessibleName(title);
+    }
+    await expect(page.getByTestId('shell.nav.work')).toHaveAttribute('title', 'Tasks');
+    await expect(page.getByTestId('shell.nav.work')).toHaveAccessibleDescription('');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const sidebar = (await column.boundingBox())!;
+  expect(sidebar.x).toBe(0);
+  expect(sidebar.width).toBe(240);
+  await expect(page.getByTestId('shell.nav.work.label')).toBeVisible();
+  const label = (await page.getByTestId('shell.nav.work.label').boundingBox())!;
+  expect(label.width).toBeGreaterThan(20);
+  const all = await boxes();
+  for (const box of all) expect(box.x).toBe(all[0]!.x);
 });

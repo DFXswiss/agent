@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/host.release.json",
+  "title": "audit detail host.release",
+  "description": "detail of audit rows with action host.release: the owner released the laptop bridge to a workgroup of the owner's private organization where the owner is the only writer, or took it back (ADR-904 decision 13); the workgroup is target_id (target_kind workgroup). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}

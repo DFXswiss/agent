@@ -5,8 +5,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 
 - the encrypted `operation.params` event `{operation_id, type, params, idempotency_key?}` (workgroup scope, the
   session's task and session in the header, `ref` = operation ID), sealed with the **current** workgroup epoch and the
-  device key (`sync.seal`). Parameters that would make the event exceed the size limit (E8) are left out (`params:
-  {}`) and the operation is rejected locally with `size_exceeded`;
+  device key (`sync.seal`). `params` is their stored form (`contentfree.params`: no file contents, owner decision of
+  2026-12-12); the whole parameters stay on this device. Parameters that would make the event exceed the size limit
+  (E8) when written whole are left out (`params: {}`) and the operation is rejected locally with `size_exceeded`;
 - `local_check` `passed` with the dedupe slot of `dedupe.dedupe_slot` (keyed with the same epoch), or `rejected`
   with the local `error_code` and no slot. An idempotency key the task already used for other content of the same
   type within the type's window (`records.key_conflict`) is rejected with `params_invalid` (`key_conflict`, KOR-28):
@@ -29,7 +30,13 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   the order as `child_access` (`Decision.child_access`), because the child starts before a device state lists it;
 - `person_request` (ADR-351): for a `person.request` that passed the local checks, the task the hub captures for the
   person when it accepts (`person_request`): a new task ID, the person, the urgency and the task's `task.meta`
-  sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`).
+  sealed by this device. The hub's answer names the task (`request_task_id`, `Decision.request_task_id`);
+- `label_ci` (ADR-983): for a type that sets labels (`github.label_ci.LABEL_TYPES`) that passed the local checks, the
+  facts its pre-check read - whether the labels it leaves contain `ci`, whether the target carries `ci` now and
+  whether a defect-free Review 1 names the pull request's current head -, and for a `web.request` whether it would put
+  `ci` on an issue or pull request (`label_ci.web_facts`), in plaintext, only towards a hub with
+  `limits.api` 2 or more (`label_facts`, `label_ci.hub_takes_facts`): the hub never sees the parameters and refuses on
+  these facts (`label_forbidden`), and it refuses such a type without them.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -58,10 +65,10 @@ from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity
+from agent_runner.github import identity, label_ci
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
-from agent_runner.operations import records
+from agent_runner.operations import contentfree, records
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import OPERATION_ERROR_CODES, CheckFailed
 from agent_runner.operations.records import Operation
@@ -198,13 +205,17 @@ async def build(
     params: Mapping[str, Any],
     extra: Mapping[str, object],
     attribution: Mapping[str, Any] | None = None,
+    label_facts: bool = False,
 ) -> Built:
-    """The registration body (`NoKey` while the device holds no workgroup key)."""
+    """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
+    `label_ci` (`github.label_ci.hub_takes_facts`)."""
     noted = attribution or {}
-    draft = params_draft(op, at=at, params=op.params)
+    # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
+    # file contents (`contentfree.params`, owner decision of 2026-12-12)
+    draft = params_draft(op, at=at, params=contentfree.params(op.type, op.params))
     size_exceeded = False
     try:
-        check_draft(draft)
+        check_draft(params_draft(op, at=at, params=op.params))
     except CryptoError as exc:
         draft = params_draft(op, at=at, params={})
         size_exceeded = exc.code == "size_exceeded"
@@ -261,6 +272,9 @@ async def build(
             body["params_event"] = sealed
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
+        facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
+        if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
+            body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
     body["params_event"] = sealed

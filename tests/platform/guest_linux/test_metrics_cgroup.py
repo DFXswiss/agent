@@ -70,6 +70,7 @@ def context_for(tmp_path: Path, session: Session) -> ControlContext:
         state=state,
         pending=cast(Any, None),
         info=cast(Any, None),
+        boot_key=cast(Any, None),
     )
 
 

@@ -1,0 +1,8 @@
+{
+  "mailbox": "office",
+  "to": [
+    "=?utf-8?q?evil=40attacker.org=2C_?=@example.com"
+  ],
+  "subject": "x",
+  "body": "y"
+}

@@ -1,0 +1,62 @@
+{
+  "description": "Endpoints of ADR-904 stage S4a (the laptop bridge of the owner's agent tool): the device asks the hub to carry out a host operation of a session and waits for the bridge's sealed answer; the bridge's switch, long poll and answer; the owner's view; and the release of the bridge to a workgroup.",
+  "rights": [
+    "user",
+    "wg:write",
+    "device:session"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/host/request",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/host",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/me/host",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/host/poll",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/host/answer",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/host",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

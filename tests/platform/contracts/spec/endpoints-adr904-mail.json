@@ -1,0 +1,29 @@
+{
+  "description": "Endpoints of ADR-904 stage S2a (writing to a mailbox released to the workgroup, ADR-099): the owner's settings of the writing operations on an own mailbox (PUT /v1/mailboxes/{id}/write) and the executing device's question whether a mail.draft, mail.send or mail.label may act on the mailbox now (POST /v1/device/mailboxes/{id}/write-use). A mail.send held for the owner's confirmation is listed and decided with S2b's vault routes (GET /v1/me/vault-confirmations, PUT /v1/vault/items/{id}/confirmations/{operation}, endpoints-adr904-telegram.json), the one hold of both stages.",
+  "rights": [
+    "user",
+    "device:session"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/mailboxes/{id}/write",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/mailboxes/{id}/write-use",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

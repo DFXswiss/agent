@@ -10,6 +10,7 @@
   "recent": "Letzte Aufgaben in {wg}",
   "all-tasks": "Alle Aufgaben",
   "dashboard": "Dashboard aller Tasks – filtern nach Zuständig, Priorität, Status und mehr",
+  "dashboard.people": "Offene Tasks nach verantwortlicher Person",
   "chips.label": "Vorschläge",
   "chip.research": "Recherche",
   "chip.research.text": "Fasse den aktuellen Stand zusammen von ",
@@ -23,12 +24,5 @@
   "prompt.placeholder": "Beschreibe die Aufgabe oder stelle eine Frage – jede Anfrage wird eine Aufgabe.",
   "send": "Senden",
   "offline": "Offline",
-  "send.shortcut": "Strg/⌘ + Enter",
-  "device.label": "Gerät",
-  "device.auto": "Automatisch",
-  "device.offline": "{name} (offline)",
-  "vm.label": "VM",
-  "vm.any": "Beliebige VM",
-  "vm.sessions": "{vm} · {sessions} Sessions",
-  "vm.sessions-of": "{vm} · {sessions} von {limit} Sessions"
+  "send.shortcut": "Strg/⌘ + Enter"
 }

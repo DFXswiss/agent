@@ -2,7 +2,8 @@
 
 `refresh(connection, task_id, now, effects)` is the writer of the record in `hub.task_attention`; the only other writer
 is `announce`, which raises only `updated_at` and sends the record again after a change of the task's chosen device
-(`PUT /v1/tasks/{task}/placement`: the served `next_action` depends on it). Every writer that changes an input of the
+(`PUT /v1/tasks/{task}/placement`), so a client that shows the task beside its record refreshes both; since rule E-78
+nothing of the served record depends on the chosen device. Every writer that changes an input of the
 derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.taskstate.refresh_task` and
 `close_task`, the writers of operation states). It
 
@@ -78,12 +79,9 @@ ROW_FIELDS = (
 QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1], MODEL_RETRY[1]})
 """The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52; `model_retry`, FIX-02
 amendment 2026-12-11); every other row leaves the field out."""
-ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + (
-    ", a.owner_id, (SELECT p.placement_device_id IS NOT NULL FROM hub.task p WHERE p.id = a.task_id)"
-)
-"""The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner and
-whether the task is pinned to a device."""
-ROW_WIDTH = len(ROW_FIELDS) + 2
+ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id"
+"""The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner."""
+ROW_WIDTH = len(ROW_FIELDS) + 1
 """The number of `ROW_COLUMNS`."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
@@ -314,20 +312,20 @@ def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
     the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
     the overview and the situation of an open task, the next step and the person the record waits for. Nothing of it
     is stored, so a record written by an older release reads with the same values."""
-    owner, pinned = row[len(ROW_FIELDS) :]
+    (owner,) = row[len(ROW_FIELDS) :]
     found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row[: len(ROW_FIELDS)], strict=True)}
     if found["reason"] not in QUOTA_REASONS:
         del found["wait_until"]
     return {
         **found,
-        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"], pinned=bool(pinned)),
+        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"]),
     }
 
 
 def announce(connection: Connection, task_id: UUID | str, now: datetime, effects: Effects) -> None:
-    """Send the task's record again after a change of an input `attention_json` reads that `refresh` does not compare
-    (the task's chosen device): `updated_at` grows, so a client that keeps the newest record takes it. The audit lock
-    comes first, as in `refresh` (module docstring, step 1)."""
+    """Send the task's record again after a change of the task that `refresh` does not compare (its chosen device, which
+    the served record no longer depends on, rule E-78): `updated_at` grows, so a client that keeps the newest record
+    takes it with the task. The audit lock comes first, as in `refresh` (module docstring, step 1)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     found = connection.execute(
         "UPDATE hub.task_attention SET updated_at = GREATEST(%s, updated_at + interval '1 microsecond')"

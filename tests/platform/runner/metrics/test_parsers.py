@@ -45,7 +45,45 @@ def test_top_failures(text: str) -> None:
 
 
 def test_vm_stat() -> None:
-    assert parsers.parse_vm_stat(fixture("vm_stat.txt") + "not a counter line\n") == (765039 + 163533 + 343534) * 16384
+    """ADR-953: used is what macOS counts as used - app memory (anonymous less purgeable) + wired + compressor."""
+    used = (983563 - 838) + 163533 + 343534
+    assert parsers.parse_vm_stat(fixture("vm_stat.txt") + "not a counter line\n") == used * 16384
+
+
+VM_STAT_HEAD = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+
+
+def test_vm_stat_counts_the_file_cache_as_free() -> None:
+    """ADR-953: the active file cache is no used memory (the OS gives it back; `memory_pressure` counts it as free),
+    inactive app memory is - the former reading `Pages active` + wired + compressor had both the wrong way round."""
+    text = VM_STAT_HEAD + "".join(
+        f"{name}: {count}.\n"
+        for name, count in (
+            ("Pages free", 1000),
+            ("Pages active", 900_000),  # mostly file cache: the VM disk images read through the host
+            ("Pages inactive", 200_000),
+            ("Pages wired down", 100_000),
+            ("Pages purgeable", 20_000),
+            ("File-backed pages", 800_000),
+            ("Anonymous pages", 300_000),
+            ("Pages occupied by compressor", 50_000),
+        )
+    )
+    assert parsers.parse_vm_stat(text) == (300_000 - 20_000 + 100_000 + 50_000) * 16384
+
+
+def test_vm_stat_purgeable_never_makes_app_memory_negative() -> None:
+    text = VM_STAT_HEAD + (
+        "Pages active: 9.\nPages wired down: 5.\nPages purgeable: 50.\nAnonymous pages: 10.\n"
+        "Pages occupied by compressor: 2.\n"
+    )
+    assert parsers.parse_vm_stat(text) == (0 + 5 + 2) * 16384
+
+
+def test_vm_stat_without_anonymous_pages_keeps_the_former_reading() -> None:
+    text = VM_STAT_HEAD + "Pages active: 9.\nPages wired down: 5.\nPages purgeable: 3.\n"
+    text += "Pages occupied by compressor: 2.\n"
+    assert parsers.parse_vm_stat(text) == (9 + 5 + 2) * 16384
 
 
 @pytest.mark.parametrize(

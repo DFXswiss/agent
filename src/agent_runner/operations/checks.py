@@ -19,6 +19,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    exactly one of `run_id`, `ref` and `number` (`params_invalid`, ADR-552); `loki.query`: the rules between the
    fields of its time range (`loki.window.check`, `params_invalid` with pointers, ADR-775 section 4); `web.request`:
    the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with pointers, ADR-904 S1b);
+   `mail.draft`, `mail.send`: at most 50 recipients together; `mail.label`: at least one of `add`, `remove`, `move`
+   (`mail.rules`, `params_invalid` with pointers, ADR-904 S2a);
    `telegram.find`: `query` and `before_id` only with `chat`, no control character in `query`; `telegram.send`: a
    text of at most 4096 UTF-16 code units without a lone surrogate (`vaultuse.telegramform.find_check`, `send_check`,
    `params_invalid` with pointers, ADR-904 S2b);
@@ -56,6 +58,7 @@ from typing import Any
 
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
+from agent_runner.mail import rules as mail_rules
 from agent_runner.model.catalog import ACCESS_KINDS
 from agent_runner.model.selection import Catalog
 from agent_runner.operations import rules
@@ -215,11 +218,51 @@ _TIME_RE = re.compile(
 _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
+# ADR-904 stage S2a (`contracts/ops/objects.json` `mail_address`, `mail_subject`, `mail_flag`)
+# an address of at most 254 characters (the contract's `maxLength`, RFC 5321); a subject without a character that ends
+# a line for Python's `str.splitlines` (C0 controls, DEL, NEL, LINE and PARAGRAPH SEPARATOR), which `EmailMessage`
+# refuses in a header; a subject and a body only of text UTF-8 can encode (no lone surrogate, which JSON can carry but a
+# mail cannot); the addresses, the mailbox, the id and the flags are ASCII by their patterns; an address's local part
+# is an RFC 5322 dot-atom (no leading, trailing or double dot, which a header refuses) and never holds `=?`, the start
+# of an RFC 2047 encoded word, which a header parser would decode into other addresses (Review 2 of #967)
+_MAIL_ADDRESS_RE = re.compile(
+    r"(?=.{3,254}\Z)(?=[^@]{1,64}@)(?!.*=\?)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r"@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}",
+    re.DOTALL,
+)
+_MAIL_SUBJECT_RE = re.compile(r"[^\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]{0,998}")
+_MAIL_BODY_RE = re.compile(r"[^\ud800-\udfff]{0,65536}", re.DOTALL)
+_MAIL_FLAG_RE = re.compile(r"\$?[A-Za-z0-9_-]{1,63}")
 _LOGQL_RE = re.compile(r"[ -~]{1,2048}")
+_HOST_PATH_RE = re.compile(r"(/|~/)[^\x00-\x1f]{0,1022}")
+"""`contracts/ops/objects.json#/$defs/params_host_exec/properties/cwd` (and the `path` of `host.file`)."""
+_HOST_COMMAND_RE = re.compile(r"[^\x00]{1,8192}")
 
 
 def _matches(pattern: re.Pattern[str]) -> Rule:
     return lambda value: isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _distinct(low: int, high: int, pattern: re.Pattern[str]) -> Rule:
+    """A list of `low` to `high` distinct texts of `pattern` (ADR-904 stage S2a: recipients and flags)."""
+    return lambda value: (
+        isinstance(value, list)
+        and low <= len(value) <= high
+        and len(set(map(str, value))) == len(value)
+        and all(isinstance(item, str) and pattern.fullmatch(item) is not None for item in value)
+    )
+
+
+MAIL_RECIPIENTS: Rule = _distinct(0, mail_rules.MAX_RECIPIENTS, _MAIL_ADDRESS_RE)
+MAIL_FLAGS: Rule = _distinct(0, 10, _MAIL_FLAG_RE)
+MAIL_MESSAGE: Mapping[str, Rule] = {
+    "mailbox": _matches(_MAILBOX_RE),
+    "to": MAIL_RECIPIENTS,
+    "cc": MAIL_RECIPIENTS,
+    "bcc": MAIL_RECIPIENTS,
+    "subject": _matches(_MAIL_SUBJECT_RE),
+    "body": _matches(_MAIL_BODY_RE),
+}
 
 
 _PAGES_PROJECT_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,57}")
@@ -558,6 +601,22 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("mailbox",),
     ),
+    # ADR-904 stage S2a (the rules between the fields: `mail.rules`, step 1)
+    "mail.draft": TypeRules(MAIL_MESSAGE, ("mailbox",)),
+    "mail.send": TypeRules(
+        {**MAIL_MESSAGE, "to": _distinct(1, mail_rules.MAX_RECIPIENTS, _MAIL_ADDRESS_RE)},
+        ("mailbox", "to", "subject", "body"),
+    ),
+    "mail.label": TypeRules(
+        {
+            "mailbox": _matches(_MAILBOX_RE),
+            "id": _matches(_MAIL_ID_RE),
+            "add": MAIL_FLAGS,
+            "remove": MAIL_FLAGS,
+            "move": _one_of("inbox", "spam", "archive", "trash"),
+        },
+        ("mailbox", "id"),
+    ),
     # ADR-110 section 4 (the WHERE tree's bounds and the value of a leaf by its operator: `dfxdebug.dto`)
     "dfx.debug": TypeRules(
         {
@@ -614,6 +673,27 @@ TYPES: Mapping[str, TypeRules] = {
             "timeout_seconds": _range(1, web.MAX_TIMEOUT),
         },
         ("item", "url"),
+    ),
+    # ADR-904 stage S4a (the laptop bridge checks the paths again on the laptop; the hub decides the use)
+    "host.exec": TypeRules(
+        {
+            "command": _matches(_HOST_COMMAND_RE),
+            "cwd": _matches(_HOST_PATH_RE),
+            "timeout_seconds": _range(1, 600),
+            "stdin": _text(0, 65536),
+            "wait_seconds": _range(0, 300),
+        },
+        ("command",),
+    ),
+    "host.file": TypeRules(
+        {
+            "action": _one_of("read", "write"),
+            "path": _matches(_HOST_PATH_RE),
+            "content": _text(0, 174764),
+            "encoding": _one_of("utf8", "base64"),
+            "wait_seconds": _range(0, 300),
+        },
+        ("action", "path"),
     ),
     # ADR-904 stage S2b (the rules between the fields: `vaultuse.telegramform.find_check` and `send_check`, step 1)
     "telegram.find": TypeRules(
@@ -766,11 +846,25 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _host_file_check(params: Mapping[str, Any]) -> None:
+    """`host.file` writes with `content` and reads without it (ADR-904 stage S4a)."""
+    if ("content" in params) != (params["action"] == "write"):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("content")],
+            message="A write names the content; a read names none.",
+        )
+
+
 BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,
     "web.request": web.check,
+    "mail.draft": mail_rules.recipients_check,
+    "mail.send": mail_rules.recipients_check,
+    "mail.label": mail_rules.label_check,
+    "host.file": _host_file_check,
     "telegram.find": telegramform.find_check,
     "telegram.send": telegramform.send_check,
 }

@@ -77,7 +77,7 @@ def test_needs_all_is_the_transitive_closure(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_offered_and_found_only_where_configured() -> None:
-    assert [entry["name"] for entry in catalog.offered(True)] == ["test", "auto_merge"]
+    assert [entry["name"] for entry in catalog.offered(True)] == ["test", "auto_merge", "monitor"]
     assert [entry["name"] for entry in catalog.offered(False)] == ["auto_merge"]
     found = catalog.find("test", True)
     assert found is not None

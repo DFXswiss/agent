@@ -94,7 +94,8 @@ when all of these hold, checked in the device's one admission transaction (05 §
    queue boots (`Demand.booting`), so on a busy host the starts go one after the other at the host's pace instead of
    all waiting until the 1-minute average has fallen; workgroup VMs, CI VMs and the pool refill keep the hard bound.
 2. **Hard floor of really free memory**: `physical RAM - memory the host really uses now - host reserve - VMs admitted
-   but not yet measured >= need`. The host's use is read with `vm_stat` (active + wired + compressor pages, the same
+   but not yet measured >= need`. The host's use is read with `vm_stat` (active + wired + compressor pages - amended by ADR-953 decision 1:
+   anonymous less purgeable + wired + compressor, the file cache is free -, the same
    reading as the device sample of 08-monitoring.md). A new VM may touch all of its memory at once and the reserve is
    still free.
 3. **Bounded promise**: `promised + need <= MEMORY_OVERCOMMIT x (physical RAM - host reserve)`, `MEMORY_OVERCOMMIT` = 2.

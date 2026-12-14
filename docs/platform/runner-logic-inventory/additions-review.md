@@ -79,7 +79,7 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - names: `agent_runner.doctor.checks:MAX_SKEW_S`, `agent_runner.doctor.checks:check_workvm_queue`, `agent_runner.doctor.checks:check_guest_stand`
 - kind: threshold, measure-decide
 - decides: that a clock skew of 5 s or more is `fail`, a work VM request waiting longer than `SLOW_QUEUE_SECONDS` is `stuck`, and VMs below the runner's minimum guest stand are `guest_unsupported`.
-- inputs: one signed `GET /v1/device/state` (the hub's time), the store's queue and golden rows, constants of the runner version.
+- inputs: one signed `GET /v1/device/state` (the hub's time), the store's queue and golden rows, the `runner.sync_state` key `workvm_granted` (the newest grant of the work VM queue, reported with `stuck`; the release's preflight judges it, ADR-953), constants of the runner version.
 - hub knows today: nothing of the results; a device that fails keeps receiving work.
 - two devices differ: releases with other thresholds call the same state ok or fail, and only the person at the terminal sees it.
 - verdict: moves

@@ -51,6 +51,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 root_key=root,
                 capacity_move=context.config.capacity_move,
                 online_seconds=context.config.device_online_seconds,
+                read_log=context.read_log,
             )
 
     def run() -> Outcome:

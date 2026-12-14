@@ -426,6 +426,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["device_kind"],
     },
     "device.pause": {"properties": {}, "required": []},
+    "device.retire": {
+        "properties": {
+            "kind": [{"type": "string", "enum": ["platform", "org"]}],
+            "state_before": [{"type": "string", "enum": ["pending_certification", "active", "decertified"]}],
+            "vms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "requests": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "dfx_keys": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+        },
+        "required": ["kind", "state_before", "vms", "requests", "dfx_keys"],
+    },
     "github_hook.create": {
         "properties": {
             "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
@@ -643,6 +653,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label.profile",
                         "view.profile",
                         "filter.profile",
+                        "workflow.profile",
+                        "resolution.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -723,6 +735,48 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "rule": [{"type": "integer", "minimum": 2, "maximum": 6}],
         },
         "required": ["tool", "rule"],
+    },
+    "host.release": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "host.switch": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "host.use": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 4}],
+            "type": [{"type": "string", "enum": ["host.exec", "host.file"]}],
+            "outcome": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "started",
+                        "taken",
+                        "ok",
+                        "rights_denied",
+                        "host_offline",
+                        "limit_exceeded",
+                        "timeout",
+                        "off",
+                        "released",
+                        "closed",
+                        "denied",
+                        "refused_tool",
+                        "unverified",
+                        "invalid",
+                        "not_found",
+                        "no_permission",
+                        "too_large",
+                        "failed",
+                        "hub_error",
+                        "upstream_error",
+                        "outdated",
+                        "params_lost",
+                    ],
+                }
+            ],
+            "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+        },
+        "required": ["operation_id", "attempt", "type", "outcome"],
     },
     "invite.create": {
         "properties": {
@@ -925,6 +979,57 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id", "owner_id", "folder", "count", "waited_seconds", "timed_out", "result"],
     },
+    "mail.write": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "action": [{"type": "string", "enum": ["draft", "send", "label"]}],
+            "recipients": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "params_invalid",
+                        "rights_denied",
+                        "not_found",
+                        "upstream_error",
+                        "timeout",
+                        "hub_unreachable",
+                    ],
+                }
+            ],
+        },
+        "required": ["operation_id", "owner_id", "action", "recipients", "result"],
+    },
+    "mail.settings": {
+        "properties": {"business": [{"type": "boolean"}], "confirm": [{"type": "boolean"}]},
+        "required": ["business", "confirm"],
+    },
+    "mail.use": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "action": [{"type": "string", "enum": ["draft", "send", "label"]}],
+            "held": [{"type": "boolean"}],
+            "reason": [{"type": "string", "enum": ["workgroup", "owner", "declined", "unconfirmed"]}],
+        },
+        "required": ["operation_id", "action"],
+    },
+    "mail.confirm": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "allow": [{"type": "boolean"}],
+        },
+        "required": ["operation_id", "allow"],
+    },
     "model.provider_outside_allowlist": {
         "properties": {
             "provider": [{"type": "string", "pattern": "^[ -~]+$", "minLength": 1, "maxLength": 64}],
@@ -993,6 +1098,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1056,6 +1163,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1119,6 +1228,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1182,6 +1293,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1245,6 +1358,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1308,6 +1423,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1371,6 +1488,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1434,6 +1553,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1497,6 +1618,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1544,6 +1667,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "access_observation",
                         "access_refused",
                         "job_memory",
+                        "orchestrator_claim",
                     ],
                 }
             ],
@@ -1888,6 +2012,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.credentials": {"properties": {}, "required": []},
     "read.me.devices": {"properties": {}, "required": []},
     "read.me.github_identities": {"properties": {}, "required": []},
+    "read.me.host": {"properties": {}, "required": []},
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
@@ -2156,9 +2281,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
+    "read.org.usage.hours": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
+    "read.task.watchers": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
@@ -2359,6 +2486,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2511,6 +2639,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2562,6 +2691,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2681,6 +2811,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "own_to_dfx": [{"type": "boolean"}],
             "operator_to_platform": [{"type": "boolean"}],
             "theme": [{"type": "string", "enum": ["system", "light", "dark"]}],
+            "notify_assigned": [{"type": "boolean"}],
+            "notify_status": [{"type": "boolean"}],
+            "notify_changed": [{"type": "boolean"}],
+            "notify_mentioned": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -2726,6 +2860,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label.profile",
                         "view.profile",
                         "filter.profile",
+                        "workflow.profile",
+                        "resolution.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2825,6 +2961,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "status_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "resolution_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "from_status_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["status_archived", "workflow_change"]}],
         },
         "required": [],
     },
@@ -2910,6 +3058,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["from_device", "to_device", "reason", "cut"],
     },
+    "task.queue_wait": {
+        "properties": {
+            "device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "waited_s": [{"type": "integer", "minimum": 0}],
+            "outcome": [{"type": "string", "enum": ["moving", "no_room", "moved_lately", "held"]}],
+            "need_mib": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "to_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["device", "waited_s", "outcome", "need_mib", "to_device"],
+    },
     "task.placement": {
         "properties": {
             "device_id": [
@@ -2921,6 +3084,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["device_id", "vm_id"],
     },
     "task.pin": {"properties": {}, "required": []},
+    "task.mention": {
+        "properties": {
+            "event_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["event_id", "user_id"],
+    },
     "task.unlink": {
         "properties": {
             "link_id": [
@@ -2935,6 +3109,23 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["link_id", "kind", "other_task_id", "direction"],
     },
     "task.unpin": {"properties": {}, "required": []},
+    "task.unwatch": {
+        "properties": {
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["user_id"],
+    },
+    "task.watch": {
+        "properties": {
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "source": [{"type": "string", "enum": ["manual", "creator", "assignee", "mention", "rule"]}],
+        },
+        "required": ["user_id", "source"],
+    },
     "terminal.close": {
         "properties": {
             "reason": [
@@ -3263,4 +3454,110 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "read.vault.items": {"properties": {}, "required": []},
     "read.vault.item": {"properties": {}, "required": []},
+    "monitor.delivered": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["wake_id"],
+    },
+    "monitor.run": {
+        "properties": {
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["ok", "error", "timeout"]}],
+            "error_code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "hits": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "operations": [{"type": "integer", "minimum": 0, "maximum": 10000}],
+        },
+        "required": ["run_id", "outcome", "error_code", "hits", "operations"],
+    },
+    "monitor.state": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["running", "degraded", "stale", "paused"]}],
+            "reason": [
+                {"type": "string", "enum": ["person", "wake_cap", "cost_cap", "error", "timeout"]},
+                {"type": "null"},
+            ],
+            "from_state": [{"type": "string", "enum": ["running", "degraded", "stale", "paused"]}],
+            "from_reason": [
+                {"type": "string", "enum": ["person", "wake_cap", "cost_cap", "error", "timeout"]},
+                {"type": "null"},
+            ],
+        },
+        "required": ["state", "reason", "from_state", "from_reason"],
+    },
+    "monitor.update": {
+        "properties": {
+            "interval_s": [{"type": "integer", "minimum": 60, "maximum": 86400}],
+            "wakes_per_hour": [{"type": "integer", "minimum": 1, "maximum": 60}],
+            "daily_cost_cap_micro_usd": [{"type": "integer", "minimum": 0, "maximum": 1000000000000}],
+            "paused": [{"type": "boolean"}],
+        },
+        "required": [],
+    },
+    "monitor.wake": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["hits", "degraded"]}],
+            "new": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "changed": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "cleared": [{"type": "integer", "minimum": 0, "maximum": 50}],
+        },
+        "required": ["wake_id", "run_id", "kind", "new", "changed", "cleared"],
+    },
+    "read.monitors": {"properties": {}, "required": []},
+    "read.task.monitor": {"properties": {}, "required": []},
+    "read.org.resolutions": {"properties": {}, "required": []},
+    "read.org.topic.work": {"properties": {}, "required": []},
+    "read.org.topics.work": {"properties": {}, "required": []},
+    "read.org.workflow": {"properties": {}, "required": []},
+    "read.org.workflows": {"properties": {}, "required": []},
+    "read.task.transitions": {"properties": {}, "required": []},
+    "resolution.archive": {"properties": {}, "required": []},
+    "resolution.put": {
+        "properties": {
+            "position": [{"type": "integer", "minimum": 0, "maximum": 9999}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["position", "created"],
+    },
+    "resolution.unarchive": {"properties": {}, "required": []},
+    "topic.workflow": {
+        "properties": {
+            "workflow_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "from_workflow_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["workflow_id", "from_workflow_id"],
+    },
+    "workflow.archive": {
+        "properties": {"version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["version"],
+    },
+    "workflow.put": {
+        "properties": {
+            "version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "statuses": [{"type": "integer", "minimum": 3, "maximum": 30}],
+            "transitions": [{"type": "integer", "minimum": 0, "maximum": 200}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["version", "statuses", "transitions", "created"],
+    },
+    "workflow.unarchive": {
+        "properties": {"version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["version"],
+    },
 }

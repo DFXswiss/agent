@@ -7,6 +7,7 @@
 | `POST /v1/device/pr-links` | `device:session` |
 | `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (spec 16 section 18.6) | `device:wg` |
 | `GET /v1/device/pr-watch`, `POST /v1/device/pr-watch` (ADR-608, `agent_hub.contexts.watch`) | `device:wg` |
+| `POST /v1/device/auto-merge-attempts` (ADR-695 section 10, `agent_hub.automerge.store.settled`) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
@@ -39,6 +40,7 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
@@ -65,6 +67,9 @@ MAX_SAFE = 2**53 - 1
 LIST_MAX = 1000
 UUID7_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
+STATE_RE = re.compile("open")
+"""`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` lists only the links the hub keeps as open
+(`store.OPEN_FILTER`); absent lists every link."""
 Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
@@ -122,6 +127,13 @@ class WatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     items: list[WatchItem] = Field(min_length=1, max_length=watch.ITEMS_MAX)
+
+
+class AttemptsRequest(BaseModel):
+    """Body of `POST /v1/device/auto-merge-attempts` (`agent_hub.automerge.store.settled`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    ids: list[Uuid7] = Field(min_length=1, max_length=watch.ITEMS_MAX)
 
 
 class LinkRequest(BaseModel):
@@ -372,6 +384,15 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     return answer
 
 
+@router.post("/v1/device/auto-merge-attempts", auth="device", right="device:wg")
+async def post_auto_merge_attempts(context: Context, principal: ActiveDevice, body: AttemptsRequest) -> dict[str, Any]:
+    """The attempts the hub no longer awaits (`agent_hub.automerge.store.settled`): a read that changes nothing."""
+    unchanged()
+    ids = [UUID(ident) for ident in body.ids]
+    found = await _device_work(context, principal, lambda connection, _view, _dev: automerge.settled(connection, ids))
+    return {"settled": found}
+
+
 def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
@@ -454,12 +475,21 @@ def _query(name: str, value: str | None, pattern: re.Pattern[str]) -> str | None
 
 
 def _pr_links(
-    context: HubContext, user: UUID, wg: UUID, *, task: str | None, cursor: str | None, limit: int
+    context: HubContext,
+    user: UUID,
+    wg: UUID,
+    *,
+    task: str | None,
+    cursor: str | None,
+    limit: int,
+    open_only: bool = False,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
-        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock())
+        return store.list_links(
+            connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock(), open_only=open_only
+        )
 
 
 @router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
@@ -471,11 +501,15 @@ async def get_pr_links(
     task: str | None = None,
     cursor: str | None = None,
     limit: str | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
+    open_only = _query("state", state, STATE_RE) is not None
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
-    work = functools.partial(_pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count)
+    work = functools.partial(
+        _pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count, open_only=open_only
+    )
     return await asyncio.to_thread(work)
 
 

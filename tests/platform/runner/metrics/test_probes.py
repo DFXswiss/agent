@@ -74,7 +74,7 @@ def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
     values = asyncio.run(device.sample(tools(fake_run), {"LIMA_HOME": "/lima"}, WALL))
     assert values == device.DeviceValues(
         cpu_ratio=round((100 - 78.83) / 100 * 10, 4),
-        mem_used_bytes=(765039 + 163533 + 343534) * 16384,
+        mem_used_bytes=(983563 - 838 + 163533 + 343534) * 16384,  # app memory + wired + compressor (ADR-953)
         mem_total_bytes=34359738368,
         disk_used_bytes=838309272 * 1024,
         disk_total_bytes=971298980 * 1024,

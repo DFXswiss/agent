@@ -41,7 +41,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import psycopg
@@ -56,6 +56,9 @@ from agent_hub.outbox.bodies import EventBody, RawItem, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import TransitionRefused
+
+if TYPE_CHECKING:
+    from agent_hub.http.readlog import ReadLog
 
 LOG = logging.getLogger("agent_hub.outbox")
 RESEAL_CODE = "epoch_stale"
@@ -337,9 +340,11 @@ def process(
     root_key: bytes,
     capacity_move: bool = False,
     online_seconds: int = 30,
+    read_log: ReadLog | None = None,
 ) -> Outcome:
     """Apply one push in the caller's transaction (module docstring); `capacity_move` and `online_seconds` reach the
-    handlers through the push context (ADR-631)."""
+    handlers through the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
+    `agent_hub.outbox.handlers_audit`)."""
     last = _position(connection, device)
     planned = plan(connection, device, items, last)
     push = PushContext(
@@ -349,6 +354,7 @@ def process(
         root_key=root_key,
         capacity_move=capacity_move,
         online_seconds=online_seconds,
+        read_log=read_log,
     )
     # ADR-631 section 1: the rooms of the session transitions, before the event phase takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in planned if not entry.resend])

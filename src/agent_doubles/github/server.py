@@ -172,6 +172,7 @@ from agent_doubles.github.repos import (
     WorkflowRun,
     World,
     diff_trees,
+    iso,
     noreply_email,
     parse_iso,
     tarball,
@@ -217,6 +218,24 @@ ISSUE_SORTS = frozenset({"created", "updated", "comments"})
 PULL_SORTS = frozenset({"created", "updated", "popularity", "long-running"})
 REVIEW_EVENTS = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}
 MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
+RULE_REFUSED = "Repository rule violations found\n\nMerge method {method} is not allowed by the rules of this branch.\n"
+"""The `405` of a merge whose method a rule of the base branch does not allow (`Repo.branch_rules`)."""
+SETTING_REFUSED = "Merge method {method} is not allowed on this repository"
+"""The `405` of a merge whose method the repository's settings switch off (`Repo.merge_settings`)."""
+SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
+
+
+def merge_methods_of(rules: list[dict[str, Any]]) -> frozenset[str]:
+    """The merge methods the rules of a branch leave: each rule of type `pull_request` with `allowed_merge_methods`
+    narrows them, as GitHub enforces every active ruleset."""
+    allowed = MERGE_METHODS
+    for rule in rules:
+        methods = rule.get("parameters", {}).get("allowed_merge_methods")
+        if rule.get("type") == "pull_request" and isinstance(methods, list):
+            allowed = allowed & frozenset(methods)
+    return allowed
+
+
 CHECK_STATUSES = frozenset({"queued", "in_progress", "completed"})
 CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral", "cancelled", "skipped", "timed_out", "action_required"})
 STATUS_STATES = frozenset({"error", "failure", "pending", "success"})
@@ -281,6 +300,8 @@ ROUTES = (
     Route("GET", "/installation/repositories", "api", "token_repositories"),
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
+    Route("GET", "/repos/{owner}/{repo}/collaborators/{login}/permission", "api", "collaborator_permission"),
+    Route("GET", "/repos/{owner}/{repo}/rules/branches/{ref}", "api", "branch_rules"),
     Route("GET", "/repos/{owner}/{repo}/forks", "api", "list_forks"),
     Route("POST", "/repos/{owner}/{repo}/forks", "api", "create_fork"),
     Route("POST", "/repos/{owner}/{repo}/merge-upstream", "api", "merge_upstream"),
@@ -364,6 +385,7 @@ INSTALLATION_WRITES = {**WRITE_PERMISSIONS, "merge_pull": "contents"}
 READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "repository": ("metadata",),
     "list_forks": ("metadata",),
+    "branch_rules": ("metadata",),
     "commit": ("contents",),
     "tarball": ("contents",),
     "contents": ("contents",),
@@ -439,6 +461,12 @@ BACKGROUND_FIELDS = (
 """The fields each pull request of that query reads (`agent_runner.github.pullbatch.FIELDS`)."""
 BACKGROUND_ALIAS_RE = re.compile(r"(p[0-9]+): pullRequest\(number: \$(n[0-9]+)\)")
 BACKGROUND_REFUSED = "Could not resolve to a Repository with the given name."
+BRIEF_PULL = "BriefPull"
+"""The operation name of the brief read of one pull request (`agent_runner.github.pullquery`)."""
+BRIEF_FIELDS = "number title state isDraft url mergeable mergeStateStatus"
+"""Fields the brief query must name (`agent_runner.github.pullquery.QUERY`); another form is a failure."""
+CI_OPEN_PULLS = "CiOpenPulls"
+"""The operation name of the CI controller's query of the open pull requests (`agent_runner.ci.github`)."""
 
 
 def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, Any]:
@@ -1261,6 +1289,28 @@ class _Handler(DoubleHandler):
             raise not_found()
         return 200, render.public_user(self.double.urls, user, self.double.world.base_time), []
 
+    def _r_collaborator_permission(self, call: Call) -> Result:
+        """``GET /repos/{r}/collaborators/{login}/permission`` (ADR-983, the label `ci` after Review 1): the base
+        permission of a seeded account on the repository - ``admin`` for its owner, ``read`` for one of its ``readonly``
+        list, ``write`` for a repository of its ``collaborator`` list or of an installation it is a user of with
+        ``contents: write``, else ``none``; an unknown login is ``404``, as GitHub answers for an account that does not
+        exist."""
+        world = self.double.world
+        user = world.users.get(call.params["login"].lower())
+        if user is None:
+            raise not_found()
+        repo = call.the_repo
+        inst = world.installation_for(user, repo)
+        if repo.owner.lower() == user.login.lower():
+            permission = "admin"
+        elif repo.key in user.readonly:
+            permission = "read"
+        elif repo.key in user.collaborator or (inst is not None and inst.permissions.get("contents") == "write"):
+            permission = "write"
+        else:
+            permission = "none"
+        return 200, {"permission": permission, "role_name": permission, "user": {"login": user.login}}, []
+
     # --- GitHub Apps of organizations (ADR-681) ----------------------------------------------------
 
     def _r_app(self, call: Call) -> Result:
@@ -1931,14 +1981,148 @@ class _Handler(DoubleHandler):
         return None
 
     def _graphql_query(self, call: Call, query: object, variables: object) -> Result | None:
-        """The queries `_r_graphql` answers (`_review_threads`, `_background_pulls`); None for any other request."""
+        """The queries `_r_graphql` answers (`_review_threads`, `_background_pulls`, `_brief_pull`); None for any other
+        request."""
         if not isinstance(query, str) or not isinstance(variables, dict):
             return None
         if "reviewThreads" in query:
             return self._review_threads(call, variables)
         if query.startswith(f"query {BACKGROUND_PULLS}("):
             return self._background_pulls(call, query, variables)
+        if query.startswith(f"query {BRIEF_PULL}("):
+            return self._brief_pull(call, query, variables)
+        if query.startswith(f"query {CI_OPEN_PULLS}("):
+            return self._ci_open_pulls(call, variables)
         return None
+
+    def _ci_open_pulls(self, call: Call, variables: dict[str, Any]) -> Result:
+        """The CI controller's query of the open pull requests of a repository (`agent_runner.ci.github.
+        open_pulls_query`): ``repository { databaseId pullRequests(states: OPEN, first: 100, after, orderBy: CREATED_AT
+        DESC) }`` in the order and with the fields of ``GET …/pulls?state=open``, the cursor the index of the next one.
+        The repository is checked as that REST read: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``."""
+        owner, name, after = variables.get("owner"), variables.get("name"), variables.get("after")
+        if not isinstance(owner, str) or not isinstance(name, str) or not (after is None or isinstance(after, str)):
+            self.double.fail(f"{call.route.key}: malformed open pulls query")
+            return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
+        reading = replace(call, route=GET_PULL, params={"owner": owner, "repo": name, "number": "1"})
+        try:
+            self._check_repo_access(reading)
+        except Reply as refused:
+            kind = "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
+            return 200, {"data": {"repository": None}, **graphql_error(None, kind, BACKGROUND_REFUSED)}, []
+        repo = reading.the_repo
+        listed = sorted(
+            (pull for pull in repo.pulls.values() if pull.state == "open"),
+            key=lambda pull: (pull.created, pull.number),
+            reverse=True,
+        )
+        start = int(after) if after is not None and after.isdigit() else 0
+        page = listed[start : start + 100]
+        nodes = []
+        for pull in page:
+            head, _base, _changes, _commits = render.pull_changes(repo, pull)
+            source = pull.source or repo
+            nodes.append(
+                {
+                    "number": pull.number,
+                    "title": pull.title,
+                    "isDraft": pull.draft,
+                    "createdAt": iso(pull.created),
+                    "headRefName": pull.head,
+                    "headRefOid": head,
+                    "baseRefName": pull.base,
+                    "headRepository": {"databaseId": source.id},
+                    "labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": label} for label in pull.labels]},
+                }
+            )
+        more = start + 100 < len(listed)
+        info = {"hasNextPage": more, "endCursor": str(start + 100) if more else None}
+        found = {"databaseId": repo.id, "pullRequests": {"pageInfo": info, "nodes": nodes}}
+        return 200, {"data": {"repository": found}}, []
+
+    def _brief_pull(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
+        """The brief read of one pull request (`agent_runner.github.pullquery`): ``repository(owner, name) {
+        pullRequest(number) }`` with its fields as GitHub answers them - ``mergeStateStatus`` REST's
+        ``mergeable_state`` in upper case, ``mergeable`` computed as for ``GET …/pulls/{n}`` (the first read starts it)
+        - and its head commit (``commits(last: 1)``) with one check suite holding the newest check run of every name (as
+        ``GET …/check-runs`` lists them; no suite without a run) and its ``status`` with the newest status of every
+        context (``null`` without any). The repository is checked as that REST read: ``null`` with ``NOT_FOUND`` where
+        the token does not reach it, ``FORBIDDEN`` for an App's installation token without ``pull_requests`` read; a
+        number without a pull request is ``null`` with ``NOT_FOUND``. An installation token without ``checks``
+        (``statuses``) read gets ``null`` and a ``FORBIDDEN`` error at ``checkSuites`` (``status``), the rest
+        answered. A query of another form is a failure."""
+        owner, name, number = variables.get("owner"), variables.get("name"), variables.get("number")
+        named = isinstance(owner, str) and isinstance(name, str)
+        if not named or not isinstance(number, int) or isinstance(number, bool) or BRIEF_FIELDS not in query:
+            self.double.fail(f"{call.route.key}: malformed brief query")
+            return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
+        reading = replace(call, route=GET_PULL, params={"owner": str(owner), "repo": str(name), "number": str(number)})
+        try:
+            self._check_repo_access(reading)
+        except Reply as refused:
+            kind = "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
+            return 200, {"data": {"repository": None}, **graphql_error(None, kind, BACKGROUND_REFUSED)}, []
+        repo = reading.the_repo
+        pull = repo.pulls.get(number)
+        if pull is None:
+            message = f"Could not resolve to a PullRequest with the number of {number}."
+            error = {"type": "NOT_FOUND", "path": ["repository", "pullRequest"], "message": message}
+            return 200, {"data": {"repository": {"pullRequest": None}}, "errors": [error]}, []
+        mergeable, state = render.mergeability(repo, pull, repo.read_mergeability(pull))
+        head, base, _changes, _commits = render.pull_changes(repo, pull)
+        token, errors = call.the_token, []
+        commit: dict[str, Any] = {"oid": head}
+        path = ["repository", "pullRequest", "commits", "nodes", 0, "commit"]
+        if token.kind == "installation" and not token.reads("checks"):
+            commit["checkSuites"] = None
+            errors.append({"type": "FORBIDDEN", "path": [*path, "checkSuites"], "message": NOT_BY_INTEGRATION})
+        else:
+            runs = [
+                {"status": run.status.upper(), "conclusion": None if run.conclusion is None else run.conclusion.upper()}
+                for run in self._latest_runs(repo, head)
+            ]
+            page = {"hasNextPage": False}
+            suites = [{"checkRuns": {"pageInfo": page, "nodes": runs}}] if runs else []
+            commit["checkSuites"] = {"pageInfo": page, "nodes": suites}
+        if token.kind == "installation" and not token.reads("statuses"):
+            commit["status"] = None
+            errors.append({"type": "FORBIDDEN", "path": [*path, "status"], "message": NOT_BY_INTEGRATION})
+        else:
+            contexts = [{"state": item.state.upper()} for item in self._newest_statuses(repo, head)]
+            commit["status"] = {"contexts": contexts} if contexts else None
+        node = {
+            "number": pull.number,
+            "title": pull.title,
+            "state": "MERGED" if pull.merged_at is not None else "OPEN" if pull.state == "open" else "CLOSED",
+            "isDraft": pull.draft,
+            "url": f"{self.double.urls.web}/{repo.full_name}/pull/{pull.number}",
+            "mergeable": "UNKNOWN" if mergeable is None else "MERGEABLE" if mergeable else "CONFLICTING",
+            "mergeStateStatus": state.upper(),
+            "headRefName": pull.head,
+            "headRefOid": head,
+            "baseRefName": pull.base,
+            "baseRefOid": base,
+            "commits": {"nodes": [{"commit": commit}] if head else []},
+        }
+        answer: dict[str, Any] = {"data": {"repository": {"pullRequest": node}}}
+        if errors:
+            answer["errors"] = errors
+        return 200, answer, []
+
+    @staticmethod
+    def _latest_runs(repo: Repo, sha: str) -> list[CheckRun]:
+        """The newest check run of every name of `sha` (GitHub's ``filter=latest``), in the order of their IDs."""
+        newest = {item.name: item for item in repo.check_runs if item.head_sha == sha}  # kept in creation order
+        return sorted(newest.values(), key=lambda item: item.id)
+
+    @staticmethod
+    def _newest_statuses(repo: Repo, sha: str) -> list[CommitStatus]:
+        """The newest status of every context of `sha` (the combined status)."""
+        newest: dict[str, CommitStatus] = {}
+        for item in repo.statuses:
+            if item.sha == sha:
+                newest[item.context] = item
+        return list(newest.values())
 
     def _background_pulls(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
         """The background rounds' query of many pull requests of one repository (ADR-809 section 3,
@@ -2059,11 +2243,20 @@ class _Handler(DoubleHandler):
         repo.reviews.append(created)
         return 200, render.review(self.double.urls, world, repo, created), []
 
+    def _r_branch_rules(self, call: Call) -> Result:
+        found = call.the_repo.branch_rules.get(call.params["ref"], [])
+        page, headers = self._paginate(call, found)
+        return 200, page, headers
+
     def _r_merge_pull(self, call: Call) -> Result:
         body, repo, pull = call.json_body(), call.the_repo, self._pull(call)
         method = body.get("merge_method", "merge")
         if method not in MERGE_METHODS:
             raise invalid("PullRequest", "merge_method")
+        if not repo.merge_settings.get(SETTING_OF[method], True):
+            raise Reply(405, render.error_body(405, SETTING_REFUSED.format(method=method)))
+        if method not in merge_methods_of(repo.branch_rules.get(pull.base, [])):
+            raise Reply(405, render.error_body(405, RULE_REFUSED.format(method=method)))
         head, base = repo.head_of(pull), repo.branch(pull.base)
         if pull.state != "open" or pull.draft or head is None or base is None or not repo.merges_cleanly(base, head):
             raise Reply(405, render.error_body(405, "Pull Request is not mergeable"))
@@ -2091,9 +2284,10 @@ class _Handler(DoubleHandler):
     def _r_list_check_runs(self, call: Call) -> Result:
         repo, sha = call.the_repo, self._commit_of(call)
         found = [item for item in repo.check_runs if item.head_sha == sha]
+        if "check_name" in call.query:  # GitHub's filter by the exact name
+            found = [item for item in found if item.name == call.query["check_name"]]
         if call.query.get("filter", "latest") != "all":  # GitHub's default: the newest run of every name
-            newest = {item.name: item for item in found}  # runs are kept in the order of their creation
-            found = sorted(newest.values(), key=lambda item: item.id)
+            found = self._latest_runs(repo, sha)
         runs = [render.check_run(self.double.urls, repo, item) for item in found]
         return 200, {"total_count": len(runs), "check_runs": runs}, []
 
@@ -2107,16 +2301,17 @@ class _Handler(DoubleHandler):
             raise invalid("CheckRun", "status")
         world = self.double.world
         created = CheckRun(world.new_id(), name, sha, "completed" if conclusion is not None else status, conclusion)
+        token = call.the_token
+        if token.kind == "installation":  # GitHub records the App whose installation token created the run
+            # only a seeded App mints installation tokens, so its installation and App exist (`World.mint`)
+            app = world.apps[int(world.installations[int(token.installation or 0)].app_id or 0)]
+            created.app, created.app_id = app.slug, app.id
         repo.check_runs.append(created)
         return 201, render.check_run(self.double.urls, repo, created), []
 
     def _r_combined_status(self, call: Call) -> Result:
         repo, sha = call.the_repo, self._commit_of(call)
-        newest: dict[str, CommitStatus] = {}
-        for item in repo.statuses:
-            if item.sha == sha:
-                newest[item.context] = item
-        found = list(newest.values())
+        found = self._newest_statuses(repo, sha)
         states = {item.state for item in found}
         state = (
             "failure" if states & {"failure", "error"} else "pending" if "pending" in states or not found else "success"

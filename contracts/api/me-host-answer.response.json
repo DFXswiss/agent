@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-host-answer.response.json",
+  "title": "POST /v1/me/host/answer response",
+  "description": "recorded false: the request ended meanwhile (its time ran out, the bridge was switched off) or another agent of the owner took it; nothing changed.",
+  "type": "object",
+  "properties": {
+    "recorded": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "recorded"
+  ],
+  "additionalProperties": false
+}

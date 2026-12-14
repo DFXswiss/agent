@@ -13,6 +13,10 @@ and `stop` end all windows - a key with repeats gets one row `audit.repeat` with
 Nothing is dropped; a process that is killed (not stopped) loses the repeat counts of its open windows, never the first
 row of a key.
 
+The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
+the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
+window (`opened`) or counts the read in the window that was open (`repeat_window`, `count`).
+
 Placement: most reads name only a task, a session, an operation or an event scope (`/v1/tasks/{task}/operations`,
 `/v1/operations/{id}`, `/v1/scopes/{scope}/events?task=`), but the organization's audit view lists rows by `org_id`
 (03-api.md section 4.11). Before a successful read (`ok`: the reader holds the right, so the resource is one of an
@@ -41,7 +45,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AuditRow, append_audit, validate_row
+from agent_hub.audit.chain import AuditRow, StoredAudit, append_audit, validate_row
 from agent_hub.audit.placement import named_ids, place, target
 from agent_hub.auth.keys import Principal
 from agent_hub.clock import Clock, system_clock
@@ -221,6 +225,50 @@ class ReadLog:
         mine.first = stored.row  # placed: the repeats carry exactly the IDs of the first row (review M1)
         mine.first_seq = stored.seq
         mine.stored.set()
+
+    def repeat_window(self, row: AuditRow, query: str = "") -> _Window | None:
+        """For a read whose row the caller appends inside a transaction of its own (the reads a runner reports through
+        its outbox, `agent_hub.outbox.handlers_audit`): the open window of its key whose first row is stored, else
+        None. With a window the caller appends nothing and counts the read with `count` after its commit; without one
+        it appends the row and opens the window with `opened` after its commit. Counting only after the commit keeps a
+        rolled-back read out of the counts, as appending the row in the caller's transaction keeps it out of the
+        chain."""
+        validate_row(row)
+        key = read_key(row, query)
+        now = self._monotonic()
+        with self._lock:
+            found = self._open.get(key)
+            if found is None or found.first_seq is None or now - found.opened >= self.window:
+                return None
+            return found
+
+    def count(self, row: AuditRow, query: str = "", *, window: _Window | None = None) -> None:
+        """Count a repeated read after the caller's commit: in the open window of its key whose first row is stored,
+        else in `window` (the one `repeat_window` found) while that window ended but its `audit.repeat` row is not
+        written; else the read is admitted like a read over HTTP (its own row), so it is never lost."""
+        with self._lock:
+            found = self._open.get(read_key(row, query))
+            if found is None or found.first_seq is None:
+                found = window if window is not None and any(item is window for item in self._ended) else None
+            if found is not None:
+                found.repeats += 1
+                return
+        self.admit(row, query)
+
+    def opened(self, stored: StoredAudit, query: str = "") -> None:
+        """Open the window of a read whose first row the caller appended and committed (`repeat_window`); a window of
+        the same key that another writer opened meanwhile stays."""
+        key = read_key(stored.row, query)
+        now = self._monotonic()
+        with self._lock:
+            found = self._open.get(key)
+            if found is not None and now - found.opened < self.window:
+                return
+            if found is not None:
+                self._end(key, found)
+            window = self._open[key] = _Window(opened=now, first=stored.row, first_seq=stored.seq)
+            window.stored.set()
+            self._trim()
 
     def _end(self, key: Key, window: _Window) -> None:
         """End an open window (under the lock); one with repeats waits for its row in `_ended`."""

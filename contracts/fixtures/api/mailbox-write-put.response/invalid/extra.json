@@ -1,0 +1,7 @@
+{
+  "write": {
+    "business": true,
+    "confirm": false,
+    "sends": 3
+  }
+}

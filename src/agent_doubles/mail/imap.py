@@ -7,8 +7,11 @@ Supported commands and states:
   ``AUTHENTICATE XOAUTH2`` with an access token the provider double issued (`agent_doubles.mail.oauth`; ``NO
   [AUTHENTICATIONFAILED]`` for any other token, ``NO [CANNOT]`` for another mechanism);
 - authenticated: ``LIST reference pattern`` (reference ``""``; patterns with ``*`` and ``%``; the spam folder carries
-  ``\\Junk`` unless the account leaves it out), ``SELECT`` and ``EXAMINE`` (``[READ-ONLY]``);
-- selected: ``SEARCH``, ``FETCH``, ``UID SEARCH``, ``UID FETCH`` and ``CLOSE``.
+  ``\\Junk`` unless the account leaves it out, the special-use folders their flags), ``SELECT`` and ``EXAMINE``
+  (``[READ-ONLY]``), ``APPEND mailbox [(flags)] [date-time] literal`` (``[TRYCREATE]`` for an unknown folder);
+- selected: ``SEARCH``, ``FETCH``, ``UID SEARCH``, ``UID FETCH``, ``UID STORE`` (``FLAGS``, ``+FLAGS``, ``-FLAGS``,
+  each also ``.SILENT``; ``NO`` in a read-only selection), ``UID MOVE`` (RFC 6851: the moved messages leave the
+  selected folder with ``EXPUNGE`` responses; ``[TRYCREATE]`` for an unknown target) and ``CLOSE``.
 
 ``SEARCH`` keys: ``ALL``, ``FROM``/``TO``/``SUBJECT`` (substring of the header, without case), ``SINCE``/``BEFORE``/
 ``ON`` (arrival date, UTC), ``SENTSINCE``/``SENTBEFORE``/``SENTON`` (``Date`` header), ``SEEN``/``UNSEEN``,
@@ -34,15 +37,24 @@ from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
 
 from agent_doubles.mail.record import redacted
-from agent_doubles.mail.store import INBOX, SEEN, Account, Folder, MailStore, StoredMessage
+from agent_doubles.mail.store import (
+    GREETING_BYE,
+    GREETING_CLOSE,
+    INBOX,
+    SEEN,
+    Account,
+    Folder,
+    MailStore,
+    StoredMessage,
+)
 from agent_doubles.mail.tcp import Connection
 
 if TYPE_CHECKING:
     from agent_doubles.mail.record import Recorder
     from agent_doubles.mail.tcp import LineServer
 
-CAPABILITIES = "IMAP4rev1"
-MAX_LITERAL = 64 * 1024
+CAPABILITIES = "IMAP4rev1 MOVE"
+MAX_LITERAL = 10 * 1024 * 1024
 SYSTEM_FLAGS = "(\\Answered \\Flagged \\Deleted \\Seen \\Draft)"
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _LITERAL = re.compile(r"\{(\d+)\}$")
@@ -384,6 +396,12 @@ class IMAPConnection(Connection):
     # -- loop ------------------------------------------------------------------------------------------------------
 
     def serve(self) -> None:
+        greeting = self.store.imap_greeting
+        if greeting == GREETING_CLOSE:  # a server that closes before its greeting
+            return
+        if greeting == GREETING_BYE:  # a server that refuses the session in its greeting (RFC 9051 section 7.1.5)
+            self.untagged("BYE mail double refuses the session")
+            return
         self.untagged(f"OK [CAPABILITY {CAPABILITIES}] mail double ready")
         while not self.closing:
             segments = self.read_command()
@@ -609,12 +627,88 @@ class IMAPConnection(Connection):
             label += f"<{item.origin}>"
         return label.encode() + b" " + _literal(data)
 
+    def cmd_append(self, tag: str, args: list[Token]) -> Any:
+        self.need("authenticated")
+        if not 2 <= len(args) <= 4 or not isinstance(args[0], str) or not isinstance(args[-1], str):
+            raise Bad("invalid arguments")
+        middle = args[1:-1]
+        flags = middle.pop(0) if middle and isinstance(middle[0], list) else []
+        if len(middle) > 1 or not all(isinstance(flag, str) for flag in flags):
+            raise Bad("invalid arguments")
+        assert self.account is not None
+        body = {"mailbox": args[0], "flags": flags, "size": len(args[-1])}
+        folder = self.account.folder(args[0])
+        if folder is None:
+            self.complete(tag, "NO", "[TRYCREATE] Mailbox does not exist", "APPEND", body)
+            return body
+        with self.store.lock:
+            raw = str(args[-1]).encode("utf-8")
+            folder.append(raw, self.store.clock(), self.account.user, (), {str(flag) for flag in flags})
+        self.complete(tag, "OK", "APPEND completed", "APPEND", body)
+        return body
+
+    def _chosen(self, view: View, uids: Token) -> list[StoredMessage]:
+        wanted = parse_set(uids, view.folder.uidnext - 1)
+        with self.store.lock:
+            return [m for m in view.folder.messages[: view.known] if m.uid in wanted]
+
+    def cmd_store(self, tag: str, args: list[Token], *, uid: bool = False) -> Any:
+        self.need("authenticated")
+        view = self.selected()
+        command = "UID STORE" if uid else "STORE"
+        if not uid or len(args) != 3 or not isinstance(args[1], str) or not isinstance(args[2], list):
+            raise Bad("invalid arguments")
+        mode = args[1].upper()
+        silent = mode.endswith(".SILENT")
+        mode = mode.removesuffix(".SILENT")
+        if mode not in ("FLAGS", "+FLAGS", "-FLAGS") or not all(isinstance(flag, str) for flag in args[2]):
+            raise Bad("invalid arguments")
+        if view.readonly:
+            self.complete(tag, "NO", "Mailbox is read-only", command, args)
+            return args
+        flags = {str(flag) for flag in args[2]}
+        for message in self._chosen(view, args[0]):
+            with self.store.lock:
+                if mode == "FLAGS":
+                    message.flags = set(flags)
+                elif mode == "+FLAGS":
+                    message.flags |= flags
+                else:
+                    message.flags -= flags
+            if not silent:
+                number = view.folder.messages.index(message) + 1
+                self.write(
+                    b"* %d FETCH (" % number + self.fetch_items(message, [Item("UID"), Item("FLAGS")], view) + b")\r\n"
+                )
+        self.complete(tag, "OK", f"{command} completed", command, args)
+        return args
+
+    def cmd_move(self, tag: str, args: list[Token], *, uid: bool = False) -> Any:
+        self.need("authenticated")
+        view = self.selected()
+        command = "UID MOVE" if uid else "MOVE"
+        if not uid or len(args) != 2 or not isinstance(args[1], str):
+            raise Bad("invalid arguments")
+        assert self.account is not None
+        target = self.account.folder(args[1])
+        if target is None:
+            self.complete(tag, "NO", "[TRYCREATE] Mailbox does not exist", command, args)
+            return args
+        for message in self._chosen(view, args[0]):
+            with self.store.lock:
+                number = view.folder.take(message)
+                target.append(message.raw, message.internal_date, message.sender, message.recipients, message.flags)
+            view.known -= 1
+            self.untagged(f"{number} EXPUNGE")
+        self.complete(tag, "OK", f"{command} completed", command, args)
+        return args
+
     def cmd_uid(self, tag: str, args: list[Token]) -> Any:
-        if not args or not isinstance(args[0], str) or args[0].upper() not in ("SEARCH", "FETCH"):
+        commands = {"SEARCH": self.cmd_search, "FETCH": self.cmd_fetch, "STORE": self.cmd_store, "MOVE": self.cmd_move}
+        handler = commands.get(args[0].upper()) if args and isinstance(args[0], str) else None
+        if handler is None:
             raise Bad("unsupported UID command")
-        if args[0].upper() == "SEARCH":
-            return self.cmd_search(tag, args[1:], uid=True)
-        return self.cmd_fetch(tag, args[1:], uid=True)
+        return handler(tag, args[1:], uid=True)
 
 
 def _list_pattern(pattern: str, delimiter: str) -> re.Pattern[str]:

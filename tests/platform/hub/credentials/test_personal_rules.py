@@ -85,11 +85,10 @@ def test_records_of_workgroups_are_listed_with_the_general_record(desk: Desk) ->
     desk.hub.clock.advance(5)
     assert _put(desk, writer, wg, version=2, record_id=own).json() == {"version": 2}
     assert _mirror(desk, own) == [(wg,)]
-    # rule E-66: the upsert of the mirror replaced its time; the replaced one is kept in row_history (by the owner)
-    kept = history(desk.hub.pool, "personal_rules_use")
-    assert [(row[0], row[1], set(row[2]), row[3], row[4]) for row in kept] == [
-        ("update", {"credential_id": own}, {"set_at"}, "user", writer.id)
-    ]
+    # the upsert of the mirror set the same workgroup again with a new time only: `set_at` is a bump column
+    # (20261212095639_row_history_bumps, task 01a2699c), so row_history keeps no version; the new record version is in
+    # the credential's own history and the audit below
+    assert history(desk.hub.pool, "personal_rules_use") == []
     assert desk.audit("credential.put")[-1][5] == {"kind": KIND, "version": 2, "owner_kind": "user", "wg_id": wg}
     assert desk.audit("credential.put")[0][5] == {"kind": KIND, "version": 1, "owner_kind": "user"}
 

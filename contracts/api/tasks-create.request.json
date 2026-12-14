@@ -20,7 +20,7 @@
       "maxItems": 2
     },
     "placement": {
-      "description": "the chosen device and optionally one of its VMs, or automatic: the scheduler chooses and the workgroup default does not apply; absent: the workgroup default while it holds (ADR-075 section 6)",
+      "description": "a device and optionally one of its VMs, only from a platform operator and a preference the scheduler leaves when that device cannot take the task (rule E-78 point 6; anyone else 403 placement_forbidden), or automatic; absent: automatic as well (ADR-075 section 6 as changed)",
       "anyOf": [
         {
           "type": "object",

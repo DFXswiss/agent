@@ -77,11 +77,14 @@ PLATFORM_FILES = frozenset({"Makefile", ".coveragerc-platform", ".agent/ci.json"
 # label hide an older run of the same workflow (`src/agent_cli/pr_lifecycle.py`, with its tests in
 # `tests/test_pr_lifecycle.py`). When the owner's rule allowed no CI before Review 1 (ADR-902), the gate
 # that dispatches the light checks after a Review 1 comment and the cancellers of a newer commit came as new workflows
-# (`.github/workflows/ci-*.yml`, under the names the owner gave). These files may change; the rest of the legacy side
-# stays untouched.
+# (`.github/workflows/ci-*.yml`, under the names the owner gave); the owner's order of 11 December to cut the runs
+# per head made the six cancellers one workflow with one run per push (ADR-957; the six files are deleted). These files
+# may change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/workflows/ci-after-review-1.yml",
+        ".github/workflows/ci-cancel.yml",
+        ".github/workflows/ci-cancel-nothing.yml",
         ".github/workflows/ci-cancel-platform-pr-check.yml",
         ".github/workflows/ci-cancel-platform-runner.yml",
         ".github/workflows/ci-cancel-platform-static.yml",

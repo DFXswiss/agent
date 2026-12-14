@@ -23,6 +23,11 @@ from tests.platform.hub.outbox.support import Outbox, item
 NOT_CONTRACT = {"contract": False}
 NO_IDENTITY = {"github_identity": None, "triggered_by": None}
 """The identity fields of an `operation.*` audit detail of a registration without them (ADR-078 section 6)."""
+LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
+NO_CI = {"requested": False, "present": None, "review1": None}
+"""`label_ci` of a registration whose labels leave out `ci` (ADR-983)."""
+LABELS_UNTOUCHED = object()
+"""`request(label_ci=...)` not given: the facts a current runner names (`NO_CI` for a type that sets labels)."""
 
 
 def tag(name: str) -> str:
@@ -69,6 +74,7 @@ class Ops:
         error_code: str | None = None,
         operation: str | None = None,
         device: Actor | None = None,
+        label_ci: Json | object | None = LABELS_UNTOUCHED,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -88,6 +94,11 @@ class Ops:
         }
         if error_code is not None:
             body["error_code"] = error_code
+        if label_ci is LABELS_UNTOUCHED:
+            # a current runner names the facts of the label `ci` for every type that sets labels (ADR-983)
+            label_ci = dict(NO_CI) if op_type in LABEL_TYPES and local_check == "passed" else None
+        if label_ci is not None:
+            body["label_ci"] = label_ci
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:

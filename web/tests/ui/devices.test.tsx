@@ -10,12 +10,19 @@ import { createI18n } from '../../src/core/i18n';
 import type { Entry } from '../../src/core/log/entries';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { HubError } from '../../src/core/net/signedFetch';
-import type { HubDevice } from '../../src/core/org/devices';
+import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
 import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry, setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { CapacityBars } from '../../src/ui/screens/devices/Capacity';
-import { deviceListRows, DevicesScreen, POLL_MS, sameListRow } from '../../src/ui/screens/devices/DevicesScreen';
+import {
+  deviceListRows,
+  DevicesScreen,
+  POLL_MS,
+  RETIRED_SHOWN,
+  RetiredNotices,
+  sameListRow,
+} from '../../src/ui/screens/devices/DevicesScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount as mountWorld, names } from './org-world';
@@ -1552,6 +1559,91 @@ describe('unassign, unpair, rename', () => {
     expect(event.header).toMatchObject({ kind: 'device.profile', ref: dev2.id });
     fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.rename'));
     expect(screen.getByTestId('devices.rename.input')).toHaveValue('');
+  });
+});
+
+describe('retired devices (ADR-1006)', () => {
+  const RETIRED = {
+    at: '2026-12-12T10:15:30.123Z',
+    by: '01930003-0000-7000-8000-000000000009',
+    reason: 'Mac mini in office 2 is broken for good',
+  };
+
+  it('leaves a retired device out of the list and shows members who are no admins nothing of it', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[1] = hubRow(w.others.dev2.id, { retired: RETIRED });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.version')).toBeVisible());
+    expect(screen.getAllByTestId('devices.item').map((node) => node.dataset.device)).toEqual([w.others.dev1.id]);
+    expect(screen.queryByTestId('devices.retired')).toBeNull();
+  });
+
+  it('names each retired org device for an admin, with "Remove from the organization" through the unpair', async () => {
+    const { w, devices, pdev } = await deviceWorld({ private: true });
+    const dev2 = w.others.dev2;
+    label(w, dev2.id, 'Office Mac');
+    devices[1] = hubRow(dev2.id, { online: false, retired: RETIRED });
+    // a retired platform device is only left out: the root's decertification takes it out of the log
+    devices.push(hubRow(pdev.id, { kind: 'platform', online: false, retired: RETIRED }));
+    mount(w, at, `/o/${w.org}/devices`);
+    const notice = await screen.findByTestId('devices.retired');
+    expect(screen.getAllByTestId('devices.item').map((node) => node.dataset.device)).toEqual([w.others.dev1.id]);
+    const owed = within(notice).getAllByTestId('devices.retired.item');
+    expect(owed.map((node) => node.dataset.device)).toEqual([dev2.id]);
+    expect(within(owed[0]!).getByTestId('devices.retired.name')).toHaveTextContent('Office Mac');
+    expect(owed[0]).toHaveTextContent('Retired by the platform operator');
+    // the time relative, the exact time on demand
+    expect(within(owed[0]!).getByTestId('devices.retired.time')).toHaveAttribute('data-variant', 'relative');
+    expect(within(owed[0]!).getByTestId('devices.retired.reason')).toHaveTextContent(
+      'Reason: Mac mini in office 2 is broken for good',
+    );
+    const epoch = w.world.state.epoch('wg', w.world.defaultWg);
+    fireEvent.click(within(owed[0]!).getByTestId('devices.retired.remove'));
+    expect(screen.getByTestId('devices.unpair')).toHaveTextContent('Unpair Office Mac');
+    fireEvent.click(screen.getByTestId('devices.unpair.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('devices.unpair')).toBeNull());
+    // the remove batch with the rotation of everything the device could read
+    expect(w.world.state.member(dev2.id)).toBeNull();
+    expect(w.world.state.epoch('wg', w.world.defaultWg)).toBe(epoch + 1);
+    await waitFor(() => expect(screen.queryByTestId('devices.retired')).toBeNull());
+  });
+
+  it('names at most five at a time and counts the rest', () => {
+    const items = Array.from({ length: RETIRED_SHOWN + 2 }, (_, index) => ({
+      row: { id: `d${index}`, label: `Mac ${index}`, hub: null } as unknown as DeviceRow,
+      retired: RETIRED,
+    }));
+    const onRemove = vi.fn();
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <RetiredNotices items={items} onRemove={onRemove} />
+      </I18nProvider>,
+    );
+    const shown = screen.getAllByTestId('devices.retired.item');
+    expect(shown.map((node) => node.dataset.device)).toEqual(['d0', 'd1', 'd2', 'd3', 'd4']);
+    expect(screen.getByTestId('devices.retired.more')).toHaveTextContent(
+      'Further retired devices: 2. They appear here once these are removed.',
+    );
+    fireEvent.click(within(shown[4]!).getByTestId('devices.retired.remove'));
+    expect(onRemove).toHaveBeenCalledWith(items[4]!.row);
+    cleanup();
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <RetiredNotices items={items.slice(0, RETIRED_SHOWN)} onRemove={onRemove} />
+      </I18nProvider>,
+    );
+    expect(screen.getAllByTestId('devices.retired.item')).toHaveLength(RETIRED_SHOWN);
+    expect(screen.queryByTestId('devices.retired.more')).toBeNull();
+  });
+
+  it('says that there is no device when every device of the log is retired', async () => {
+    const { w, devices } = await deviceWorld();
+    devices[0] = hubRow(w.others.dev1.id, { online: false, retired: RETIRED });
+    devices[1] = hubRow(w.others.dev2.id, { online: false, retired: RETIRED });
+    mount(w, at, `/o/${w.org}/devices`);
+    expect(await screen.findByTestId('devices.empty')).toBeVisible();
+    expect(within(screen.getByTestId('devices.retired')).getAllByTestId('devices.retired.item')).toHaveLength(2);
+    expect(screen.queryAllByTestId('devices.item')).toHaveLength(0);
   });
 });
 

@@ -276,6 +276,57 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     assert audit_rows(keys.bill.meter.desk, "read.me.subscriptions.summary")
 
 
+def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys: Keys) -> None:
+    """ADR-091 section 3d as of 2026-12-12: a subscription with a block of the hub (`hub.access_limit` of kind
+    `blocked`, a `401`/`403`: it needs a new login) does not recover by a reset. It counts at now as on the page and is
+    left out of the preview after it, named per line (`held`), so the line reaches 100 % - before, it stayed at 0 % for
+    ever and the line stopped below 100 %."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    query = _scene(keys)
+    _operator(keys, writer.id)
+
+    def preview() -> Json:
+        response = _summary(writer, **query)
+        assert response.status_code == 200, response.text
+        found: Json = response.json()["general"]["preview"]["lines"][0]
+        assert found["category"] == "workspace"
+        return found
+
+    assert preview()["held"] == []
+    clock = meter.hub.clock()
+
+    def limit(key: str, kind: str, until: datetime | None) -> None:
+        meter.execute(
+            "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            new_id(),
+            key,
+            kind,
+            clock - timedelta(minutes=5),
+            until,
+            keys.org,
+            new_id(),
+            new_id(),
+            clock,
+        )
+
+    # limits of other kinds end: deferred for minutes, then used up for 3 hours - the pool's further record is not held
+    limit(POOL, "deferred", clock + timedelta(minutes=5))
+    assert preview()["held"] == []
+    limit(POOL, "exhausted", clock + timedelta(hours=3))
+    assert preview()["held"] == []
+    # refused: the pool's further record (not the primary one) by its own record ID
+    limit(POOL, "blocked", None)
+    assert preview()["held"] == [{"reason": "blocked", "count": 1}]
+    # and the writer's own subscription (the primary record) by the owner's key
+    limit(f"own:{writer.id}", "blocked", None)
+    found = preview()
+    assert found["held"] == [{"reason": "blocked", "count": 2}]
+    # the others recover to 100 % within the week
+    assert found["values"][-1] == 100.0
+
+
 def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: Keys) -> None:
     """`subscription_requests` of `GET /v1/me/attention/summary` counts, for the holder of the role `operator`, every
     token file of a granted organization that cannot be read (owner rule 2026-12-10: the hub counts it)."""

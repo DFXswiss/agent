@@ -101,6 +101,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,
+    # ADR-904 stage S4a: the user's switch of the laptop bridge and one release per workgroup it was ever released to
+    "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
@@ -125,6 +127,12 @@ BOUNDS: dict[str, str] = {
     "/v1/me/subscriptions/usage/hours": (
         "structural: one row per hour of a span of at most 92 days (at most 2209, SUB-HOURS), numbers only"
     ),
+    # WS-HOURS (ADR-896 section 8), agent_hub.subscriptions.tokens.answer
+    "/v1/orgs/{org}/usage/hours": (
+        "structural: one row per hour of a span of at most 92 days (at most 2209), one line per person of the"
+        " organization who used it in the span (the membership, complete by design like /v1/orgs/{org}) and per access"
+        " kind (closed list), each line the numbers of those hours"
+    ),
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
         " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"
@@ -146,6 +154,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
+    "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
+    "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
@@ -162,6 +172,16 @@ BOUNDS: dict[str, str] = {
         " the org"
     ),
     "/v1/orgs/{org}/catch-up": KEYS,
+    # ADR-906 section 1 (WM-02), agent_hub.workflows.store: the stored bounds, archived objects included
+    "/v1/orgs/{org}/workflows": "capped:200",  # STORED_WORKFLOWS, the query's LIMIT
+    # STORED_TRANSITIONS (400) and STORED_STATUSES (100) of one workflow: the stored ones stand in every write's lists
+    "/v1/orgs/{org}/workflows/{workflow}": "capped:400",
+    "/v1/orgs/{org}/resolutions": "capped:100",  # STORED_RESOLUTIONS, the query's LIMIT
+    "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
+    "/v1/orgs/{org}/topics/{topic}/work": ONE,
+    "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
+    # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/watchers": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     "/v1/orgs/{org}/devices": "paged",

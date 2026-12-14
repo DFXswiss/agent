@@ -15,6 +15,9 @@
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
+- `POST /v1/platform/devices/{device}/retire` (browser, `platform:operator`, feature `device_retirement`): retire a
+  device that will not return (`agent_hub.platform.retire`, ADR-1006); after a retirement that changed the device the
+  hint `decertified` to it and the signal `device.retired` (the device-failure sweep at once, then the scheduler);
 - `POST /v1/invites/lookup` (anon): lookup of platform and org invitations (`agent_hub.invites.lookup`).
 
 The request bodies are closed (`extra="forbid"`, strict types): an unknown field or a wrong type is
@@ -36,15 +39,16 @@ from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
-from agent_hub.auth.fields import B64u64
+from agent_hub.auth.fields import B64u64, Uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.features import DEVICE_RETIREMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
 from agent_hub.notifications.rules import Notification, publish_rows_async
-from agent_hub.platform import enrollments, fleet, invites, pause
+from agent_hub.platform import enrollments, fleet, invites, pause, retire
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.stream.publish import Audience, close_keys, publish
@@ -95,6 +99,14 @@ class PauseRequest(Closed):
 
     paused: bool
     reason: StrictStr | None = Field(default=None, min_length=1, max_length=pause.REASON_MAX, pattern=REASON_PATTERN)
+
+
+class RetireRequest(Closed):
+    """The operator's `reason` (the rule of the pause reason) and `confirm`, the path's device ID again
+    (`agent_hub.platform.retire`)."""
+
+    reason: StrictStr = Field(min_length=1, max_length=pause.REASON_MAX, pattern=REASON_PATTERN)
+    confirm: Uuid7
 
 
 class LookupRequest(Closed):
@@ -263,6 +275,34 @@ async def put_device_pause(
         # after commit: the waiting sessions of the device's workgroups may go there now
         signals.emit("device.pause", device_id=device_id)
     return answer
+
+
+@router.post(
+    "/v1/platform/devices/{device}/retire", auth="browser", right="platform:operator", feature=DEVICE_RETIREMENT
+)
+async def post_device_retire(
+    device: str, body: RetireRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    now = context.clock()
+    user = user_of(principal)
+    device_id = path_id(device)
+    root = context.config.platform_root_key
+    online = context.config.device_online_seconds
+    done = await in_transaction(
+        context,
+        lambda c: retire.retire(
+            c, user, device_id, reason=body.reason, confirm=body.confirm, root=root, now=now, online_seconds=online
+        ),
+    )
+    if done.answer["changed"]:
+        try:  # after commit: a failing fan-out must not turn a stored retirement into an error
+            publish(Audience(kind="device", id=device_id), "decertified", {})
+            for key_device in done.key_hints:  # the revoked DFX keys and their issuer, as `models.jobs.keys_pass`
+                publish(Audience(kind="device", id=key_device), "reconcile", {})
+        except Exception:
+            LOG.error("device retire: the hints could not be published", exc_info=True)
+        signals.emit("device.retired", device_id=device_id)
+    return done.answer
 
 
 @router.post("/v1/invites/lookup", auth="anon", right="anon")

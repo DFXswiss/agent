@@ -291,11 +291,64 @@ def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, accou
     assert (found["preview"]["from"], found["preview"]["until"]) == (preview["from"], preview["to"])
     assert found["preview"]["lines"][0]["milestones"] == preview["lines"][0]["milestones"]
     assert found["preview"]["lines"][1]["milestones"] == (preview["lines"][1]["milestones"] or [])
+    assert [line["held"] for line in found["preview"]["lines"]] == [line.get("held", []) for line in preview["lines"]]
     code, fable = tool.run("subscriptions", "history", "--range", "7d", "--fable")
     assert code == 0, fable
     assert state_of(hub).summary_queries[-1]["step"] == "1800"
     assert fable["lines"][0]["points"][0]["free_percent"] == ANSWER["fable"]["history"]["lines"][0]["values"][0]
     assert "preview" not in fable
+
+
+def test_the_subscriptions_that_do_not_recover_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub's `held` of a line (ADR-091 section 3d as of 2026-12-12) ends the category's line of `summary`, is its
+    `not_recovering`, and comes with the line of `history --preview`."""
+    seed(hub, account)
+    held = [{"reason": "blocked", "count": 3}, {"reason": "unknown_release", "count": 1}]
+    answer = json.loads(json.dumps(ANSWER))
+    for name in ("general", "fable"):
+        answer[name]["preview"]["lines"][0]["held"] = held
+    state_of(hub).summary = answer
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    workspace, view = found["categories"]
+    assert (workspace["category"], workspace["not_recovering"], view["not_recovering"]) == ("workspace", held, [])
+    assert found["lines"][0].endswith(
+        ", not recovering without an action (left out of the preview): 3 refused by the provider (a new login),"
+        " 1 not usable without a known end"
+    )
+    assert "not recovering" not in found["lines"][1]
+    code, found = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, found
+    assert [line["held"] for line in found["preview"]["lines"]] == [held, []]
+    # an older hub names no `held`: none, in `summary` and in `history --preview`
+    for name in ("general", "fable"):
+        for line in answer[name]["preview"]["lines"]:
+            del line["held"]
+    state_of(hub).summary = answer
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert [category["not_recovering"] for category in found["categories"]] == [[], []]
+    code, found = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, found
+    assert [line["held"] for line in found["preview"]["lines"]] == [[], []]
+
+
+def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
+    """A reason of a newer hub without a text of the tool is printed as the hub names it, never dropped."""
+    section: Json = {
+        "category": "workspace",
+        "subscriptions": [],
+        "counted": 0,
+        "usable": 0,
+        "headline": None,
+        "next_release": None,
+        "unverifiable": 0,
+    }
+    held = [{"reason": "blocked", "count": 1}, {"reason": "some_new_reason", "count": 2}]
+    assert subsummary._sentence(section, [], held) == (
+        "DFX Workspace: 0 subscriptions, no figure, not recovering without an action (left out of the preview):"
+        " 1 refused by the provider (a new login), 2 some_new_reason"
+    )
 
 
 def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub: HubFake, account: User) -> None:
@@ -323,6 +376,18 @@ def test_a_line_without_a_figure_or_a_time_it_is_free_again() -> None:
     }
     marks = [{"mark": mark, "at": None} for mark in (50, 75, 100)]
     assert subsummary._sentence(section, marks) == "DFX Workspace: 0 subscriptions, no figure"
+    # the subscriptions that do not recover without an action end the line (the hub's `held`, ADR-091 section 3d)
+    held = [{"reason": "blocked", "count": 3}, {"reason": "unknown_release", "count": 1}]
+    assert subsummary._sentence(section, marks, held) == (
+        "DFX Workspace: 0 subscriptions, no figure, not recovering without an action (left out of the preview):"
+        " 3 refused by the provider (a new login), 1 not usable without a known end"
+    )
+    variant: Json = {"preview": {"lines": [{"category": "workspace", "held": held}, {"category": "view"}]}}
+    assert (subsummary._held(variant, "workspace"), subsummary._held(variant, "view")) == (held, [])
+    # a variant without a preview, or a preview without lines: no milestones and none held, never an error
+    bares: list[Json] = [{}, {"preview": {}}]
+    for bare in bares:
+        assert (subsummary._held(bare, "workspace"), subsummary._milestones(bare, "workspace")) == ([], [])
 
 
 def test_the_entries_without_a_name_or_with_their_address() -> None:

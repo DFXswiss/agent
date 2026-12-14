@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/read.me.host.json",
+  "title": "audit detail read.me.host",
+  "description": "detail of audit rows with action read.me.host: GET /v1/me/host (ADR-904 section 4); no fields.",
+  "type": "object",
+  "additionalProperties": false
+}

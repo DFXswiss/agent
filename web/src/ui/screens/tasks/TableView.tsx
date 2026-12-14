@@ -40,7 +40,7 @@ import {
   withLabelChanges,
   withValue,
 } from '../../../core/tasks/fields';
-import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
+import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
 import { PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
@@ -83,7 +83,8 @@ import {
   type Urgency,
   URGENCIES,
 } from '../../../core/tasks/tickets';
-import { NONE } from '../../../core/tasks/filters';
+import { selectCountsSignature } from '../../../core/tasks/counts';
+import { hubDecides, NONE } from '../../../core/tasks/filters';
 import { COLUMN_TITLE_MAX, columnTitle } from '../../../core/tasks/views';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
@@ -108,7 +109,9 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
-import { type GroupProps, GroupHeader } from './Grouping';
+import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import { useOpenerPulls } from './usePeopleCounts';
+import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
@@ -140,9 +143,9 @@ export interface TableViewProps {
   readonly org: string;
   readonly orgs: readonly string[];
   readonly wgs: readonly string[];
-  /** The hub list key (the dashboard's filters and, where it exists, the hub order of the sort). */
+  /** The hub list key (the dashboard's filters, "My tasks" among them, and, where it exists, the hub order of the
+   * sort). */
   readonly listKey: string | null;
-  readonly mine: string | null;
   /** The dashboard's search: the title column's header shows and sets it (the field above is hidden meanwhile). */
   readonly search: string;
   readonly onSearch: (search: string) => void;
@@ -966,7 +969,7 @@ function Resizer({ width, onWidth }: { readonly width: number; readonly onWidth:
 }
 
 export function TableView(props: TableViewProps) {
-  const { org, orgs, wgs, listKey, mine, search, githubOrg, githubRepo, config, onConfig, fields } = props;
+  const { org, orgs, wgs, listKey, search, githubOrg, githubRepo, config, onConfig, fields } = props;
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
   const directories = useDirectories(orgs);
@@ -998,13 +1001,12 @@ export function TableView(props: TableViewProps) {
       org,
       wgs: listWgs,
       state: listKey,
-      mine,
       search,
       githubOrg,
       githubRepo,
       columns: JSON.parse(filtersKey) as ColumnFilter[],
     }),
-    [org, listWgs, listKey, mine, search, githubOrg, githubRepo, filtersKey],
+    [org, listWgs, listKey, search, githubOrg, githubRepo, filtersKey],
   );
   const view = useStore(
     useMemo(() => selectOverview(query), [query]),
@@ -1014,6 +1016,19 @@ export function TableView(props: TableViewProps) {
     void loadOverview(app.tasks, query.wgs, query.state);
   }, [app, query.wgs, query.state]);
   useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
+  // a list only the hub can fill ("My tasks", a list by overview: `hubDecides`) loads again when a row of its
+  // workgroups appears or changes its state, status, urgency or person, as the list and the board do (`TaskTable`)
+  const selectSignature = useMemo(
+    () => selectCountsSignature(hubDecides(listKey) ? listWgs.join(',') : ''),
+    [listKey, listWgs],
+  );
+  const signature = useStore(selectSignature, app.store);
+  const seenSignature = useRef(signature);
+  useEffect(() => {
+    if (signature === seenSignature.current) return;
+    seenSignature.current = signature;
+    void loadOverview(app.tasks, listWgs, listKey, true);
+  }, [app, listWgs, listKey, signature]);
   const columnsKey = shownColumns(config, fields).join(',');
   const columns = useMemo(() => (columnsKey === '' ? [] : columnsKey.split(',')), [columnsKey]);
   // the sealed values of every merged row: titles and task.meta, task.fields (bounded pages per workgroup, then each
@@ -1121,8 +1136,11 @@ export function TableView(props: TableViewProps) {
     useMemo(() => (groupBy === null ? noGroupKeys : selectGroupKeys(filtered, groupBy)), [groupBy, filtered]),
     app.store,
   );
-  const groups =
-    group === null ? null : groupRows(filtered, group.by, (row) => groupKeys.get(row.task_id)!, group.name);
+  useOpenerPulls(filtered, groupBy === PERSON);
+  const keyOf = (row: TaskRow) => groupKeys.get(row.task_id)!;
+  const groups = group === null ? null : arranged(groupRows(filtered, group.by, keyOf, group.name), group);
+  // by person: the tasks no group takes (their opener can never be known) are named above the table
+  const unresolved = group === null ? [] : ungrouped(filtered, keyOf);
   // the entries in the order shown – one per group and task (a task with two labels is two entries), collapsed groups
   // have none – and the window of them rendered
   const entries = (
@@ -1291,6 +1309,7 @@ export function TableView(props: TableViewProps) {
           {t('tasks.loading')}
         </p>
       )}
+      <UnresolvedOpeners rows={unresolved} />
       {/* positioned: visually hidden labels of an editor (`sr-only`, absolute) stay inside the scrolling frame */}
       <div className="relative w-full overflow-x-auto rounded border border-gray-200" data-testid="table.frame">
         <table className="table-fixed border-collapse text-sm" style={{ width: total }} data-testid="table.grid">
@@ -1381,6 +1400,8 @@ export function TableView(props: TableViewProps) {
                         count={members.length}
                         collapsed={collapsed}
                         onToggle={() => group!.onToggle(key)}
+                        person={group!.people?.counts.get(key) ?? null}
+                        shown={openRows(members)}
                       />
                     </th>
                   </tr>

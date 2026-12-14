@@ -100,6 +100,16 @@ FIRST_MESSAGE = (
 """The orchestrator's main session started without a prompt and waits in its terminal (`prompt_delivering` without a
 prompt on its way, KONZEPT E-56): its orchestrator cannot be connected before it runs, and only a prompt of the web
 client makes it run (`inbound._first_prompt`)."""
+RECONNECTING = (
+    "Your orchestrator is reconnecting after a change of its machine, so your message was not passed on. Please send"
+    " it again in a moment."
+    "\n\n"
+    "Dein Orchestrator verbindet sich nach einem Wechsel seiner Maschine neu, deshalb wurde deine Nachricht nicht"
+    " weitergegeben. Bitte sende sie gleich noch einmal."
+)
+"""The hub names the pairing of the session's row `active` with its claim `missing` in the session's VM (its own
+measurement, `pairing.claim`), and the guest has no claimed orchestrator (`state_conflict` without a cause, or
+`not_found`): after a VM switch the hub restores the claim in the new VM (`inbound._unclaimed`)."""
 NOTICE = (
     "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"
     " confidential content here."
@@ -170,6 +180,7 @@ ALL = (
     NOT_CONNECTED,
     NOT_APPROVED,
     FIRST_MESSAGE,
+    RECONNECTING,
     NOTICE,
     MAY_NOT_HAVE_ARRIVED,
     NOT_DELIVERED,

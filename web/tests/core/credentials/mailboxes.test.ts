@@ -41,6 +41,10 @@ describe('bodies', () => {
     expect(validBody('mailbox', full)).toBe(true);
     expect(isMailboxBody(MAILBOX)).toBe(true);
     expect(isMailboxBody(body({ use: { wgs: [WG, WG] } }))).toBe(true); // the contract allows a repeated one
+    // ADR-904 stage S2a: the SMTP server of mail.send, set with the agent tool, keeps the record verifiable
+    const smtp = body({ smtp_host: 'smtp.example.com', smtp_port: 465, smtp_saves_sent: true });
+    expect(isMailboxBody(smtp)).toBe(true);
+    expect(validBody('mailbox', smtp)).toBe(true);
     for (const bad of [
       { name: '' },
       { name: 'Upper' },
@@ -53,6 +57,10 @@ describe('bodies', () => {
       { use: [] },
       { imap_port: 0 },
       { email: 'no' },
+      { smtp_host: 'smtp example' },
+      { smtp_host: 1 },
+      { smtp_port: 0 },
+      { smtp_saves_sent: 'yes' },
     ])
       expect(isMailboxBody(body(bad))).toBe(false);
     expect(
@@ -85,6 +93,12 @@ describe('bodies', () => {
     ])
       expect(isMailboxBody({ ...providerBody(), oauth: { ...OAUTH, ...bad } })).toBe(false);
     expect(isMailboxBody({ ...providerBody(), oauth: 'x' })).toBe(false);
+  });
+
+  it('names no SMTP server with the provider own sign-in (ADR-904 S2a after S2c)', () => {
+    expect(isMailboxBody({ ...providerBody(), smtp_host: 'smtp.example.com', smtp_port: 465 })).toBe(false);
+    expect(isMailboxBody({ ...providerBody(), smtp_port: 465 })).toBe(false);
+    expect(isMailboxBody({ ...providerBody(), smtp_saves_sent: true })).toBe(false);
   });
 
   it('allows the check of a given mailbox', () => {

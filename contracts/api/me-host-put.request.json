@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-host-put.request.json",
+  "title": "PUT /v1/me/host request",
+  "description": "Body of PUT /v1/me/host (03-api.md section 4.1, ADR-904 section 4): the owner's agent tool switches the laptop bridge on or off; off ends every open request of the owner at once.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}

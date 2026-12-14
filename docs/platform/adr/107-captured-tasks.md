@@ -174,7 +174,7 @@ accepted this reading with the addendum; one setting turns it (point 3).
 - `assignee_id` exists since `0044_captured_tasks` but stays null unless `POST /v1/tasks` names it. Only the
   registration of `person.request` (ADR-351) always sets it.
 - Every list answers every task of the readable workgroups unless a filter is chosen: `task list`, `task overview`
-  (`--mine` filters by owner, in the client), `pr list --wg|--task|--org`, the web lists and the start page's counters,
+  (`--mine` filtered by owner, in the client, then; since 2026-12-11 the hub's `mine=1`, point 6 below), `pr list --wg|--task|--org`, the web lists and the start page's counters,
   and the session tool `list_tasks`. An orchestrator working from such a list acted on another person's tasks and pull
   requests.
 
@@ -232,8 +232,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
    that option gains `all` and is added to `status --attention`, `status --overview`, `pr list` and the twins of the
    list "By person", `agents people` and `agents list` (`src/agent_platform/mainagents.py`), which also gain `--wg`
    (no second option).
-   Without it the hub's agent default applies (point 3) and the answer names it. `--mine` (owner) stays a filter of
-   its own, and so does its web counterpart, the checkbox `tasks.filter.mine` of the task overview. Web: the task
+   Without it the hub's agent default applies (point 3) and the answer names it. `--mine` (the tasks the person created or
+   is assigned to, the hub's filter `mine=1`, contracts/changes/MY-TASKS.md; before: the owner alone, filtered in
+   the client) stays a filter of its own, and so does its web counterpart, the switch "All tasks | My tasks"
+   (`tasks.whose`; before: the checkbox `tasks.filter.mine`) of the task overview. Web: the task
    lists, the overview, the start page and the pull-request list show the person filter with "Everyone", "Me",
    "Nobody" and the members; without a choice they show the stored view (point 8). That filter is the existing person
    select of `TicketFilters` (`web/src/ui/screens/tasks/TicketFilters.tsx`, today "any", "none" and the members),
@@ -393,8 +395,22 @@ The rest of point 4 and point 9 are unchanged.
 
 ### Amendment (2026-12-07, ADR-608)
 Point 9, bullet "Live state on request": since
-[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr list` and `pr show` show by default the
-merge state the platform keeps for a link (`watch`) while the hub calls it current, and read a link through a device
-only when its state is not current, with `--fresh`, and for `pr show` of a kept `conflict`; a link with an outcome is
-never read. "`pr show` keeps it by default" holds only for those reads. When point 9 is built, its `--status` is the
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr show` shows by default the merge state
+the platform keeps for a link (`watch`) while the hub calls it current, and reads a link through a device only when
+its state is not current, with `--fresh`, and for a kept `conflict`; since PR-LIST-OPEN (2026-12-12,
+contracts/changes/PR-LIST-OPEN.md) `pr list` lists the open links and reads through a device only with `--fresh`,
+printing a kept state that is not current as it is with `state_current: false`; a link with an outcome is never
+read. "`pr show` keeps it by default" holds only for those reads. When point 9 is built, its `--status` is the
 read of `--fresh`, which already exists; the rest of point 9 is unchanged.
+
+### Amendment (2026-12-11, ADR-906 §1, work package WM-02)
+
+The three status codes of section 1 stay what they are for every reader and writer - the column `task.status`, the
+field `status` of `PUT /v1/tasks/{task}/fields`, the filter `status` of the lists and `by_status` of the counters -
+and are, with work management ([ADR-906](906-work-management.md) §1), the **category** of a task's status: a status
+is an entry of the workflow of the task's topic, and writing a status code moves the task to the default status of
+that category. Under the built-in default workflow, which every task without a topic and every topic without an own
+workflow uses, the statuses are the three categories and every statement of this ADR holds unchanged. The fields
+route of section 5 takes two more fields while the feature `work_management` is on, `status_id` and `resolution_id`
+(03-api.md §4.6.7); in a topic with an own workflow a status change can be refused (`409 conflict`). Closed ⇔
+`completed` is unchanged: entering a completed status closes the task, leaving it reopens the task without an agent.

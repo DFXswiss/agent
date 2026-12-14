@@ -25,6 +25,7 @@ import { backgroundJobs, JobRunner, type JobRegistration } from '../jobs';
 import { INTERVAL_MS } from '../jobs/catch-up';
 import { applyFrame } from '../net/frames';
 import { connectLive, type LiveConnection, type LiveWiring } from '../net/live';
+import type { LiveShare } from '../net/shared';
 import { hostOf, HubError, RENEW_BEFORE_MS, type Session, type SessionNotice, SignedClient } from '../net/signedFetch';
 import type { Persist, StoredSession } from '../persist';
 import type { DeviceKeys } from '../persist/device-key';
@@ -89,6 +90,8 @@ export interface AppSessionDeps {
   readonly jobs?: readonly JobRegistration[];
   /** Starts the live channel (default `connectLive`). */
   readonly live?: (wiring: LiveWiring) => Promise<LiveConnection>;
+  /** The browser profile's sharing of the live stream among its tabs (`core/net/shared.ts`; absent: each tab its own). */
+  readonly share?: LiveShare | null;
   /** Timer of the `interval` trigger (default `setInterval`/`clearInterval`). */
   readonly timer?: {
     readonly start: (tick: () => void, ms: number) => unknown;
@@ -479,19 +482,24 @@ export class AppSession {
     if (userId !== null) this.prefs.setLastOrg(userId, org);
   }
 
-  /** Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5). */
+  /**
+   * Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5). The channel of the
+   * org before is stopped first; only then does the new one start, so a switch never holds two streams.
+   */
   activate(org: string): void {
     setActiveOrg(this.store, org);
     if (this.#live?.org === org || this.store.getState().session.phase !== 'unlocked') return;
-    this.#stopLive();
+    const stopped = this.#stopLive();
     const start = this.#deps.live ?? connectLive;
-    const connection = start({
+    const wiring: LiveWiring = {
       store: this.store,
       client: this.client,
       runner: this.#jobs(),
       reader: this.#reader!,
       persist: this.#deps.persist,
       org,
+      share: this.#deps.share ?? null,
+      user: this.userId!,
       ...(this.#browsers !== null && {
         browsers: this.#browsers.sessions(org),
         browserKbps: this.#browsers.kbps(org),
@@ -503,7 +511,8 @@ export class AppSession {
         // the bulk events of the open views were not pulled after `resync`: they read their newest page
         if (type === 'resync') refreshShown(this.store);
       },
-    }).catch(() => null);
+    };
+    const connection = stopped.then(() => start(wiring)).catch(() => null);
     this.#live = { org, connection };
     this.rememberOrg(org);
   }
@@ -581,10 +590,11 @@ export class AppSession {
     };
   }
 
-  #stopLive(): void {
+  /** Stops the live channel; settles once it stopped (at once without one). */
+  #stopLive(): Promise<void> {
     const live = this.#live;
     this.#live = null;
-    void live?.connection.then((connection) => connection?.stop());
+    return live === null ? Promise.resolve() : live.connection.then((connection) => connection?.stop());
   }
 
   /** What the task flows need (`core/tasks`): store, client, the log job and the event reader of this session. */
@@ -639,7 +649,7 @@ export class AppSession {
     if (this.#interval !== null) this.#timer.stop(this.#interval);
     this.#interval = null;
     this.#keep(false);
-    this.#stopLive();
+    void this.#stopLive();
     this.#runner?.stop();
     this.#runner = null;
     this.#reader = null;

@@ -22,8 +22,11 @@
   keeps that model as a required model on its device, which drops a listed binding
   (`agent_runner.prompts.resume.requested`, also after a resume). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
-    was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
-    for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
+    was created, **on any device** (a session still `stopping` is never resumed from); a session that ended before
+    it ever worked with a reason meaning no agent ran in it - refused for lack of capacity (KOR-14), ended for the
+    task's chosen model (`model_outdated`, ADR-641 section 2 as amended) or moved off a failed device while it still
+    started (`device_failed`) - is skipped: the session before it counts, none for a new task
+    (`agent_hub.sessions.derive.ran_no_agent_sql`, also `agent_hub.contexts.start_failures.refused`);
   - `context`: the newest complete context checkpoint of the task's main sessions `{object_id, session_id,
     created_at, size}` (`agent_hub.contexts.store.newest`) - for the successor of a session lost with its device the
     checkpoint the hub pinned at the move while it is complete (`session.restore_object`, ADR-087 section 3) -, from
@@ -39,7 +42,8 @@
     `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
     restores none of their checkpoints, cached ones included.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
-  workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
+  workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
+  subagent has none) and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM.
@@ -61,8 +65,9 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
-- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` and while its mark `release_requested` is open
-  and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` - or, whatever the gate says, for a request of
+  the queue rule of ADR-953 (`agent_hub.capacity.marks.QUEUE_MARK_SQL`) - and while its mark `release_requested` is
+  open and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
   moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
@@ -92,8 +97,9 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
+from agent_hub.scheduler import load
 from agent_hub.sessions import controls, prompts
-from agent_hub.sessions.derive import STOPPING
+from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
 """The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
@@ -124,8 +130,7 @@ def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | 
         "SELECT p.id, p.ended_at IS NOT NULL AND p.ended_at <= s.created_at"
         " FROM hub.session s JOIN hub.session p ON p.task_id = s.task_id AND p.depth = 0"
         " AND (p.created_at, p.id) < (s.created_at, s.id) WHERE s.id = %s AND s.task_id = %s"
-        " AND (p.first_working_at IS NOT NULL OR p.state <> 'failed' OR p.state_reason <> 'capacity_exhausted')"
-        " ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
+        f" AND NOT {ran_no_agent_sql('p')} ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
         (session_id, task_id),
     ).fetchone()
     return str(row[0]) if row is not None and row[1] else None
@@ -165,11 +170,12 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
-    """`release` of each main session the hub asks to release (behind the gate), and the main sessions whose prompts
-    the hub holds back for a move (module docstring; with the gate off only one `stopping` for a move,
-    `marks.held`)."""
+    """`release` of each main session the hub asks to release (behind the gate; with the gate off only the move of a
+    task whose work VM start is stuck, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
+    sessions whose prompts the hub holds back for a move (module docstring; with the gate off only one `stopping` for a
+    move, `marks.held`)."""
     ids = [item["session_id"] for item in mains]
-    releases = marks.listing(request.connection, ids) if request.config.capacity_move else {}
+    releases = marks.listing(request.connection, ids, gate=request.config.capacity_move)
     for item in mains:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]
@@ -201,7 +207,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
     if row[18]:
         # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
         item["vm_dedicated"] = True
-    elif row[10] is not None:
+    elif row[10] is not None and load.task_pin(request.connection, row[1]) is not None:
+        # only an operator's stored choice counts (rule E-78 point 6, `load.task_pin`)
         item["vm_id_pref"] = row[10]
     if row[13]:
         item["task_closed"] = True

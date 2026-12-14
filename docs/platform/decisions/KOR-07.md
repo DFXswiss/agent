@@ -24,6 +24,8 @@ agent-core `docs/platform/decisions/KOR-07.md`; the contract change is `contract
    forwarded read; neither path has a rate limit (the controller only caps concurrent forwarded reads per session).
    A session can therefore grow its own audit trail by calling in a loop; auditing every read is what 03-api.md
    section 8 asks for, so no read is dropped. A per-session read rate limit is left as an open risk (ATS/PFM).
+   Update (ADR-063 §3 addendum, 2026-12-12): identical reads within 300 s are counted in one `audit.repeat` row
+   instead of a row each, so a loop of identical reads no longer grows the audit trail row by row.
 4. **Runner pings** (`subagent.finished`, `operation.finished`) are now sent as outbox audit `ping.delivered` too
    (supersedes RUN-14 "recorded locally only"); the hub accepts them without a `session_ping` row.
 5. **Refused credential records are audited** (supersedes RUN-09 items 10/24): `runner.inbound_rejected`, source

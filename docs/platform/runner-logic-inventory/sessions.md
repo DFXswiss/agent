@@ -395,11 +395,11 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - adr538: P3
 - risk: low
 
-### SE-22  How much of a tool call, output or patch is kept in an event
+### SE-22  How much of a tool call or output is kept in an event
 - where: `src/agent_runner/sessions/clip.py` `cap`, `clip`
 - names: agent_runner.sessions.clip:cap, agent_runner.sessions.clip:clip, agent_runner.sessions.clip:FIELD_CAP, agent_runner.sessions.clip:MAX_BODY, agent_runner.sessions.clip:CAPPED, agent_runner.sessions.clip:FIELDS
 - kind: threshold, policy-check
-- decides: that tool input, result and file patches keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound.
+- decides: that tool input and result keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound. Not part of this item: the reduction of a `session.tool` or `session.file` record to metadata before the cap (`agent_guest.contentfree`, owner decision of 2026-12-12), which is the contract's form of the record, applied alike by every guest and runner of the release - a file change has no patch to cap.
 - inputs: the guest record, constants of the installed code.
 - hub knows today: nothing (the content is sealed).
 - two devices differ: the task history shows more or less of the same action depending on the device release.
@@ -544,7 +544,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - kind: admit, policy-check, local-state, threshold
 - decides: whether a main session can leave this device now without losing work, and from then on refuses new calls and operations of the leaving sessions.
 - inputs: the hub's request (`within_s`, `cut`, `prompt_event_id`), its own locks, running calls, jobs and browser actions, open operations, the turn it saw begin (memory), attach counts (memory), the device clock since it first read the request.
-- hub knows today: the hub decides the move and asks (`capacity_move`); it gets the outcome (`session_release`, `src/agent_hub/outbox/handlers_release.py`) but not the reason of a `busy`.
+- hub knows today: the hub decides the move and asks (`capacity_move`, or `queue_move` for the move of a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s), ADR-953 decision 4: the device answers either alike, `release.answers`); it gets the outcome (`session_release`, `src/agent_hub/outbox/handlers_release.py`) but not the reason of a `busy`.
 - two devices differ: none in policy as long as the list of SE-34 is equal; after a daemon restart the turn is unknown and every cut answers `busy` until the next turn.
 - verdict: stays
 - why: only the device can look, in one step and under its own locks, whether something runs in its VMs right now; it is a last-line interlock on a hub instruction that refuses loudly (`busy`) and reports. The reason of the refusal should be reported to the hub as well (today it is only a log line).

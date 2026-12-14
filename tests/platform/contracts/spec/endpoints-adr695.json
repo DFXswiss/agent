@@ -1,14 +1,24 @@
 {
-  "description": "Endpoints added by ADR-695 (contracts/changes/ADR-695.md): the auto-merge switch of a workgroup with its merge account (03-api.md section 4.5) and the auto-merge setting of a pull-request link (03-api.md section 4.6).",
+  "description": "Endpoints added by ADR-695 (contracts/changes/ADR-695.md): the auto-merge switch of a workgroup with its merge account (03-api.md section 4.5), the auto-merge setting of a pull-request link (03-api.md section 4.6) and the attempts the hub no longer awaits (03-api.md section 6.1).",
   "rights": [
     "wg:read",
     "wg:write",
-    "org:admin"
+    "org:admin",
+    "device:wg"
   ],
   "auth": [
-    "browser"
+    "browser",
+    "device"
   ],
   "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/auto-merge-attempts",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
     {
       "method": "GET",
       "path": "/v1/workgroups/{wg}/auto-merge",

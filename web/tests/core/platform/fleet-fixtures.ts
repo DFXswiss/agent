@@ -64,6 +64,22 @@ export function deviceJson(extra: Record<string, unknown> = {}): Record<string, 
 /** The hub's `summary` of a platform. */
 export const FLEET_SUMMARY = { devices: 2, online: 2, vms: 8, memory_alarms: 0 };
 
+/** The platform operator who retired a device in the fixtures. */
+export const OPERATOR_ID = '01930003-0000-7000-8000-000000000009';
+
+/** The answer of `POST /v1/platform/devices/{device}/retire` for an org device (ADR-1006 C2), with `extra` over it. */
+export function retiredJson(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    device_id: DEVICE,
+    changed: true,
+    retired: { at: '2026-12-12T10:15:30.123Z', by: OPERATOR_ID, reason: 'broken for good' },
+    kind: 'org',
+    owner_org: ORG,
+    owed: { platform_decertify: false, org_removal: [ORG] },
+    ...extra,
+  };
+}
+
 export function vmJson(id: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     vm_id: id,

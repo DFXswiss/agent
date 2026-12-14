@@ -102,6 +102,8 @@ class FakeBot:
     sent: list[tuple[int, str]] = field(default_factory=list)
     modes: list[str | None] = field(default_factory=list)
     """The `parse_mode` of every text in `sent` (None: plain text)."""
+    replies: list[Json | None] = field(default_factory=list)
+    """The `reply_parameters` of every text in `sent` (None: a text that replies to no message)."""
     actions: list[tuple[int, str]] = field(default_factory=list)
     """Every `sendChatAction` Telegram took: `(chat_id, action)`."""
     reactions: list[tuple[int, int, str | None]] = field(default_factory=list)
@@ -201,6 +203,7 @@ def _send_message(found: FakeBot, params: Json) -> httpx.Response:
         return refusal(400, "Bad Request: message is too long")
     found.sent.append((params["chat_id"], text))
     found.modes.append(params.get("parse_mode"))
+    found.replies.append(params.get("reply_parameters"))
     return ok({"message_id": len(found.sent), "chat": {"id": params["chat_id"]}})
 
 
@@ -383,12 +386,23 @@ def world() -> World:
 REQUESTED_AT = "2026-11-25T10:00:00.000Z"
 
 
-def connection(sid: str = MAIN, *, requested: bool = False, pairing: str | None = None, state: str = "open") -> Json:
+def connection(
+    sid: str = MAIN,
+    *,
+    requested: bool = False,
+    pairing: str | None = None,
+    state: str = "open",
+    claim: str | None = None,
+    legacy: bool = False,
+) -> Json:
     """The hub's answer of `GET /v1/device/sessions/{id}/orchestrator` (`device_view`): whether a request of the owner's
-    browser waits for keys, and the session's live pairing (`pairing`: its ID, None for none)."""
-    live = None
+    browser waits for keys, and the session's live pairing (`pairing`: its ID, None for none) with the hub's stored
+    `claim` in the session's VM (`legacy`: a hub before that field, which names none)."""
+    live: Json | None = None
     if pairing is not None:
         live = {"pairing_id": pairing, "state": state, "expires_at": REQUESTED_AT, "handover": None}
+        if not legacy:
+            live["claim"] = claim
     return {
         "session_id": sid,
         "user_id": ALICE,

@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "wg_id": "0193002d-0000-7000-8000-000000000010",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+      "sealed": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCw",
+      "task_id": "0193002d-0000-7000-8000-000000000020",
+      "origin": "user:0193002d-0000-7000-8000-000000000030",
+      "session_id": "0193002d-0000-7000-8000-000000000030",
+      "session_state": "stopped",
+      "state": "merged",
+      "told_key": null,
+      "checked_at": "2026-12-04T10:00:00.000Z",
+      "auto_merge": {
+        "identity_id": "",
+        "protected_paths": [
+          ".github/workflows/**",
+          "src/agent_hub/automerge/**"
+        ],
+        "release_bases": [
+          "staging",
+          "main"
+        ],
+        "checks": [],
+        "attempt": null,
+        "pending_attempt": {
+          "id": "0193002d-0000-7000-8000-000000000070"
+        }
+      }
+    }
+  ],
+  "notices": []
+}

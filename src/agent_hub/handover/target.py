@@ -46,7 +46,6 @@ import psycopg
 from agent_hub.capacity import room as capacity_room
 from agent_hub.device.access import DeviceView
 from agent_hub.device.features import CI_CHECKS
-from agent_hub.placement import service as placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Capacity
 from agent_hub.sessions.taskstate import TaskRow
@@ -113,12 +112,11 @@ def _with_room(
 def _hint_inputs(
     connection: Connection, wg_id: str, source: load.Source, now: datetime, online_seconds: int
 ) -> load.Inputs:
-    """The candidates `load.elsewhere` gives a task of the workgroup without a task of its own: the workgroup's
-    default placement as the pin (a new task takes it, `agent_hub.placement.service.for_new_task`), the source and
-    every device of another organization for an organization's own source left out, and a device assigned only
-    through the organization left out too - it needs the wrap of the task owner's credential key, which only a task
-    names (`load.with_owner`)."""
-    found = load.inputs(connection, wg_id, now, online_seconds, pin=placement.default(connection, UUID(wg_id)))
+    """The candidates `load.elsewhere` gives a task of the workgroup without a task of its own: no chosen device (a
+    workgroup has no default device, rule E-78), the source and every device of another organization for an
+    organization's own source left out, and a device assigned only through the organization left out too - it needs
+    the wrap of the task owner's credential key, which only a task names (`load.with_owner`)."""
+    found = load.inputs(connection, wg_id, now, online_seconds)
     rest = [item for item in found.candidates if item.device_id != source.device_id and not item.org_only]
     if source.kind == "org" and rest:
         own = {
@@ -129,7 +127,7 @@ def _hint_inputs(
             )
         }
         rest = [item for item in rest if item.device_id in own]
-    return load.Inputs(rest, found.pinned)
+    return load.Inputs(rest)
 
 
 def room_hint(connection: Connection, view: DeviceView, now: datetime, online_seconds: int) -> bool:
@@ -138,8 +136,8 @@ def room_hint(connection: Connection, view: DeviceView, now: datetime, online_se
     that announced a CI area (`CI_CHECKS`) still has room for the largest CI size (`HINT_MIB`) with the bookings read
     now (`pick`).
 
-    It differs from the decision of `checks.hand` only where a single task decides: a task placed on a device other
-    than its workgroup's default, and a device assigned through the organization that holds the owner's credential
+    It differs from the decision of `checks.hand` only where a single task decides: a task an operator placed on a
+    device by hand (its preference), and a device assigned through the organization that holds the owner's credential
     key (left out here). There the runner's back-off bounds the repeats (`agent_runner.ci.area.DEFER_S`)."""
     device_id = UUID(view.device_id)
     if not short(connection, device_id, now, kinds=CI_KINDS):

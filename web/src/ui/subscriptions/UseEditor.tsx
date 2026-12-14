@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { meOrgs } from '../../core/account/session';
 import { type SubscriptionUse, setSubscriptionUse } from '../../core/credentials/subscriptions';
+import { isPlatformOperator } from '../../core/platform/admin';
 import { requestErrorCode } from '../../core/requests/client';
 import { orgEntry } from '../../core/store/slices/orgs';
 import { useStore } from '../hooks/useStore';
@@ -13,8 +14,6 @@ import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/subscription-login';
-
-export const OPERATOR_ROLE = 'operator';
 
 export function OrgName({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
@@ -91,7 +90,7 @@ export function UseEditor({
   const profile = useStore((state) => state.me.profile, app.store);
   const platform = useStore((state) => (state.orgs.platform === null ? null : state.orgs.platform.state), app.store);
   const userId = useStore((state) => state.me.userId, app.store);
-  const operator = platform !== null && userId !== null && platform.hasRole(userId, OPERATOR_ROLE);
+  const operator = isPlatformOperator(platform, userId);
   // an organization the user left, or the pool after losing the role, stays visible so it can be switched off
   const orgs = [...new Set([...meOrgs(profile).map((item) => item.org_id), ...use.orgs])];
   const showPool = operator || use.pool;

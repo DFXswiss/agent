@@ -34,6 +34,7 @@ from agent_guest.control import ControlContext, ControlService
 from agent_guest.control_routes import control
 from agent_guest.prompts import PromptRegistry
 from agent_guest.state import StateError
+from tests.platform.guest import cryptolib
 from tests.platform.guest.conftest import make_session
 from tests.platform.guest.sessions.conftest import request
 from tests.platform.guest_linux.conftest import Guest, ldd_paths
@@ -158,6 +159,7 @@ def dummy(tmp_path: Path) -> Iterator[DummyRig]:
             "AGENT_GUEST_BUILD_FILE": str(tmp_path / "missing-build.json"),
             "AGENT_GUEST_CLAUDE_INSTALL_FILE": str(tmp_path / "missing-install.json"),
             "AGENT_GUEST_CONTRACTS": str(REPO / "contracts"),
+            "AGENT_GUEST_CRYPTO_LIB": cryptolib.library(tmp_path / "crypto"),
         }
     )
     service = ControlService(config)

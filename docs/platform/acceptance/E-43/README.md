@@ -11,7 +11,9 @@ a terminal recording.
 
 ## Automated checks
 
-`web/e2e/devices/claude-code.spec.ts` (desktop, Pixel 7, iPhone 15) asserts: the task's text protocol over the whole
-window in Claude Code's look with one input docked at the bottom, no terminal screen and no recording (E-46), no layout,
-touch-target or accessibility problem, no runtime style; Enter sends a signed prompt, Shift+Enter starts a line, Esc
-interrupts.
+`web/e2e/devices/claude-code.spec.ts` (desktop, Pixel 7, iPhone 15) asserts: the task's text protocol in the app's
+page frame (header and navigation visible, since 2026-12-12, pull request #1014) in Claude Code's look with one input
+docked at the bottom of the window, opened at its newest line and following new lines, staying put after the person
+scrolled up with "Jump to the latest item" to return, "Load more" keeping the visible lines; full screen on request and
+back with the button or Esc; no terminal screen and no recording (E-46), no layout, touch-target or accessibility
+problem, no runtime style; Enter sends a signed prompt, Shift+Enter starts a line, Esc interrupts.

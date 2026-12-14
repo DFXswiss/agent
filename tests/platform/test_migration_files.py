@@ -105,6 +105,36 @@ def test_the_series_rules(mf: ModuleType, tmp_path: Path, files: list[str], rule
     assert {mf.RULE_DUPLICATE, mf.RULE_GAP} == {"duplicate", "gap"}
 
 
+@pytest.mark.parametrize(
+    ("files", "names"),
+    [
+        (
+            ["0001_a.sql", "0002_production_logs.sql", "0002_central_executor.sql"],
+            ("0002_central_executor", "0002_production_logs"),
+        ),
+        (["0001_a.sql", f"{ID}_y.sql", f"{ID}_x.sql", f"{ID}_z.sql"], (f"{ID}_x", f"{ID}_y", f"{ID}_z")),
+    ],
+)
+def test_a_duplicate_names_every_file_of_its_version(
+    mf: ModuleType, tmp_path: Path, files: list[str], names: tuple[str, ...]
+) -> None:
+    """The hub release of 2026-12-10 stopped on two migrations numbered 0106 and named neither: the error names all."""
+    with pytest.raises(mf.MigrationFileError) as caught:
+        mf.load(_write(tmp_path / "m", dict.fromkeys(files, "SELECT 1;")))
+    error = caught.value
+    assert (error.rule, error.name, error.names) == ("duplicate", names[1], names)
+    assert error.files == tuple(f"{name}.sql" for name in names)
+    assert str(error) == f"duplicate: {' '.join(names)}"
+
+
+def test_a_single_file_error_names_that_file(mf: ModuleType, tmp_path: Path) -> None:
+    with pytest.raises(mf.MigrationFileError) as caught:
+        mf.load(_write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", "0002-b.sql": "SELECT 1;"}))
+    assert (caught.value.names, caught.value.files) == (("0002-b.sql",), ("0002-b.sql",))
+    gap = mf.MigrationFileError("gap", "0003_c")
+    assert (gap.names, gap.files) == (("0003_c",), ("0003_c.sql",))
+
+
 def test_ids_alone_are_a_series(mf: ModuleType, tmp_path: Path) -> None:
     files = mf.load(_write(tmp_path / "m", {f"{ID}_x.sql": "SELECT 1;", f"{ID + 7}_y.sql": "SELECT 1;"}))
     assert [item.version for item in files] == [ID, ID + 7]

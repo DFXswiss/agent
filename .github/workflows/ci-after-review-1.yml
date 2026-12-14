@@ -37,9 +37,9 @@
 # refused: a dispatch runs only branches of this repository, and a fork's head is never pushed to one and dispatched
 # (that would run the fork's workflow files with this repository's secrets); a person takes the change into a branch by
 # a new commit after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed
-# (docs/a38.md, "No CI before Review 1"). A newer commit cancels the dispatched runs at once (ci-cancel-*.yml). The
-# parser is inline because the gate checks out nothing; tests/platform/test_ci_start_rule.py holds it equal to the
-# guard's parser on every case it names.
+# (docs/a38.md, "No CI before Review 1"). A newer commit cancels the dispatched runs at once (the jobs
+# `platform-static` and `platform-pr-check` of ci-cancel.yml, ADR-957). The parser is inline because the gate checks
+# out nothing; tests/platform/test_ci_start_rule.py holds it equal to the guard's parser on every case it names.
 name: ci after review 1
 
 on:

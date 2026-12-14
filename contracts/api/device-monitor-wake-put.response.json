@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-wake-put.response.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/wakes/{wake} response",
+  "description": "empty",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

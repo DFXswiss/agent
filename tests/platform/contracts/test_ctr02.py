@@ -67,10 +67,11 @@ SPEC_GUEST = {
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
-        # contracts/changes/GUEST-FSCRYPT.md
+        # contracts/changes/GUEST-FSCRYPT.md; boot_key of the answer:
+        # contracts/changes/ADR-538-P3-boot-key.md
         "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
         " limits profile fs_key",
-        "state",
+        "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
         # access, models_allowed, budget: contracts/changes/GST-04.md
@@ -186,7 +187,7 @@ SPEC_JOURNAL = {
     "session.output": "message_id role text turn stop_reason",
     "session.tool": "tool_use_id name input_summary input result_summary is_error duration_ms",
     "session.hook": "event tool decision reason path",
-    "session.file": "path op sha256 size patch",
+    "session.file": "path op sha256 size",  # no patch: contracts/changes/CONTENT-FREE-EVENTS.md
     "session.tools_ready": "tools at",
     # contracts/changes/DRAFT-PR.md: a task changed a repository for ten minutes without a pull request
     "session.pr_missing": "since at",
@@ -209,6 +210,8 @@ SPEC_JOURNAL = {
 JOURNAL_ADDITIONS = {
     "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
     "session.output": "truncated",
+    # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
+    "session.tool": "result_lines refused_by_kernel",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
     "usage": "provider_outside_allowlist refusal context_answered retry_after",
@@ -922,6 +925,23 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "web.request": (
         "item url method place headers body timeout_seconds",
         "status headers body body_bytes truncated masked",
+        "",
+        None,
+    ),
+    # ADR-904 stage S2a: writing to a mailbox released to the workgroup, no dedupe (mail.send: an idempotency key)
+    "mail.draft": ("mailbox to cc bcc subject body", "mailbox message_id drafted", "", None),
+    "mail.send": ("mailbox to cc bcc subject body", "mailbox message_id recipients refused sent_copy", "", None),
+    "mail.label": ("mailbox id add remove move", "mailbox id moved_to", "", None),
+    # ADR-904 stage S4a: the laptop bridge of the owner's agent tool, no dedupe
+    "host.exec": (
+        "command cwd timeout_seconds stdin wait_seconds",
+        "exit_code stdout stderr stdout_bytes stderr_bytes truncated timed_out duration_ms",
+        "",
+        None,
+    ),
+    "host.file": (
+        "action path content encoding wait_seconds",
+        "action path bytes content encoding",
         "",
         None,
     ),

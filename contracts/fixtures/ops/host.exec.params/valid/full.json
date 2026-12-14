@@ -1,0 +1,7 @@
+{
+  "command": "sort",
+  "cwd": "/tmp",
+  "timeout_seconds": 600,
+  "stdin": "b\na\n",
+  "wait_seconds": 300
+}

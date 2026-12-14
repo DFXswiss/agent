@@ -117,6 +117,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
   },
+  'src/ui/pulls/Responsible.tsx': {
+    count: 1,
+    reason:
+      'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
+      'counted line), only on request',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
@@ -266,12 +272,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
-  'src/ui/composer/DeviceChoice.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
-      '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
-  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
@@ -313,8 +313,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/claude-items/parts/File.tsx': {
     count: 2,
     reason:
-      'the two parts of a change summary (added, removed) and the rows of one diff: DIFF_ROWS (50) or WRITE_ROWS ' +
-      '(10) until opened, a patch of at most 64 KiB (agent_guest/scanner.py PATCH_LIMIT)',
+      'the two parts of a change summary (added, removed) and the rows of one diff of an event stored with its patch ' +
+      'before 2026-12-12: DIFF_ROWS (50) or WRITE_ROWS (10) until opened, a patch of at most 64 KiB as stored then',
   },
   'src/ui/claude-items/parts/Hook.tsx': {
     count: 1,
@@ -360,6 +360,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
+  'src/ui/subscriptions/WorkspaceHoursChart.tsx': {
+    count: 1,
+    reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
+  },
   'src/ui/charts/Sparkline.tsx': {
     count: 3,
     reason:
@@ -398,6 +402,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the org workgroups with their access (the invited accounts are a Picker)',
   },
   'src/ui/screens/devices/AddDevice.tsx': { count: 1, reason: 'the org workgroups as checkboxes' },
+  'src/ui/screens/devices/DevicesScreen.tsx': {
+    count: 1,
+    reason:
+      'the retired org devices an admin must still remove (ADR-1006): at most RETIRED_SHOWN (5) at a time, the rest ' +
+      'counted; each removal shows the next',
+  },
   'src/ui/screens/devices/dialogs.tsx': {
     count: 1,
     reason: 'native <option>s of the org workgroups (the candidates are a Picker)',
@@ -559,6 +569,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the five kinds of a token count (input, output, cache read, cache write, total: a closed set, ADR-103); the ' +
       'people of a subscription and the sessions of a person are WindowedLists',
+  },
+  'src/ui/subscriptions/UsagePersons.tsx': {
+    count: 1,
+    reason:
+      "the subscriptions one person used, inside the closed detail of that person's row (the subscriptions of the " +
+      'workspace: a small set); the people themselves are an OverviewList and a WindowedList on their sub-page',
   },
   // the shared building blocks of calm pages (ADR-796)
   'src/ui/calm/Overview.tsx': {

@@ -4,8 +4,9 @@
 /v1/tasks/{task}/placement` (`task:write`).
 
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
-it at once ("Choose automatically" while the chosen device is offline or full), and sends the task's attention record
-again: its next step depends on the choice (`agent_hub.attention.store.announce`).
+it at once ("Choose automatically" of a task that still waits with a reason given before rule E-78), and sends the
+task's attention record again with a later `updated_at` (`agent_hub.attention.store.announce`; nothing of the record
+depends on the choice any more).
 """
 
 from __future__ import annotations
@@ -80,7 +81,7 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
         task = task_for_write(connection, user, task_id)
         now = context.clock()
         service.set_task(connection, user, (task.id, task.org_id, task.wg_id), device=device, vm=vm, now=now)
-        # the record's next step depends on the choice (`blocked/device_failed` offers "Choose automatically")
+        # the record goes out again with the changed task (`attention.store.announce`)
         attention.announce(connection, task.id, now, effects)
         wg = task.wg_id
     effects.flush()

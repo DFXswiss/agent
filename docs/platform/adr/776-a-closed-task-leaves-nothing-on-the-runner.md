@@ -34,7 +34,9 @@ Status: Accepted (2026-12-07)
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
   rows of (`wipe.HELD`: sessions, checkpoints and logs, and the kept chat and task whiteboard - `read_event` - and
   title and agent name - `profile_event` kinds `task.meta`, `task.agent_name` - of a task that never ran on the
-  device; and every task it holds a key of, `TaskKeys.tasks`, whose event copies are sealed with it), none listed and none recorded, in turn by task ID, it reads the existing `GET /v1/device/tasks/{task}`. An
+  device; its auto-merge attempts, `runner.auto_merge_attempt`, also of a link the watch cannot open of a task the
+  device holds nothing else of, ADR-695 section 10; and every task it holds a key of, `TaskKeys.tasks`, whose event
+  copies are sealed with it), none listed and none recorded, in turn by task ID, it reads the existing `GET /v1/device/tasks/{task}`. An
   open task is asked again only after every other such task was, so the requests stay at 20 per 10 minutes however
   many tasks the device received events of. `closed` records the task; `404` (`gone`: the device was unassigned from
   the task's workgroup, or the task does not exist) records it as well, as `gone` (`runner.task_wipe.learned`, see §3)
@@ -51,7 +53,8 @@ Status: Accepted (2026-12-07)
   hub holds a newer one); usage not yet written to the outbox; an outbox item of the task (`outbox`, by its
   `task_tag`: one the hub has not acknowledged, one held for a newer key epoch, and one the hub acknowledged until the
   retention prunes it, at most an hour later - a restored hub may ask for it again, and only the task's key opens it);
-  a pull-request link or involvement not registered at the hub; a session a guest still holds (`guest`, §2). Each of them is ended by its existing path; the wipe only
+  a pull-request link or involvement not registered at the hub; an auto-merge attempt not reported (`auto_merge`,
+  ADR-695 section 10; not for a task recorded `gone`, whose attempts the hub never ends); a session a guest still holds (`guest`, §2). Each of them is ended by its existing path; the wipe only
   waits. The preconditions are checked again inside the deleting transaction, so a session that started meanwhile
   keeps everything.
 
@@ -219,9 +222,11 @@ its directory went, and the cached chunk left in place, open with no key after t
   (`agent_hub.outbox.handlers_audit._scope`: `not_found`, `forbidden`), so the item names the task only as its target
   and the hub stores it as a row of the device. `runner.task_wipe.learned` keeps how the task was learned; the device
   may leave the task's workgroup while the wipe waits, so a task learned `closed` that the desired state no longer
-  names is asked about once more where an attempt writes an audit (before its deleting transaction, and before a
-  failure with a new reason) and recorded `gone` on that answer. A waiting attempt asks nothing: these questions follow
-  the retry back-off, at most one per attempt, next to the sweep's `SWEEP_BATCH` per `SWEEP_S`.
+  names is asked about once more where an attempt writes an audit or the gate `auto_merge` holds it (before its
+  deleting transaction, before a failure with a new reason, and before every failure `held_auto_merge`, also with the
+  same reason: only the answer `gone` lets that gate through, then the next attempt wipes) and recorded `gone` on that
+  answer. A waiting attempt asks nothing: these questions follow the retry back-off, at most one per attempt, next to
+  the sweep's `SWEEP_BATCH` per `SWEEP_S`.
 - An attempt that fails - any exception, a file that cannot be removed or is still there, a guest that refuses the
   purge (a guest that does not answer in time is `guest_left`, §2) - records `failed` with a closed code (the runner error code, the error number's name, `files_left`,
   `error`), and is retried after `30 s * 2^(attempts-1)`, at most hourly, until it succeeds. A precondition that still
@@ -302,7 +307,7 @@ its directory went, and the cached chunk left in place, open with no key after t
   `prompt_registry.speaker` under the session's journal key, HKDF-SHA256 of its folder key, and the prompt digest
   `prompt_registry.sha256` keyed with it. The guest keeps that key in the session's encrypted base (`journal.key`,
   root's, 0400): readable while the kernel holds the folder key, across restarts of the control process, gone with
-  the purge. The cipher uses the standard library only, as every guest module (the kernel's AEAD socket `algif_aead`
+  the purge. The cipher uses the standard library only, as every guest module but the boot key's of ADR-538 step P3 (the kernel's AEAD socket `algif_aead`
   is disabled in the Ubuntu image): a SHAKE256 keystream under the key and a random nonce, the construction of KMAC
   (NIST SP 800-185), with HMAC-SHA256 over the session, the record's kind or column, the nonce and the ciphertext,
   checked before anything is decrypted. The runner opens a sealed record with the key it derives from the task's key

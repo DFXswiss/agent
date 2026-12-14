@@ -179,7 +179,7 @@ export function PullRow({
   const { t, error } = useI18n();
   const reason = useReason();
   const { pull, wg, taskId: task } = link;
-  const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull, endedOf(link));
+  const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null);
   const [action, setAction] = useState<Action>({ kind: 'idle' });
   const busy = action.kind === 'busy';
   // offered only for a link whose pull request is known ("Check again", Connect GitHub after a failed read)
@@ -194,8 +194,8 @@ export function PullRow({
     }
   };
   const state = stateOf(display);
-  const conflict = display.kind === 'found' ? display.conflict : null;
-  const url = display.kind === 'found' || display.kind === 'ended' ? display.url : null;
+  const conflict = display.kind === 'found' || display.kind === 'kept' ? display.conflict : null;
+  const url = display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
   return (
     <div
       className="flex min-w-0 flex-col gap-2 border-b border-gray-100 px-2 py-3"
@@ -204,6 +204,7 @@ export function PullRow({
       data-task={task}
       data-state={state}
       data-conflict={conflict ?? ''}
+      data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'device' : ''}
     >
       <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
         <span className="break-all font-mono" data-testid="pulls.name">
@@ -237,6 +238,16 @@ export function PullRow({
               ? t('pulls.state.failed', { reason: reason(display.code) })
               : t(`pulls.state.${state}`)}
           </span>
+          {display.kind === 'kept' && !display.current && display.failed === null && (
+            <span className="text-gray-700" data-testid="pulls.kept-updating" data-at={display.at}>
+              {t('pulls.kept.updating')}
+            </span>
+          )}
+          {display.kind === 'kept' && display.failed !== null && (
+            <span className="text-gray-700" data-testid="pulls.kept-failed" data-code={display.failed}>
+              {t('pulls.state.failed', { reason: reason(display.failed) })}
+            </span>
+          )}
           {display.kind === 'missing' && (
             <span className="text-gray-700" data-testid="pulls.missing" data-code={display.code}>
               {t(`pulls.missing.${display.code}`)}
@@ -283,7 +294,8 @@ export function PullRow({
           {t('pulls.fork')}
         </p>
       )}
-      {display.kind === 'failed' && display.code === 'github_not_connected' && (
+      {((display.kind === 'failed' && display.code === 'github_not_connected') ||
+        (display.kind === 'kept' && display.failed === 'github_not_connected')) && (
         <div className="flex flex-col gap-2" data-testid="pulls.connect">
           <p className="text-sm">{t('pulls.connect')}</p>
           <GithubConnect onConnected={recheck} />

@@ -43,6 +43,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.errors import RunnerError
+from agent_runner.github import automerge
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations import records, results
 from agent_runner.operations.settings import MergeCriteria
@@ -499,7 +500,9 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             (ids.main,),
         ),
         (
-            "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, 1, 't')",
+            # its outcome taken by the hub (`reported_at`): an unreported one holds the wipe (gate `auto_merge`)
+            "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, outcome, done_at, reported_at)"
+            " VALUES (%s, %s, %s, 1, 't', 'merged', now(), now())",
             (uuid7(), ids.task, ids.wg),
         ),
         ("INSERT INTO runner.github_selection (session_id, task_id) VALUES (%s, %s)", (ids.main, ids.task)),
@@ -1142,6 +1145,8 @@ LIVE: dict[str, str] = {
     f" VALUES ('wg', %(wg)s, 'event', %(read)s, '\\x00'::bytea, now(), {wipe._TAG})",
     "pr_link": "UPDATE runner.context_pr_link SET state = 'pending' WHERE operation_id = %(op_pull)s",
     "pr_involvement": "UPDATE runner.context_pr_involvement SET state = 'pending' WHERE operation_id = %(op_pull)s",
+    # an auto-merge outcome the hub has not taken yet (ADR-695 section 10)
+    "auto_merge": "UPDATE runner.auto_merge_attempt SET reported_at = NULL WHERE task_id = %(task)s",
 }
 
 
@@ -1184,6 +1189,69 @@ def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold
         assert f"runner.alert task_wipe_failed task_id={ids.task} attempts=1 reason=held_{gate}\n" in (
             rig.log.getvalue()
         )
+
+    run(store_dsn, home, body)
+
+
+def test_only_an_auto_merge_attempt_of_the_task_the_hub_has_not_taken_holds_the_wipe(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Gate `auto_merge` (ADR-695 section 10): an attempt of the task without an outcome yet (its daemon stopped during
+    the merge call) holds the wipe like one whose outcome is not reported; an unreported attempt of another task and a
+    reported one of the task hold nothing, and once the hub took the outcome the wipe ends with the row gone."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    other, unsettled = uuid7(), uuid7()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        insert = "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, 1, %s)"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(insert, (uuid7(), other, ids.wg, "o"))
+        async with rig.pool.connection() as conn:
+            assert await wiper(rig).gate(conn, ids.task) is None
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(insert, (unsettled, ids.task, ids.wg, "t"))
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        assert (await rig.row(ids.task)).reason == "auto_merge"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE runner.auto_merge_attempt SET outcome = 'merged', done_at = now(), reported_at = now()"
+                " WHERE id = %s",
+                (unsettled,),
+            )
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        async with rig.pool.connection() as conn:
+            cursor = await conn.execute("SELECT task_id::text FROM runner.auto_merge_attempt")
+            assert [row[0] for row in await cursor.fetchall()] == [other]
+
+    run(store_dsn, home, body)
+
+
+def test_an_attempt_the_hub_no_longer_awaits_frees_the_wipe_also_without_an_outcome(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Defect 1 of Review 2 on 5c16404: a row the hub no longer awaits (its outcome taken although the report's answer
+    was lost, or no link waiting for it any more) is marked reported by the watch (`automerge.SETTLE`) - also a row
+    without an outcome (store migration `20261212064007_auto_merge_attempt_settled`) - and the wipe goes on."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    attempt = uuid7()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        insert = "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, 1, %s)"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(insert, (attempt, ids.task, ids.wg, "t"))
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(automerge.SETTLE, ([attempt],))
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        async with rig.pool.connection() as conn:
+            cursor = await conn.execute("SELECT count(*) FROM runner.auto_merge_attempt")
+            assert await cursor.fetchone() == (0,)
 
     run(store_dsn, home, body)
 
@@ -1690,6 +1758,60 @@ def test_the_sweep_wipes_the_chat_and_title_of_a_closed_task_that_never_ran_here
     run(store_dsn, tmp_path / "home", body)
 
 
+def test_the_sweep_wipes_the_attempt_of_an_unopened_link_of_a_task_the_device_holds_nothing_else_of(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Defect 1 of Review 2 on 0bd038a: the watch records the attempt of a link it cannot open under the link's task
+    (`automerge.UNBEGUN`), also when the device holds nothing else of that task (its wipe ran before). The sweep finds
+    the task by that row (`HELD`), reported or not; the gate `auto_merge` holds its wipe while the row is not reported,
+    and once the hub answered it no longer awaits the attempt (`automerge.SETTLE`) the wipe removes it. Another task's
+    row stays."""
+
+    async def body(rig: Rig) -> None:
+        task, reported, other, attempt, taken = uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
+        for ident, owner in ((attempt, task), (taken, reported), (uuid7(), other)):
+            await rig.execute(automerge.UNBEGUN, ident, owner, uuid7(), 1, "t" * 43)
+        await rig.execute(automerge.ACKNOWLEDGE, [taken])  # the hub took its outcome before the sweep
+        asked: list[str] = []
+
+        async def ask(task_id: str) -> str | None:
+            asked.append(task_id)
+            return "open" if task_id == other else "closed"
+
+        assert sorted(await wiper(rig).sweep(frozenset(), ask)) == sorted([task, reported])
+        assert sorted(asked) == sorted([task, reported, other])
+        assert await wiper(rig).attempt(await rig.row(task), frozenset()) == "waiting"
+        assert (await rig.row(task)).reason == "auto_merge"
+        assert await wiper(rig).attempt(await rig.row(reported), frozenset()) == "done"
+        await rig.execute(automerge.SETTLE, [attempt])
+        assert await wiper(rig).attempt(await rig.row(task), frozenset()) == "done"
+        assert await rig.rows("SELECT task_id::text FROM runner.auto_merge_attempt") == [(other,)]
+        assert len(await rig.audits()) == 2
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_an_unreported_attempt_of_a_task_learned_gone_holds_no_wipe(store_dsn: str, tmp_path: Path) -> None:
+    """Finding of Review 1 on 54e161e: the hub never ends an attempt of a task the device may no longer read (it
+    assigns links only in workgroups the device serves), so the gate `auto_merge` does not hold a task learned `gone`:
+    its unreported row goes with the wipe. The same row of a task learned `closed` still waits on `auto_merge`."""
+
+    async def body(rig: Rig) -> None:
+        gone, closed, attempt, held = uuid7(), uuid7(), uuid7(), uuid7()
+        for ident, owner in ((attempt, gone), (held, closed)):
+            await rig.execute(automerge.UNBEGUN, ident, owner, uuid7(), 1, "t" * 43)
+        await wiper(rig).note([gone], [], learned="gone")
+        await wiper(rig).note([closed], [])
+        assert await wiper(rig).attempt(await rig.row(closed), frozenset()) == "waiting"
+        assert (await rig.row(closed)).reason == "auto_merge"
+        assert await wiper(rig).attempt(await rig.row(gone), frozenset()) == "done"
+        assert await rig.rows("SELECT id::text, reported_at FROM runner.auto_merge_attempt") == [(held, None)]
+        [audit] = await rig.audits()
+        assert (audit["result"], audit["target_id"], "task_id" in audit) == ("ok", gone, False)
+
+    run(store_dsn, tmp_path / "home", body)
+
+
 def test_a_checkpoint_that_holds_the_blob_store_holds_the_wipe(store_dsn: str, tmp_path: Path) -> None:
     """A checkpoint or restore holds the blob store's shared lock: the wipe removes no blob under it and waits."""
     home = tmp_path / "home"
@@ -1936,7 +2058,8 @@ def test_a_closed_task_the_desired_state_no_longer_names_is_asked_about_before_i
 
 def test_the_hub_is_asked_about_a_task_only_where_its_wipe_writes_an_audit(store_dsn: str, tmp_path: Path) -> None:
     """05-runner.md section 6.8: an attempt that waits (a listed session, a guest that still holds one) asks the hub
-    nothing; a failure asks only when its reason is new (only then is it audited), and an attempt that wipes asks once
+    nothing; a failure asks only when its reason is new (only then is it audited) or it is `held_auto_merge` (below,
+    `test_every_held_auto_merge_failure_asks_the_hub_again`), and an attempt that wipes asks once
     before its deleting transaction - so the questions follow the retry back-off, never `WAIT_S`. A failure audits the
     task as recorded, also when this attempt's question learned it `gone`."""
     home = tmp_path / "home"
@@ -1991,3 +2114,112 @@ def test_the_hub_is_asked_about_a_task_only_where_its_wipe_writes_an_audit(store
         ]
 
     run(store_dsn, home, body)
+
+
+def test_every_held_auto_merge_failure_asks_the_hub_again(store_dsn: str, tmp_path: Path) -> None:
+    """Defect 1 of Review 2 on fa435ce: the device may leave a closed task's workgroup after the first failure
+    `held_auto_merge`, and the hub then never ends the attempt. So every failure `held_auto_merge` of a task learned
+    `closed` asks the hub again, also with the same reason (no new audit): the first finds no answer, the second learns
+    `gone`, and the next attempt wipes the task with its unreported row. Another task's row stays."""
+    asked: list[str] = []
+    answers: list[str | None] = [None, "gone"]
+
+    async def ask(task_id: str) -> str | None:
+        asked.append(task_id)
+        return answers.pop(0)
+
+    async def body(rig: Rig) -> None:
+        task, other = uuid7(), uuid7()
+        for owner in (task, other):
+            await rig.execute(automerge.UNBEGUN, uuid7(), owner, uuid7(), 1, "t" * 43)
+        await wiper(rig).note([task], [])
+        rig.advance(wipe.HOLD_MAX_S)
+
+        async def attempt() -> str:
+            result = await wiper(rig).attempt(await rig.row(task), frozenset(), named=frozenset(), ask=ask)
+            rig.advance(wipe.RETRY_MAX_S)
+            return result
+
+        assert await attempt() == "failed"  # a new reason: asked, no answer
+        assert (asked, (await rig.row(task)).learned) == ([task], "closed")
+        assert await attempt() == "failed"  # the same reason, asked again: the hub answers `gone`
+        row = await rig.row(task)
+        assert (asked, row.learned, row.reason, row.attempts) == ([task, task], "gone", "held_auto_merge", 2)
+        assert await attempt() == "done"  # recorded `gone`: the gate lets it through, no question
+        assert len(asked) == 2
+        assert await rig.rows("SELECT task_id::text FROM runner.auto_merge_attempt") == [(other,)]
+        audits = await rig.audits()
+        assert [(item["result"], "task_id" in item) for item in audits] == [("failed", True), ("ok", False)]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+@pytest.mark.parametrize("gate", ["listed", wipe.GUEST_GATE, *(name for name in LIVE if name != "auto_merge")])
+def test_a_repeated_failure_of_another_gate_asks_the_hub_nothing(store_dsn: str, tmp_path: Path, gate: str) -> None:
+    """Only `held_auto_merge` asks the hub on every failure: a repeated failure of any other gate (same reason, no new
+    audit) of a task learned `closed` asks nothing and writes no audit."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    asked: list[str] = []
+
+    async def ask(task_id: str) -> str | None:
+        asked.append(task_id)
+        return None
+
+    async def held_by_guest(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        return 0, 1
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        if gate == wipe.GUEST_GATE:
+            rig.purge_answer = held_by_guest
+        elif gate in LIVE:
+            async with rig.pool.connection() as conn, conn.transaction():
+                await conn.execute(LIVE[gate], vars(ids))
+        listed = frozenset({ids.task}) if gate == "listed" else frozenset()
+        await wiper(rig).note([ids.task], [])
+        rig.advance(wipe.HOLD_MAX_S)
+
+        async def attempt() -> str:
+            result = await wiper(rig).attempt(await rig.row(ids.task), listed, named=frozenset(), ask=ask)
+            rig.advance(wipe.RETRY_MAX_S)
+            return result
+
+        assert await attempt() == "failed"  # a new reason: asked (no answer), audited
+        assert asked == [ids.task]
+        assert await attempt() == "failed"  # the same reason: no question, no audit
+        assert asked == [ids.task]
+        row = await rig.row(ids.task)
+        assert (row.learned, row.reason, row.attempts) == ("closed", f"held_{gate}", 2)
+        assert [item["detail"]["reason"] for item in await rig.audits()] == [f"held_{gate}"]
+
+    run(store_dsn, home, body)
+
+
+def test_an_attempt_asks_the_hub_at_most_once(store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An attempt that asked before its deleting transaction and is then held there by the gate `auto_merge` (an
+    attempt recorded meanwhile) fails `held_auto_merge` on the answer it already has: at most one question per
+    attempt."""
+    asked: list[str] = []
+
+    async def ask(task_id: str) -> str | None:
+        asked.append(task_id)
+        return None
+
+    async def body(rig: Rig) -> None:
+        task = uuid7()
+        await wiper(rig).note([task], [])
+        rig.advance(wipe.HOLD_MAX_S)
+        gates = ["first", "in the transaction"]
+        gate = Wiper.gate
+
+        async def late(self: Wiper, conn: Any, task_id: str) -> str | None:
+            found = await gate(self, conn, task_id)
+            return "auto_merge" if gates.pop(0) == "in the transaction" else found
+
+        monkeypatch.setattr(Wiper, "gate", late)
+        assert await wiper(rig).attempt(await rig.row(task), frozenset(), named=frozenset(), ask=ask) == "failed"
+        assert asked == [task]
+        assert (await rig.row(task)).reason == "held_auto_merge"
+
+    run(store_dsn, tmp_path / "home", body)

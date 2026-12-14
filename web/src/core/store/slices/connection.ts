@@ -3,7 +3,7 @@
 // channel's `hello` and `resync` frames: the hub replays events after a reconnect, but no row frames (`task`, `session`,
 // `notification`, usage), and a `resync` says it dropped frames. Every screen that shows such rows loads them again for
 // each new value (KOR-11, AUD-02 NA-05; `ui/hooks/useLiveReload.ts`) – push is a hint, pull is the truth.
-import type { LiveState, LiveStatus } from '../../net/sse';
+import { type LiveState, type LiveStatus, STREAM_LIMITED } from '../../net/sse';
 import type { SessionNotice } from '../../net/signedFetch';
 import type { Slice, Store } from '../store';
 
@@ -57,16 +57,22 @@ export function sessionRenewed(store: Store): void {
 export type Banner =
   | { readonly kind: 'live' }
   | { readonly kind: 'reconnecting'; readonly seconds: number }
+  | { readonly kind: 'limited'; readonly seconds: number }
   | { readonly kind: 'offline' }
   | { readonly kind: 'connecting' }
   | { readonly kind: 'none' };
 
-/** The banner of section 12.5 at time `now` (offline wins; "live" only after the cursors were pulled). */
+/**
+ * The banner of section 12.5 at time `now` (offline wins; "live" only after the cursors were pulled). The wait of a
+ * refused stream request (`STREAM_LIMITED`) is `limited`: the user holds the most open streams the hub allows
+ * (03-api.md section 5); any other `429` (a pull's, the session key's request limit) is an ordinary "Reconnecting".
+ */
 export function banner(connection: ConnectionState, now: number): Banner {
   if (!connection.online || connection.status === 'offline') return { kind: 'offline' };
   if (connection.status === 'live') return { kind: 'live' };
   if (connection.status === 'reconnecting') {
-    return { kind: 'reconnecting', seconds: Math.max(0, Math.ceil(((connection.retryAt ?? now) - now) / 1000)) };
+    const seconds = Math.max(0, Math.ceil(((connection.retryAt ?? now) - now) / 1000));
+    return { kind: connection.error === STREAM_LIMITED ? 'limited' : 'reconnecting', seconds };
   }
   if (connection.status === 'connecting' || connection.status === 'syncing') return { kind: 'connecting' };
   return { kind: 'none' };

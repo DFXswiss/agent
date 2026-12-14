@@ -1,6 +1,7 @@
 # ADR-105: A task looks like Claude Code started locally
 
 Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the terminal recording (2026-12-01; accepted 2026-11-27, revised the same evening for the client's acceptance criterion); the default view changed on 2026-12-02: the task page opens on "Details", "Claude Code" is chosen (addendum below)
+Changed 2026-12-12 by pull request #1014 ([E-43](../KONZEPT.md#e-43), change of 2026-12-12): decision 1 "Whole window" no longer holds by default – the tab stands in the app's frame (header and navigation stay), fills the height left there and opens at the newest line; the whole window (`fixed inset-0`) is a choice ("Full screen", left with the same button or Esc), as [spec/06-web.md](../spec/06-web.md) §5.2a says.
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): §6 Punkt 7 no longer makes the view read-only and the "no keystroke path" of this ADR is no rule any more; the keys and modes of "What stays different" (scrolling the TUI, Shift+Tab, arrow keys, slash commands, a typing terminal) are now allowed but not built. Changed the same day by [ADR-484](484-cloud-task-window.md): the local session's text message is gone with the local session. The text below is the decision as it was.
 
 - [KONZEPT](../KONZEPT.md): [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-46](../KONZEPT.md#e-46)
@@ -118,8 +119,8 @@ What the event stream does not yet carry in full (2026-12-01):
 | What | Where | Today |
 | --- | --- | --- |
 | assistant text | `agent_guest/transcript.py` `MAX_TEXT`, `cut` | cut at 64 KiB per message, `truncated: true` |
-| tool input and result | `agent_guest/transcript.py` `_tool` | each cut at 64 KiB, no marker of its own |
-| non-text tool results (images) | `agent_guest/transcript.py` `_result_text` | a placeholder `[image]` |
+| tool input and result | `agent_guest/contentfree.py` `tool_record` (called by `transcript.py` `_tool`) | since 2026-12-12 (ADR-025 addendum) no content at all: the facts of the input and the line count of the whole result, no 64 KiB cut |
+| non-text tool results (images) | `agent_guest/contentfree.py` `result_text` | a placeholder `[image]`, counted as one line |
 | thinking blocks, side chains (Claude Code's own subagents) | `agent_guest/transcript.py` `TranscriptParser.feed` | not journaled |
 | text typed straight into a session's pane ([E-52](../KONZEPT.md#e-52)) | `agent_guest/transcript.py` `_user` (only counts the turn) | not journaled |
 | compaction and other system entries | `agent_guest/transcript.py` `_other` | not journaled |
@@ -216,7 +217,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   is a labelled region a keyboard reaches, so it scrolls also without a control in it, and as such a touch target at
   least 44 pixels high: while it holds only the spinner line, the input stands 4 pixels lower than Claude Code's line
   grid would put it; Claude Code's header line "◐ medium · /effort" and its tips are left
-  out. The text of a queued message comes from the loaded part of the timeline: while
+  out. Since the owner's decision of 2026-12-12 (ADR-025 addendum: the hub stores no copy of code, git does) a new
+  event keeps no result text and no patch, so below a successful call the tab shows "N lines of output" (for `Read`
+  "Read N lines") instead of the output, and a written or edited file `⎿ Wrote path` / `⎿ Updated path` instead of the
+  diff rows; an event stored before that decision shows its output and diff as stored. The text of a queued message comes from the loaded part of the timeline: while
   its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
   `⎿ Queued · <sender> · <state>`. An edit's file change is never folded into a run of file changes, also when two
   edits follow without text between them (`editedFiles`): each edit call is paired with its own file item, the first
