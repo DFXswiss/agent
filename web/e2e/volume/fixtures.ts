@@ -12,7 +12,7 @@ import { unwrapKey } from '../../src/core/crypto/wrap';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { bodyJson } from '../../src/core/encoding/json';
 import { formatTime } from '../../src/core/encoding/time';
-import { CSP_BINDING, type CspViolation, enterLane, stayOff } from '../fixtures/test.ts';
+import { CSP_BINDING, type CspViolation, enterLane, startNetFreeSwitch, stayOff } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
@@ -29,6 +29,9 @@ export interface VolumeUser {
   readonly recoveryCode: string;
   /** Opens `path` with a page load and the unlock; returns the moment of the unlock gesture (the user's action). */
   open(path: string, unlock?: boolean): Promise<number>;
+  /** The switch of the start page of net free (ADR-1189) as the next page load reads it: off, so the views measured
+   *  before it keep their page; a spec that measures that start page sets it on and back (`startNetFreeSwitch`). */
+  startNetFree: boolean;
 }
 
 const listener = `document.addEventListener('securitypolicyviolation', (e) => {
@@ -175,6 +178,8 @@ export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUs
       const context: BrowserContext = await browser.newContext(contextOptions(use_));
       // the measured sign-in flows of the volume gate are those of a browser that does not stay signed in (rule E-40)
       await stayOff(context);
+      let startNetFree = false;
+      await startNetFreeSwitch(context, () => startNetFree);
       const violations: CspViolation[] = [];
       await context.exposeBinding(CSP_BINDING, (_source, violation: CspViolation) => {
         violations.push(violation);
@@ -262,6 +267,12 @@ export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUs
         violations,
         recoveryCode: onboarded.recoveryCode,
         open,
+        get startNetFree() {
+          return startNetFree;
+        },
+        set startNetFree(on: boolean) {
+          startNetFree = on;
+        },
       });
       await context.close();
     },

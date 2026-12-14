@@ -2,8 +2,9 @@
 // - V8 coverage of every page, added to the monocart cache with the build's source maps;
 // - a CSP listener: every `securitypolicyviolation` of any page fails the test (06-web.md section 10.2);
 // - the lane of the worker's project (`lane`): the helpers call that lane's device double;
-// - "Stay signed in" (rule E-40) off unless a spec asks for the default (`staySignedIn`).
-// Both apply to the default `context` and to every context created with the `newContext` fixture; specs that need
+// - "Stay signed in" (rule E-40) off unless a spec asks for the default (`staySignedIn`);
+// - the start page of net free (ADR-1189) off unless a spec asks for it (`startNetFree`).
+// They apply to the default `context` and to every context created with the `newContext` fixture; specs that need
 // more contexts (other locales, several users) use `newContext` instead of `browser.newContext`.
 import { test as base, expect, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
 import { CoverageReport } from 'monocart-coverage-reports';
@@ -54,6 +55,31 @@ interface Fixtures {
    * browsers carry the user's choice "off" (the same `localStorage` entry the sign-in page writes).
    */
   staySignedIn: boolean;
+  /**
+   * The start page of net free (ADR-1189). Off for every spec unless it sets `test.use({ startNetFree: true })`: the
+   * specs written before it read the start page of before – the situation view and its composer, where many of them
+   * send their first prompt (`helpers/tasks.ts`) –, so their browsers read the hub's configuration with the switch off
+   * (`startNetFreeSwitch`), as `staySignedIn` keeps the choice of before.
+   */
+  startNetFree: boolean;
+}
+
+/** The hub's switch of the start page of net free (`START_NET_FREE` of `src/core/work/features.ts`, ADR-1189). */
+export const START_NET_FREE = 'start_net_free';
+
+/**
+ * Answers `GET /v1/config` of `context` with the hub's own answer and the switch `start_net_free` set to `on()` at
+ * the time of each read (the app reads the configuration with every page load). The hub of the suite has every feature
+ * on (`scripts/hub_test_server.py`); a spec sets this switch itself, never by the shipped value.
+ */
+export async function startNetFreeSwitch(context: BrowserContext, on: () => boolean): Promise<void> {
+  await context.route('**/v1/config', async (route) => {
+    const response = await route.fetch();
+    // an answer that is no configuration (a refusal, an error page) passes as it is
+    const body = (await response.json().catch(() => null)) as { features?: Record<string, boolean> } | null;
+    if (!response.ok() || body === null || typeof body !== 'object') return route.fulfill({ response });
+    await route.fulfill({ response, json: { ...body, features: { ...body.features, [START_NET_FREE]: on() } } });
+  });
 }
 
 /** The choice "Stay signed in: off" of the sign-in page (`core/account/prefs.ts`), set before the app starts. */
@@ -118,18 +144,21 @@ export const test = base.extend<Fixtures, { lane: string }>({
     expect(violations, 'Content-Security-Policy violations').toEqual([]);
   },
   staySignedIn: [false, { option: true }],
-  context: async ({ context, cspViolations, staySignedIn }, use) => {
+  startNetFree: [false, { option: true }],
+  context: async ({ context, cspViolations, staySignedIn, startNetFree }, use) => {
     const finish = await instrument(context, cspViolations);
     if (!staySignedIn) await stayOff(context);
+    await startNetFreeSwitch(context, () => startNetFree);
     await use(context);
     await finish();
   },
-  newContext: async ({ browser, cspViolations, staySignedIn }, use) => {
+  newContext: async ({ browser, cspViolations, staySignedIn, startNetFree }, use) => {
     const opened: [BrowserContext, () => Promise<void>][] = [];
     await use(async (options) => {
       const context = await browser.newContext(options);
       opened.push([context, await instrument(context, cspViolations)]);
       if (!staySignedIn) await stayOff(context);
+      await startNetFreeSwitch(context, () => startNetFree);
       return context;
     });
     for (const [context, finish] of opened) {
