@@ -13,6 +13,7 @@
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-links`, `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | `wg:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
+| `GET /v1/device/core-repos` (ADR-1137 section 6, `agent_hub.pulls.tasks.device_list`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
 | `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
@@ -55,6 +56,7 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
+from agent_hub.pulls import core_repos, tasks
 from agent_hub.sessions.effects import Effects
 from agent_hub.workgroups.routes import path_id
 
@@ -164,8 +166,17 @@ DeviceRole = Literal[
 ]
 
 
+class PullRef(BaseModel):
+    """`pull` of `POST /v1/device/pr-involvement`: the pull request of a core repository in the clear (ADR-1137
+    section 6)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
+    number: int = Field(ge=1, le=MAX_EPOCH)
+
+
 class InvolvementRequest(BaseModel):
-    """Body of `POST /v1/device/pr-involvement` (ADR-650)."""
+    """Body of `POST /v1/device/pr-involvement` (ADR-650; `pull` ADR-1137 section 6)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     session_id: Uuid7
@@ -174,6 +185,7 @@ class InvolvementRequest(BaseModel):
     tag: Tag
     role: DeviceRole
     sealed: Sealed
+    pull: PullRef | None = None
 
 
 class AskRequest(BaseModel):
@@ -585,7 +597,7 @@ async def delete_pr_link(
 
 @router.post("/v1/device/pr-involvement", auth="device", right="device:session")
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
-    now, effects = context.clock(), Effects()
+    now, effects, core_org = context.clock(), Effects(), context.config.core_repos_org
     replayed = await _device_work(
         context,
         principal,
@@ -601,10 +613,24 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             sealed=body.sealed,
             now=now,
             effects=effects,
+            pull=None if body.pull is None else (body.pull.repo, body.pull.number),
+            core_org=core_org,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     return {"replayed": replayed}
+
+
+@router.get("/v1/device/core-repos", auth="device", right="device:wg", read_resource="device.core_repos")
+async def get_core_repos(context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    """The core repositories whose involvement rows carry `pull` (ADR-1137 section 6, `pulls.tasks.device_list`)."""
+    core_org = context.config.core_repos_org
+    return await _device_work(
+        context,
+        principal,
+        lambda connection, view, _device: tasks.device_list(connection, view, core_org),
+        read=True,
+    )
 
 
 def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:

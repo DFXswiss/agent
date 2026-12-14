@@ -5,7 +5,7 @@ Every succeeded operation of this device that touched a pull request is register
 before ADR-650 too (the back-fill: an operation without a row in `runner.context_pr_involvement` is due), oldest
 first: `{session_id, operation_id, epoch, tag, role, sealed}` with the tag and the sealed body of a link
 (`crypto.context.pr_link_tag`/`seal_pr_link` under the workgroup's current key, origin `device:<session>`), so the hub
-learns the role and the time but never the repository or the number.
+learns the role and the time but never the repository or the number - except for a core repository (below).
 
 | Operation | Pull request | Role |
 |---|---|---|
@@ -18,6 +18,13 @@ learns the role and the time but never the repository or the number.
 | `github.update_pull_request` | `params.repo`, `params.number` | `updated` |
 | `github.merge` | `params.repo`, `params.number` | `merged` |
 | `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
+
+**Core repositories** (ADR-1137 section 6): a round with due registrations first reads the hub's list of core
+repositories (`GET /v1/device/core-repos`, `core_repos`); a row of a repository on that list (compared in lower case)
+also carries `pull {repo, number}` in the clear, so the hub joins the pull request to its task. The device decides
+nothing about it (E-76): the hub's list names the repositories, and an empty list (also from an older hub, `404`) sends
+every row as before. While the hub cannot answer the list (a transport failure, `unavailable`, `rate_limited`) the round
+sends nothing, and its rows stay due.
 
 A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
@@ -42,10 +49,10 @@ retried the same way; any other refusal (the item's own) -> `refused` (log line)
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 from agent_runner.contexts import store
-from agent_runner.contexts.checkpoint import RETRY_CODES, current_key, retry_delay
+from agent_runner.contexts.checkpoint import RETRY_CODES, UPLOAD_RETRY_CODES, current_key, retry_delay
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import Touch
 from agent_runner.crypto import context as crypto
@@ -53,6 +60,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-involvement"
+CORE_TARGET = "/v1/device/core-repos"
 RESOLVE_WINDOW = timedelta(days=2)
 NUMBERED = {
     "github.merge_base": "resolved_conflicts",
@@ -115,8 +123,26 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
     return repo, number, role
 
 
-async def register(env: ContextEnv, touch: Touch) -> str:
-    """`done`, `retry`, `skipped` or `refused`."""
+async def core_repos(env: ContextEnv) -> frozenset[str] | None:
+    """The core repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module docstring); None
+    while the hub cannot answer (a transport failure, `unavailable`, `rate_limited`), the empty set for any other
+    refusal (an older hub without the route answers `404`)."""
+    try:
+        answer = await env.hub.request("GET", CORE_TARGET)
+    except HubTransportError as failed:
+        env.line(f"pr_involvement_core_repos_retry {failed.describe()}")
+        return None
+    except HubRefusal as refused:
+        if refused.code in UPLOAD_RETRY_CODES:
+            env.line(f"pr_involvement_core_repos_retry code={refused.code}")
+            return None
+        env.line(f"pr_involvement_core_repos_none code={refused.code}")
+        return frozenset()
+    return frozenset(cast(list[str], answer["repositories"]))
+
+
+async def register(env: ContextEnv, touch: Touch, core: frozenset[str] = frozenset()) -> str:
+    """`done`, `retry`, `skipped` or `refused`; `core` the hub's core repositories (`core_repos`)."""
     if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
     found = await target(env, touch)
@@ -127,11 +153,12 @@ async def register(env: ContextEnv, touch: Touch) -> str:
         if env.now() - touch.created_at > RESOLVE_WINDOW:
             return await _state(env, touch, "skipped", "pr_involvement_skipped reason=no_pull_request")
         return await _retry(env, touch, "no_pull_request", waiting=True)
-    return await _post(env, touch, (repo, number), role)
+    return await _post(env, touch, (repo, number), role, core)
 
 
-async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str) -> str:
-    """Seal and send the row of a known pull request (module docstring)."""
+async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str, core: frozenset[str]) -> str:
+    """Seal and send the row of a known pull request (module docstring); `pull` in the clear only for a repository of
+    `core`."""
     repo, number = pull
     async with env.sessions.transaction() as conn:
         key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
@@ -160,6 +187,8 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str)
         "role": role,
         "sealed": sealed,
     }
+    if repo.lower() in core:
+        body["pull"] = {"repo": repo, "number": number}
     try:
         await env.hub.request("POST", TARGET, body)
     except HubTransportError as failed:
@@ -189,8 +218,15 @@ async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = Fal
 
 
 async def round(env: ContextEnv) -> int:
+    """The due registrations, after one read of the hub's core repositories (none while the hub cannot answer it: they
+    stay due for the next round)."""
     async with env.sessions.transaction() as conn:
         work = await store.involvement_work(conn, env.now())
+    if not work:
+        return 0
+    core = await core_repos(env)
+    if core is None:
+        return 0
     for touch in work:
-        await register(env, touch)
+        await register(env, touch, core)
     return len(work)

@@ -304,6 +304,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.context.chunk",
         "read.device.pr_link",
         "read.device.pr_watch",
+        "read.device.core_repos",
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",

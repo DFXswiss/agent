@@ -5,9 +5,10 @@ The hub cannot read which pull request a row names (04-crypto.md section 4.11): 
 a row carries the opaque tag of the pull request under a workgroup epoch and the sealed body of section 4.11a, bound to
 the workgroup, epoch, tag, the row's task and its origin (`device:<session>` or `user:<person>`).
 
-**A device's row** (`register`, `POST /v1/device/pr-involvement {session_id, operation_id, epoch, tag, role, sealed}`,
-`device:session`): the session must exist (`404 not_found`), have run on the calling device in a workgroup the device
-serves (`403 forbidden`; a subagent's session too), the epoch must be one of the workgroup (`400 request_invalid` at
+**A device's row** (`register`, `POST /v1/device/pr-involvement {session_id, operation_id, epoch, tag, role, sealed,
+pull?}`, `device:session`): the session must exist (`404 not_found`), have run on the calling device in a workgroup
+the device serves (`403 forbidden`; a subagent's session too), the epoch must be one of the workgroup (`400
+request_invalid` at
 `/epoch`). The operation must be one the hub knows and whose end reached it (`404 not_found` otherwise, so the runner
 retries while the operation's registration or its last transition is still on its way through the outbox), of that
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
@@ -16,7 +17,10 @@ sealed anew, as a retry does; the stored body stays - is `replayed`; the operati
 `409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
 `github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
-amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is.
+amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
+section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
+task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists, else the field
+changes nothing; a replay writes no link either.
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
@@ -53,6 +57,7 @@ from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.pulls import tasks
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -160,9 +165,14 @@ def register(
     sealed: str,
     now: datetime,
     effects: Effects | None = None,
+    pull: tuple[str, int] | None = None,
+    core_org: str | None = None,
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
-    nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link)."""
+    nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
+    request in the clear a device names for a core repository, also writes its task link with a new row, in the same
+    transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
+    `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -190,6 +200,18 @@ def register(
             raise HubError("id_conflict")
         recorder.unchanged()
         return True
+    if pull is not None:
+        tasks.link_operation(
+            connection,
+            core_org=core_org,
+            org_id=session.org_id,
+            task_id=session.task_id,
+            session_id=session.session_id,
+            operation_id=operation_id,
+            role=role,
+            at=operation[3],
+            pull=pull,
+        )
     _audit(
         connection,
         at=now,

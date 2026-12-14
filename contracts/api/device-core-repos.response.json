@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-core-repos.response.json",
+  "title": "GET /v1/device/core-repos response",
+  "description": "The core repositories the hub lists (ADR-1137 section 6, 03-api.md section 6.1): owner/name in lower case, sorted, for a device assigned to a workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG; empty for every other device. The device adds pull to POST /v1/device/pr-involvement only for these repositories.",
+  "type": "object",
+  "properties": {
+    "repositories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/repo"
+      },
+      "maxItems": 1000,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "repositories"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "repo": {
+      "description": "owner/name of a listed core repository, lower case (hub.core_repo.full_name)",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+    }
+  }
+}

@@ -195,6 +195,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.central_secrets',
   'read.device.context',
   'read.device.context.chunk',
+  'read.device.core_repos',
   'read.device.credential',
   'read.device.github_events',
   'read.device.github_identities',

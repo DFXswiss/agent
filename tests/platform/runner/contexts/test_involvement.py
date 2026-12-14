@@ -322,6 +322,56 @@ def test_registration_failures_are_retried_or_refused(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_core_repository_names_its_pull_request_in_the_clear(rig: Rig) -> None:
+    """ADR-1137 section 6: a row of a repository the hub names in `GET /v1/device/core-repos` also carries `pull` in
+    the clear (compared in lower case, sent as the operation named it); every other row only the sealed tag. The list
+    is read once per round with due rows, never by a round without one."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        assert await involvement.round(ck.contexts) == 0
+        assert ("GET", involvement.CORE_TARGET) not in ck.hub.targets
+        ck.store.core_repos = [REPO.lower()]
+        core = await op(ck, "github.comment", pull(body="x"))
+        other = await op(ck, "github.comment", {"repo": "Owner/Other", "number": 3, "body": "x"})
+        assert await involvement.round(ck.contexts) == 2
+        assert ck.store.involved[core]["pull"] == {"repo": REPO, "number": 544}
+        assert "pull" not in ck.store.involved[other]
+        assert ck.hub.targets.count(("GET", involvement.CORE_TARGET)) == 1
+        assert await states(ck) == {core: "done", other: "done"}
+
+    run(rig, body)
+
+
+def test_the_core_list_read_fails(rig: Rig) -> None:
+    """While the hub cannot answer the list (a transport failure, `unavailable`, `rate_limited`) the round sends
+    nothing and its rows stay due; any other refusal (an older hub's `404`) sends the rows without `pull`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_repos = [REPO.lower()]
+        first = await op(ck, "github.comment", pull(body="x"))
+        ck.hub.target_errors[involvement.CORE_TARGET] = [transport_error(), HubRefusal(503, "unavailable")]
+        assert await involvement.round(ck.contexts) == 0
+        assert await involvement.round(ck.contexts) == 0
+        assert await states(ck) == {}
+        assert ck.store.involved == {}
+        retries = [line for line in ck.lines if "pr_involvement_core_repos_retry" in line]
+        assert len(retries) == 2
+        assert "code=" not in retries[0]
+        assert any("pr_involvement_core_repos_retry code=unavailable" in line for line in ck.lines)
+        ck.store.refuse["core"] = (404, "not_found")
+        assert await involvement.round(ck.contexts) == 1
+        assert "pull" not in ck.store.involved[first]
+        assert any("pr_involvement_core_repos_none code=not_found" in line for line in ck.lines)
+        del ck.store.refuse["core"]
+        second = await op(ck, "github.comment", pull(body="y"))
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.store.involved[second]["pull"] == {"repo": REPO, "number": 544}
+
+    run(rig, body)
+
+
 def test_a_replayed_registration_is_done(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
