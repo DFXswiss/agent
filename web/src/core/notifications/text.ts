@@ -338,8 +338,6 @@ function deviceLabel(state: StoreState, org: string, device: string): string | n
 /** Nested caches, one level per slice the names depend on, then the row. */
 type Level = WeakMap<object, Level | Names>;
 const named: Level = new WeakMap();
-/** The key of a slice that is null (the hub's configuration before it is read). */
-const NONE = {};
 
 /**
  * The decrypted names a notification refers to (null where not read yet or not readable); the same object while the
@@ -347,14 +345,7 @@ const NONE = {};
  * organizations' logs (who can open the sealed names) and the row are unchanged (a stable selector for `useStore`).
  */
 export function notificationNames(state: StoreState, row: NotificationRow): Names {
-  const path: object[] = [
-    state.events,
-    state.agents,
-    state.support,
-    state.tasks.tasks,
-    state.config ?? NONE,
-    state.orgs,
-  ];
+  const path: object[] = [state.events, state.agents, state.support, state.tasks.tasks, state.config, state.orgs];
   let level = named;
   for (const key of path) {
     let next = level.get(key) as Level | undefined;

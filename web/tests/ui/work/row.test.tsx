@@ -129,4 +129,14 @@ describe('the board card of a task', () => {
     expect(screen.queryByTestId('tasks.board.card.ticket')).toBeNull();
     expect(screen.queryByTestId('tasks.row.key')).toBeNull();
   });
+
+  it('shows no person on a card whose item has no shown name of the person', async () => {
+    const t = await workWorld();
+    // the row names a person, the item no shown name of it (the field is optional): no person, no empty name
+    const { assignee, ...unassigned } = item(t);
+    expect(assignee).toBe('Ada Lovelace');
+    mountWork(t, <TaskBoardCard item={unassigned} position={1} setsize={1} />);
+    expect(screen.getByTestId('tasks.board.card.ticket')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.board.card.ticket.person')).toBeNull();
+  });
 });
