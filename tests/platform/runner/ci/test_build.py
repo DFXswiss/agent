@@ -130,9 +130,9 @@ def test_every_one_of_the_twelve_sizes_is_a_build_s_cpus(cpus: int) -> None:
     [
         ({"builds": RULES}, "/repositories/0/build_cpus", "cores missing"),  # required with build rules, no default
         ({"builds": RULES, "build_cpus": None}, "/repositories/0/build_cpus", "cores missing"),
-        ({"builds": RULES, "build_cpus": 0}, "/repositories/0/build_cpus", "cores out of range: 0"),
-        ({"builds": RULES, "build_cpus": 13}, "/repositories/0/build_cpus", "cores out of range: 13"),
-        ({"build_cpus": 13}, "/repositories/0/build_cpus", "cores out of range: 13"),  # checked without rules too
+        ({"builds": RULES, "build_cpus": 0}, "/repositories/0/build_cpus", "cores not offered: 0"),
+        ({"builds": RULES, "build_cpus": 13}, "/repositories/0/build_cpus", "cores not offered: 13"),
+        ({"build_cpus": 13}, "/repositories/0/build_cpus", "cores not offered: 13"),  # checked without rules too
         ({"builds": RULES, "build_size": "huge"}, "/repositories/0/build_size", "size names are gone: huge"),
         ({"builds": RULES, "build_size": 8}, "/repositories/0/build_size", "size names are gone: 8"),
         # a device file that names both is refused: which one counts would be a guess

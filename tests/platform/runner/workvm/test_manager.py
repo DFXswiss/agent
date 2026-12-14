@@ -1676,8 +1676,8 @@ def test_guest_texts() -> None:
     [
         ({}, "cores missing"),
         ({"scope": "session"}, "cores missing"),
-        ({"cpus": 0}, "cores out of range: 0"),
-        ({"cpus": 13}, "cores out of range: 13"),
+        ({"cpus": 0}, "cores not offered: 0"),
+        ({"cpus": 13}, "cores not offered: 13"),
         ({"size": "large"}, "size names are gone: large"),
     ],
 )
@@ -1713,8 +1713,8 @@ def test_every_size_the_device_gives_is_started_with_twice_its_cores_in_ram(worl
     ("cores", "reason"),
     [
         ({}, "cores missing"),
-        ({"cpus": 0}, "cores out of range: 0"),
-        ({"cpus": 13}, "cores out of range: 13"),
+        ({"cpus": 0}, "cores not offered: 0"),
+        ({"cpus": 13}, "cores not offered: 13"),
         ({"size": "standard"}, "size names are gone: standard"),
     ],
 )

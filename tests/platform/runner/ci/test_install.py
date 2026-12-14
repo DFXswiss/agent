@@ -789,10 +789,10 @@ def test_every_one_of_the_twelve_sizes_is_a_build_cpus_option(cpus: int) -> None
     ("option", "reason"),
     [
         (",build=develop>example-org/example-api:beta", "cores missing"),  # required with a build rule
-        (",build=develop>example-org/example-api:beta,build_cpus=0", "cores out of range: 0"),
-        (",build=develop>example-org/example-api:beta,build_cpus=13", "cores out of range: 13"),
-        (",build_cpus=13", "cores out of range: 13"),
-        (",build_cpus=large", "cores out of range: large"),
+        (",build=develop>example-org/example-api:beta,build_cpus=0", "cores not offered: 0"),
+        (",build=develop>example-org/example-api:beta,build_cpus=13", "cores not offered: 13"),
+        (",build_cpus=13", "cores not offered: 13"),
+        (",build_cpus=large", "cores not offered: large"),
     ],
 )
 def test_a_build_cpus_option_out_of_range_is_refused_vm_size_invalid(option: str, reason: str) -> None:

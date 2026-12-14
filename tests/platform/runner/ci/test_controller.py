@@ -669,16 +669,22 @@ def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path
     ("check", "pointer", "reason"),
     [
         ({"name": "unit", "command": "pytest"}, "/checks/0/cpus", "cores missing"),
-        ({"name": "unit", "command": "pytest", "cpus": 0}, "/checks/0/cpus", "cores out of range: 0"),
-        ({"name": "unit", "command": "pytest", "cpus": 13}, "/checks/0/cpus", "cores out of range: 13"),
-        ({"name": "unit", "command": "pytest", "size": "standard"}, "/checks/0/size", "size names are gone: standard"),
+        ({"name": "unit", "command": "pytest", "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
+        ({"name": "unit", "command": "pytest", "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
+        ({"name": "unit", "command": "pytest", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),
+        (
+            {"name": "unit", "command": "pytest", "cpus": 4, "size": "standard"},
+            "/checks/0/size",
+            "size names are gone: standard",
+        ),
     ],
 )
 def test_a_check_without_its_cores_fails_the_head_with_vm_size_invalid(
     tmp_path: Path, check: dict[str, Any], pointer: str, reason: str
 ) -> None:
-    """D10: a check of `.agent/ci.json` without `cpus`, or with the former `size`, takes no default from the
-    controller's configuration: the head reports `vm_size_invalid` with the reason and runs nothing."""
+    """D10: a check of `.agent/ci.json` without `cpus`, with an unknown former name or with a former `size` next to
+    `cpus` takes no default from the controller's configuration: the head reports `vm_size_invalid` with the reason
+    and runs nothing."""
     control, link, github, _clock, logs = _controller(tmp_path)
     raw = json.dumps({"checks": [check]}).encode()
     github.files["develop"] = raw
@@ -689,6 +695,22 @@ def test_a_check_without_its_cores_fails_the_head_with_vm_size_invalid(
     assert f"ci.definition_invalid number=7 pointer={pointer} code=vm_size_invalid" in logs
     assert link.ops("capacity") == []
     assert link.ops("check") == []
+
+
+def test_a_former_size_name_is_handed_to_the_runner_with_a_deprecation_notice(tmp_path: Path) -> None:
+    """ADR-1085 D10: during the transition a check may name a former size alone; the controller logs a deprecation
+    notice and hands the name to the runner, which reads it by its device's class (`ci.area.cpus_in`)."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "lint", "kind": "light", "command": "make lint", "size": "standard"}]}
+    ).encode()
+    _tick(control)
+    assert (
+        "ci.definition_deprecated number=7 notice=.agent/ci.json: check lint names the former size standard;"
+        " size names are deprecated, name cpus"
+    ) in logs
+    assert [body.get("size") for body in link.ops("capacity")] == ["standard"]
+    assert [(body["check"].get("size"), "cpus" in body["check"]) for body in link.ops("check")] == [("standard", False)]
 
 
 def test_without_capacity_a_check_waits(tmp_path: Path) -> None:

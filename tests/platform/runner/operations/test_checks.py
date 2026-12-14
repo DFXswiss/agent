@@ -200,11 +200,11 @@ def test_every_one_of_the_twelve_sizes_passes(op_type: str, cpus: int) -> None:
 @pytest.mark.parametrize(
     ("change", "pointer", "reason"),
     [
-        ({"cpus": 0}, "cpus", "cores out of range: 0"),
-        ({"cpus": 13}, "cpus", "cores out of range: 13"),
+        ({"cpus": 0}, "cpus", "cores not offered: 0"),
+        ({"cpus": 13}, "cpus", "cores not offered: 13"),
         ({"cpus": None}, "cpus", "cores missing"),
-        ({"cpus": True}, "cpus", "cores out of range: True"),
-        ({"cpus": "4"}, "cpus", "cores out of range: 4"),
+        ({"cpus": True}, "cpus", "cores not offered: True"),
+        ({"cpus": "4"}, "cpus", "cores not offered: 4"),
         ({"size": "standard"}, "size", "size names are gone: standard"),
         ({"size": "large", "cpus": 8}, "size", "size names are gone: large"),
         ({"size": "xlarge"}, "size", "size names are gone: xlarge"),

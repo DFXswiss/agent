@@ -13,7 +13,7 @@ import pytest
 from agent_runner import vm_size
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Refusal, attribute, release_attribution
-from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError
+from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError, deprecated
 from agent_runner.ci.definition import parse as parse_checks
 from agent_runner.ci.repos import ConfigError, branch_name, load, parse, repo_name
 
@@ -205,22 +205,33 @@ def test_every_one_of_the_twelve_sizes_is_a_check_s_cpus(cpus: int) -> None:
 A = {"name": "a", "command": "x", "cpus": 4}
 
 
+@pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
+def test_a_former_size_name_alone_is_read_during_the_transition(name: str, cpus: int) -> None:
+    """ADR-1085 D10: a check that names only a former size is read (in the class sold here; the runner reads the name
+    by its device's class) and named by the deprecation notice."""
+    [check] = parse_checks(_document({"name": "a", "command": "x", "size": name}))
+    assert (check.size, check.cpus) == (name, cpus)
+    assert deprecated((check,)) == (
+        f".agent/ci.json: check a names the former size {name}; size names are deprecated, name cpus",
+    )
+    assert deprecated(parse_checks(_document(A))) == ()
+
+
 @pytest.mark.parametrize(
     ("check", "pointer", "reason"),
     [
         ({"name": "a", "command": "x"}, "/checks/0/cpus", "cores missing"),  # no default, also not the repository's
         ({**A, "cpus": None}, "/checks/0/cpus", "cores missing"),
-        ({**A, "cpus": 0}, "/checks/0/cpus", "cores out of range: 0"),
-        ({**A, "cpus": 13}, "/checks/0/cpus", "cores out of range: 13"),
-        ({**A, "cpus": -4}, "/checks/0/cpus", "cores out of range: -4"),
-        ({**A, "cpus": True}, "/checks/0/cpus", "cores out of range: True"),
-        ({**A, "cpus": "4"}, "/checks/0/cpus", "cores out of range: 4"),
-        ({**A, "cpus": 4.0}, "/checks/0/cpus", "cores out of range: 4.0"),
-        # the former size names are gone, also next to `cpus` and also the names that once meant 4, 8 and 12 cores
-        ({"name": "a", "command": "x", "size": "standard"}, "/checks/0/size", "size names are gone: standard"),
+        ({**A, "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
+        ({**A, "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
+        ({**A, "cpus": -4}, "/checks/0/cpus", "cores not offered: -4"),
+        ({**A, "cpus": True}, "/checks/0/cpus", "cores not offered: True"),
+        ({**A, "cpus": "4"}, "/checks/0/cpus", "cores not offered: 4"),
+        ({**A, "cpus": 4.0}, "/checks/0/cpus", "cores not offered: 4.0"),
+        # a former size name next to `cpus`, or one that never was a size, is refused (ADR-1085 D10)
         ({**A, "size": "large"}, "/checks/0/size", "size names are gone: large"),
-        ({"name": "a", "command": "x", "size": "xlarge"}, "/checks/0/size", "size names are gone: xlarge"),
         ({"name": "a", "command": "x", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),
+        ({"name": "a", "command": "x", "size": 8}, "/checks/0/size", "size names are gone: 8"),
     ],
 )
 def test_a_check_without_its_cores_is_refused_vm_size_invalid(check: dict[str, Any], pointer: str, reason: str) -> None:
