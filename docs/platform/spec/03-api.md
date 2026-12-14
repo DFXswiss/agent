@@ -4099,9 +4099,9 @@ the organization level (audit rows without a workgroup, the organization's billi
 The
 runner checks every row of the hub's answer (organization and workgroup, the contract's form) and drops the rest; an
 audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,64}`, values integers, booleans, null or
-strings of `[A-Za-z0-9_.:/@+=-]` up to 128 characters), a `target_id` outside that alphabet as null. The runner keeps
-at most 16 detail entries: `event`, `reason`, `code`, `attempt` and `state` first, then the key the value of `reason`
-names when the detail has it, then the others by key order (ADR-097 §3).
+strings of `[A-Za-z0-9_.:/@+=-]` up to 128 characters), a `target_id` outside that alphabet as null.
+The runner keeps at most 16 detail entries: `event`, `reason`, `code`, `attempt` and `state` first, then the key the
+value of `reason` names when the detail has it, then the others by key order (ADR-097 §3).
 
 ### 8.2 Hooks contract (guest side; behaviour in `05-runner.md` §5)
 
