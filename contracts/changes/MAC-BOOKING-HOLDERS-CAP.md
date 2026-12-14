@@ -30,8 +30,9 @@ Reason: ADR-086 section 2 (no `GET` route answers without a bound); the booking 
   directions during a rollout: after the merge into `develop` the published agent tool is the older one against the
   hubs that already carry this change, and once the change is on `main` the published agent tool is the newer one
   against the hubs that do not carry it yet.
-  Until agent tool and hub of an environment are of the same release, `--book` and `--end` of `wg mac-booking` take
-  effect at the hub and still report `response_invalid`, and `--assign` stops at its read.
+  Until agent tool and hub of an environment are of the same release, a `--book` or `--end` of `wg mac-booking` that
+  the hub carries out takes effect there and still reports `response_invalid`, a refused one reports the hub's refusal
+  as before, and `--assign` stops at its read.
   The read of an answer without a live booking works throughout.
 - The web client (`web/src/core/wg-settings/macBooking.ts`, `parseBooking`) reads the flag and refuses a booking without
   it (`response_invalid`); the hub serves the web client of its own release (ADR-019), so both change together.
