@@ -2088,8 +2088,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, fallback, admit
-  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `contributing` (85-173)
-  - Decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:` line at the base branch (three paths in order), else the team rule; an unreadable rule is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80).
+  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `read_facts`, `_judge_pull` (85-173); `src/agent_runner/github/pull_text.py` `rule_at`, `markdown_only`, `compared`, `release_of`, `facts_of`, `written`, `judged`, `broken_of`
+  - Decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:`, `Title:` and `Required sections:` lines at the base branch (three paths in order), else the team rule; an unreadable rule or changed-file list is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80); whether a pull request is Markdown-only (its changed files, or GitHub's compare for a new one) and a release pull request of the release automation (exempt); the same judgement of an existing pull request for `github.merge`, auto-merge's facts and the watch's report (only where the repository states its rule; ADR-702 amendment of 2026-12-14).
   - Package: WP-29
 - ID: GB-42
   - Risk: medium
@@ -5278,6 +5278,8 @@ covers that.
   - Items: GB-17
 - Module: `src/agent_runner/github/pull_status.py`
   - Items: GB-04, GB-21, GB-22
+- Module: `src/agent_runner/github/pull_text.py`
+  - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
   - Items: none - carries out parameters
 - Module: `src/agent_runner/github/pullbatch.py`

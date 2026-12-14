@@ -18,6 +18,20 @@ is refused at once (`summary_missing`). Then:
    default branch when GitHub names none). A file without that line, or no file, leaves the team rule. Under either
    rule the summary may be followed by the visible sections `Production impact` and `Depends on`
    (`text_rules.sections`, ADR-702).
+3. The required parts of that rule (CONTRIBUTING.md "Pull request text", the single binding definition; ADR-702 as
+   amended on 2026-12-14; `text_rules.title_of`, `text_rules.required`): a title the operation sets starts with the
+   first eight characters of the session id and ` - ` (`title_prefix`), and a text it sets shows both sections, or
+   `Production impact: none - docs only` for a Markdown-only pull request (`section_missing`, `docs_only_impact`).
+   Whether the pull request is Markdown-only is read at GitHub (`pull_text`): a new one by GitHub's compare of its base
+   with its head (the identity's fork's branch when the repository check routed it there), an existing one by its
+   changed files. Only the parts the operation sets are judged: an update of the title alone is not held back by a
+   text that breaks the rule (it may be the fix of the title), and an update of the text needs a text that keeps the
+   whole rule. An update of labels or the draft state alone is not judged. A release pull request of the release
+   automation (`pull_text.release_of`) is exempt. Fail closed: a rule or a file list that does not read is
+   `upstream_error` (`UNREADABLE`, `FILES_UNREADABLE`), an update of a pull request GitHub does not know whose text
+   needs the sections `not_found`. A refusal of the title has the pointer `/params/title`, of the text `/params/body`.
+   An existing pull request whose text changed outside the platform is marked by the central watch, and its merge is
+   refused (`merge`, `automerge`).
 
 A refusal is `params_invalid` with the pointer `/params/body` and `text_rules.message`: it is registered as a local
 rejection (05-runner.md section 12 step 2), so the hub records it in the task's operations and its audit, no dedupe
@@ -39,10 +53,20 @@ the hub, which decides (ADR-983); it refuses nothing itself.
 
 from __future__ import annotations
 
-import base64
-import binascii
+from collections.abc import Mapping
+from typing import Any
 
-from agent_runner.github import a38_models, identity, label_ci, label_names, ops, precheck, text_rules, vendor_names
+from agent_runner.github import (
+    a38_models,
+    identity,
+    label_ci,
+    label_names,
+    ops,
+    precheck,
+    pull_text,
+    text_rules,
+    vendor_names,
+)
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
@@ -50,9 +74,14 @@ COMMENT = "github.comment"
 CREATE_PULL = text_rules.CREATE_PULL
 GATED = (COMMENT, CREATE_PULL, "github.update_pull_request")
 """Every operation type that writes a comment or a pull request text (a test compares them with the contracts)."""
-CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
+CONTRIBUTING = pull_text.CONTRIBUTING
 POINTER = "/params/body"
 UNREADABLE = "The comment rules of the repository could not be read at GitHub."
+FILES_UNREADABLE = (
+    "The changed files of the pull request could not be read at GitHub, and the rule of the pull request text depends"
+    " on them (Markdown-only or not); request the operation again."
+)
+NO_PULL = "The pull request does not exist."
 
 
 TEXT_FIELDS: dict[str, tuple[str, ...]] = {
@@ -114,78 +143,100 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
     return PrecheckResult(dedupe=result.dedupe, data={**result.data, label_ci.DATA: facts.registration()})
 
 
-async def base_ref(client: GitHubClient, request: PrecheckRequest) -> str | None:
-    """The branch whose `CONTRIBUTING.md` binds the text; None: the default branch."""
+async def _pull_of(client: GitHubClient, request: PrecheckRequest) -> dict[str, Any] | None:
+    """The pull request an update writes to (`GET /pulls/{n}`), None when GitHub knows none."""
     params = request.params
-    if request.operation.type == CREATE_PULL:
-        return str(params["base"])
     try:
         answer = await client.request("GET", f"/repos/{params['repo']}/pulls/{params['number']}")
     except GitHubError as error:
         if error.kind == "not_found":
             return None  # no such pull request: the default branch's rule; the update itself fails at GitHub
         raise
-    base = ops.obj(answer.data).get("base")
+    return ops.obj(answer.data)
+
+
+def _base_of(pull: dict[str, Any] | None) -> str | None:
+    base = None if pull is None else pull.get("base")
     ref = base.get("ref") if isinstance(base, dict) else None
     return ref if isinstance(ref, str) and ref else None
 
 
-async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tuple[str, str] | None:
-    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none."""
-    query = {} if ref is None else {"ref": ref}
-    for path in CONTRIBUTING:
-        try:
-            answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params=query)
-        except GitHubError as error:
-            if error.kind == "not_found":
-                continue
-            raise
-        content = answer.data.get("content") if isinstance(answer.data, dict) else None
-        if not isinstance(content, str):
-            return None
-        try:
-            return base64.b64decode("".join(content.split())).decode("utf-8", errors="replace"), path
-        except (binascii.Error, ValueError):
-            return None
-    return None
+async def base_ref(client: GitHubClient, request: PrecheckRequest) -> str | None:
+    """The branch whose `CONTRIBUTING.md` binds the text; None: the default branch."""
+    if request.operation.type == CREATE_PULL:
+        return str(request.params["base"])
+    return _base_of(await _pull_of(client, request))
+
+
+contributing = pull_text.contributing
 
 
 async def binding_rule(request: PrecheckRequest) -> text_rules.Rule:
     """The repository's rule, else the team rule (module docstring, step 2)."""
+    return (await read_facts(request, files=False)).rule
+
+
+def _head(request: PrecheckRequest, data: Mapping[str, Any]) -> str:
+    """The head a new pull request is opened from: the identity's fork's branch when the pre-check routed it there."""
+    routed = data.get("fork")
+    if isinstance(routed, dict) and isinstance(routed.get("head"), str):
+        return str(routed["head"])
+    return str(request.params["head"])
+
+
+async def read_facts(
+    request: PrecheckRequest, *, files: bool, data: Mapping[str, Any] | None = None
+) -> pull_text.Facts:
+    """The rule of the pull request text (module docstring, step 2) and, with `files` and a rule that requires the
+    sections, whether the pull request changes only Markdown files (`pull_text`); whether it is a release pull request.
+    Fail closed: a rule or a file list that does not read is `upstream_error`, a pull request GitHub does not know
+    while the sections must be judged `not_found`."""
     repo = str(request.params["repo"])
+    reading = UNREADABLE
     try:
         async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
-            ref = await base_ref(client, request)
-            found = await contributing(client, repo, ref)
+            if request.operation.type == CREATE_PULL:
+                base = str(request.params["base"])
+                rule = await pull_text.rule_at(client, repo, base)
+                if not (files and rule.sections):
+                    return pull_text.Facts(rule, False, False)
+                reading = FILES_UNREADABLE
+                return pull_text.Facts(
+                    rule, await pull_text.compared(client, repo, base, _head(request, data or {})), False
+                )
+            pull = await _pull_of(client, request)
+            rule = await pull_text.rule_at(client, repo, _base_of(pull))
+            if pull is None:
+                if files and rule.sections:
+                    raise CheckFailed("not_found", message=NO_PULL)
+                return pull_text.Facts(rule, False, False)
+            release = pull_text.release_of(pull, repo)
+            if not (files and rule.sections) or release:
+                return pull_text.Facts(rule, False, release)
+            reading = FILES_UNREADABLE
+            number = int(str(request.params["number"]))
+            return pull_text.Facts(
+                rule, await pull_text.markdown_only(client, repo, number, pull.get("changed_files")), False
+            )
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError:
-        raise CheckFailed("upstream_error", message=UNREADABLE) from None
-    if found is None:
-        return text_rules.TEAM
-    text, path = found
-    where = f"{path} of {repo} at {ref or 'the default branch'}"
-    return text_rules.repo_rule(text, where) or text_rules.TEAM
+        raise CheckFailed("upstream_error", message=reading) from None
 
 
-async def judge(request: PrecheckRequest) -> None:
-    """Raise the refusal of the text the operation writes (module docstring)."""
+async def judge(request: PrecheckRequest, data: Mapping[str, Any] | None = None) -> None:
+    """Raise the refusal of the text the operation writes (module docstring); `data`: the repository check's pre-check
+    data (the fork a new pull request's head was routed to)."""
     title = request.params.get("title")
     if request.operation.type != COMMENT and isinstance(title, str):
         broken = text_rules.pull_shape(title)
         if broken:
             raise CheckFailed("params_invalid", pointers=["/params/title"], message=text_rules.message(broken))
     body = text_rules.written(request.operation.type, request.params)
-    if body is None:
-        return
-    if not body.strip():
+    if body is not None and not body.strip():
         raise refused([text_rules.MISSING])
-    pull = request.operation.type != COMMENT
-    if pull:
-        broken = text_rules.pull_shape(body)
-        if broken:
-            raise refused(broken)
-    else:
+    if request.operation.type == COMMENT:
+        assert body is not None  # a comment always has its body
         flagged = request.params.get("a38_review") is True
         broken = text_rules.shape(body, a38_review=flagged)
         if broken:
@@ -196,10 +247,33 @@ async def judge(request: PrecheckRequest) -> None:
         if broken:
             raise refused(broken)
         return
-    rule = await binding_rule(request)
-    broken = text_rules.summary(body, rule, pull=pull)
-    if broken:
-        raise refused(broken)
+    if body is not None:
+        broken = text_rules.pull_shape(body)
+        if broken:
+            raise refused(broken)
+    elif not isinstance(title, str):
+        return  # an update of labels or the draft state alone writes no text
+    await _judge_pull(request, title if isinstance(title, str) else None, body, data)
+
+
+async def _judge_pull(
+    request: PrecheckRequest, title: str | None, body: str | None, data: Mapping[str, Any] | None
+) -> None:
+    """The parts of a pull request text the operation sets, under the repository's rule (module docstring, step 3):
+    the title when it sets one, the text when it sets one; a release pull request of the release automation is
+    exempt."""
+    facts = await read_facts(request, files=body is not None, data=data)
+    if facts.release:
+        return
+    titled = [] if title is None else text_rules.title_of(title, facts.rule)
+    written: list[text_rules.Broken] = []
+    if body is not None:
+        found = text_rules.summary(body, facts.rule, pull=True)
+        written = found + text_rules.required(body, facts.rule, markdown_only=facts.markdown_only)
+    if titled or written:
+        pointers = (["/params/title"] if titled else []) + ([POINTER] if written else [])
+        broken = list(dict.fromkeys([*titled, *written]))
+        raise CheckFailed("params_invalid", pointers=pointers, message=text_rules.message(broken))
 
 
 async def review_models(request: PrecheckRequest) -> frozenset[str]:
@@ -221,7 +295,7 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     permitted = await review_models(request)
     vendor_free(request, permitted)
     result = await precheck.repo_access(request)
-    await judge(request)
+    await judge(request, result.data)
     if permitted:
         result = PrecheckResult(dedupe=result.dedupe, data={**result.data, a38_models.DATA_KEY: sorted(permitted)})
     return await labelled(request, result)

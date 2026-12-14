@@ -996,3 +996,46 @@ def test_the_state_of_checks() -> None:
     assert checks_state([], [{"context": "x", "state": "pending"}]) == "pending"
     assert checks_state([{**run, "conclusion": "failure"}], []) == "failure"
     assert checks_state([], [{"context": "x", "state": "error"}]) == "failure"
+
+
+# -- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ------------------------------------------
+
+RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
+KEPT_BODY = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+
+
+def with_rules() -> dict[str, Any]:
+    """The seeded world with this repository's `CONTRIBUTING.md` on `main`, the base of pull request #1, whose title
+    and text (`Feature`, no text) break its rule."""
+    world = seed()
+    world["repositories"][0]["branches"][0]["commits"].append(
+        {"message": "Rules.", "files": {"CONTRIBUTING.md": RULES}}
+    )
+    return world
+
+
+def test_a_pull_request_text_that_breaks_the_rule_blocks_the_merge(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=with_rules())
+    head = feature(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        op = await r.run(sid, "github.merge", merge(head))
+        assert refused(op) == "rights_denied"
+        assert message(op).startswith("comment_rules=summary_missing,title_prefix: The title or text of the pull")
+        assert "github.update_pull_request" in message(op)
+        # edited on GitHub outside the platform: the text that changes code now shows only one section
+        pull = repo(github).pulls[1]
+        pull.title, pull.body = "01a27446 - Feature", KEPT_BODY.split("## Depends on", maxsplit=1)[0]
+        again = await r.run(sid, "github.merge", merge(head), key="again")
+        assert refused(again) == "rights_denied"
+        assert message(again).startswith("comment_rules=section_missing: ")
+        pull.body = KEPT_BODY
+        done = await r.run(sid, "github.merge", merge(head), key="kept")
+        assert done.state == "succeeded", done.answer
+        assert repo(github).pulls[1].state == "closed"
+
+    run10(store_dsn, github, tmp_path, body)

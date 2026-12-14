@@ -671,6 +671,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_session_id", U),
         ("conflict_at", TS),  # hub migration 20261212151132_pr_watch_bound (ADR-608 amendment 2026-12-12)
         ("reason", T),
+        ("text_codes", A),  # hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)
+        ("text_at", TS),
     ],
     "pr_link_notice": [
         ("wg_id", U),

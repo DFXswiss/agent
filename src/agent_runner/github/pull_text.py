@@ -1,0 +1,174 @@
+"""The facts a pull request text is judged on, read at GitHub (CONTRIBUTING.md "Pull request text", ADR-702 as
+amended on 2026-12-14): the binding rule of the repository, whether the pull request changes only Markdown files, and
+whether it is a release pull request of the release automation.
+
+`text_rules` judges; this module only reads, with the client its caller opened, and decides nothing itself. It is
+shared by the comment gate (`text_gate`, `github.create_pull_request` and `github.update_pull_request`), the merge
+(`merge`, `github.merge`), auto-merge (`automerge`, its facts and its attempt) and the central watch (`watch`, which
+marks a pull request whose text changed outside the platform).
+
+- **Rule** (`rule_at`): the `Visible summary:`, `Title:` and `Required sections:` lines of the repository's
+  `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch (`text_rules.repo_rule`); a
+  file without the summary line, or no file, is the team rule, which requires no title prefix and no section.
+- **Markdown-only** (`markdown_only`, `compared`): the guard's own definition (`agent_cli.readme_only`): every changed
+  path - and the old path of a rename or copy - ends with `.md`, and at least one path changed; a pull request without
+  a changed file (a draft opened before any code) is not Markdown-only. An existing pull request: its changed files
+  (`GET /pulls/{n}/files`, every page, compared with its `changed_files`); a new one: GitHub's compare of the base with
+  the head branch (`GET /compare/{base}...{head}`, at most 300 files). A list GitHub may have cut is not Markdown-only.
+- **Existing pull requests** (`judged`, `broken_of`): judged only in a repository whose `CONTRIBUTING.md` states its
+  rule (`written`); a repository under the team rule keeps it for what the platform writes, and nothing else changes
+  there.
+- **Release** (`release_of`): a pull request between the branches of the release path (`RELEASE_PAIRS`: `develop` ->
+  `staging`, `staging` -> `main`) from the repository's own branch, opened by a bot (the release automation's
+  account; `user.type` `Bot`). A session's new pull request is never one.
+
+Every read failure is a `GitHubError` of the caller's client: the callers refuse on it (fail closed), never pass.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from agent_cli import readme_only
+from agent_runner.github import ops, text_rules
+from agent_runner.github.client import GitHubClient, GitHubError
+
+CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
+RELEASE_PAIRS = frozenset({("develop", "staging"), ("staging", "main")})
+"""Head and base of the release pull requests the release automation opens (`auto-release-pr.yaml`)."""
+COMPARE_FILES = 300
+"""GitHub's compare lists at most this many files: a list that long may be cut (not Markdown-only)."""
+FILE_PAGES = readme_only.MAX_FILES // 100
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What a pull request text is judged on (module docstring)."""
+
+    rule: text_rules.Rule
+    markdown_only: bool
+    release: bool
+
+
+async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tuple[str, str] | None:
+    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none."""
+    query = {} if ref is None else {"ref": ref}
+    for path in CONTRIBUTING:
+        try:
+            answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params=query)
+        except GitHubError as error:
+            if error.kind == "not_found":
+                continue
+            raise
+        content = answer.data.get("content") if isinstance(answer.data, dict) else None
+        if not isinstance(content, str):
+            return None
+        try:
+            return base64.b64decode("".join(content.split())).decode("utf-8", errors="replace"), path
+        except (binascii.Error, ValueError):
+            return None
+    return None
+
+
+async def rule_at(client: GitHubClient, repo: str, ref: str | None) -> text_rules.Rule:
+    """The repository's rule at `ref` (None: the default branch), else the team rule."""
+    found = await contributing(client, repo, ref)
+    if found is None:
+        return text_rules.TEAM
+    text, path = found
+    return text_rules.repo_rule(text, f"{path} of {repo} at {ref or 'the default branch'}") or text_rules.TEAM
+
+
+def _part(pull: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """An object of the answer (`head`, `base`, `user`, a head's `repo`), empty when GitHub names none."""
+    found = pull.get(key)
+    return found if isinstance(found, dict) else {}
+
+
+def _same_repo(pull: Mapping[str, Any], repo: str) -> bool:
+    name = _part(_part(pull, "head"), "repo").get("full_name")
+    return isinstance(name, str) and name.lower() == repo.lower()
+
+
+def release_of(pull: Mapping[str, Any], repo: str) -> bool:
+    """A release pull request of the release automation (module docstring); an answer that does not name the branches,
+    the head's repository or a bot as its author is none."""
+    head, base = _part(pull, "head").get("ref"), _part(pull, "base").get("ref")
+    user = pull.get("user")
+    bot = isinstance(user, dict) and user.get("type") == "Bot"
+    return (head, base) in RELEASE_PAIRS and _same_repo(pull, repo) and bot
+
+
+async def markdown_only(client: GitHubClient, repo: str, number: int, changed: object) -> bool:
+    """Whether the existing pull request changes only Markdown files (module docstring)."""
+    files = await client.items(f"/repos/{repo}/pulls/{number}/files", max_pages=FILE_PAGES)
+    entries = [ops.obj(item) for item in files]
+    cut = not isinstance(changed, int) or isinstance(changed, bool) or len(entries) < changed
+    return readme_only.github_is_markdown_only(entries, truncated=cut or len(entries) >= readme_only.MAX_FILES)
+
+
+async def compared(client: GitHubClient, repo: str, base: str, head: str) -> bool:
+    """Whether a new pull request of `head` onto `base` changes only Markdown files: GitHub's compare of the branches
+    (`head` may name a fork, `owner:branch`)."""
+    answer = await client.request("GET", f"/repos/{repo}/compare/{base}...{head}")
+    found = ops.obj(answer.data).get("files")
+    if not isinstance(found, list):
+        return False  # no file list: nothing proves Markdown-only
+    entries = [ops.obj(item) for item in found]
+    return readme_only.github_is_markdown_only(entries, truncated=len(entries) >= COMPARE_FILES)
+
+
+async def facts_of(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> Facts:
+    """The facts of an existing pull request (`GET /pulls/{n}` as `pull`); the changed files only when the rule
+    requires sections (a `GitHubError` when anything does not read)."""
+    base = _part(pull, "base").get("ref")
+    rule = await rule_at(client, repo, base if isinstance(base, str) and base else None)
+    release = release_of(pull, repo)
+    docs = False
+    if rule.sections and not release:
+        docs = await markdown_only(client, repo, number, pull.get("changed_files"))
+    return Facts(rule, docs, release)
+
+
+def written(facts: Facts) -> bool:
+    """Whether the repository states its rule of the pull request text in its `CONTRIBUTING.md`: only then do the
+    merge, auto-merge and the watch judge an existing pull request (`judged`); the team rule binds only what the
+    platform writes (`text_gate`)."""
+    return facts.rule is not text_rules.TEAM
+
+
+def judged(pull: Mapping[str, Any], facts: Facts) -> list[text_rules.Broken]:
+    """The broken rules of an existing pull request's title and text (`text_rules.pull_request`); none in a repository
+    that states no rule (`written`)."""
+    if not written(facts):
+        return []
+    title, body = pull.get("title"), pull.get("body")
+    return text_rules.pull_request(
+        title if isinstance(title, str) else "",
+        body if isinstance(body, str) else "",
+        facts.rule,
+        markdown_only=facts.markdown_only,
+        release=facts.release,
+    )
+
+
+async def broken_of(client: GitHubClient, repo: str, number: int) -> list[text_rules.Broken]:
+    """The broken rules of the pull request's current title and text, read now (`GitHubError` when it does not
+    read): the check of `github.merge` and of auto-merge."""
+    pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+    return judged(pull, await facts_of(client, repo, number, pull))
+
+
+MERGE_LEAD = (
+    "The title or text of the pull request breaks the binding rule of its repository (CONTRIBUTING.md, Pull request"
+    " text); fix it with github.update_pull_request before the merge. "
+)
+"""What a refused merge says before the broken rules (`text_rules.message`)."""
+
+
+def merge_message(broken: list[text_rules.Broken]) -> str:
+    return text_rules.message(broken, lead=MERGE_LEAD)

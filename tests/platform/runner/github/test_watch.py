@@ -942,3 +942,72 @@ def test_the_daemon_tick_runs_the_watch_before_the_keeper(monkeypatch: pytest.Mo
     context = SimpleNamespace(stopping=stopping, host=SimpleNamespace(sleep=nap), log=None)
     asyncio.run(tasks.run_keeper(context))
     assert order == ["watch", "keeper", "moved"]
+
+
+RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
+KEPT = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+
+
+def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner decision of 2026-12-14 (ADR-702 amendment): the watch judges the text of every linked pull request under
+    the repository's written rule, reports the codes to the hub (`text`) and tells the session once per text; an edit
+    on GitHub is judged in the next round."""
+    github = start_github(world=world())
+    advance(github, "main", {"CONTRIBUTING.md": RULES})  # the base states the rule
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        pull = repo(github).pulls[1]
+        pull.title, pull.body = "01a27446 - Feature", KEPT
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == []
+        assert files.prompts == []
+        # a person removes the sections on GitHub
+        pull.body = "EN:\nThe feature."
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["section_missing"]
+        [(to, _id, text, line)] = files.prompts
+        assert (to, line) == (sid, keeper.LINE)
+        assert "pull request octo-org/hello#1 breaks the binding rule" in text
+        assert "comment_rules=section_missing" in text
+        assert "github.update_pull_request" in text
+        # marked again, told once per text
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["section_missing"]
+        assert len(files.prompts) == 1
+        # a title edited on GitHub as well: a new text, told again
+        pull.title = "Feature"
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["section_missing", "title_prefix"]
+        assert len(files.prompts) == 2
+        # fixed: it keeps the rule again
+        pull.title, pull.body = "01a27446 - Feature", KEPT
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == []
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_repository_without_a_written_rule_reports_no_text(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1
+        assert "text" not in hub.reports[-1]
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

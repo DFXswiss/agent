@@ -50,13 +50,22 @@ def contents(text: str) -> httpx.Response:
     return httpx.Response(200, json={"type": "file", "encoding": "base64", "content": lines})
 
 
+CODE_FILE = {"filename": "src/agent_runner/github/text_gate.py", "status": "modified"}
+DOC_FILE = {"filename": "docs/a38.md", "status": "modified"}
+
+
 class GitHub:
-    """A mocked GitHub: the account, the repository, pull request 1 with base `develop`, and the files given by
-    `<path>@<ref>` (`@-` for no ref: the default branch)."""
+    """A mocked GitHub: the account, the repository, pull request 1 with base `develop` that changes one code file, the
+    compare of a new pull request's branches (one code file), and the files given by `<path>@<ref>` (`@-` for no ref:
+    the default branch)."""
 
     def __init__(self) -> None:
         self.files: dict[str, httpx.Response] = {}
-        self.pull: httpx.Response = httpx.Response(200, json={"number": 1, "base": {"ref": "develop"}})
+        self.pull: httpx.Response = httpx.Response(
+            200, json={"number": 1, "base": {"ref": "develop"}, "changed_files": 1}
+        )
+        self.changed: httpx.Response = httpx.Response(200, json=[CODE_FILE])
+        self.compare: httpx.Response = httpx.Response(200, json={"files": [CODE_FILE]})
         self.seen: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -72,10 +81,16 @@ class GitHub:
             self.seen.append(f"{path[len(prefix) :]}@{ref}")
             return self.files.get(f"{path[len(prefix) :]}@{ref}", NOT_FOUND)
         self.seen.append(path)
+        if path == FILES:
+            return self.changed
+        if path.startswith(f"/repos/{REPO}/compare/"):
+            return self.compare
         return self.pull if path == f"/repos/{REPO}/pulls/1" else NOT_FOUND
 
 
 PULL = f"/repos/{REPO}/pulls/1"
+FILES = f"/repos/{REPO}/pulls/1/files"
+TITLE = "01a27446 - A title"
 
 
 def tried(ref: str, until: str | None = None) -> list[str]:
@@ -114,8 +129,8 @@ def comment(body: str, **extra: Any) -> dict[str, Any]:
     return {"number": 1, "body": body, **extra}
 
 
-def pull(body: str, base: str = "main") -> dict[str, Any]:
-    return {"head": "feature", "base": base, "title": "T", "body": body}
+def pull(body: str, base: str = "main", title: str = TITLE) -> dict[str, Any]:
+    return {"head": "feature", "base": base, "title": title, "body": body}
 
 
 def test_every_type_that_writes_a_comment_or_a_pull_request_text_is_gated() -> None:
@@ -155,10 +170,12 @@ def test_a_long_note_is_refused_with_the_rule_of_the_repository(store_dsn: str) 
     async def body(env: Env) -> None:
         failed = await refusal(env, "github.update_pull_request", comment(LONG_NOTE))
         message = str(failed.error()["message"])
-        assert message.startswith("comment_rules=summary_labels,summary_too_long: The labels are wrong")
+        assert message.startswith("comment_rules=summary_labels,summary_too_long")
+        assert "The labels are wrong" in message
         assert "6 English sentences or lines are visible" in message
         assert "CONTRIBUTING.md of octo-org/hello at develop allows 4" in message
-        assert github.seen == [PULL, *tried("develop", "CONTRIBUTING.md")]
+        # the rule requires the sections: the changed files say whether the pull request is Markdown-only
+        assert github.seen == [PULL, *tried("develop", "CONTRIBUTING.md"), FILES]
 
     with_github(store_dsn, github, body)
 
@@ -201,18 +218,29 @@ def test_texts_that_keep_the_rules_pass(store_dsn: str, monkeypatch: pytest.Monk
         await passes(env, "github.comment", comment("EN:\n" + ONE_SENTENCE))
         await passes(env, "github.comment", comment("Please move the log into a `<details>` block."))
         await passes(env, "github.comment", comment("The log is attached.\n<details>\n\n" + LONG_NOTE + "\n</details>"))
-        await passes(env, "github.update_pull_request", {"number": 1, "title": "A new title"})
         assert github.seen == []  # a comment needs no rule from GitHub
-        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
-        await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY))
-        await passes(env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE))
-        await passes(env, "github.create_pull_request", pull("EN:\nThe parser reads the `A38-REVIEW:v1` block."))
-        assert github.seen == [PULL, *tried("develop", "docs/CONTRIBUTING.md"), *tried("main", "CONTRIBUTING.md") * 3]
+        await passes(env, "github.update_pull_request", {"number": 1, "labels": ["bug"]})
+        assert github.seen == []  # an update that writes no text is not judged
+        await passes(env, "github.update_pull_request", {"number": 1, "title": "01a27446 - A new title"})
+        assert github.seen == [PULL, *tried("develop", "docs/CONTRIBUTING.md")]  # a title alone needs no files
+        github.seen.clear()
+        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
+        await passes(env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE + "\n\n" + SECTIONS))
+        parser = "EN:\nThe parser reads the `A38-REVIEW:v1` block.\n\n" + SECTIONS
+        await passes(env, "github.create_pull_request", pull(parser))
+        compare = f"/repos/{REPO}/compare/main...feature"
+        assert github.seen == [
+            PULL,
+            *tried("develop", "docs/CONTRIBUTING.md"),
+            FILES,
+            *[*tried("main", "CONTRIBUTING.md"), compare] * 3,
+        ]
         # the repository's rule labels a pull request text also when it is one sentence
         github.seen.clear()
-        unlabeled = await refusal(env, "github.create_pull_request", pull(ONE_SENTENCE))
+        unlabeled = await refusal(env, "github.create_pull_request", pull(ONE_SENTENCE + "\n\n" + SECTIONS))
         assert str(unlabeled.message).startswith("comment_rules=summary_labels:")
-        assert github.seen == tried("main", "CONTRIBUTING.md")
+        assert github.seen == [*tried("main", "CONTRIBUTING.md"), compare]
         github.seen.clear()
         for title in (FIRST_RUN, SECOND_RUN):
             await passes(env, "github.comment", comment(example(title), a38_review=True))
@@ -239,8 +267,8 @@ def test_the_team_rule_binds_without_a_repository_rule(store_dsn: str) -> None:
         # a pull request without a readable base branch name: the default branch
         github.files["CONTRIBUTING.md@-"] = contents(AGENT_RULES)
         for answer in ({"number": 1, "base": {"ref": ""}}, {"number": 1, "base": "develop"}):
-            github.pull = httpx.Response(200, json=answer)
-            await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
+            github.pull = httpx.Response(200, json={**answer, "changed_files": 1})
+            await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
         # the pull request text follows the same rule
         refused = await refusal(env, "github.create_pull_request", pull(LONG_NOTE, base="release"))
         assert refused.pointers == ["/params/body"]
@@ -389,5 +417,152 @@ def test_an_identity_that_cannot_be_opened_is_not_connected(store_dsn: str) -> N
             identity.CURRENT.reset(token)
         assert failed.value.code == "github_not_connected"
         assert github.seen == []
+
+    with_github(store_dsn, github, body)
+
+
+# -- the required parts (owner decision of 2026-12-14, ADR-702 amendment) --------------------------------------------
+
+IMPACT_ONLY = (
+    SECTIONS.split("## Depends on", maxsplit=1)[0] + "<details>\n<summary>Details</summary>\n\nMore.\n\n</details>\n"
+)
+DOCS_ONLY = "Production impact: none - docs only\n\n<details>\n<summary>Details</summary>\n\nMore.\n\n</details>\n"
+
+
+def test_create_is_refused_without_the_required_parts(store_dsn: str) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
+
+    async def body(env: Env) -> None:
+        # pull request 1135: code changed, neither section shown
+        bare = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY))
+        assert (bare.code, bare.pointers) == ("params_invalid", ["/params/body"])
+        assert str(bare.message).startswith("comment_rules=section_missing: The section Production impact is not")
+        assert "The section Depends on is not visible" in str(bare.message)
+        one = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + IMPACT_ONLY))
+        assert str(one.message).startswith("comment_rules=section_missing: The section Depends on is not visible")
+        titled = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS, title="Fix"))
+        assert (titled.pointers, str(titled.message)[:34]) == (["/params/title"], "comment_rules=title_prefix: The ti")
+        both = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY, title="Fix"))
+        assert both.pointers == ["/params/title", "/params/body"]
+        assert str(both.message).startswith("comment_rules=section_missing,title_prefix:")
+        # a code change must not claim the docs-only impact
+        claimed = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
+        assert str(claimed.message).startswith("comment_rules=section_missing,docs_only_impact:")
+
+    with_github(store_dsn, github, body)
+
+
+def test_create_of_a_markdown_only_pull_request_needs_the_docs_only_impact(store_dsn: str) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
+    github.compare = httpx.Response(200, json={"files": [DOC_FILE]})
+
+    async def body(env: Env) -> None:
+        await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
+        failed = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
+        assert str(failed.message).startswith("comment_rules=docs_only_impact: This pull request changes only")
+        # the compare of a fork's head, as the repository check routes it
+        request = precheck_request(
+            env, "github.create_pull_request", {"repo": REPO, **pull("EN:\nOne.\n\n" + DOCS_ONLY)}
+        )
+        github.seen.clear()
+
+        async def routed(checked: Any) -> Any:
+            await text_gate.judge(checked, {"fork": {"head": "octo-fork:feature", "repo": "octo-fork/hello"}})
+            return text_gate.PrecheckResult()
+
+        await identity.resolved(routed)(request)
+        assert github.seen[-1] == f"/repos/{REPO}/compare/main...octo-fork:feature"
+        # GitHub's compare lists at most 300 files: a list that long may be cut, so it is no Markdown-only proof
+        github.compare = httpx.Response(200, json={"files": [DOC_FILE] * 300})
+        cut = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
+        assert str(cut.message).startswith("comment_rules=section_missing,docs_only_impact:")
+
+    with_github(store_dsn, github, body)
+
+
+@pytest.mark.parametrize(
+    "answer", [httpx.Response(502, json={"message": "Bad Gateway"}), httpx.Response(404, json={"message": "Not Found"})]
+)
+def test_create_fails_closed_when_the_changed_files_do_not_read(store_dsn: str, answer: httpx.Response) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
+    github.compare = answer
+
+    async def body(env: Env) -> None:
+        failed = await refusal(env, "github.create_pull_request", pull(EN_DE_SUMMARY + "\n" + SECTIONS))
+        assert (failed.code, failed.message) == ("upstream_error", text_gate.FILES_UNREADABLE)
+
+    with_github(store_dsn, github, body)
+
+
+def test_update_is_refused_without_the_required_parts(store_dsn: str) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
+
+    async def body(env: Env) -> None:
+        failed = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + IMPACT_ONLY))
+        assert (failed.code, failed.pointers) == ("params_invalid", ["/params/body"])
+        assert str(failed.message).startswith("comment_rules=section_missing: The section Depends on is not visible")
+        assert github.seen == [PULL, *tried("develop", "CONTRIBUTING.md"), FILES]
+        # a title alone is judged as a title: it may fix the title while the text still breaks the rule
+        github.seen.clear()
+        titled = await refusal(env, "github.update_pull_request", {"number": 1, "title": "Fix the parser"})
+        assert (titled.pointers, str(titled.message).split(":")[0]) == (["/params/title"], "comment_rules=title_prefix")
+        await passes(env, "github.update_pull_request", {"number": 1, "title": "01a27446 - Fix the parser"})
+        assert FILES not in github.seen
+        # the changed files of an existing pull request: Markdown-only needs the docs-only impact
+        github.changed = httpx.Response(200, json=[DOC_FILE])
+        docs = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        assert str(docs.message).startswith("comment_rules=docs_only_impact:")
+        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
+        # a list shorter than GitHub's count of changed files may be cut: no Markdown-only proof
+        github.pull = httpx.Response(200, json={"number": 1, "base": {"ref": "develop"}, "changed_files": 5})
+        cut = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
+        assert str(cut.message).startswith("comment_rules=section_missing,docs_only_impact:")
+
+    with_github(store_dsn, github, body)
+
+
+def test_update_fails_closed(store_dsn: str) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
+    github.changed = httpx.Response(503, json={"message": "unavailable"})
+
+    async def body(env: Env) -> None:
+        failed = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        assert (failed.code, failed.message) == ("upstream_error", text_gate.FILES_UNREADABLE)
+        # a pull request GitHub does not know, under a rule that needs its files
+        github.pull = NOT_FOUND
+        github.files["CONTRIBUTING.md@-"] = contents(AGENT_RULES)
+        gone = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        assert (gone.code, gone.message) == ("not_found", text_gate.NO_PULL)
+
+    with_github(store_dsn, github, body)
+
+
+def test_a_release_pull_request_of_the_release_automation_is_exempt(store_dsn: str) -> None:
+    github = GitHub()
+    github.files["CONTRIBUTING.md@staging"] = contents(AGENT_RULES)
+    release = {
+        "number": 1,
+        "head": {"ref": "develop", "repo": {"full_name": REPO}},
+        "base": {"ref": "staging"},
+        "user": {"login": "github-actions[bot]", "type": "Bot"},
+        "changed_files": 9,
+    }
+    github.pull = httpx.Response(200, json=release)
+
+    async def body(env: Env) -> None:
+        text = "## Automatic Release PR\n\nThe release automation opened this pull request."
+        await passes(
+            env, "github.update_pull_request", {"number": 1, "title": "Release: develop -> staging", "body": text}
+        )
+        assert FILES not in github.seen
+        # the same branches opened by a person are no release pull request
+        github.pull = httpx.Response(200, json={**release, "user": {"login": "octo-user", "type": "User"}})
+        failed = await refusal(env, "github.update_pull_request", {"number": 1, "body": text})
+        assert "section_missing" in str(failed.message)
 
     with_github(store_dsn, github, body)

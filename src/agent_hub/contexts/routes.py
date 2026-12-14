@@ -121,6 +121,7 @@ class WatchItem(BaseModel):
     notice: Notice | None = None
     auto_merge: ReportModel | None = None
     reason: watch.DeviceReason | None = None
+    text: list[watch.TextCode] | None = Field(default=None, max_length=len(watch.TEXT_CODES))
 
 
 class WatchRequest(BaseModel):
@@ -370,6 +371,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             item.notice,
             None if item.auto_merge is None else item.auto_merge.report(),
             item.reason,
+            None if item.text is None else tuple(item.text),
         )
         for item in body.items
     ]
