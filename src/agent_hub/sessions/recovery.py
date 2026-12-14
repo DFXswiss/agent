@@ -76,7 +76,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler.core import NoPlacement
 from agent_hub.sessions import failover, prompts, rows
-from agent_hub.sessions.derive import STOPPING, WORKING
+from agent_hub.sessions.derive import RESTS, STOPPING, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
@@ -213,6 +213,35 @@ def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Route
     if cut_at is None:
         return False
     return not any(prompt.received_at > cut_at for prompt in (*routed.delivered, *routed.pending))
+
+
+_BEFORE_FAILED = (
+    "SELECT s.depth = 0 AND s.state = 'failed' AND s.state_reason = %s AND s.retry_wait_until IS NULL,"
+    " (SELECT p.state = 'idle' OR (p.state = 'suspended' AND p.reason = ANY(%s)) FROM hub.session_transition p"
+    " WHERE p.session_id = s.id ORDER BY p.seq DESC OFFSET 1 LIMIT 1)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""SQL: whether the session is a main session that failed `RESTS` with no continuation of a model error due, and
+whether the transition before its failure was `idle` or a `suspended` of `CUT_REASONS` (`rests`)."""
+
+
+def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
+    """Whether the failed main session only rests (addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after
+    its turn had ended - it was `idle`, or `suspended` because its VM stopped or vanished (`CUT_REASONS`), in either
+    order of the guest's report and the runner's pause - and nothing of it is open: its newest turn was not cut off
+    (`cut_by_platform`), no person stopped it (`failover.held`), no prompt of it is undelivered and the runner owes it
+    no continuation of a turn a model error ended (`session.retry_wait_until`). The task then waits like an idle task
+    (`agent_hub.sessions.derive.task_state`) and its next prompt or wake-up starts a new main session restored from the
+    newest checkpoint; the session row keeps `failed` and its reason. Every other failure keeps the task `failed`."""
+    failed, ended = cast(
+        tuple[bool, bool | None],
+        connection.execute(_BEFORE_FAILED, (RESTS, sorted(CUT_REASONS), session_id)).fetchone(),
+    )
+    if not (failed and ended) or cut_by_platform(connection, session_id) is not None:
+        return False
+    if failover.held(connection, session_id)[0]:
+        return False
+    return not prompts.routing(connection, [task_id])[str(session_id)].pending
 
 
 TURN_DONE_SQL = (
