@@ -1214,7 +1214,8 @@
         },
         "size": {
           "type": "string",
-          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "the size name of an item of an older runner (history); a runner of the VM packages leaves it out and names the capacity (cpus, memory_mib, disk_gib); an item names at least one of size and cpus"
         },
         "from": {
           "$ref": "../common.json#/$defs/time"
@@ -1242,7 +1243,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1024,
-          "description": "the vCPUs the VM reserved (ADR-477 section 7: the USD equivalent prices them); absent from an older runner and for a dedicated Mac"
+          "description": "the vCPUs the VM reserved (ADR-477 section 7: the USD equivalent prices them; under a price list of the package form the item's packages, 12-billing.md section 2); absent from an older runner and for a dedicated Mac; the maximum keeps the items of older sizes readable"
         },
         "memory_mib": {
           "type": "integer",
@@ -1261,7 +1262,6 @@
         "session_id",
         "vm_id",
         "vm_kind",
-        "size",
         "from",
         "to",
         "runtime_ms"
@@ -3690,6 +3690,12 @@
                       "type": "null"
                     }
                   ]
+                },
+                "cpus": {
+                  "description": "the VM packages of the check (1 core and 2 GiB each, 13-work-vm.md section 2); a runner of the packages sends it with size null; absent from older runners, whose size names the old size (history)",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 12
                 }
               },
               "required": [

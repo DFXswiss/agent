@@ -34,7 +34,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-082 (KOR-57)
     " log_agent"
     # 11-agent-access.md section 4 (KOR-42, ADR-067)
-    " handover_required handover_unexpected",
+    " handover_required handover_unexpected"
+    # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md): a size that is no number of packages 1 to 12
+    " vm_size_invalid",
     401: "signature_missing key_unknown key_revoked time_skew signature_invalid nonce_replayed session_expired"
     " unauthorized"
     # 11-agent-access.md section 4 (KOR-24)
@@ -100,6 +102,7 @@ SPEC_OPERATION_ERRORS = (
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
     " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
     " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
+    " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"

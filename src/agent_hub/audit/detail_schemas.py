@@ -221,6 +221,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "combination_fixed",
                         "combination_unavailable",
+                        "vm_size_invalid",
                     ],
                 }
             ],
@@ -327,6 +328,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
             "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
+            "cpus": [{"type": "integer", "minimum": 1, "maximum": 12}],
         },
         "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
     },
@@ -506,10 +508,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "since": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ]
         },
@@ -1033,19 +1032,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "range_start": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
             "range_end": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
             "range_seconds": [{"type": "integer", "minimum": 1, "maximum": 86400}],
@@ -1266,6 +1259,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1332,6 +1326,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1398,6 +1393,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1464,6 +1460,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1530,6 +1527,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1596,6 +1594,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1662,6 +1661,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1728,6 +1728,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1794,6 +1795,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1956,6 +1958,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "combination_fixed",
                         "combination_unavailable",
+                        "vm_size_invalid",
                     ],
                 }
             ],
@@ -2705,10 +2708,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "at": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
         },
@@ -2837,10 +2837,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "offline_since": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ]
         },
@@ -2859,10 +2856,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "until": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 },
                 {"type": "null"},
             ],
@@ -2879,10 +2873,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "since": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ]
         },
@@ -2952,10 +2943,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "not_before": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
         },
@@ -3204,10 +3192,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "at": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
             "operation": [
@@ -3745,6 +3730,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
             "vm_per_task": [{"type": "boolean"}],
+            "session_vm_cpus": [{"type": "integer", "minimum": 1, "maximum": 12}],
         },
         "required": ["device_id", "vm_id"],
     },

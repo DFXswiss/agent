@@ -142,6 +142,7 @@ OPERATION_ERROR_CODES = (
     "device_short",
     "host_offline",
     "label_forbidden",
+    "vm_size_invalid",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -228,6 +229,7 @@ OperationErrorCode = Literal[
     "device_short",
     "host_offline",
     "label_forbidden",
+    "vm_size_invalid",
 ]
 
 
@@ -466,9 +468,12 @@ class RuntimeBody(Strict):
     session_id: Uuid7
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
     vm_kind: Literal["session", "work", "ci", "mac"]
-    """`ci`: a CI VM (spec 16 section 17), priced by its size like a work VM and booked to the session's task; `mac`:
-    a dedicated Mac (ADR-325)."""
-    size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+    """`ci`: a CI VM (spec 16 section 17), priced by its packages like a work VM and booked to the session's task;
+    `mac`: a dedicated Mac (ADR-325)."""
+    size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None = None
+    """The size name of an item of an older runner (history, `agent_hub.vm_size.OLD_NAMES`); a runner of the VM
+    packages names the capacity (`cpus`, `memory_mib`, `disk_gib`) instead and leaves it out. Never null; an item
+    names the one or the other."""
     from_: Time = Field(alias="from")
     to: Time
     runtime_ms: Annotated[int, Field(ge=1, le=3_600_000)]
@@ -483,7 +488,9 @@ class RuntimeBody(Strict):
 
     @model_validator(mode="after")
     def _optional(self) -> RuntimeBody:
-        _absent_not_null(self, ("cpus", "memory_mib", "disk_gib"))
+        _absent_not_null(self, ("size", "cpus", "memory_mib", "disk_gib"))
+        if self.size is None and self.cpus is None:
+            raise ValueError("a runtime item names its size or its capacity")
         return self
 
 
@@ -1132,10 +1139,19 @@ class CiJob(Strict):
     reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
     result: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None
     size: Literal["standard", "large", "xlarge"] | None
+    """The size name of a row of an older runner (history); a runner of the VM packages sends null and `cpus`."""
     duration_ms: Count | None
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
     job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
     """The check's job in its work VM (JOB-TIMELINE: its timeline); absent from older runners."""
+    cpus: Annotated[int, Field(ge=1, le=12)] | None = None
+    """The VM packages of the check (13-work-vm.md section 2); absent from older runners and where `size` is null for
+    another reason (no VM yet), never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> CiJob:
+        _absent_not_null(self, ("cpus",))
+        return self
 
 
 class PrMissing(Strict):

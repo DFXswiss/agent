@@ -28,6 +28,7 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
+      "vm_cpus": 4,
       "model_required": true
     },
     {
@@ -41,6 +42,7 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "platform",
       "model_id_pref": "deepseek/deepseek-v4.1-flash-1017",
+      "vm_cpus": 4,
       "resume_from": "01930027-0000-7000-8000-000000000027"
     }
   ],

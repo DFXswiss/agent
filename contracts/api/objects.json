@@ -3863,11 +3863,40 @@
         },
         "runtime": {
           "type": "object",
+          "description": "exactly one of two forms (12-billing.md section 2): the package form {per_package_hour, per_hour: {mac}} - a Lima VM costs its packages of 1 core and 2 GiB times per_package_hour, the dedicated Mac per_hour.mac - or the size form of the lists stored before {per_hour: {<size>..., default}}; the hub refuses a list with both forms (per_package_hour next to a size other than mac) or neither",
           "properties": {
+            "per_package_hour": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                }
+              ],
+              "description": "USD per package (1 CPU core, 2 GiB RAM) and hour"
+            },
             "per_hour": {
               "type": "object",
-              "description": "USD per VM hour per size",
+              "description": "USD per VM hour per size (size form) or of the dedicated Mac (both forms)",
               "properties": {
+                "mac": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                    }
+                  ],
+                  "description": "USD per hour of a dedicated Mac"
+                },
                 "session": {
                   "anyOf": [
                     {
@@ -3939,9 +3968,6 @@
                   "description": "USD per VM hour"
                 }
               },
-              "required": [
-                "default"
-              ],
               "additionalProperties": false
             }
           },
@@ -3971,8 +3997,13 @@
     },
     "customer_prices": {
       "type": "object",
-      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour",
+      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour (a list of the package form: only the dedicated Mac); a list of the package form also USD per package (1 CPU core, 2 GiB RAM) and hour",
       "properties": {
+        "usd_per_package_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per package (1 CPU core, 2 GiB RAM) and hour; absent under a list of the size form"
+        },
         "tokens": {
           "type": "array",
           "items": {

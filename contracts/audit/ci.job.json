@@ -103,6 +103,12 @@
           "type": "null"
         }
       ]
+    },
+    "cpus": {
+      "description": "the VM packages of the check (1 core and 2 GiB each, 13-work-vm.md section 2); a runner of the packages sends it with size null; absent from older runners, whose size names the old size (history)",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12
     }
   },
   "required": [

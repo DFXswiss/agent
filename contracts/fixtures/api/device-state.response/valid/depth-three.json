@@ -27,7 +27,8 @@
       "depth": 3,
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
-      "model_id_pref": null
+      "model_id_pref": null,
+      "vm_cpus": 4
     }
   ],
   "pending_prompts": [
