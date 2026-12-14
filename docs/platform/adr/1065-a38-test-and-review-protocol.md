@@ -130,9 +130,10 @@ Each conflict in one line, with the reading that keeps both rules:
 
 On the release pull request DFXswiss/agent#1079 the heavy suites had been started by hand, but the only entry among its
 checks was one failed status of the gate, because a suite was still running; the owner called that a bug and wants no
-name of the standard on a release pull request. So, in every core repository with a release gate:
+name of the standard on a release pull request.
+So, in every core repository with a release gate:
 
-- No check, status, job or workflow name of the gate contains `A38`. The gate's workflow and job are `release gate`.
+- No check, status, job or workflow name of the gate contains `A38`, and the gate's workflow and job are `release gate`.
 - Each item is a commit status of its own on the head, linked to its deciding run: `release gate / <suite>` per heavy
   suite (`pending` while not started, with the command that starts it, `pending` while running, `success` when its
   newest run and every job of it succeeded, `failure` otherwise), `release gate / release review` and

@@ -211,8 +211,16 @@ def passing_records(head: str = HEAD) -> list[dict[str, Any]]:
     ]
 
 
-def run_of(ident: int, conclusion: str | None, event: str, *, head: str = HEAD, status: str = "completed",
-           repo: str = REPO, attempt: int = 1) -> dict[str, Any]:
+def run_of(
+    ident: int,
+    conclusion: str | None,
+    event: str,
+    *,
+    head: str = HEAD,
+    status: str = "completed",
+    repo: str = REPO,
+    attempt: int = 1,
+) -> dict[str, Any]:
     return {
         "id": ident,
         "html_url": f"https://github.com/DFXswiss/agent/actions/runs/{ident}",
@@ -253,8 +261,9 @@ def release_pull(**changes: Any) -> dict[str, Any]:
 class Run:
     """One run of the gate's script: what it posted, printed, called and how it ended."""
 
-    def __init__(self, statuses: list[dict[str, str]], output: str, calls: list[list[str]], cancels: list[str],
-                 returncode: int) -> None:
+    def __init__(
+        self, statuses: list[dict[str, str]], output: str, calls: list[list[str]], cancels: list[str], returncode: int
+    ) -> None:
         self.statuses = statuses
         self.output = output
         self.calls = calls
@@ -388,7 +397,11 @@ def test_a_complete_run_posts_exactly_the_contexts(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("event", "ref"),
-    [("issue_comment", "refs/heads/develop"), ("workflow_run", "refs/heads/develop"), ("workflow_dispatch", "refs/heads/main")],
+    [
+        ("issue_comment", "refs/heads/develop"),
+        ("workflow_run", "refs/heads/develop"),
+        ("workflow_dispatch", "refs/heads/main"),
+    ],
 )
 def test_a_complete_stage_3_is_success(tmp_path: Path, event: str, ref: str) -> None:
     """Every run of the shared group judges the open release pull request found through the API and posts every
@@ -420,8 +433,12 @@ def test_no_open_release_pull_request_posts_nothing_and_ends_green(tmp_path: Pat
 
 @pytest.mark.parametrize(
     "pull",
-    [release_pull(base={"ref": "develop"}), release_pull(base={"ref": "Main"}), release_pull(state="closed"),
-     release_pull(base={})],
+    [
+        release_pull(base={"ref": "develop"}),
+        release_pull(base={"ref": "Main"}),
+        release_pull(state="closed"),
+        release_pull(base={}),
+    ],
 )
 def test_a_pull_request_that_is_not_open_into_main_gets_no_status(tmp_path: Path, pull: dict[str, Any]) -> None:
     """The lookup keeps only open pull requests into main (also when the API ignored the filter); the required run of
@@ -627,8 +644,14 @@ def test_a_newer_green_run_after_a_failed_one_passes(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("event", "repo"),
-    [("pull_request", REPO), ("pull_request_target", REPO), ("issue_comment", REPO), ("schedule", REPO),
-     ("workflow_dispatch", "someone/agent"), ("push", "someone/agent")],
+    [
+        ("pull_request", REPO),
+        ("pull_request_target", REPO),
+        ("issue_comment", REPO),
+        ("schedule", REPO),
+        ("workflow_dispatch", "someone/agent"),
+        ("push", "someone/agent"),
+    ],
 )
 def test_only_push_and_dispatch_runs_of_this_repository_count(tmp_path: Path, event: str, repo: str) -> None:
     runs, jobs = green_runs()
@@ -712,7 +735,9 @@ def test_descriptions_are_at_most_140_characters_and_compared_as_posted(tmp_path
     assert run.statuses
     assert all(len(status["description"]) <= 140 for status in run.statuses)
     existing = [{"sha": HEAD, **{k: v for k, v in status.items() if k != "path"}} for status in run.statuses]
-    assert run_release_gate(tmp_path / "again", comments=[*passing_records(), tainted], existing=existing).statuses == []
+    assert (
+        run_release_gate(tmp_path / "again", comments=[*passing_records(), tainted], existing=existing).statuses == []
+    )
 
 
 def test_no_comment_text_reaches_a_status(tmp_path: Path) -> None:
@@ -726,8 +751,13 @@ def test_no_comment_text_reaches_a_status(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["/actions/workflows/platform-web.yml/runs", "/actions/runs/1003/jobs", "/issues/7/comments", "/collaborators/",
-     "/status?per_page=100"],
+    [
+        "/actions/workflows/platform-web.yml/runs",
+        "/actions/runs/1003/jobs",
+        "/issues/7/comments",
+        "/collaborators/",
+        "/status?per_page=100",
+    ],
 )
 def test_a_read_error_sets_the_overall_status_pending_and_ends_red(tmp_path: Path, path: str) -> None:
     run = run_release_gate(tmp_path, fail=[path], expect="red")
@@ -737,7 +767,10 @@ def test_a_read_error_sets_the_overall_status_pending_and_ends_red(tmp_path: Pat
 
 def test_a_read_error_of_the_lookup_or_the_required_run_posts_nothing(tmp_path: Path) -> None:
     assert run_release_gate(tmp_path, fail=["pulls?state=open"], expect="red").statuses == []
-    assert run_release_gate(tmp_path / "pr", fail=["/issues/7/comments"], event="pull_request", expect="red").statuses == []
+    assert (
+        run_release_gate(tmp_path / "pr", fail=["/issues/7/comments"], event="pull_request", expect="red").statuses
+        == []
+    )
 
 
 # --- the records ----------------------------------------------------------------------------------------------------
@@ -760,7 +793,9 @@ def test_a_fail_record_fails_and_the_newest_entry_decides(tmp_path: Path, kind: 
     assert run.final(RECORD_CONTEXTS[kind]) == "failure"
     assert run.description(RECORD_CONTEXTS[kind]) == "failed: record (comment 200) says fail"
     passed_again = comment(record_body(kind), ident=300)
-    assert run_release_gate(tmp_path / "again", comments=[*passing_records(), failed, passed_again]).final() == "success"
+    assert (
+        run_release_gate(tmp_path / "again", comments=[*passing_records(), failed, passed_again]).final() == "success"
+    )
     shuffled = [passed_again, failed, *passing_records()][::-1]
     assert run_release_gate(tmp_path / "order", comments=shuffled).final() == "success"
 
@@ -788,7 +823,10 @@ def test_a_record_of_another_head_does_not_count(tmp_path: Path) -> None:
     ],
 )
 def test_only_a_listed_user_with_write_access_counts(tmp_path: Path, login: str, user_type: str, counts: bool) -> None:
-    comments = [comment(record_body("release-review"), ident=101, login=login, user_type=user_type), *passing_records()[1:]]
+    comments = [
+        comment(record_body("release-review"), ident=101, login=login, user_type=user_type),
+        *passing_records()[1:],
+    ]
     run = run_release_gate(tmp_path, comments=comments)
     assert run.final(RECORD_CONTEXTS["release-review"]) == ("success" if counts else "pending")
 
@@ -796,12 +834,27 @@ def test_only_a_listed_user_with_write_access_counts(tmp_path: Path, login: str,
 @pytest.mark.parametrize(
     ("value", "counts"),
     [
-        (LISTED, True), ("releaser", True), ("releaser, admin", True), (" releaser ,admin ", True),
-        ('["releaser"]', True), (None, False), ("", False), ("   ", False), ("[]", False), ("releaser,", False),
-        (",releaser", False), ("releaser admin", False), ('["releaser", ""]', False), ('["releaser", 7]', False),
-        ('["releaser", "dfx-agent[bot]"]', False), ("releaser,dfx-agent[bot]", False),
-        ('{"recorders": ["releaser"]}', False), ('["releaser"', False), ('["releaser","releaser"]', True),
-        ("-releaser", False), ("a" * 40, False),
+        (LISTED, True),
+        ("releaser", True),
+        ("releaser, admin", True),
+        (" releaser ,admin ", True),
+        ('["releaser"]', True),
+        (None, False),
+        ("", False),
+        ("   ", False),
+        ("[]", False),
+        ("releaser,", False),
+        (",releaser", False),
+        ("releaser admin", False),
+        ('["releaser", ""]', False),
+        ('["releaser", 7]', False),
+        ('["releaser", "dfx-agent[bot]"]', False),
+        ("releaser,dfx-agent[bot]", False),
+        ('{"recorders": ["releaser"]}', False),
+        ('["releaser"', False),
+        ('["releaser","releaser"]', True),
+        ("-releaser", False),
+        ("a" * 40, False),
     ],
 )
 def test_the_recorders_come_from_the_repository_variable(tmp_path: Path, value: str | None, counts: bool) -> None:
@@ -825,8 +878,12 @@ TAINT_REASONS = {"edited": "edited record", "app": "record posted through an App
 @pytest.mark.parametrize("taint", sorted(TAINTS))
 @pytest.mark.parametrize(
     "body",
-    ["Release record withdrawn.", record_body("release-review", result="fail"), "Looks good.",
-     record_body("release-review", head=OLDER, result="fail")],
+    [
+        "Release record withdrawn.",
+        record_body("release-review", result="fail"),
+        "Looks good.",
+        record_body("release-review", head=OLDER, result="fail"),
+    ],
 )
 def test_a_tainted_comment_of_a_recorder_is_a_blocked_entry_for_both_kinds(
     tmp_path: Path, taint: str, body: str
@@ -848,8 +905,10 @@ def test_the_recorder_s_newer_clean_record_lifts_their_block(tmp_path: Path, tai
     assert run.final(RECORD_CONTEXTS["cloudflare-security-review"]) == "failure"
     both = [*passing_records(), tainted, renewed, comment(record_body("cloudflare-security-review"), ident=301)]
     assert run_release_gate(tmp_path / "both", comments=both).final() == "success"
-    others = [comment(record_body("cloudflare-security-review"), ident=302, login="unlisted"),
-              comment(record_body("cloudflare-security-review"), ident=303, login="reader")]
+    others = [
+        comment(record_body("cloudflare-security-review"), ident=302, login="unlisted"),
+        comment(record_body("cloudflare-security-review"), ident=303, login="reader"),
+    ]
     stays = [*passing_records(), tainted, renewed, *others]
     assert run_release_gate(tmp_path / "stays", comments=stays).final() == "failure"
 
@@ -908,8 +967,9 @@ def test_a_recorder_s_edited_fail_blocks_and_another_pass_does_not_pass(tmp_path
 def test_only_an_exact_http_404_means_no_collaborator(tmp_path: Path) -> None:
     permissions = {**PERMISSIONS, "flaky": "HTTP 500 with 404"}
     comments = [comment(record_body("release-review"), ident=101, login="flaky"), *passing_records()[1:]]
-    run = run_release_gate(tmp_path, comments=comments, permissions=permissions, recorders="flaky,releaser",
-                           expect="red")
+    run = run_release_gate(
+        tmp_path, comments=comments, permissions=permissions, recorders="flaky,releaser", expect="red"
+    )
     assert run.final() == "pending"
 
 
@@ -981,9 +1041,13 @@ def test_the_gate_starts_no_suite_and_checks_out_nothing() -> None:
         assert forbidden not in script, forbidden
     # the only Actions write is the cancel of its own run (`actions: write` exists for it)
     assert data["permissions"] == {
-        "actions": "write", "contents": "read", "issues": "read", "pull-requests": "read", "statuses": "write",
+        "actions": "write",
+        "contents": "read",
+        "issues": "read",
+        "pull-requests": "read",
+        "statuses": "write",
     }
-    assert script.count("/cancel\")") == 1
+    assert script.count('/cancel")') == 1
     assert step_env()["RUN_ID"] == "${{ github.run_id }}"
     assert step_env()["START_HINT"] == "gh workflow run {file} --ref staging"
 
@@ -1011,7 +1075,8 @@ def test_the_gate_runs_on_every_event_that_can_change_an_item() -> None:
     data = workflows()["platform-release-gate.yml"]
     on = triggers(data)
     assert on["pull_request"] == {
-        "branches": ["main"], "types": ["opened", "reopened", "synchronize", "edited", "ready_for_review"],
+        "branches": ["main"],
+        "types": ["opened", "reopened", "synchronize", "edited", "ready_for_review"],
     }
     assert on["issue_comment"] == {"types": ["created", "edited", "deleted"]}
     names = [workflows()[name]["name"] for name in (*LIGHT, *HEAVY)]
@@ -1054,18 +1119,28 @@ MUTATIONS = (
     ("not-started-fails", '"pending", f"not started', '"failure", f"not started'),
     ("running-fails", '"pending", f"running (attempt', '"failure", f"running (attempt'),
     ("running-passes", '"pending", f"running (attempt', '"success", f"running (attempt'),
-    ("failed-is-pending", "\"failure\", f\"failed: {run.get('conclusion')}", "\"pending\", f\"failed: {run.get('conclusion')}"),
+    (
+        "failed-is-pending",
+        '"failure", f"failed: {run.get(\'conclusion\')}',
+        '"pending", f"failed: {run.get(\'conclusion\')}',
+    ),
     ("missing-record-fails", '"pending", "not recorded yet"', '"failure", "not recorded yet"'),
     ("overall-ignores-failure", "if failed:", "if False:"),
     ("overall-success-early", "if waiting:", "if False:"),
     ("required-pending-green", 'if verdict["state"] != "success":', "if False:"),
-    ("required-pending-red", 'if verdict["state"] != "success":\n            cancel_own_run(repo)',
-     'if verdict["state"] != "success":\n            stop("pending")'),
+    (
+        "required-pending-red",
+        'if verdict["state"] != "success":\n            cancel_own_run(repo)',
+        'if verdict["state"] != "success":\n            stop("pending")',
+    ),
     ("required-failure-not-red", 'if verdict["state"] == "failure":', "if False:"),
-    ("required-run-posts", "_items, verdict = judge(repo, pull, recorders())",
-     "publish(repo, pull, recorders())\n        _items, verdict = judge(repo, pull, recorders())"),
+    (
+        "required-run-posts",
+        "_items, verdict = judge(repo, pull, recorders())",
+        "publish(repo, pull, recorders())\n        _items, verdict = judge(repo, pull, recorders())",
+    ),
     ("cancel-not-requested", 'gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/cancel")', "pass"),
-    ("post-always", "if current.get(wanted[\"context\"]) == key:", "if False:"),
+    ("post-always", 'if current.get(wanted["context"]) == key:', "if False:"),
     ("no-truncation", '"description": description[:LIMIT]', '"description": description'),
     ("error-no-pending", "post(repo, head, wanted, {})", "pass"),
     ("oldest-run", 'run = max(runs, key=lambda entry: entry["id"])', 'run = min(runs, key=lambda entry: entry["id"])'),
@@ -1074,26 +1149,59 @@ MUTATIONS = (
     ("any-repo", 'and (run.get("head_repository") or {}).get("full_name") == repo', ""),
     ("no-job-check", "for job in jobs:", "for job in []:"),
     ("no-jobs-allowed", "if not jobs:", "if False:"),
-    ("skip-allowed", 'if job.get("conclusion") != "success":', 'if job.get("conclusion") not in ("success", "skipped"):'),
+    (
+        "skip-allowed",
+        'if job.get("conclusion") != "success":',
+        'if job.get("conclusion") not in ("success", "skipped"):',
+    ),
     ("no-writer-check", 'return None if known[login] else f"{login} has no write access"', "return None"),
     ("reader-counts", 'WRITERS = {"write", "maintain", "admin"}', 'WRITERS = {"read", "write", "maintain", "admin"}'),
     ("bot-by-permission", 'if user.get("type") != "User":', "if False:"),
     ("edited-counts", 'if comment.get("updated_at") != comment.get("created_at"):', "if False:"),
     ("app-counts", 'if comment.get("performed_via_github_app") is not None:', "if False:"),
-    ("taint-records-only", "tainted = taint(comment) if listed else None", "tainted = taint(comment) if found else None"),
-    ("skip-tainted-comments", 'latest.setdefault(kind, {})[login.lower()] = (comment["id"], "blocked", tainted)', "pass"),
-    ("blocked-not-counted", 'bad = [entry for entry in entries if entry[1] != "pass"]',
-     'bad = [entry for entry in entries if entry[1] == "fail"]'),
-    ("other-pass-overrides", 'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)',
-     'latest.setdefault(found[0], {})["anyone"] = (comment["id"], found[2], None)'),
-    ("first-record", 'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)',
-     'latest.setdefault(found[0], {}).setdefault(login.lower(), (comment["id"], found[2], None))'),
-    ("malformed-ignored", 'and listed and found is None and TOKEN.search(str(comment.get("body") or "")):', "and False:"),
+    (
+        "taint-records-only",
+        "tainted = taint(comment) if listed else None",
+        "tainted = taint(comment) if found else None",
+    ),
+    (
+        "skip-tainted-comments",
+        'latest.setdefault(kind, {})[login.lower()] = (comment["id"], "blocked", tainted)',
+        "pass",
+    ),
+    (
+        "blocked-not-counted",
+        'bad = [entry for entry in entries if entry[1] != "pass"]',
+        'bad = [entry for entry in entries if entry[1] == "fail"]',
+    ),
+    (
+        "other-pass-overrides",
+        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)',
+        'latest.setdefault(found[0], {})["anyone"] = (comment["id"], found[2], None)',
+    ),
+    (
+        "first-record",
+        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)',
+        'latest.setdefault(found[0], {}).setdefault(login.lower(), (comment["id"], found[2], None))',
+    ),
+    (
+        "malformed-ignored",
+        'and listed and found is None and TOKEN.search(str(comment.get("body") or "")):',
+        "and False:",
+    ),
     ("stray-markers-allowed", "len(TOKEN.findall(body)) != 1 or ", ""),
     ("no-recorder-check", "if not listed:", "if False:"),
-    ("default-recorder", 'raw = os.environ.get("RECORDERS", "").strip()', 'raw = os.environ.get("RECORDERS", "releaser")'),
+    (
+        "default-recorder",
+        'raw = os.environ.get("RECORDERS", "").strip()',
+        'raw = os.environ.get("RECORDERS", "releaser")',
+    ),
     ("loose-logins", "isinstance(name, str) and LOGIN.fullmatch(name)", "isinstance(name, str)"),
-    ("loose-404", 'if not NOT_FOUND.search(error.stderr or ""):', "if \"404\" not in f\"{error.stdout or ''}{error.stderr or ''}\":"),
+    (
+        "loose-404",
+        'if not NOT_FOUND.search(error.stderr or ""):',
+        "if \"404\" not in f\"{error.stdout or ''}{error.stderr or ''}\":",
+    ),
     ("any-head", "if found is None or found[1] != head:", "if found is None:"),
     ("loose-keys", 'set(data) != {"kind", "head", "result"}', 'not {"kind", "head", "result"} <= set(data)'),
     ("dispatch-any-ref", 'if event == "workflow_dispatch" and', "if False and"),
@@ -1271,7 +1379,9 @@ def run_without_jobs(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def reader_record(tmp_path: Path, script: str) -> bool:
-    return _with_review(tmp_path, script, comment(record_body("release-review"), ident=101, login="reader")) == "pending"
+    return (
+        _with_review(tmp_path, script, comment(record_body("release-review"), ident=101, login="reader")) == "pending"
+    )
 
 
 @scenario
