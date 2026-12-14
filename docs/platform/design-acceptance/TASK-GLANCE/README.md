@@ -13,13 +13,15 @@ shell, for a freshly onboarded person "Sam Example" in their private organizatio
 Each task was started on the person's device and reported as working by the device double; the pull requests and their
 stages are the rows the pull reader and the job `glance.stages` would write, seeded with the director route
 `POST /tasks/<id>/glance` (`scripts/hub_test_glance.py`): the repository `dfxswiss/agent`, author `glance-e2e`, neutral
-titles. The question of picture 07 is a `human.question` operation of the task's session.
+titles.
+The question of picture 07 is a `human.question` operation of the task's session.
 "Before" is the page as it is on `develop`, without a glance: the browser's read of `GET /v1/tasks/{task}/glance` was
 answered with a failure, so the page keeps the head and the tab "Details" of before (the same page a hub without the
-switch `task_glance` gives). "After" is the same task with the hub's answer.
+switch `task_glance` gives).
+"After" is the same task with the hub's answer.
 The device's colour scheme was set to light or dark, so the page follows it.
-Desktop: 1280 CSS px wide. Phone: 390 CSS px wide (the width only; the phone layout of the page and the shell's bottom
-bar follow from it).
+Desktop: 1280 CSS px wide.
+Phone: 390 CSS px wide (the width only; the phone layout of the page and the shell's bottom bar follow from it).
 Each picture is the whole page from its top, in one viewport as tall as the page (so the phone's bottom bar stands at
 the bottom), on the tab "Details" that the plain link of a task opens.
 
