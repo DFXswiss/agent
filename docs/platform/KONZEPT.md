@@ -3975,13 +3975,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
-- Regel / Stelle: [E-86](#e-86) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
+- Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s.
     Der Download des Runner-Pakets, die Chunks von Kontexten, Anhängen und Protokollen (bis 2 MiB und 28 B je Chunk) und der Outbox-Push (bis 4 MiB) übertragen grosse Körper.
     Keine Ausnahme ist erteilt; Grund und Vorschlag je Aufruf stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
   - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
-- Regel / Stelle: [E-86](#e-86) Grenzen und Timeouts des Hubs, die der Regel widersprechen
+- Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses wartet bis zu 30 s auf eine Verbindung (`agent_hub.db.pool`).
     `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf.

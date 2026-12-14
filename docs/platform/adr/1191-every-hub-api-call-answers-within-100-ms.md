@@ -3,7 +3,7 @@
 Status: Accepted (2026-12-14; rule of the owner).
 Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.md#122a-page-budget-100-ms) stays as it is and is the stricter bound where it applies.
 
-- [KONZEPT](../KONZEPT.md): [E-86](../KONZEPT.md#e-86), [E-19](../KONZEPT.md#e-19), [E-66](../KONZEPT.md#e-66)
+- [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-19](../KONZEPT.md#e-19), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
 - Summary: No API call of the hub may take longer than 100 ms from the moment the hub received the request to the moment it handed the last byte of its answer to the transport, for every single request of every route.
   Work that needs longer is rebuilt so that the call still answers within 100 ms; nothing raises the bound and nobody but the owner exempts a call.
@@ -36,7 +36,7 @@ What exists at the time of this decision and bears on the rule:
 ### 1. The rule
 
 Every API call of the hub answers within 100 ms.
-Rule [E-86](../KONZEPT.md#e-86) holds it in the owner's words.
+Rule [E-87](../KONZEPT.md#e-87) holds it in the owner's words.
 The rule says "never": one request over 100 ms breaks it.
 
 ### 2. What is measured
@@ -79,7 +79,7 @@ Not allowed:
 Some calls do not end with one answer by their nature: a live channel that stays open, a long poll that waits on purpose, a large upload or download.
 Only the owner decides an exemption for such a call.
 No exemption is granted by this decision.
-Until the owner decides, each such call is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-86.
+Until the owner decides, each such call is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-87.
 The calls known at the time of this decision:
 
 - `GET /v1/stream` (the browser live channel, server-sent events, 03-api.md section 5).
@@ -137,6 +137,6 @@ These texts state a bound or a timeout of the hub that does not fit the rule; ea
 
 ## Consequences
 
-- `CONTRIBUTING.md` states the rule in its section "Every hub call within 100 ms", and every review asks for it (`REVIEW.md`, section "Every hub call within 100 ms (E-86)").
+- `CONTRIBUTING.md` states the rule in its section "Every hub call within 100 ms", and every review asks for it (`REVIEW.md`, section "Every hub call within 100 ms (E-87)").
 - A route or statement that is slow today is no permission: it is a bug until it is repaired.
 - A call whose nature does not fit stays open in part D until the owner decides; nobody else grants an exemption, also not in a pull request, a runbook or a test.
