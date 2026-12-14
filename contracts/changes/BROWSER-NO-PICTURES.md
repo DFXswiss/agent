@@ -80,10 +80,10 @@ The hub decides what a checkpoint leaves out and the devices apply it:
   Fixtures
   `valid/with-exclude.json`, `invalid/exclude-suffix-without-dot.json`, `invalid/exclude-unknown-tool.json`,
   `invalid/exclude-without-placeholder.json`.
-- `guest/session-files-export.request.json`: optional `exclude` (the same object) for an export that goes into the
-  hub's storage - the workspace copy of a handed-over `test.run` (ADR-631 §8); the entries it names are neither sent
-  nor listed.
-  Without the hub's rule no copy is made and the run stays on its device.
+- `guest/session-files-export.request.json`: optional `exclude` (the same object) for an export of workspace files into
+  the hub's storage; the entries it names are neither sent nor listed.
+  No runner orders such an export since the ADR-631 addendum of 2026-12-12, which withdrew the workspace copy of a
+  handed-over `test.run`.
   Fixtures
   `valid/with-exclude.json`, `invalid/exclude-without-tools.json`.
 
