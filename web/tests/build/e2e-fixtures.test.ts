@@ -32,11 +32,7 @@ import {
 import { CACHE_ASSETS, CACHE_INDEX, SECURITY_HEADERS } from '../../e2e/fixtures/headers.ts';
 import { spawn } from 'node:child_process';
 import { handler, startHub, testConfig, waitForHealth } from '../../e2e/fixtures/server.ts';
-import {
-  START_NET_FREE as SUITE_SWITCH,
-  startNetFreeSwitch,
-  switchedBrowser,
-} from '../../e2e/fixtures/switch.ts';
+import { START_NET_FREE as SUITE_SWITCH, startNetFreeSwitch, switchedBrowser } from '../../e2e/fixtures/switch.ts';
 import { laneReady } from '../../e2e/fixtures/test.ts';
 import { START_NET_FREE } from '../../src/core/work/features';
 import { laneError } from '../../e2e/volume/completeness.ts';
@@ -250,7 +246,10 @@ function configRoute(answer: { ok: boolean; json: () => Promise<unknown> }) {
   return {
     fulfilled,
     response,
-    route: { fetch: async () => response, fulfill: async (options: Record<string, unknown>) => fulfilled.push(options) },
+    route: {
+      fetch: async () => response,
+      fulfill: async (options: Record<string, unknown>) => fulfilled.push(options),
+    },
   };
 }
 
@@ -276,7 +275,10 @@ function fakeContext() {
 
 /** What the newest route of `context` answers for a hub configuration with every feature on. */
 async function configOf(routes: ReturnType<typeof fakeContext>['routes']) {
-  const config = configRoute({ ok: true, json: async () => ({ rp_id: 'x', features: { [START_NET_FREE]: true, a: true } }) });
+  const config = configRoute({
+    ok: true,
+    json: async () => ({ rp_id: 'x', features: { [START_NET_FREE]: true, a: true } }),
+  });
   await routes[0]!.handler(config.route);
   return (config.fulfilled[0]!.json as { features: Record<string, boolean> }).features;
 }
@@ -349,7 +351,7 @@ describe('the switch of the start page of net free in the Playwright suites', ()
   it('reads the switch off unless a spec sets it, in every browser of both suites', () => {
     const fixtures = readFileSync(join(WEB_DIR, 'e2e', 'fixtures', 'test.ts'), 'utf8');
     // the option's default and the worker's browser, which reads the running test's value
-    expect(fixtures).toContain("startNetFree: [false, { option: true }],");
+    expect(fixtures).toContain('startNetFree: [false, { option: true }],');
     expect(fixtures).toContain('use(switchedBrowser(browser, () => startNetFreeNow.on))');
     expect(fixtures).toMatch(/startNetFreeNow\.on = startNetFree;\n\s+await use\(\);\n\s+startNetFreeNow\.on = false;/);
     // a file that takes a browser or a `test` from Playwright itself (not from the suites' fixtures, whose browser is

@@ -111,7 +111,7 @@ export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
 
 /** The start page of net free (06-web.md section 4.0, ADR-1189): on, the start page `/o/:org` shows the figure "Net
  *  free (DFX Workspace)" and its course over time as "My subscriptions" shows them, and nothing else
- *  (`ui/screens/home/NetFreeScreen.tsx`); the badge of the decisions waiting for the user moves from "Start" to "Tasks"
+ *  (`ui/screens/home/NetFreeScreen.tsx`); the badge of the decisions waiting for the user moves from "Home" to "Tasks"
  *  (`ui/screens/home/Badge.tsx`). Off, the start page is the situation view of before (`HomeScreen.tsx`). */
 export const START_NET_FREE = 'start_net_free';
 

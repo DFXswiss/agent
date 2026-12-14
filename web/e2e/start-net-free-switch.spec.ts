@@ -8,14 +8,19 @@ import { expect, test } from './fixtures/test.ts';
 /** The features of the hub's configuration as the page reads them. */
 async function features(page: Page): Promise<Record<string, unknown>> {
   await page.goto('/v1/health');
-  return page.evaluate(async () => ((await (await fetch('/v1/config')).json()) as { features: Record<string, unknown> }).features);
+  return page.evaluate(
+    async () => ((await (await fetch('/v1/config')).json()) as { features: Record<string, unknown> }).features,
+  );
 }
 
 /** The switch in every kind of context of the spec, with the hub's other features as the hub says. */
 async function everyContext(
   page: Page,
   newContext: () => Promise<{ newPage: () => Promise<Page> }>,
-  browser: { newContext: () => Promise<{ newPage: () => Promise<Page>; close: () => Promise<void> }>; newPage: () => Promise<Page> },
+  browser: {
+    newContext: () => Promise<{ newPage: () => Promise<Page>; close: () => Promise<void> }>;
+    newPage: () => Promise<Page>;
+  },
 ): Promise<unknown[]> {
   const opened = await browser.newContext();
   const pages = [page, await (await newContext()).newPage(), await opened.newPage(), await browser.newPage()];
