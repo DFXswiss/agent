@@ -32,6 +32,7 @@ RUNNER_ONLY = {
     "src/agent_runner/crypto/agents/__init__.py",
     "src/agent_runner/crypto/contexts/__init__.py",
     "src/agent_runner/crypto/methods/__init__.py",
+    "src/agent_runner/crypto/directmessages/__init__.py",
 }
 RUNNER_ONLY_TESTS = {
     f"tests/platform/runner/crypto/{name}"
@@ -43,6 +44,7 @@ RUNNER_ONLY_TESTS = {
         "test_repos_seal.py",
         "test_runner_vectors.py",
         "test_agent_vectors.py",
+        "test_direct_message_vectors.py",
         "data/storage.json",
         "data/prnotice.json",
     )

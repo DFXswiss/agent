@@ -242,10 +242,12 @@ async def _strip(
 ) -> gitpart.Stripping:
     """`gitpart.strip` of the exported archive `tar` into `target` with the session's references (in a worker);
     `count` False: the guest got no trees, so nothing unsaved was counted - more than `TREE_DIRS_MAX` directories or
-    `TREE_FILES_MAX` paths, a body over `TREE_REQUEST_BYTES` (`Checkpointer._trees`), or the export asked again
-    without them after a `413 size_exceeded` (`Checkpointer._export_with`); 05-runner.md section 3.6."""
+    `TREE_FILES_MAX` paths, a body over `TREE_REQUEST_BYTES`, a tree the runner does not know (`Checkpointer._trees`),
+    or the export asked again without them after a `413 size_exceeded` (`Checkpointer._export_with`); 05-runner.md
+    section 3.6."""
     references = [_reference(tip) for tip in tips]
-    trees = {tip.base.dir: tip.packed for tip in tips}  # stored form: decoded in the worker, never on the loop
+    # stored form: decoded in the worker, never on the loop; an unknown tree is no tree (nothing is counted then)
+    trees = {tip.base.dir: tip.packed for tip in tips if tip.known}
     return await offload.strip(tar, target, references, trees, limits, count=count, seal=sealfile.seal_for(tar))
 
 
@@ -379,9 +381,10 @@ class Checkpointer:
         decoded or encoded on the event loop. Trees above the guest's request limits (`TREE_DIRS_MAX` directories,
         `TREE_FILES_MAX` paths in all, `TREE_REQUEST_BYTES` encoded) are not sent - the guest would refuse the request
         and the conversation would get no checkpoint: the checkpoint is taken without a count (`git_unsaved`, the note
-        says the count was not possible). The other cause of no trees, the export asked again without them after
-        a `413 size_exceeded` of the request with them, is `_export_with`'s; every cause, also a runner before
-        `CONTEXT-NO-WORKSPACE`, is listed in 05-runner.md section 3.6."""
+        says the count was not possible); so is a repository whose tree the runner does not know (`gittree.Tip.known`,
+        also for an older guest: `strip` then counts nothing). The other cause of no trees, the export asked again
+        without them after a `413 size_exceeded` of the request with them, is `_export_with`'s; every cause, also a
+        runner before `CONTEXT-NO-WORKSPACE`, is listed in 05-runner.md section 3.6."""
         env = self.env
         async with env.sessions.transaction() as conn:
             tips = await gittree.tips(conn, sid, decoded=False)
@@ -389,6 +392,11 @@ class Checkpointer:
                 tips = await self._readopt(conn, sid)
             await gittree.touch(conn, sid, tips)  # the rows this checkpoint names outlive `gittree.prune`
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
+        if not all(tip.known for tip in tips):
+            # a commit whose tree the runner could not learn (`gittree.record_unknown`): nothing can be counted
+            # against it, and counting its files as changed would name pushed work as lost
+            env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=unknown")
+            return tips, None, False
         if not counts:
             return tips, None, True
         body = await offload.export_body(

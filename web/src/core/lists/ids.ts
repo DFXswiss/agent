@@ -73,6 +73,9 @@ export const LIST_IDS = [
   // the models of the token costs of the period, and of one person (ADR-1010)
   'costs.models',
   'costs.person.models',
+  // direct messages (ADR-1050): the full list of the conversations of an organization and of the messages of one
+  'messages.conversations',
+  'messages.thread',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

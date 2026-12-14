@@ -23,6 +23,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.community import crypto as community_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.text import MAX_TEXT_CHARS
 from agent_hub.errors import ERROR_STATUSES, HubError
 
 Connection = psycopg.Connection[Any]
@@ -32,7 +33,7 @@ MESSAGE_LOCK = 742180126
 MAX_CT_CHARS = (community_format.MAX_CT_BYTES * 4 + 2) // 3
 """The b64u length of the largest allowed ciphertext: anything longer is refused before decoding."""
 LIMITS = {
-    "text_chars": community_format.MAX_TEXT_CHARS,
+    "text_chars": MAX_TEXT_CHARS,
     "name_chars": community_format.MAX_NAME_CHARS,
     "burst": 5,
     "refill_seconds": 6,

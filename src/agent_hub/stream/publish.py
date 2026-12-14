@@ -49,6 +49,7 @@ BROWSER_FRAMES = frozenset(
         "attention",
         "repo_overview",
         "pr_watch",
+        "direct_message",
         "resync",
     }
 )
