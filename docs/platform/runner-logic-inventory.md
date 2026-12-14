@@ -936,6 +936,7 @@ covers that.
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
   - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
+    A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as none.
   - Package: WP-21
 - ID: MQ-28
   - Risk: high
@@ -943,6 +944,7 @@ covers that.
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/quota/after_limit.py` `observe` (87), `schedule` (98), `measure` (148), `recheck` (163), `CHECK_S`, `REPEAT_S`; `src/agent_runner/model/limits.py` `PROBE_S`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.answer`
   - Decides: whether an access is exhausted is decided by the hub (`agent_hub.models.limits`); the device reads the quota of a subscription at once after a `429`, at most once per `CHECK_S` per access, and asks again until an answer or `REPEAT_S` after the first `429` - its own timing of a measurement.
+    The gateway's own `429` of the daily budget (`gateway_refusal`, guest change OWN-REFUSAL) is no limit of the provider and starts no such read.
   - Package: WP-21
 - ID: MQ-29
   - Risk: high

@@ -9,6 +9,7 @@ Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): sect
 the request's, else the task owner's setting for subagents, else the task's, else the owner's default.
 Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §2 - the
 access order of the provider families `openai` and `google` is the route `relay` only.
+Amended by the guest change OWN-REFUSAL (`contracts/changes/OWN-REFUSAL.md`, 2026-12-14): §6, §12, decision h and step 5 of §14 - a `usage` record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`) is no answer of the provider, so it becomes no `access_observation` and brings no quota read forward.
 
 - [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -288,6 +289,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   `access_observation {session_id, seq, status, at}`, with `status` one of `401`, `403`, `429`, `402` or
   `model_not_in_plan` (as strings; with `model_not_in_plan` also `model`, the model the access refused - the hub must
   know which model an access does not cover).
+  Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as none.
   It marks nothing and moves nothing.
   A **success** needs no item of its
   own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
@@ -475,6 +477,7 @@ The read of an access at once after
 a `429` is such a measurement and stays as well (`quota/after_limit.py`): it brings the next poll of that access
 forward, with the limits the read had before (one per access per 60 s, the wait the usage endpoint demands after
 its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
+Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 The architecture test allows this module by name and holds it to measurement: it imports the access keys only,
 writes no outbox item itself and holds no SQL.
 
@@ -613,6 +616,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
   - Question: Should the hub order a quota read on demand?
   - Applied: Not yet: the hub orders no read.
     The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`).
+    Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) brings no read forward.
     It marks nothing; the hub decides on the reading it is sent and on the observations.
 - i
   - Question: Should the hub decide again at the moment a session resumes or continues?
@@ -786,6 +790,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    its reason, and a planted choice - also one in `sessions/start.py` - proves the scan.
    The module that measures
    after a `429` is allowed by name with its reason and held to measurement (section 10).
+   Amended 2026-12-14 (guest change OWN-REFUSAL): that read follows a `429` of the provider only, never the gateway's own `429` of the daily budget (`gateway_refusal`).
    **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
    explanation on the session and the remaining documents are step 6.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.
