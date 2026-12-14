@@ -14,8 +14,8 @@
 
 The tool computes nothing of a monitor: state, reason, counters and hits are the hub's (E-58). The hub's refusals
 become clear next steps (`refusal`): `not_found` (a task that never had the mode, or an unknown task) is `not_found`
-with the reason `monitor_or_task`, `409 conflict` with `detail.reason` `monitor_off` (the mode is off) is
-`hub_refused` with the reason `monitor_off`, `403 forbidden` with `detail.reason` `paused_only` (the hosted
+with the reason `monitor_or_task`, `409 conflict` with `detail.reason` `monitor_off` (the mode is off or the task is
+closed) is `hub_refused` with the reason `monitor_off`, `403 forbidden` with `detail.reason` `paused_only` (the hosted
 orchestrator's agent set more than `paused`, ADR-940 section 7) is `hub_refused` with the reason `paused_only`.
 """
 

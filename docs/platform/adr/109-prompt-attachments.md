@@ -52,6 +52,7 @@ The owner chose B, for files and images alike.
    the job `attachments.expire` (since rule [E-66](../KONZEPT.md#e-66), 2026-12-08: moved into
    `hub.attachment_object_removed` / `hub.attachment_chunk_removed`, [ADR-111](111-bounded-hub-storage.md) §7);
    complete objects stay with their workgroup.
+   Since 2026-12-14 only the object moves into `hub.attachment_object_removed`; its chunks are deleted without a copy ([ADR-111](111-bounded-hub-storage.md) addendum 2026-12-14).
 4. **Browser.**
    The composer takes files by a button, by drag and drop and by pasting an image; each is uploaded and
    committed when the prompt is sent, before the prompt is sealed, so a prompt never names an object the hub does not

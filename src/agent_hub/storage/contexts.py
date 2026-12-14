@@ -12,9 +12,9 @@ condition in the same statement**: an object for which it no longer holds - its 
 it, a newer checkpoint went - stays. The closed task's row is locked for share in that statement, so a reopening that
 runs at the same time is waited for and then seen.
 
-A removed object and its chunks move to `hub.context_object_removed` and `hub.context_chunk_removed` (rule E-66,
-migration `20261210092541_removed_archives`): no reader of a checkpoint finds it any more, so the bound of ADR-111
-holds for what the readers load, and nothing is lost.
+A removed object moves to `hub.context_object_removed` (rule E-66, migration `20261210092541_removed_archives`): no
+reader of a checkpoint finds it any more. Its chunks are deleted without a copy (owner's decision of 2026-12-14,
+migration `20261214104832_drop_unneeded_archives`).
 """
 
 from __future__ import annotations
