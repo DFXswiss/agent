@@ -863,6 +863,65 @@ def test_below_one_thousand_points_the_reconciliation_slows() -> None:
     assert guard.state(NOW + 600) == "ok"
 
 
+def test_readings_within_one_window_keep_the_lowest_remaining() -> None:
+    guard = RateGuard()
+    guard.observe(199, NOW + 600)
+    guard.observe(250, NOW + 600)  # an older answer of the same window, arriving late
+    assert (guard.remaining, guard.reset_at) == (199, NOW + 600)
+    assert not guard.admits(NOW)
+    guard.observe(150, NOW + 600)
+    assert guard.remaining == 150
+    # the slow threshold follows the same rule: a late 1,200 does not lift a 999 of the same window
+    slow = RateGuard()
+    slow.observe(999, NOW + 600)
+    slow.observe(1200, NOW + 600)
+    assert (slow.state(NOW), slow.reconcile_seconds(NOW)) == ("slow", 300)
+
+
+def test_a_later_window_replaces_the_reading() -> None:
+    guard = RateGuard()
+    guard.observe(150, NOW + 600)
+    guard.observe(4999, NOW + 4200)
+    assert (guard.remaining, guard.reset_at) == (4999, NOW + 4200)
+    assert guard.admits(NOW)
+
+
+def test_an_earlier_window_is_ignored() -> None:
+    guard = RateGuard()
+    guard.observe(150, NOW + 4200)
+    guard.observe(4999, NOW + 600)  # an answer of the window before, arriving late
+    assert (guard.remaining, guard.reset_at) == (150, NOW + 4200)
+    assert not guard.admits(NOW)
+    guard.observe(10, NOW + 600)
+    assert (guard.remaining, guard.reset_at) == (150, NOW + 4200)
+
+
+def test_a_late_older_answer_of_concurrent_queries_does_not_lift_the_pause(app: GitHubApp, github: GitHub) -> None:
+    # two queries at once: the one sent first answers 250 but arrives after the newer 199; the reader stays paused
+    async def older(_: httpx.Request) -> httpx.Response:
+        for _step in range(1000):  # answer only after the newer answer was read
+            if app.guard.remaining == 199:
+                break
+            await asyncio.sleep(0)
+        return ok(rate(250, iso(NOW + 600)))
+
+    async def newer(_: httpx.Request) -> httpx.Response:
+        return ok(rate(199, iso(NOW + 600)))
+
+    github.token()
+    github.queue("/graphql", older, newer)
+
+    async def both() -> tuple[GraphQLAnswer, GraphQLAnswer]:
+        return await asyncio.gather(app.graphql(QUERY), app.graphql(QUERY))
+
+    found = asyncio.run(both())
+    assert [answer.data["rateLimit"]["remaining"] for answer in found] == [250, 199]
+    assert (app.guard.remaining, app.guard.reset_at) == (199, NOW + 600)
+    assert not app.guard.admits(NOW)
+    assert failure(app).code == "throttled"
+    assert github.paths() == [TOKEN_PATH, "/graphql", "/graphql"]
+
+
 def test_below_two_hundred_points_no_query_is_sent_until_the_reset(
     app: GitHubApp, github: GitHub, clock: Clock
 ) -> None:

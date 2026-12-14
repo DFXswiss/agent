@@ -17,7 +17,8 @@
   GitHub names (60 seconds when it names none, one day when it names a later time). While paused or held every query
   and every token exchange is refused `throttled` before any request, also a call that waited for another one's
   exchange (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
-  `reset_at`.
+  `reset_at`. Readings of concurrent answers are monotonic (`RateGuard.observe`): within one window the lowest
+  `remaining` counts, a later window replaces it and an earlier one is ignored.
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
 `not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
@@ -212,8 +213,14 @@ class RateGuard:
     hold_until: float | None = None
 
     def observe(self, remaining: int, reset_at: float) -> None:
-        self.remaining = remaining
-        self.reset_at = reset_at
+        """Take a reading of an answer, monotonic against answers that arrive out of order: a later window
+        (`reset_at`) replaces the reading, the same window keeps its lowest `remaining` (an older answer that arrives
+        late never raises it), and an earlier window is ignored. Every threshold (`PAUSE_BELOW`, `SLOW_BELOW`) reads
+        only this reading."""
+        if self.reset_at is None or reset_at > self.reset_at:
+            self.remaining, self.reset_at = remaining, reset_at
+        elif reset_at == self.reset_at:
+            self.remaining = remaining if self.remaining is None else min(self.remaining, remaining)
 
     def hold(self, until: float) -> None:
         self.hold_until = until if self.hold_until is None else max(self.hold_until, until)
