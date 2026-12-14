@@ -1,16 +1,18 @@
 """Reconcile step `mac` (order 46, after the work VMs; ADR-325 section 5, ADR-1106 section 3): on every desired state of
 the hub the Macs of the tasks it names closed are released (`task_closed`) and those of organizations whose credit is
 used up on a platform device (`credit_exhausted`; a booked Mac only after its minimum period, which is paid). The hub is
-untrusted: it can only make the device give up a Mac early, and give a booked Mac only to an active session of the
-booking's workgroup on this device.
+untrusted: it can only make the device give up a Mac early, keep a booked Mac until its booking's end, and give a booked
+Mac only to an active session of the booking's workgroup on this device.
 
 While the desired state carries `mac_bookings` (the hub decides bookings, ADR-1106):
 
 - every entry is carried out (`Macs.follow`): a member's booking that has no box here yet gets a free one for its
   holder, and a holder a member assigned gets the Mac (its `holder_seq` above the one carried out);
-- a booked Mac ends at its booking's `ends_at` there - also earlier than its own `until`, when a member ended the
-  booking -, never before the end of its minimum period; a booked Mac whose booking the section no longer lists ends
-  once its minimum period passed.
+- a booked Mac ends at its booking's `ends_at` there - earlier than its own `until` when a member ended the booking,
+  later when the hub moved the end with the booking's start (ADR-1106 section 2: the duration counts from the start) -,
+  never before the end of its minimum period; a booked Mac whose booking the section no longer lists ends once its
+  minimum period passed. The hub can so keep a booked Mac only as long as its booking lasts, which an order of a
+  `mac.request` can already do.
 
 Entries that are not well formed are ignored."""
 
@@ -74,9 +76,9 @@ async def step(run: Run) -> None:
     for mac in await records.live(macs.deps.db, "assigned"):
         if mac.booking_id is None or mac.minimum_until is None:
             continue
-        end = ends.get(mac.booking_id, now)
-        until = max(mac.minimum_until, min(mac.until, end))
-        if until < mac.until:
+        end = ends.get(mac.booking_id)
+        until = max(mac.minimum_until, min(mac.until, now) if end is None else end)
+        if until != mac.until:
             await records.set_mac(macs.deps.db, mac.id, expect=("assigned",), until=until)
 
 

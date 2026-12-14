@@ -702,9 +702,9 @@ Its message is the fixed sentence of `vm_size`, which lists the sizes of the cla
 (`cores missing`, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from
 the cores`, `size names are gone: <name>`).
 
-The checks of this repository still name their former sizes in this change (`platform` `xlarge`, `legacy` `large`,
-`static` `standard`, `web` `large`; a separate pull request, #1173, switches them to `cpus`): on a device of class M5
-the `platform` check gets 16 cores, 48 GiB RAM and 200 GiB disk, on M6 12 cores and 180 GiB.
+The checks of this repository name their cores (`platform` 8, `legacy` 8, `static` 4, `web` 8; pull request #1173).
+Each is a size that every class offers (8 is the largest size both classes offer), so every check fits every device
+class and runs on any runner device ([E-78](../KONZEPT.md#e-78)).
 
 - The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest
   worker - measured [OPS] (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with
@@ -2401,7 +2401,8 @@ Stages `accepted` (a head whose checks run),
 `agent_ci_checks_held_total`, `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`,
 `agent_ci_github_errors_total{call}`, `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
-Review 1 comment was found), `agent_ci_poll_age_seconds`, pickup and check duration
+Review 1 comment was found; a check the hub's retry schedule queued again only from the end of its backoff),
+`agent_ci_poll_age_seconds`, pickup and check duration
 sums, and `agent_ci_build_info{commit}` (always 1: the commit of this repository the controller runs, from the
 `direct_url.json` pip wrote when `install --source <commit>` built its program environment, or `unknown`; the first log
 line of every start, `ci.started commit=<sha>`, names it too, so a stale controller on a device is seen).

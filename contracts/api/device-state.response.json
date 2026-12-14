@@ -314,7 +314,7 @@
               },
               "vm_cpus": {
                 "$ref": "../common.json#/$defs/vm_cpus",
-                "description": "the size of the session VM of the session's workgroup in packages of 1 CPU core and 2 GiB RAM (workgroup field session_vm_cpus, 13-work-vm.md section 2): the runner creates a new workgroup VM with exactly this many cores and 2048 MiB per core; a running workgroup VM of another size keeps its size and its sessions until it is replaced"
+                "description": "the size of the session VM of the session's workgroup in CPU cores (workgroup field session_vm_cpus, 13-work-vm.md section 2, ADR-1085): the runner creates a new workgroup VM with exactly this many cores and the RAM and disk of that row of its device's class table (contracts/vm/packages.json, vm_class); a running workgroup VM of another size keeps its size and its sessions until it is replaced"
               },
               "vm_class": {
                 "anyOf": [

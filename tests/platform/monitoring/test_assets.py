@@ -30,6 +30,7 @@ LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
     "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane", "device", "identity", "app", "owner",
     "route", "le",  # the histogram of the reads of the core pull requests (ADR-1137 section 7) and its buckets
+    "event",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -200,6 +201,7 @@ SPEC_RULES = {
     "agent-hub-github-budget-person-held": "0m",  # ADR-1051: one hold of a step a person waits for is enough
     "agent-hub-github-app-events-missing": "0m",  # ADR-1051: the App's own word, read hourly
     "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
+    "agent-hub-github-handoff-failed": "0m",  # ADR-1137: one failed hand-off within 15 minutes is enough
 }
 
 
@@ -477,6 +479,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-github-budget-person-held",
         "agent-hub-github-app-events-missing",
         "agent-hub-github-hook-silent",
+        "agent-hub-github-handoff-failed",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

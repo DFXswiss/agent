@@ -754,7 +754,8 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
-- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown; each visit prints a `PAGE-BUDGET …` line.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown.
+  A visit that reads nothing from the hub, or a request without `Server-Timing`, fails as well; each visit prints a `PAGE-BUDGET …` line.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
@@ -925,6 +926,7 @@ tests of every test file on one shard, the files dealt out by their measured sec
 at most 7)
 and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
 same branch cancels the older run in the same workflow, because only the newest state counts.
+A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.

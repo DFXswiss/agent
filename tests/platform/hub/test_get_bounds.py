@@ -116,6 +116,11 @@ BOUNDS: dict[str, str] = {
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
+    # ADR-1085: the public price list - one offer per size of the class sold (`vm_size.SOLD`, `maxItems` 5 of the
+    # contract) and one estimate for at most `AGENTS_MAX` agents (`agent_hub.offers.routes`)
+    "/v1/public/vm-offers": (
+        "structural: one offer per VM size of the class sold (closed list, at most 5) and one estimate"
+    ),
     "/v1/workgroups/{wg}/agent-profiles": (
         "structural: the built-in roles and the own profiles of one organization and workgroup, each created by an"
         " explicit change of a writer or an admin (administrative set)"

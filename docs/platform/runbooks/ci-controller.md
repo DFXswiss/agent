@@ -157,7 +157,8 @@ During the transition (ADR-1085 D10) a check may still name a former size `size`
 `legacy_names` of its device's class (on M5 `xlarge` is 16 cores, on M6 12), and the controller logs
 `ci.definition_deprecated` for it.
 A check without either, with `size` next to `cpus` or with another name fails with `vm_size_invalid` on `agent/ci`.
-This repository's checks keep their names until pull request #1173 names `cpus` (`platform` 16 on its M5 device).
+This repository's checks name `cpus` (pull request #1173): `platform` 8, `legacy` 8, `static` 4, `web` 8 - sizes every
+class offers, so every check fits every device class (KONZEPT E-78).
 The former option `size=` of `--repository` is refused with `vm_size_invalid`.
 A configuration written by an earlier install keeps running: the controller ignores an entry's `size` and reads a
 `build_size` as the cores the catalogue gives its old name, and logs `agent-ci: warning: configuration ...` for
@@ -778,10 +779,17 @@ Once the runner has its device state the decision follows the hub's schedule; af
 command runs the check again.
 A new command that names the check meanwhile does not wait: the check runs again under its next key
 (`ci.check_ordered_again`).
-A newer head, a closed pull request or a draft without `ci` drops the waiting decision and cancels nothing (the check
-had ended).
+A newer head or a closed pull request drops the waiting decision and cancels nothing (the check had ended); a newer
+head posts `error` "superseded by a newer head" on the old head's statuses.
+A draft without `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts nothing.
 A restart of the controller keeps the waiting decision in the ledger (`ended` with `pending`) and judges it for the
 rest of its 300 s - it never starts the check afresh.
+It follows the pull request for that also when it is a draft without `ci` now, but only for a decision of the base's
+current definition, the only one it can restore; when the pull request has a newer head now, the old head gets `error`
+"superseded by a newer head", and a closed one gets no further status.
+A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
+definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now with
+`error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

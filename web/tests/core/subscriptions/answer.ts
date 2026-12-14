@@ -140,3 +140,13 @@ export const variant = (at: number, subscriptions: readonly Json[], overrides: J
 
 /** The answer: `general`, and `fable` (the same unless given). */
 export const answer = (at: number, general: Json, fable: Json = general): Json => ({ at: iso(at), general, fable });
+
+/** `owner_requests` of an answer: the keys of the subscriptions that ask the user to act, in the order of the hub's
+ *  rows (own records, token files), and their number. */
+export const requests = (keys: readonly string[]): Json => ({ count: keys.length, subscriptions: keys });
+
+/** The answer of a hub that names the subscriptions asking the user to act (`owner_requests`, `requests`). */
+export const asked = (at: number, keys: readonly string[], general: Json, fable: Json = general): Json => ({
+  ...answer(at, general, fable),
+  owner_requests: requests(keys),
+});

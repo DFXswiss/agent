@@ -82,9 +82,7 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(desk: Desk, owner
     assert len(summary["repos"]) == REPOS
     assert summary["totals"]["open"] == REPOS * sum(1 for n in range(1, PULLS + 1) if n % 7 != 6)
     assert len(call(desk, *ROUTES["pulls"], contract=True)["pulls"]) == read.PULLS_MAX
-    assert {item["class"] for item in call(desk, *ROUTES["pulls of one repository and class"])["pulls"]} == {
-        "conflict"
-    }
+    assert {item["class"] for item in call(desk, *ROUTES["pulls of one repository and class"])["pulls"]} == {"conflict"}
     assert len(call(desk, *ROUTES["pull"], contract=True)["checks"]) == 20
     assert call(desk, *ROUTES["changes"], contract=True)["changes"]
     measured = {name: p95(desk, path, params) for name, (path, params) in ROUTES.items()}
