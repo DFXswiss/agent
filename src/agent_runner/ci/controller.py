@@ -43,7 +43,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    applies once that head is listed; a check that already has a run on the head is not started twice - except one
    whose run ended `error` (a fault of the platform, never `failure` or `success`): a new command that names it
    replaces that run by a new one (`_order_again`, the restart path of a person, or of a session on a person's order,
-   after an infrastructure fault). A light check
+   after an infrastructure fault). Within one run of the controller that is never a check that ended `failure` or
+   `success`; after a restart a new command runs a heavy check again whatever its end (`_new_run`, the escape hatch of
+   #889). A light check
    a command names runs also on a draft without the label `ci` (`Run.ordered`), also one that already waits there,
    queued or stopped by `_pause`. A heavy check that ran always gets its own status `agent/<name>`, also when the
    repository's `statuses` is `aggregate` (`posts_check`). **A replay never starts a check again; only a new comment
@@ -320,8 +322,9 @@ HELD = aggregate.HELD
 STATUS_OF = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 FINAL = frozenset(STATUS_OF)
 ENDED_FOR_GOOD = frozenset({"passed", "failed", "timed_out"})
-"""Ends of the check's own command: neither the retry schedule nor a new command runs such a check again on its head
-(a restarted controller restores it as ended, `Controller._new_run`)."""
+"""Ends of the check's own command: the retry schedule never runs such a check again, and within one run of the
+controller no command does; a restarted controller restores such a run as ended unless a person's new command names
+the check (`Controller._new_run`, the escape hatch of #889)."""
 PRIORITY_RELEASE, PRIORITY_UNBLOCKS, PRIORITY_OTHER = 0, 1, 2
 """The ranks of `priority_of`: a lower rank takes the room first (ADR-817)."""
 BUILD_CONTEXT = "agent/image"
@@ -1381,9 +1384,10 @@ class Controller:
     def _ended_entries(self) -> list[dict[str, Any]]:
         """The ended runs whose key and end a restart must know (`ended_runs`): of every followed head each run that
         ended under a later key than the first (`Run.attempt`), ended `error`, or is a heavy or ordered check (a person
-        starts those, so a restart must know that one ended, Review 1 round 6), and the entries of an earlier start no
-        run took up yet (`_new_run`; `_prune_ended` drops those of a closed pull request or an older head). Bounded like
-        the heads: at most one entry per check of the definition of each open pull request's current head."""
+        starts those: a new command after a restart takes the next key, so it never joins the old end), and the entries
+        of an earlier start no run took up yet (`_new_run`; `_prune_ended` drops those of a closed pull request or an
+        older head). Bounded like the heads: at most one entry per check of the definition of each open pull request's
+        current head."""
         found: dict[EndedKey, Ended] = dict(self.ended_runs)
         for head in self.heads.values():
             for run in head.runs:
@@ -1472,25 +1476,30 @@ class Controller:
         """A run of `check` for the head. A restarted controller knows the key of a run of the same head and definition
         that ended under an earlier start (`ended_runs`, Review 1 round 3 of #1061): an unordered run (a light check
         queued again after the restart) asks for that key, so the runner joins its result - a success after a retry
-        stays a success; a run a person's new command orders for a check whose run ended `error` takes the next key,
-        so it runs anew instead of joining the error (`_order_again`). The unordered run also takes the schedule's count
-        and judgement of the ended one (`Run.tries`, `Run.final`, Review 1 round 4): a restart never gives a check a
-        fresh budget of runs, nor runs again by itself one that was judged for good; a new command starts anew."""
+        stays a success; a run a person's new command orders takes the next key whatever the end of the earlier run,
+        so it runs anew instead of joining it (the escape hatch of #889 after a restart; within one run of the
+        controller a command runs again only an `error`, `_order_again`). The unordered run also takes the schedule's
+        count and judgement of the ended one (`Run.tries`, `Run.final`, Review 1 round 4): a restart never gives a check
+        a fresh budget of runs, nor runs again by itself one that ended for good."""
         run = Run(check, now, want=("pending", "queued"), ordered=ordered)
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found = self.ended_runs.pop(key, None)
         if found is not None:
             attempt, state, tries, final, reason, status = found
-            again = ordered and state == "error"
+            # a person's new command after a restart runs the check again whatever its end (the escape hatch of #889:
+            # its red status otherwise keeps blocking the merge), under the next key so the runner never joins the old
+            # end; within one run of the controller only an `error` is run again by a command (`_order_again`)
+            again = ordered
             run.attempt = attempt + 1 if again else attempt
             if again:
                 self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
             else:
                 run.tries, run.final = tries, final
             if not again and (state in ENDED_FOR_GOOD or (state == "error" and final)):
-                # it ended for good before the restart - a final `error` (Review 1 round 5), or a `failure` or
-                # `success`, which no command runs again (round 6): it stays ended - no start, so no runner that forgot
-                # its key (more than an hour later, or after a reboot) runs it afresh; its status stays
+                # a check no command names that ended for good before the restart - a final `error` (Review 1 round 5),
+                # or a `failure` or `success` (a light check whose run again passed or failed): it stays ended - no
+                # start, so no runner that forgot its key (more than an hour later, or after a reboot) runs it afresh;
+                # its status stays (`status`, the description GitHub took)
                 run.state, run.reason, run.audited = state, reason, True
                 if status is not None:
                     run.want = (STATUS_OF[state], status)

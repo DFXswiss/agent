@@ -393,7 +393,8 @@ def test_after_a_restart_a_light_check_whose_retry_passed_stays_a_success(tmp_pa
     link.finish("ck-000000000003")
     clock[0] += 10.0
     _tick(control, poll=False)
-    assert _statuses(github, "agent/unit")[-1][0] == "success"
+    success = _statuses(github, "agent/unit")[-1]
+    assert success[0] == "success"
     restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path)
     link2 = JoinLink(SCHEDULE, keys, link.results)
     link2.next_check = 10
@@ -404,7 +405,7 @@ def test_after_a_restart_a_light_check_whose_retry_passed_stays_a_success(tmp_pa
     _tick(restarted, poll=False)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
     assert unit == []  # the success after the retry is restored as ended (round 6): never the error of the first key
-    assert _statuses(github2, "agent/unit")[-1][0] == "success"
+    assert _statuses(github2, "agent/unit")[-1] == success  # the very description GitHub took (`status`)
     assert not any(description.startswith("retry") for _state, description in _statuses(github2, "agent/unit"))
 
 
@@ -557,36 +558,39 @@ def test_after_a_restart_a_new_command_runs_a_heavy_error_check_anew(tmp_path: P
 
 
 @pytest.mark.parametrize("state", ["failed", "passed", "timed_out"])
-def test_after_a_restart_a_new_command_never_runs_a_heavy_check_that_ended_by_itself(
-    tmp_path: Path, state: str
-) -> None:
-    """Review 1 round 6 of #1061: a heavy check ended `failure` or `success` on its first key; the controller restarts
-    and the runner no longer keeps the key (more than an hour later, or a reboot). A person's new command must start
-    nothing - no check is sent and the status stays (ADR-889: never run again by a command after failure or
-    success)."""
+def test_after_a_restart_a_new_command_runs_a_heavy_check_again_whatever_its_end(tmp_path: Path, state: str) -> None:
+    """Decision on Review 1 round 6 of #1061 (the escape hatch of #889, `test_start_rule.py`): after a restart of the
+    controller a person's new command runs a heavy check again whatever its end - under its next key, so a runner that
+    still keeps the old key within the hour never joins the old end and the command is not lost. Within one run of the
+    controller a new command runs again only a check that ended `error` (`test_a_new_command_never_runs_a_failure_or_a
+    _success_again`)."""
+    keys: dict[str, str] = {}
     control, link0, github, clock, orders = _ordered(tmp_path)
+    for body in link0.ops("check"):
+        keys[body["key"]] = f"ck-{len(keys) + 1:012x}"
     link0.finish("ck-000000000001", state)
     link0.finish("ck-000000000002")
     clock[0] += 10.0
     _tick(control)
-    before = _statuses(github, "agent/unit")[-1]
-    assert before[0] in {"success", "failure"}
-    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)  # a runner that knows no key
+    assert _statuses(github, "agent/unit")[-1][0] in {"success", "failure"}
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
     github2.files["develop"] = HEAVY_DEFINITION
+    link2 = JoinLink(SCHEDULE, keys, link0.results)  # the runner still keeps the old key
     link2.next_check = 10
+    restarted.link = link2
 
     async def commands(repository: Repository) -> Commands:
         return Commands(tuple(orders))
 
     restarted.commands = commands
-    clock2[0] = clock[0] + 7200.0
+    clock2[0] = clock[0]
     _tick(restarted)
+    assert link2.ops("check") == []  # the handled command 1 starts nothing
     orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
-    for _ in range(3):
-        clock2[0] += 400.0
-        _tick(restarted)
-    assert link2.ops("check") == []
-    assert _statuses(github2, "agent/unit")[-1] == before
+    clock2[0] += 10.0
+    _tick(restarted)
+    assert [body["key"] for body in link2.ops("check")] == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "running")
 
 
 # -- a person's new command for a check that ended `error` -------------------------------------------------------

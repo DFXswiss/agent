@@ -265,9 +265,11 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    for a head pushed after the poll's list of pull requests applies once that head is listed; a check that already
    has a run on the head is not started twice (push a new commit to run it again) - except one whose run ended
    `error`, a fault of the platform (amendment of #1061, contracts/changes/CI-RETRY.md): a new command that names it
-   replaces that run by a new one under its next key, also after a restart of the controller (its ledger keeps the
-   key and end of such a run, `ended`, so the runner never joins the old `error`), never a run that ended `failure` or
-   `success`, and a handled command starts nothing again. A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
+   replaces that run by a new one under its next key; within one run of the controller never a run that ended
+   `failure` or `success`. After a restart of the controller a new command runs a heavy check again whatever its end
+   (the escape hatch of #889: its red status otherwise keeps blocking the merge), under its next key (the ledger keeps
+   the key and end of such a run, `ended`, so the runner never joins the old end). A handled command starts nothing
+   again, and nothing runs again by itself except below. A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
    the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
    schedule says; a heavy check never does (ADR-902: heavy suites start only by hand), only by a new command.
    A light check the command names runs
@@ -281,9 +283,9 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    first (a run again after an infrastructure fault, or by a new command after an `error`) is kept with that key in
    the ledger (`ended`): a restarted controller asks for that key, so the runner joins its result - a success after a
    retry stays a success; an `error` judged for good (the retry schedule's bound reached, its reason not listed, no
-   schedule, a heavy check) is restored as ended with its status and starts nothing, until a new command runs it
-   anew; every ended run of a heavy or ordered check is kept too, so after a restart a new command for a check that
-   ended `failure` or `success` starts nothing, also when the runner no longer keeps its key (amendment of #1061).
+   schedule, a heavy check) is restored as ended with its status and starts nothing while no new command names it;
+   every ended run of a heavy or ordered check is kept too, so a new command after a restart takes its next key
+   (amendment of #1061).
    Every heavy check that has a run on a head gets
    its own status `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate`
    (`controller.posts_check`).

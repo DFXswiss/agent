@@ -37,13 +37,15 @@ device's desired state").
   the schedule's count (`tries`) and whether the `error` was judged for good (`final`: the bound reached, a reason
   not listed, no schedule, a heavy check): a restarted controller asks for that key, so the runner joins its result (a
   success after a retry stays a success) and never gives the check a fresh budget of runs. The ledger keeps every
-  ended run of a heavy or ordered check as well, with the description of its status (`status`). A final `error`, a
-  `failure` and a `success` are restored as ended with their status and start nothing, also when the runner no longer
-  keeps the key - a new command for such a `failure` or `success` starts nothing; a new command for a check whose run
-  ended `error` takes the next key and runs anew.
+  ended run of a heavy or ordered check as well, with the description of its status (`status`). Without a new command
+  nothing runs again: a light check that ended for good (a success after a retry, a final `error`) and a final `error`
+  no new command names are restored as ended with their status. A new command after a restart runs a heavy check
+  again whatever its end, under its next key (the escape hatch of ADR-889).
 
 ## A person's new command after an `error`
 
 Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR-889) now also runs a check again
-whose run on that head ended `error` - never one that ended `failure` or `success` - when a new comment names it, also
-after a restart of the controller; a handled comment is never applied again.
+whose run on that head ended `error` when a new comment names it; within one run of the controller never one that
+ended `failure` or `success`. After a restart of the controller a new command runs a heavy check again whatever its
+end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge). A handled comment is never
+applied again, and nothing runs again by itself except a light check by the retry schedule.
