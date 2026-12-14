@@ -172,9 +172,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "device_missing"),
         ),
         (
-            _inputs(
-                "idle", main_state="idle", main_reason="budget_exceeded", asked=_op("human.question", "succeeded")
-            ),
+            _inputs("idle", main_state="idle", main_reason="budget_exceeded", asked=_op("human.question", "succeeded")),
             Attention("needs_decision", "credit_empty", "session", MAIN),
         ),
         (

@@ -610,7 +610,7 @@ def asking(hub: HubFake, task: str, reason: str = "question") -> None:
 
 @pytest.mark.parametrize(("reason", "action"), [("question", "answer"), ("approval", "approve")])
 def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, reason: str, action: str
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, reason: str, action: str
 ) -> None:
     """2026-12-14 (task 01a27503, ADR-076 addendum 2026-12-14): an orchestrator watching with `task wait` must see that
     the task waits for a person - the answer names `agent_state` and `next_action` as `task show` does, and the open
