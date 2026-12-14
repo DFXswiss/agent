@@ -90,7 +90,8 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 - Part: the view "By person" (`?by=person`)
   - Place: the link "By person" (`tasks.people`) on "Tasks" to the sub-page `/o/:org/people`, unchanged
 - Part: "New task" (`home.new`, `?new=1`) with the composer, the workgroup selector and the suggestions
-  - Place: "New task" (`tasks.new`) of each workgroup page `/o/:org/w/:wg`, its composer with the suggestions while the switch is on; the empty state of "Tasks" leads to `/o/:org/w/<default workgroup>?new=1`
+  - Place: "New task" (`tasks.new`) of each workgroup page `/o/:org/w/:wg`, its composer with the suggestions while the switch is on
+  - Empty state of "Tasks": "Create a task in <workgroup>" (`tasks.overview.create`) leads to `/o/:org/w/<wg>?new=1` of the workgroup the former composer preselected (`newTaskTarget` of `web/src/core/tasks/send.ts`: the default workgroup if the user may write it, else the first one the user may write); for a user who may write none, neither the link nor its explaining sentence is rendered
   - Old address: `/o/:org?new=1` leads to "New task" of the workgroup the former composer preselected (the default workgroup, else the first one the user may write); a user who may write none stays on the start page
 - Part: "Optimize processes" of the organization (scope `org`)
   - Place: the closed control "Process analysis" (`tasks.org-analysis`) on "Tasks", for a user who may write a workgroup
@@ -101,7 +102,7 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 - Part: the subscriptions that wait for their owner's login or check under "Needs a decision" ("Log in now")
   - Place: "My subscriptions" (the figure "Action needed" and the rows below the charts, ADR-796 section 8 point 3); the notification of each stays
 - Part: the link to the tasks of the default workgroup under "Finished today"
-  - Place: the workgroup in the navigation
+  - Place: no link replaces it; the task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`), and on the page "Workgroups" (`/o/:org/workgroups`, on every width) the name of every workgroup the user has an access to is a link to its task list (`workgroups.item.name`)
 - Part: the milestone line
   - Place: the navigation entry "Milestones"
 

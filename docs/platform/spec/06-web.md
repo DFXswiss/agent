@@ -1579,7 +1579,12 @@ older links keep working.
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
-- in the empty state of the list, "Create a task in <default workgroup>" (`tasks.overview.create`) to `/o/:org/w/<default workgroup>?new=1`, which opens "New task" there (§5.1), instead of the start page.
+- in the empty state of the list, instead of the way to the start page, the sentence that a task is created with "New task" on the page of a workgroup and the link "Create a task in <workgroup>" (`tasks.overview.create`) to `/o/:org/w/<wg>?new=1`, which opens "New task" there (§5.1);
+- that workgroup is the one the composer of the situation view preselected (`newTaskTarget`): the default workgroup if the user may write it, else the first one the user may write;
+- for a user who may write no workgroup, the empty state shows only "There are no tasks yet.", without that sentence and without the link.
+
+The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
+The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
 
 The sub-pages of the situations and of "By person" lead back to this page ("All tasks").
 
