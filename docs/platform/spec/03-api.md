@@ -3981,7 +3981,8 @@ JSON bodies except tar streams.
 - Endpoint: `PUT /v1/sessions/{id}/credential`
   - Request → Response: `{upstream_base_url,auth_header,auth_value,extra_headers:{…},provider_allowlist?:[…]}` → `{}`; memory only, replaced on refresh; a model request that finds no credential is held until the next provisioning (`05-runner.md` §10.2)
 - Endpoint: `POST /v1/sessions/{id}/prompts`
-  - Request → Response: `{prompt_id,text,speaker?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`)
+  - Request → Response: `{prompt_id,text,speaker?,first?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).
+    `first` true (ADR-1088 §6, guest change `ADR-1088-first`): queued behind the prompt in delivery and ahead of the other waiting ones; an older guest answers `400 request_invalid`
 - Endpoint: `POST /v1/sessions/{id}/control`
   - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,
     else `409 state_conflict`; an older guest answers `400 request_invalid` (the runner asks only a guest that has it).

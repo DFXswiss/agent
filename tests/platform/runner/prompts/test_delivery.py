@@ -533,3 +533,72 @@ def test_a_row_the_journal_ended_meanwhile_is_never_reopened(rig: Rig) -> None:
         assert (await pk.row(event_id)).state == "failed"
 
     run(rig, body)
+
+
+FIX = "01a1ee56-5e00-7007-8f1b-340691d99f31"
+
+
+def test_a_persons_prompt_waits_while_the_hubs_priority_order_is_handed_and_not_taken(rig: Rig) -> None:
+    """ADR-1088 section 6: while the hub's order "fix merge conflicts" (a platform prompt of priority 1) is handed to
+    the session's guest and not accepted, no person's prompt that was not handed yet goes to the session - the fix
+    comes first; once its agent took it (or the guest kept it longer than `TYPED_RETRY_S`) the person's prompt
+    follows. A platform prompt without a priority (a notice) holds nothing."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await env.rows(
+            "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, priority)"
+            " VALUES (%s, %s, 'branch', NULL) RETURNING 1",
+            "01a1ee56-5e00-7007-8f1b-340691d99f32",
+            sid,
+        )
+        await env.rows(
+            "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, priority)"
+            " VALUES (%s, %s, 'conflict_fix', 1) RETURNING 1",
+            FIX,
+            sid,
+        )
+        await pk.deliverer.advance(sid)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        assert await pk.rows(sid) == {event_id: "pending"}
+        assert [line for line in pk.lines if "priority_held" in line] == [
+            f"runner.prompts priority_held session_id={sid} event_id={event_id}"
+        ]  # said once
+        # the guest kept the fix longer than its wait for a ready TUI and the acceptance window: no hold any more
+        await env.rows(
+            "UPDATE runner.platform_prompt SET created_at = now() - make_interval(secs => %s) WHERE prompt_id = %s"
+            " RETURNING 1",
+            TYPED_RETRY_S + 1,
+            FIX,
+        )
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
+
+    run(rig, body)
+
+
+def test_a_taken_priority_order_lets_the_persons_prompt_go(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session()
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await env.rows(
+            "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, priority)"
+            " VALUES (%s, %s, 'conflict_fix', 1) RETURNING 1",
+            FIX,
+            sid,
+        )
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        await env.rows("UPDATE runner.platform_prompt SET accepted_at = now() RETURNING 1")
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
+
+    run(rig, body)

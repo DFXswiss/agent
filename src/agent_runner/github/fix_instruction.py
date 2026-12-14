@@ -1,0 +1,63 @@
+"""The platform instruction "fix merge conflicts", version 2 (ADR-1088 section 9, amending ADR-084 section 3).
+
+The single Python source of the text: `agent_platform.pulls` (`pr fix-conflicts`) imports it, and
+`web/src/core/pulls/instruction.ts` is its twin, kept equal by a test.
+
+- `INSTRUCTION`: the text a person's `pr fix-conflicts` and the web's "Fix conflicts" send (`instruction`), with
+  `{repo}` and `{number}` replaced; it names no reason.
+- `REASON`: the last line, which only the hub's order carries (`ordered`): the pull request no longer merges into
+  `{base_ref}` at `{base_sha}` on head `{head_sha}`, and the order's ID. `{base_sha}` and `{head_sha}` are the first
+  `SHA_SHOWN` characters of the commits.
+
+The device that hands the hub's order builds the text where it opens the link (`agent_runner.github.autofix`); the hub
+never sees it (the link is sealed, 04-crypto.md section 4.11a).
+"""
+
+from __future__ import annotations
+
+INSTRUCTION_VERSION = 2
+SHA_SHOWN = 12
+INSTRUCTION = "\n".join(
+    (
+        'Platform instruction "fix merge conflicts" (v2, priority 1) for pull request {repo}#{number}:',
+        "0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits"
+        " until step 9.",
+        '1. Call github.merge_base with {"repo": "{repo}", "number": {number}}.',
+        "2. If the result says up_to_date, say so and go on with step 9.",
+        "3. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's"
+        " message and go on with step 9.",
+        "4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both"
+        " sides; remove every conflict marker; record a decision for every conflict without markers.",
+        "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a"
+        " review, and fix what the merge broke before you commit.",
+        "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the"
+        " same branch.",
+        "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1"
+        " comment for the new head before any CI of it), as for every new head.",
+        "8. Never merge, close or force-push the pull request; if a resolution needs a decision of a person, ask with"
+        " human.question and wait for the answer.",
+        "9. Then go back to the work you were doing before this instruction.",
+    )
+)
+"""The instruction v2 without its reason line; `{repo}` and `{number}` are replaced (`instruction`)."""
+REASON = (
+    "Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head"
+    " {head_sha} (order {order_id})."
+)
+"""The reason line of the hub's order (`ordered`)."""
+
+
+def instruction(repo: str, number: int) -> str:
+    """The instruction v2 for `<owner>/<name>#<number>`, as a person sends it (no reason line)."""
+    return INSTRUCTION.replace("{repo}", repo).replace("{number}", str(number))
+
+
+def ordered(repo: str, number: int, *, base_ref: str, base_sha: str, head_sha: str, order_id: str) -> str:
+    """The instruction v2 with the reason line of the hub's order `order_id` (module docstring)."""
+    reason = (
+        REASON.replace("{base_ref}", base_ref)
+        .replace("{base_sha}", base_sha[:SHA_SHOWN])
+        .replace("{head_sha}", head_sha[:SHA_SHOWN])
+        .replace("{order_id}", order_id)
+    )
+    return instruction(repo, number) + "\n" + reason

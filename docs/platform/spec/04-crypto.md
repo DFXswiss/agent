@@ -272,6 +272,10 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-automerge-head")`: the HMAC key of the auto-merge head key of a linked pull request (§4.11b)
 - Name: `k_facts` **(new, ADR-695)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-automerge-facts")`: the HMAC key of the auto-merge facts key of a linked pull request (§4.11b)
+- Name: `k_fix_head` **(new, ADR-1088)**
+  - Definition: `HKDF(ikm=WK_e, info=P‖"pr-fix-head")`: the HMAC key of the auto-fix head key of a linked pull request (§4.11b)
+- Name: `k_fix_step` **(new, ADR-1088)**
+  - Definition: `HKDF(ikm=WK_e, info=P‖"pr-fix-step")`: the AES-256-GCM key of the sealed step that unblocks a branch the task cannot write (§4.11b)
 - Name: `k_dm` **(new, ADR-1050)**
   - Definition: `HKDF(ikm=DMK, salt=header.salt (32 B), info=P‖"direct-message")`: the key of one direct message (§4.19)
 - Name: `k_att` **(new, ATT-01)**
@@ -298,7 +302,8 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 §4.15e)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
-**(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
+**(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**;
+`pr-fix-step\0` **(new, ADR-1088, §4.11b)**.
 With ADR-563 the agent labels `agent-account\0` and
 `agent-recover\0` stay readable for the conversion of ADR-563 §15 and are not used for new accounts.
 
@@ -954,6 +959,22 @@ the same way as the conflict key, each under its own key:
 The hub only compares them (an ordered merge is carried out only when the device reads the same `head_key` and
 `facts_key` right before the merge call); like the conflict key they are runner-only and have no reference in
 `agent_hub/crypto`.
+
+The auto-fix of a conflict (ADR-1088 §5) adds two more keys of the link's epoch, each for one purpose
+(`agent_runner.crypto.prnotice`):
+
+- `k_fix_head = HKDF(WK_e, info=P‖"pr-fix-head")` and `head_key = b64u(HMAC-SHA256(k_fix_head, canonical({"head":
+  head_sha, "tag": tag})))`: equal keys are the same head of the same link, so the hub tells "same head, other base"
+  from "other head" without learning either; it is not the auto-merge head key (another key).
+- `k_fix_step = HKDF(WK_e, info=P‖"pr-fix-step")` and `sealed_step = b64u(nonce12‖AES-256-GCM(k_fix_step, padded,
+  AAD))` with the plaintext `canonical({"owner": owner, "reason": reason, "url": url})` (`reason` one of
+  `fork_unwritable`, `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`; `url` the step's link or
+  empty; `owner` the account the step concerns) padded with zero bytes to 1024 bytes, and
+  `AAD = P‖"pr-fix-step\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖task_id`: the step that unblocks a branch the task cannot
+  write, which the hub keeps without reading and a person's client opens.
+  Refused as a sealed notice is refused: another length or malformed b64u (`header_invalid`), a body that does not
+  open (`decrypt_failed`), a padding or plaintext that is not exactly the canonical form or names another reason
+  (`header_invalid`).
 
 ### 4.11c Sealed fields of the repository overview **(new, ADR-1035)**
 

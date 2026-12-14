@@ -4389,6 +4389,41 @@ outcome goes with the link's next report until the hub's answer names the item, 
 longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
 (`merged` when GitHub reports it merged, else `outdated`).
 
+**Auto-fix on the watch** (`github.autofix`, ADR-1088): the hub orders the fix of a confirmed conflict as priority 1;
+the watching device measures and carries out (ADR-820).
+An assignment item with `auto_fix {in_effect, responsible, order}` is a link the hub's feature `auto_fix_conflicts`
+covers; an item without it is read and reported exactly as before.
+For a link in effect a confirmed conflict is reported with `auto_fix.facts`: `head_key` (04-crypto.md §4.11b, label
+`pr-fix-head`), `writable` as the pre-checks of `github.merge_base` and `github.push` read it (the task's identity, the
+workgroup's repository list, a fork head only in the task's own fork, the workgroup's protected branches), and for a
+branch that is not writable `unwritable` (`identity`, `repo_not_allowed`, `fork_unwritable`, `branch_protected`) with
+`sealed_step` (label `pr-fix-step`: `{reason, url, owner}`, for a fork the install link of the platform's GitHub App
+`dfx-agent` and the fork's owner).
+The first report of a conflict of a link in effect waits for the hub's answer before the watch tells it (`waiting`): the
+answer may order the fix; without an order the next round tells it as above.
+An order (`{id, conflict_key, priority: 1}`, in the assignment or in the answer of a report, then carried out at once
+on a fresh read) is handed only on the conflict key the device reads right before, else it is `outdated`; a pull
+request read clean, merged or closed makes it `outdated` too.
+The text is the instruction v2 with its reason line (`github.fix_instruction`), its prompt ID derived from the order
+and the session, its sender line a line of the platform.
+A `working` session or one in a start state after the agent came up, and an `idle` or `suspended` one (resumed), get it
+at once with `first` (guest change `ADR-1088-first`): the guest queues it behind the prompt in delivery and ahead of
+every other waiting one; the device waits for the deliverer's lock instead of yielding to a person's waiting prompt.
+Its row in `runner.platform_prompt` carries the cause `conflict_fix` and `priority` 1 (runner migration
+`20261214083159_conflict_fix_priority`): while it is not accepted, for at most the deliverer's `TYPED_RETRY_S`, the
+deliverer hands no person's prompt that was not handed yet to the session.
+An ended session is handed nothing (the hub wakes the task); a credit or model pause holds it like a person's prompt.
+With the hand-over the device writes the sealed task event `pr.fix_instruction` `{order_id, repo, number, head_sha,
+base_ref, base_sha, instruction_version, priority, session_id}` once per order and session.
+The report item carries `auto_fix.outcome` `{order_id, event, session_id?, code?}`: `handed`, `taken` (counts as told,
+`told_session_id`), `lost` (handed to a session that ended before taking it), `outdated`, or `refused` with the guest's
+code - `guest_unsupported` for an older guest that refuses `first`: the order is never handed without its priority, and
+its row holds no person's prompt.
+While an order of the link is open the watch, a relayed notice and the keeper hand no conflict notice of it (the link
+is no candidate of the keeper).
+`again_s` of an answer item is carried out as one more read of the link that many seconds later, reported alone; the
+hint `pr_watch_now` runs the watch's round early, as a `push` event does.
+
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
