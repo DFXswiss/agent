@@ -9,7 +9,9 @@
 // - `selectReader` answers what a part shows: the reader, or loading while none is stored or it is stale. A stale
 //   reader is read again through `core/work/refresh.ts`, never shown as the value read before.
 //
-// A later package that adds a field of `task_reader` adds it to `isTaskReader` of the slice; WM-09 puts the time zone
+// A field of `task_reader` this client does not read is kept as it came (the slice's `TaskReader`), so a hub that
+// answers a later package's field before this client reads it changes nothing here; the package that reads a field adds
+// its check to `isTaskReader` of the slice; WM-09 puts the time zone
 // of the request into the reads that bring the readers (the list read and `GET /v1/tasks/{task}`) in the same change in
 // which the hub takes it there (work-management-work-packages.md, section 4, "The time zone of a request").
 import { isRecord } from '../registry';

@@ -2,9 +2,10 @@
 // existing row and board card of a task show, while work management is on, the key before the title and the ticket
 // parts beside the agent's status mark - the handle once, not twice - and exactly what they showed before while it is
 // off or the hub is older.
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { putReaders } from '../../../src/core/store/slices/readers';
+import { putListReaders } from '../../../src/core/work/reader';
 import { TaskBoardCard, TaskItem, type TaskItemData } from '../../../src/ui/screens/tasks/TaskItem';
 import { taskRow } from '../../core/tasks/world';
 import { names, putSealed, TOPIC } from '../../core/work/fixtures';
@@ -88,6 +89,23 @@ describe('the row of a task', () => {
     expect(screen.queryByTestId('tasks.row.status')).toBeNull();
     expect(screen.queryByTestId('tasks.row.urgency')).toBeNull();
     expect(screen.getByTestId('tasks.row.agent.handle')).toHaveTextContent('#42');
+  });
+
+  it('shows the progress of a reader that carries fields of later packages, and reads it no second time', async () => {
+    const t = await workWorld();
+    const later = {
+      task_id: 'row',
+      children: { total: 2, todo: 0, inProgress: 1, completed: 1 },
+      time_children: { original: 3600, remaining: 1800, spent: 1800 },
+      time_total: { original: 7200, remaining: 3600, spent: 3600 },
+      not_yet_known: true,
+    };
+    // the list answer brings it (`readers` beside `tasks`), as a hub with WM-16b answers it
+    putListReaders(t.store, { readers: [later] }, ['row']);
+    mountWork(t, <TaskItem item={item(t)} />);
+    expect(screen.getByTestId('tasks.row.ticket.progress')).toHaveTextContent('1 of 2 children completed');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(t.client.of('GET /v1/tasks/row')).toHaveLength(0);
   });
 
   it('shows the handle once where the task has no key', async () => {

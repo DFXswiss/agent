@@ -15,11 +15,19 @@ export interface TaskChildren {
   readonly completed: number;
 }
 
-/** `task_reader` of the contracts: its fields are the packages' (watching: WM-16a, children: WM-03). */
+/**
+ * `task_reader` of the contracts: its fields are the packages' (watching: WM-16a, children: WM-03). The per-reader
+ * object is an extension point - each later package adds its fields (WM-16b its time sums, WM-07, WM-09) to the
+ * contract and to the hub, which then answers them to every client - so this client checks only the fields it reads
+ * and keeps every other field of the answer as it came, for the package that reads it: a reader with a field this
+ * client does not know is stored, never dropped (a dropped reader would stay "loading" and be read again in each round).
+ */
 export interface TaskReader {
   readonly task_id: string;
   readonly watching?: boolean;
   readonly children?: TaskChildren;
+  /** The fields of later packages, kept unread. */
+  readonly [field: string]: unknown;
 }
 
 export interface ReadersState {
@@ -47,24 +55,23 @@ const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= CHILDREN_MAX;
 
 const CHILD_FIELDS = ['total', 'todo', 'inProgress', 'completed'] as const;
-const READER_FIELDS = new Set(['task_id', 'watching', 'children']);
 
-/** `task_children`: closed, four counts of at most 500 whose parts add up to the total. */
+/** `task_children`: four counts of at most 500 whose parts add up to the total (a later field is kept unread). */
 export function isTaskChildren(value: unknown): value is TaskChildren {
-  if (!isRecord(value) || Object.keys(value).some((key) => !(CHILD_FIELDS as readonly string[]).includes(key))) {
-    return false;
-  }
-  if (!CHILD_FIELDS.every((field) => isCount(value[field]))) return false;
+  if (!isRecord(value) || !CHILD_FIELDS.every((field) => isCount(value[field]))) return false;
   const { total, todo, inProgress, completed } = value as unknown as TaskChildren;
   return todo + inProgress + completed === total;
 }
 
-/** `task_reader`: closed, a task ID and the optional fields of the packages in their form. */
+/**
+ * `task_reader`: a task ID and the fields this client reads in their form; every other field is a later package's and
+ * is kept as it came (the interface's comment). A field this client reads that is out of its form still refuses the
+ * reader: it is never half-applied.
+ */
 export function isTaskReader(value: unknown): value is TaskReader {
   return (
     isRecord(value) &&
     typeof value.task_id === 'string' &&
-    Object.keys(value).every((key) => READER_FIELDS.has(key)) &&
     (value.watching === undefined || typeof value.watching === 'boolean') &&
     (value.children === undefined || isTaskChildren(value.children))
   );
