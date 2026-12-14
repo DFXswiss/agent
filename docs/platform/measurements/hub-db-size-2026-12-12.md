@@ -114,7 +114,7 @@ Root cause of the archive, with evidence:
    Example from the audit: session `01a265b0` saved 347,288 B at 10:28:14 and 349,727 B at 10:28:42.
    Cause: `mark_periodic` (`src/agent_runner/contexts/store.py:128`) counted the time a session was idle toward the 600 s timer.
    So the first export round after a pause took a periodic checkpoint seconds into the next turn, and the end of that turn took a second full copy.
-   Fix: draft #1135 starts the clock at the start of the turn (`store.working_since`); it is a bug fix and needs no owner decision.
+   Fix: #1135 (merged 2026-12-14) starts the clock at the start of the turn (`store.working_since`); it is a bug fix and needs no owner decision.
 
 Root cause of the live table, with evidence:
 
@@ -131,7 +131,7 @@ Root cause of the live table, with evidence:
 Fix pull requests:
 
 - #1129 (branch `fix/hub-checkpoint-archive-no-superseded-chunks`): the archive keeps the row of a removed checkpoint but no longer copies the chunks of a checkpoint that a newer complete checkpoint of the same session supersedes; a draft that waits for owner decision a.
-- #1135 (draft): the 600 s timer counts only working time, so a turn no longer produces two copies (item 5).
+- #1135 (merged 2026-12-14): the 600 s timer counts only working time, so a turn no longer produces two copies (item 5).
 - #1046 (another task): no workspace copies and no full logs in the hub.
 - Already merged before this task: the file-history change, the 32 MiB object limit, the refusal before the first chunk and the faster vacuum (ADR-111 addenda of 2026-12-08), and #1042 and #1075 (no copies of code in a checkpoint).
 - Live file slack: `agent-hub storage-reclaim --table context_chunk` in a maintenance window with the hub stopped (runbook section 4), owner decision i.
@@ -267,8 +267,7 @@ Decisions a to j as they were put to the owner on 2026-12-14, and decision k; th
 
 ## 4a. Fix pull requests at a glance
 
-- Merged: #1019 (outbox read polls in the read window), #1020 (`platform.read` audited once), #1021 (VM start queue jitter), #1022 (no timestamp-only versions), #1041 (no browser pictures; it supersedes #1018).
-- Bug fix, draft: #1135 (the 600 s checkpoint timer counts only working time).
+- Merged: #1019 (outbox read polls in the read window), #1020 (`platform.read` audited once), #1021 (VM start queue jitter), #1022 (no timestamp-only versions), #1041 (no browser pictures; it supersedes #1018), #1135 (the 600 s checkpoint timer counts only working time; merged 2026-12-14).
 - Waiting for an owner decision, drafts: #1129 (decision a), #1128 (decision d).
 - The cleanup tool: #1127 (branch `feat/hub-storage-cleanup-dry-run`).
 - Another task: #1046 (no workspace copies and no full logs in the hub).
