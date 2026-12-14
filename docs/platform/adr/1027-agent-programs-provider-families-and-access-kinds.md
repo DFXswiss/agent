@@ -662,15 +662,15 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
 5. **Security exceptions kept** (each holds for the second program although the rest is identical):
    1. *Attack-suite gate per pinned binary.*
       Every pinned version of the program passes its own run of the attack suite
-      before a device announces it (ADR-021, line 39: "its own run of the attack suite (ATK) as a gate, for the
+      before a device announces it (ADR-021, line 44: "its own run of the attack suite (ATK) as a gate, for the
       program and for every upgrade of it"), run the way the first program's acceptance ran - `scripts/run-atk.sh` on a
-      runner device ([M0](../atk/M0.md), line 3; [PROGRAMS](../atk/PROGRAMS.md), line 56) - and it covers the direct
+      runner device ([M0](../atk/M0.md), line 3; [PROGRAMS](../atk/PROGRAMS.md), line 76) - and it covers the direct
       credential form (gateway provisioned with an opened record) as well as the relay form.
    2. *The subscription token never enters the program's sandbox.*
       The gateway (direct) or the relay injects it, as for
       the first program's OAuth token; the program never signs in natively inside the VM (no `codex login`, no
       `requires_openai_auth`) and holds only the gateway token (section 7: "never holds a provider credential";
-      ADR-021, lines 37 and 38).
+      ADR-021, lines 42 and 43).
    3. *The program's own multi-agent, shell and sandbox stay off.*
       `codex_runtime.DISABLED_FEATURES` keeps
       `multi_agent` and `shell_tool` off, and the program's sandbox stays off with every file change decided by the
