@@ -2,9 +2,9 @@
 
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
   `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`, `working_since`: the
-  periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest checkpoint is complete, `checkpoint_state` of
-  migration `0034_golden_switch`, ADR-093), plus the restore it started with (`set_restored`, `take_restore_audit`,
-  `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`, `restore_failures`, `restore_refused`), and
+  periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest checkpoint is complete,
+  `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with (`set_restored`,
+  `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`, `restore_failures`, `restore_refused`), and
   whether a checkpoint's session crossed provider families (`crossed`, ADR-791).
 - `context_object`: the encrypted checkpoints of the local cache (`insert_object`, `get_object`, `objects_of_task`,
   `uploads`, `uploaded`, `finish_object`, `retry_upload`, `restart_upload`, `delete_object`, `cache_rows`), and the
