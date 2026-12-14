@@ -3,13 +3,19 @@
 Status: Proposed (2026-12-14)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
-- Amends: [ADR-1035](1035-central-repository-overview.md) (replaces its sections 1 to 5 and 9, keeps the counting rule, the classes and the page), [ADR-538](538-a-runner-is-only-hardware.md) (one credential function on the hub), [ADR-798](798-github-limit-never-holds-up-work.md) addendum 1 (the hub uses the deliveries of the core repositories itself), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) (a clear task link for core repositories)
 - Deviates from DESIGN.md: yes, stated in "Rules this decision changes"
 - Summary: The hub reads the pull requests of every core repository of `docs/a38.md` itself, with a read-only GitHub App of its own, on GitHub's webhook deliveries and in a reconciliation every 60 seconds.
   It keeps the current state of every pull request in the clear in its own tables, with every change append-only, and answers counts, conflicts, the ready ones and the full list in one indexed query (p95 below 100 ms at the hub).
   No runner, executor or other device reads GitHub for it.
 
 (Numbered after its pull request, `adr/README.md`.)
+
+Amends:
+
+- [ADR-1035](1035-central-repository-overview.md): replaces its sections 1 to 5 and 9, keeps the counting rule, the classes and the page
+- [ADR-538](538-a-runner-is-only-hardware.md): one credential function on the hub
+- [ADR-798](798-github-limit-never-holds-up-work.md) addendum 1: the hub uses the deliveries of the core repositories itself
+- [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md): a clear task link for core repositories
 
 ## Context
 
@@ -67,13 +73,15 @@ The design also needed the workgroup keys on that device to seal names, titles a
 ### 3. Freshness: webhooks first, the hub's own reconciliation as the bound
 
 **Webhooks.**
-The App's webhook (URL `https://<hub>/v1/github/webhooks`, content type JSON, the secret of a hook the platform operator creates for the owner `dfxswiss` with `POST /v1/platform/github-hooks`) delivers for the installed repositories the events `pull_request` (every action), `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `status`, `push` and `issues`.
+The App's webhook goes to `https://<hub>/v1/github/webhooks` (content type JSON) with the secret of a hook the platform operator creates for the owner `dfxswiss` (`POST /v1/platform/github-hooks`).
+It delivers for the installed repositories the events `pull_request` (every action), `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `status`, `push` and `issues`.
 `pull_request_review_comment` is added to `deliveries.EVENTS`.
 The organization's own hook of ADR-798 may stay; a delivery of either is used, and two deliveries of one change cost one read (coalescing below).
 
 After it stored a delivery, `post_delivery` hands the routed fields of a delivery of a listed repository to the hub's pull reader (in process, no device):
 
-- `pull_request`: the payload's own fields (number, title, author, draft, state, base, head branch and SHA, merged, merged by, times) are written at once when the payload's `updated_at` is not older than the stored one, then the pull request is read (below) for the fields the payload lacks.
+- `pull_request`: the payload's own fields (number, title, author, draft, state, base, head branch and SHA, merged, merged by, times) are written at once when the payload's `updated_at` is not older than the stored one.
+  Then the pull request is read (below) for the fields the payload lacks.
 - `issue_comment` of a pull request, `pull_request_review`, `pull_request_review_comment`: the pull request is read, with its comments newer than the newest stored one.
 - `check_run`, `check_suite`, `status`: the pull requests whose head is the named commit (an index on `head_sha`) are read; for the head of a listed branch the branch's CI is read.
 - `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch is marked `mergeable_stale` and read in batches (GitHub computes the merge state again after a move of the base).
@@ -106,7 +114,10 @@ One migration (`<timestamp>_core_pulls`, created with `scripts/new_migration.py 
 
 - `hub.core_repo`: ID, organization, `full_name` (lower case), alias, GitHub's repository ID, `private`, default branch, `listed_at`, `unlisted_at`, `read_at`, `read_error`, `open_issues`, the reader's state.
 - `hub.core_branch`: per repository and listed branch its head SHA, its CI state and counts (below), `read_at`.
-- `hub.core_pull`: one current row per repository and number: title (300 characters at most), author login, `draft`, `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, GitHub's `created_at`, `updated_at`, `merged_at`, `closed_at`; the merge state of section 3; the CI of the head (`ci`: `success`, `failure`, `pending`, `none`, and the counts per conclusion); the review state (section 5); `comments`, the newest comment's ID, author and time; the class and `counted` of ADR-1035 section 6; `ready`; `release`; `read_at` and the delivery or reconciliation that wrote it.
+- `hub.core_pull`: one current row per repository and number.
+  - GitHub's facts: title (300 characters at most), author login, `draft`, `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`.
+  - The merge state of section 3; the CI of the head (`ci`: `success`, `failure`, `pending`, `none`, and the counts per conclusion); the review state (section 5); `comments`, the newest comment's ID, author and time.
+  - Computed at write time: the class and `counted` of ADR-1035 section 6, `ready`, `release`; `read_at` and the delivery or reconciliation that wrote it.
 - `hub.core_check`: one row per check run or commit status of a head that is or was the head of a pull request or a listed branch: kind, name, workflow, status, conclusion, GitHub's ID, `started_at`, `completed_at`, and for a release pull request whether it is a heavy suite of the repository's row.
 - `hub.core_review`: one row per A38 review comment (section 5): comment ID, pull request, run, the head it names, the result, author and time.
 - `hub.core_pull_change`: append-only, one row per change the hub writes (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), with the field's old and new value and the delivery or read that caused it.
