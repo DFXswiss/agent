@@ -657,6 +657,8 @@ async function programWorld(multiAgent = true): Promise<CredWorld> {
     });
   }
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
+  // the device runs the second program's login as well (`login.program`)
+  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions', 'login.program'])] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
   return t;
 }
@@ -724,14 +726,25 @@ describe('the second agent program’s login on a device', () => {
     expect(await screen.findByTestId('openai-login.failed')).toHaveAttribute('data-code', 'timeout');
   });
 
-  it('offers no device that cannot run a login, and nothing while multi_agent is off', async () => {
+  it('offers no device that cannot run this login, and nothing while multi_agent is off', async () => {
     const t = await programWorld();
     const d = device(t);
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['login.cli_missing'])] }));
+    // the device runs the first program's login only (no `login.program`): it is no choice, and the cause is named
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions'])] }));
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('openai-login.connect'));
-    expect(await screen.findByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', 'login_cli_missing');
+    const failed = await screen.findByTestId('openai-login.devices.failed');
+    expect(failed).toHaveAttribute('data-code', 'device_outdated');
+    expect(failed).toHaveTextContent('needs a newer release of the device');
     expect(screen.queryByTestId('openai-login.start')).toBeNull();
+    // a device that runs it but is offline: no device is online
+    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, ['login.program']), online: false }] }));
+    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    await waitFor(() => expect(screen.getByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', ''));
+    // once it is online it is offered, and the login goes to it
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['login.program'])] }));
+    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    expect(await screen.findByTestId('openai-login.start')).toBeVisible();
     expect(d.sent).toEqual([]);
     cleanup();
     await programWorld(false).then(credentialsPage);

@@ -24,6 +24,9 @@ describe('the devices of a purpose', () => {
     expect(capabilities([...logins, 'login.cli_missing'])).toEqual([]);
     expect(capabilities(['github.ways', 'github.device_flow', 'login.cli_missing'])).toEqual(['github_sign_in']);
     expect(capabilities([])).toEqual(['github_sign_in']);
+    // the second program's login: by its own announcement only, apart from the first program's login program
+    expect(capabilities(['github.ways', 'login.program'])).toEqual(['program_login']);
+    expect(capabilities([...logins, 'login.cli_missing', 'login.program'])).toEqual(['program_login']);
   });
 
   it('are read in the hub order with its preferred device', async () => {

@@ -731,7 +731,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--device] [--request] [--wait]` is that subscription's login on a device, chosen like `claude login` (purpose `subscription_login`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;
     `github connect --token -` (ADR-065) reads an existing GitHub token from stdin only and sends it only inside the `github.connect` request sealed to the device, which checks and stores it; `github connect --from-gh` (KOR-65) does the same with the token of this computer's GitHub CLI login (`gh auth token --hostname github.com`;
@@ -756,7 +756,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `hub_refused` `device_not_assigned` for one that does not verify),
     `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
-    `program login [--device] [--request] [--wait]` is that subscription's login on a device, chosen like `claude login` (purpose `subscription_login`): the device request `program.login {kind: "openai_subscription"}`,
+    `program login [--device] [--request] [--wait]` is that subscription's login on a device that runs it (purpose `program_login`: it announced `login.program`): the device request `program.login {kind: "openai_subscription"}`,
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;
     every reader (`credentials list`, `github status`/`accounts`, `subscriptions list`, `mailbox list`) accepts as author only the user, the active agent, another active agent of the user that no verified log revokes (ADR-432) or a device the verified logs entitle to the user's `CK` (`author_key`);

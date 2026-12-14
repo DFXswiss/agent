@@ -91,7 +91,13 @@ export interface EligibleDevice {
 
 /** What a device can serve (`can` of `GET /v1/me/devices`, 03-api.md section 4.1). */
 export type Capability =
-  'github_sign_in' | 'github_oauth_app' | 'subscription_login' | 'subscription_parallel' | 'subscription_screen';
+  | 'github_sign_in'
+  | 'github_oauth_app'
+  | 'subscription_login'
+  | 'subscription_parallel'
+  | 'subscription_screen'
+  /** The second agent program's subscription login (`program.login`): the device announced `login.program`. */
+  | 'program_login';
 
 /**
  * What the hub chooses a device for (`purpose` of `GET /v1/me/devices`); `credential_check` for `credential.check` and

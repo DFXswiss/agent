@@ -1,13 +1,14 @@
 // The device login of the second agent program's subscription (`program.login`, 06-web.md section 8.2; the owner
-// decision of 2026-12-14): like the first program's login (`LoginFlow.tsx`) the owner picks a device that can run a
-// login (`loginDevices`), the device runs the program's device-code login and answers `authorize` with the address
-// (opened in a new tab) and, where the program shows one, the code to confirm there; it stores the owner's
+// decision of 2026-12-14): like the first program's login (`LoginFlow.tsx`) the owner picks a device that can run it
+// (`programLoginDevices`: its runner announced `login.program`), the device runs the program's device-code login and
+// answers `authorize` with the address (opened in a new tab) and, where the program shows one, the code to confirm
+// there; it stores the owner's
 // `openai_subscription` record under `CK` itself and answers `done` - the token never reaches this page. No code goes
 // back from here: the person confirms at the provider. Shown only while the hub has `multi_agent` on (its caller,
 // `ProgramSubscription.tsx`, is).
 import { useEffect, useState } from 'react';
 import { programLoginProgress, startProgramLogin } from '../../../../core/credentials/login';
-import { loginDevices } from '../../../../core/credentials/subscriptions';
+import { programLoginDevices } from '../../../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -124,7 +125,7 @@ export function ProgramLogin({ stored, onDone }: { readonly stored: boolean; rea
           testId={TEST_ID}
           startLabel={t('credentials.program-login.start')}
           onPick={(device) => void start(device)}
-          load={loginDevices}
+          load={programLoginDevices}
         />
       )}
       {phase.kind === 'starting' && <p data-testid={`${TEST_ID}.starting`}>{t('credentials.starting')}</p>}

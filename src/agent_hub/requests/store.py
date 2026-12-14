@@ -32,6 +32,9 @@ authorization code typed during `claude.login`). Rules:
   device_not_assigned`); its slot is the
   user, so a new link replaces the open one; it lives 10 minutes (`TTL_BY_KIND`) and lets the device write the user's
   `telegram_bot` record (`CREDENTIAL_KINDS`);
+- a `program.login` (the second agent program's subscription login) goes only to a device that announced
+  `login.program` - its runner handles the kind and the program's login command is there (`409 peer_outdated` with
+  that device otherwise, a central executor included);
 - a follow-up is accepted only while its root (same user - senders compared through the user they act for, ADR-082
   section 9.12 -, device and kind, itself no follow-up) is `pending` or
   `delivered` and not past its expiry; anything else is `400 params_invalid` (pointer `/envelope/header/follows`;
@@ -89,6 +92,7 @@ from agent_hub.credentials.records import device_key, identity_key
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import TELEGRAM, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -104,10 +108,11 @@ PROGRAM_LOGIN = "program.login"
 """The subscription login of the second agent program (`openai_subscription`; the owner decision of 2026-12-14, which
 handles the second program's credentials exactly like the first program's): a request kind of its own, so the hub sees
 in the signed header which login it routes - the plaintext of a request is sealed to the device. It is routed like
-`claude.login`: to the device the client chose for a subscription login
-(`agent_hub.requests.purposes.SUBSCRIPTION_LOGIN`: the central executor where one exists, else a runner device), and
-the device stores its result as the owner's `openai_subscription` record under `CK`
-(`PUT /v1/device/credentials/{owner}/openai_subscription` with the request, `CREDENTIAL_KINDS`)."""
+`claude.login`: to the device the client chose for it (`agent_hub.requests.purposes.PROGRAM_LOGIN`: a central executor
+that serves it where one exists, else a runner device that serves it), stored only for a device that announced
+`login.program` (`_program_login_device`, `409 peer_outdated` otherwise), and the device stores its result as the
+owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
+request, `CREDENTIAL_KINDS`)."""
 CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
@@ -446,6 +451,16 @@ def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UU
     return user_id
 
 
+def _program_login_device(connection: Connection, device_id: UUID) -> None:
+    """A `program.login` goes only to a device that runs the second program's login (`login.program`,
+    `agent_hub.device.features.PROGRAM_LOGIN`; the purpose `program_login` offers no other): `409 peer_outdated` with
+    that device otherwise - a runner without the handler or without the program's login command would end the login at
+    once. The same for a central executor: it serves the login only with the announcement."""
+    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_LOGIN_FEATURE)
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated})
+
+
 def require_central(connection: Connection, device_id: UUID, root_key: bytes) -> None:
     """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2):
     `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
@@ -499,6 +514,8 @@ def create_request(
         raise HubError("device_not_assigned")
     if header["kind"] == TELEGRAM_LINK:
         slot = _telegram_slot(connection, user_id, device_id)
+    if header["kind"] == PROGRAM_LOGIN:
+        _program_login_device(connection, device_id)
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:

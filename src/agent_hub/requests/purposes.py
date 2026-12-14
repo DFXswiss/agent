@@ -12,7 +12,10 @@ last live-channel connection (`agent_hub.device.features`):
   of the three subscription purposes then);
 - `subscription_parallel`: it runs those logins side by side (`subscriptions` and `subscriptions.parallel`, KOR-73);
 - `subscription_screen`: it shows such a login on a screen (`subscriptions`, `subscriptions.parallel` and `vnc`,
-  ADR-106).
+  ADR-106);
+- `program_login`: it runs the second agent program's subscription login (`login.program`: its runner handles
+  `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`) - announced
+  by the runner itself, so an older runner without that login is never chosen for it.
 
 `purpose` - with the query `purpose` (and the optional `org`, `wg` and `task`) the hub chooses the device:
 
@@ -37,9 +40,9 @@ last live-channel connection (`agent_hub.device.features`):
   (`model.check`) and the subscription login of the family `google` - only the rows of central executors that take
   device requests, online first; `preferred` the first online one, else null (the hub refuses such a request to any
   other device, `agent_hub.requests.store.require_central`, and refuses a `model.login` at all until the owner
-  decides). The second agent program's subscription login (the request kind `program.login`) takes
-  `subscription_login` like the first program's `claude.login` (the owner decision of 2026-12-14): the central
-  executor where one exists, else a runner device.
+  decides). The second agent program's subscription login (the request kind `program.login`) takes `program_login`,
+  chosen like the first program's `claude.login` (the owner decision of 2026-12-14): a central executor that serves it
+  where one exists (online and `can` - it announced `login.program`, `central`), else a runner device that serves it.
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.
@@ -52,6 +55,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
@@ -62,13 +66,22 @@ GITHUB_OAUTH_APP = "github_oauth_app"
 SUBSCRIPTION_LOGIN = "subscription_login"
 SUBSCRIPTION_PARALLEL = "subscription_parallel"
 SUBSCRIPTION_SCREEN = "subscription_screen"
+PROGRAM_LOGIN = "program_login"
+"""The second agent program's subscription login (`program.login`): devices that announced `login.program`."""
 REQUEST = "request"
 PULL_STATUS = "pull_status"
 CREDENTIAL_CHECK = "credential_check"
 MODEL_ACCESS = "model_access"
 """The check and the third program's subscription login of the model-access records only the central executor opens
 (`model.check`, `model.login`; ADR-1027): served by central executors only (`choose`)."""
-CAPABILITIES = (GITHUB_SIGN_IN, GITHUB_OAUTH_APP, SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN)
+CAPABILITIES = (
+    GITHUB_SIGN_IN,
+    GITHUB_OAUTH_APP,
+    SUBSCRIPTION_LOGIN,
+    SUBSCRIPTION_PARALLEL,
+    SUBSCRIPTION_SCREEN,
+    PROGRAM_LOGIN,
+)
 PURPOSES = frozenset({REQUEST, PULL_STATUS, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
 CENTRAL_PURPOSES = frozenset({PULL_STATUS, CREDENTIAL_CHECK, *CAPABILITIES})
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
@@ -91,6 +104,7 @@ def can(features: list[str] | tuple[str, ...]) -> list[str]:
         SUBSCRIPTION_LOGIN: logins,
         SUBSCRIPTION_PARALLEL: logins and PARALLEL in announced,
         SUBSCRIPTION_SCREEN: logins and PARALLEL in announced and SCREEN in announced,
+        PROGRAM_LOGIN: PROGRAM_LOGIN_FEATURE in announced,
     }
     return [purpose for purpose in CAPABILITIES if served[purpose]]
 

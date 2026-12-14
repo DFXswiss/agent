@@ -10,6 +10,7 @@ import pytest
 
 from agent_hub.credentials.routes import RENEWABLE
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
+from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.credentials.support import CANARY, Desk, database_dump
 
 
@@ -102,6 +103,7 @@ def test_canaries_never_reach_hub_storage(desk: Desk, caplog: pytest.LogCaptureF
     writer, device = scene.writer, scene.device
     assert desk.put(writer, desk.record(writer), 0).status_code == 200
     assert desk.put(writer, desk.record(writer, api_key, body={"key": CANARY}), 0).status_code == 200
+    program_device(desk, device)  # it runs the second program's login too (`login.program`)
     envelope = desk.request(writer, device, login)
     assert desk.send(writer, envelope).status_code == 200
     request_id = envelope["header"]["id"]

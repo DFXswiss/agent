@@ -239,14 +239,23 @@ PROGRAM_AUTHORIZE = {"step": "authorize", "url": "https://auth.example.com/codex
 
 
 def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> None:
-    """The second agent program's subscription login (`program.login`, the owner decision of 2026-12-14), chosen like
-    `claude login`: the request names the kind of its subscription, the address is opened in the browser with the code
-    to confirm there, and the device stores the record itself; nothing goes back from the tool. Answers outside the
-    contract are no answers."""
+    """The second agent program's subscription login (`program.login`, the owner decision of 2026-12-14), only to a
+    device that runs it (`program_login`: it announced `login.program`): the request names the kind of its
+    subscription, the address is opened in the browser with the code to confirm there, and the device stores the
+    record itself; nothing goes back from the tool. Answers outside the contract are no answers."""
     hub.features = {"multi_agent": True}
     state_of(hub).announce = True
     _org, _wg, device = assign_device(tool, hub, account)
     relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]]
+    # a device that runs only the first program's login is no choice - also when named, and not as missing its CLI
+    for argv in ((), ("--device", device)):
+        code, refused = tool.run("program", "login", "--wait", "5", *argv)
+        assert (code, refused["error"], refused["reason"]) == (1, "no_device", "device_outdated"), argv
+    state_of(hub).cli_missing.add(device)
+    assert tool.run("program", "login", "--wait", "5")[1]["reason"] == "device_outdated"
+    state_of(hub).cli_missing.clear()
+    assert not relay(hub).requests  # nothing was sent to the device
+    state_of(hub).programs.add(device)
     seen = len(tool.opened())
     code, started = tool.run("program", "login", "--wait", "5")
     assert code == 0, started

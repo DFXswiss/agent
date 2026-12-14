@@ -385,6 +385,24 @@ export async function loginDevices(context: TasksContext): Promise<{
   return { ...found, cause: found.preselected === null ? await noDeviceCause(context, LOGIN) : null };
 }
 
+/** The purpose of the second agent program's subscription login (`program.login`): a device whose runner announced
+ *  `login.program` - it handles the kind and the program's login command is there (`agent_hub.requests.purposes`). */
+export const PROGRAM_LOGIN: Capability = 'program_login';
+
+/** The devices that may run the second agent program's login (`PROGRAM_LOGIN`, never a device without its login
+ *  program; the agent tool chooses alike) and, when none is preselected and the user has devices of which none can,
+ *  `device_outdated` (none: no device at all, or the one that can is offline). */
+export async function programLoginDevices(context: TasksContext): Promise<{
+  readonly devices: readonly DeviceChoice[];
+  readonly preselected: string | null;
+  readonly cause: NoDeviceCause;
+}> {
+  const found = await connectDevices(context, PROGRAM_LOGIN);
+  const devices = found.devices.filter((item) => item.can.includes(PROGRAM_LOGIN));
+  const outdated = found.preselected === null && found.devices.length > 0 && devices.length === 0;
+  return { devices, preselected: found.preselected, cause: outdated ? 'device_outdated' : null };
+}
+
 /** Whether an online eligible device runs logins side by side (KOR-73: the hub prefers one for that purpose), read
  * without assigning a device: the forms of the settings and of "My subscriptions" ask it when they open, which must not
  * place a device (`subscriptionDevices` may, at the start of a login). `null`: no device serves the user yet – the

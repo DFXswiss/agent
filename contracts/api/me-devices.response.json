@@ -48,18 +48,19 @@
               "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
             },
             "minItems": 0,
-            "maxItems": 40
+            "maxItems": 48
           },
           "can": {
             "type": "array",
-            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc); none of the three while the device announced login.cli_missing (its login program is missing)",
+            "description": "the purposes the device can serve by the features it announced, computed by the hub (agent_hub.requests.purposes, E-58): github_sign_in (github.device_flow or github.operator, or an older runner that announces no github.ways), github_oauth_app (github.oauth_app), subscription_login (subscriptions), subscription_parallel (and subscriptions.parallel), subscription_screen (and vnc); none of the three while the device announced login.cli_missing (its login program is missing); program_login (login.program: the runner runs the second agent program's subscription login program.login, its login command is there)",
             "items": {
               "enum": [
                 "github_sign_in",
                 "github_oauth_app",
                 "subscription_login",
                 "subscription_parallel",
-                "subscription_screen"
+                "subscription_screen",
+                "program_login"
               ]
             },
             "minItems": 0,

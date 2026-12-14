@@ -40,10 +40,37 @@ NO_CONTRACT = {"contract": False}
         # its login program is missing: no subscription purpose, whatever else it announced (2026-12-07)
         (["github.ways", "subscriptions", "subscriptions.parallel", "vnc", "login.cli_missing"], []),
         (["github.ways", "github.device_flow", "login.cli_missing"], ["github_sign_in"]),
+        # the second program's login: only by its own announcement, apart from the first program's login program
+        (["github.ways", "login.program"], ["program_login"]),
+        (["github.ways", "subscriptions", "login.cli_missing", "login.program"], ["program_login"]),
+        (["github.ways", "subscriptions", "login.program"], ["subscription_login", "program_login"]),
     ],
 )
 def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> None:
     assert purposes.can(features) == expected
+
+
+def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
+    """`program_login`: a device that runs the first program's login but not the second program's (no `login.program`)
+    is never preferred; a central executor takes it in place of a platform device only when it announced it
+    (`_central`), else the runner device that runs it stays preferred, and with none the purpose has no device."""
+    first = ["github.ways", "subscriptions"]
+    both = [*first, "login.program"]
+    rows = [
+        {**_row("a", online=True, can=purposes.can(first)), "kind": "platform"},
+        {**_row("b", online=True, can=purposes.can(both)), "kind": "platform"},
+        {**_row("c", online=True, can=purposes.can(first)), "kind": "platform"},
+    ]
+    assert _order(rows, purposes.PROGRAM_LOGIN) == (["b", "a", "c"], "b")
+    assert _order(rows, purposes.SUBSCRIPTION_LOGIN) == (["a", "b", "c"], "a")
+    # a central executor without the announcement does not take it; with it, it does
+    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["b", "a", "c"], "b")
+    rows[2] = {**rows[2], "can": purposes.can(both)}
+    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["c", "b", "a"], "c")
+    # an offline central executor does not take it either
+    rows[2] = {**rows[2], "online": False}
+    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"}))[1] == "b"
+    assert _order(rows[:1], purposes.PROGRAM_LOGIN) == (["a"], None)
 
 
 def test_a_device_without_its_login_program_is_never_preferred_for_a_login() -> None:

@@ -139,13 +139,29 @@ LOGIN_BODY = {"kind": "openai_subscription"}
 """The body of `program.login` (contracts/requests/program.login.request.json)."""
 
 
+def program_device(desk: Desk, device: Actor) -> None:
+    """The device's runner announced `login.program`: it runs the second program's login."""
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, 'login.program') WHERE id = %s RETURNING id", device.id
+    )
+
+
 def test_the_second_programs_login_goes_to_a_runner_device_like_the_first_programs(desk: Desk) -> None:
     """The owner decision of 2026-12-14: the second program's login is the request kind `program.login`, routed like
     `claude.login` - stored and delivered to the device the client chose, also a runner device (no central executor
-    exists here) - and the device stores its result as the owner's `openai_subscription` record under `CK` while
-    answering it. A `model.login` (the held family's login) is refused at its creation with `owner_decision_open`;
-    neither request lets the device write another kind."""
+    exists here), once that device announced `login.program` (`409 peer_outdated` before) - and the device stores its
+    result as the owner's `openai_subscription` record under `CK` while answering it. A `model.login` (the held
+    family's login) is refused at its creation with `owner_decision_open`; neither request lets the device write
+    another kind."""
     writer, device = desk.scene.writer, desk.scene.device
+    # a device whose runner does not run the second program's login gets none: nothing is stored
+    outdated = desk.send(writer, desk.request(writer, device, "program.login", body=LOGIN_BODY))
+    assert (outdated.status_code, outdated.json()) == (
+        409,
+        {"error": "peer_outdated", "detail": {"devices": [device.id]}},
+    )
+    assert desk.world.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", writer.id) == [(0,)]
+    program_device(desk, device)
     request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
     assert desk.state(request_id) == "pending"
     fetched = desk.client(device).get(f"/v1/device/requests/{request_id}")
@@ -260,6 +276,7 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
     online(desk, device, ago=WINDOW)
     online(desk, other, ago=WINDOW)
     first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
+    program_device(desk, device)
     request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
     assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
     record_id = first["header"]["id"]
