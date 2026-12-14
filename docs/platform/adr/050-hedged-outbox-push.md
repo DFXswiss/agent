@@ -8,7 +8,7 @@ Status: Accepted (2026-11-23)
 
 ## Context
 - PERF-03 (07-testing.md §2.2) requires runner outbox write → browser frame p95 < 300 ms on T1 and T2.
-  That percentile above 100 ms is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 9).
+  That percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
   After ADR-048
   the exclusive measurements on T2 (hub device and runner device on a wireless link) gave 291.1 ms (KOR-13) and, in
   the final acceptance, 303.2 ms and 287 ms. The decomposition put the time on the way runner → hub (p95 281–297 ms at

@@ -532,7 +532,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b5](../KONZEPT.md#k-6-b5)
   - Requirement: Absolutely delay-free network synchronisation cannot be guaranteed.
   - Decision / interpretation: Expressed as a latency target: SSE p95 < 300 ms on LAN (the terminal target went with the terminal view, KONZEPT E-46).
-    The target is a percentile above 100 ms and is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9).
+    The target is a percentile above 100 ms and is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
   - Comp: HUB, WEB
   - Spec: 03 §5
   - Tests: PERF-03, E2E-14

@@ -4158,7 +4158,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
     Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
     Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (bis 4 MiB gespeicherter Ereignisbytes je Seite, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
-    Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel und halten die Grenze oder werden umgebaut (ADR-1191 Abschnitt 4).
+    Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel (ADR-1191 Abschnitt 4).
+    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Keine Ausnahme ist erteilt oder angedeutet; jede Route, Grund und Vorschlag stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
   - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
 - Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen
@@ -4170,12 +4171,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Während die Speicherbereinigung des Betreibers (`agent-hub storage-cleanup`, [Runbook](runbooks/hub-storage.md)) einen Stapel löscht, warten die Verschiebungen des Hubs in dieses Archiv und jede aufbewahrte Änderung einer Tabelle mit Verlauf auf die Sperre dieser Tabelle, gemessen bis zu 1,3 s.
     PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu; PERF-03 (und PERF-05, das PERF-03 einhält, wiederholt in ADR-048 und ADR-050) setzt vom Outbox-Eintrag bis zum Browser p95 < 300 ms.
     Ebenso setzen [03-api.md Abschnitt 5](spec/03-api.md#5-browser-live-channel) vom Empfang bis zum Browser p95 < 300 ms und [05-runner.md Abschnitt 7](spec/05-runner.md#7-terminal-recording-adr-016) vom Fenster bis zum Browser p95 < 1 s; das Terminal und der Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
-    [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; weder die Routen noch dieser Test, das Histogramm `agent_hub_pulls_read_seconds` oder der Alarm sind gebaut.
+    [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt in seiner Zusammenfassung eine Antwort unter 100 ms als p95 und für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; weder die Routen noch dieser Test, das Histogramm `agent_hub_pulls_read_seconds` oder der Alarm sind gebaut.
+    [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
     Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_links_timing.py`, `test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
     Ebenso `tests/platform/hub/attention/test_volume.py`, `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`), `tests/platform/hub/stream/test_latency.py` (300 ms als p95) und `tests/platform/hub/stream/test_terminal_e2e.py` (Median von der Taste bis zum Echo über das Terminal-WebSocket unter 1000 ms).
     Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
-    Diese Zeile führt Stellen, keine offenen Aufrufe: ein Aufruf, der durch eine dieser Stellen geht oder hier genannt ist (etwa `GET /v1/health` oder eine Aufgabenabfrage), hat die volle Pflicht von ADR-1191 Abschnitt 6; offen sind nur die Aufrufe der Zeile davor.
+    Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
+    Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm, keine Ansicht für den Betreiber, keinen Budget-Test in CI und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner

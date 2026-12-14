@@ -854,7 +854,7 @@ commands and options as `agent-platform <group> --help` lists them):
     the categories `applescript` and `browser` join `host allow`.
     The agent of a platform session (a hosted orchestrator or hosted session) never switches, polls, answers or releases (`403 personal_agent_only`): only the user's personal agent tool is the bridge.
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
-    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5)
+    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)

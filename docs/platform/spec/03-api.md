@@ -46,7 +46,7 @@ places and their reasons are listed there.
     Runners MUST verify (pinned hub key); browsers SHOULD.
     Streaming responses (SSE `/v1/stream`, the WebSocket upgrade `/v1/device/ws` and its frames) are **not** response-signed: they carry hints or data that is itself signed (events, log entries, wraps).
     Long polls are ordinary signed responses.
-    A long poll and a stream are open under rule E-87 (Response time, below) until the owner decides.
+    The long poll and the streams of the hub that ADR-1191 section 5 lists by name are open calls under rule E-87 (Response time, below) until the owner decides.
 - Topic: Root-signed requests
   - Rule: Operator CLI requests (`POST /v1/platform/log`, `GET /v1/platform/enrollments`) use `agent-request-v1` with key ID `platform-root`, signed by the platform root key (Ed25519); the hub verifies against `AGENT_HUB_PLATFORM_ROOT_KEY`.
 - Topic: Idempotency
@@ -62,7 +62,8 @@ places and their reasons are listed there.
   - Rule: Every route of the hub answers every single request within 100 ms, and no database statement behind a route takes longer ([E-87](../KONZEPT.md#e-87), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
     The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
     Work that needs longer is rebuilt (ADR-1191 section 4); a call over the bound is a bug.
-    Where this document states a longer wait, hold or timeout of a hub route, that call is open under E-87 until the owner decides ([part D](../KONZEPT.md#d-offen)); the page budget of `06-web.md` section 12.2a (50 ms for the requests a held page waits for) stays the stricter bound where it applies.
+    Where this document states a longer wait, hold or timeout of a hub route, that wait, hold or timeout is open under E-87 as a place until the owner decides or its repair is merged ([part D](../KONZEPT.md#d-offen)); which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+    The page budget of `06-web.md` section 12.2a (50 ms for the requests a held page waits for) stays the stricter bound where it applies.
 - Topic: HEAD
   - Rule: Every route that answers `GET` answers `HEAD` with the status and headers of that `GET` (`Content-Length`, `Cache-Control`, security headers) and no body; rights, rate limit and read log as for the `GET`; the route ends after its response start, so the runner package is not read and a stream is closed at once (HOT-19).
 - Topic: Pagination
@@ -318,7 +319,7 @@ The hub is operated as exactly one process
     handed over from the hub's memory and never stored (owner decision of 2026-12-12, `hostbridge.relay`); the bridge opens them as the session device's and runs them only when their stored form (§10 "Stored forms") is the `params` of the session's sealed `operation.params` event - or `null`;
     a poll without `relay` (a bridge older than that rule, which would read the stored form) gets no request, and a waiting one ends `outdated`; a request whose parameters the hub no longer holds (a restart) ends `params_lost` (nothing ran); first the user's requests whose time ran out end (`host_offline` not taken by its time, `timeout` taken and not answered within 900 s;
     also requests the device abandoned, so none blocks the bridge or the limit); a request whose operation is no longer open, whose session ended or whose task closed ends `closed`, one whose workgroup no longer passes the release or the owner-only rule `released` - each audited, never handed over; audit `host.use` (outcome `taken`); `enabled` false: the bridge is switched off
-    The hold of up to 20 s is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides.
+    This long poll, held up to 20 s, is an open call under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until the owner decides.
 - Endpoint: `POST /v1/me/host/answer` **(ADR-904 stage S4a)**
   - Right: user (the user's personal agent, else `403 agent_only`, or `403 personal_agent_only` for the agent of a platform session, stage S4b)
   - Request → Response: `{operation_id, attempt, answer | reason}` → `{recorded}`: exactly one of the sealed answer (the event format of `04-crypto.md` §4.3, kind `host.answer`, the request's organization, workgroup, task, session and operation as `ref`, under the workgroup key and signed by the agent; else `400 request_invalid`;
@@ -3338,7 +3339,7 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
-The stream stays open, so it is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides.
+The stream stays open, so it is an open call under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until the owner decides.
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).
 Response frames
@@ -3400,7 +3401,7 @@ Gap detection: a frame with `scope_seq >
 cursor + 1` makes the client pull the gap with `GET /v1/scopes/{scope_id}/events`.
 Latency target hub
 receive → browser frame: p95 < 300 ms on LAN.
-This target is a percentile above 100 ms and is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9) until the owner decides.
+This target is a percentile above 100 ms and is open as a place under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9) until the owner decides or its repair is merged.
 
 ## 6. Device API (signed by the device key)
 
@@ -3833,7 +3834,7 @@ This target is a percentile above 100 ms and is open under rule E-87 (section 1,
     then it sends `GET {url}/loki/api/v1/query_range` (one total deadline of 20 s, no redirects, the answer read as a stream of at most 16 MiB - beyond: `upstream_error`), parses and shapes the answer in a worker thread, records the outcome and the number of entries and audits them in a second `loki.read` (`ok`/`failed`);
     before it relays an `ok` answer it checks the task's sessions again (ADR-775 §3): a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result - the answer is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
     the result passes through memory only.
-    The call to the log store inside the request, with its deadline of 20 s, is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9) until the owner decides.
+    With its call to the log store inside the request and the deadline of 20 s, this route is an open call under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until the owner decides.
 - Endpoint: `POST /v1/device/loki/claim` **(LOKI-02, ADR-775 §3)**
   - Right: device:session
   - Request → Response: `{session_id, position}` (`position`: the device's outbox position at the claim) → `{granted}`: while the hub sends `outside_claims` in the desired state, the device claims a start or resume of its session on a model access outside the permitted one before it makes it.
@@ -3853,7 +3854,7 @@ This target is a percentile above 100 ms and is open under rule E-87 (section 1,
     or one outside the owner's private organization or with another writer (`rights_denied`, decision 13), a session on a device that is no own device of the task's organization (`rights_denied`, decision 5), a bridge that is not connected while `wait_seconds` is 0 (`host_offline`, naming when it was last seen), more than 4 open requests of the owner (`limit_exceeded`).
     An admitted request (audit `host.use` `started`) that the bridge does not take within 30 s, or within `wait_seconds` when the session asked to wait, ends `host_offline`; while it waits for a bridge that is not connected, the task owner gets the notification `host.waiting` (stage S4b, section 4.9: in the app and as a push notification, naming only the operation);
     one it took and does not answer within 900 s ends `timeout`; it is never queued for later.
-    The hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides.
+    With its hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) this route is an open call under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until the owner decides.
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
   - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
@@ -4044,7 +4045,7 @@ ADR-047).
 
 ### 6.2 Device WebSocket (`GET /v1/device/ws`, signed upgrade request)
 
-The WebSocket stays open while the device is connected, so it is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides; the same holds for the terminal and remote screen WebSockets of the hub.
+The WebSocket stays open while the device is connected, so it is an open call under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until the owner decides; so are the terminal and remote screen WebSockets of the hub.
 
 The upgrade request may carry the header `Agent-Features: <feature>[,<feature>…]` (not signed, not a query parameter:
 an older hub ignores unknown headers but refuses unknown query parameters).
@@ -5308,7 +5309,7 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
 
 ## 12. Limits and timeouts (defaults; configurable only where marked)
 
-Every route of the hub answers within 100 ms (section 1, "Response time", rule E-87); a limit listed below that lets a route of the hub wait, hold or run longer is open under that rule until the owner decides or the repair is merged ([part D](../KONZEPT.md#d-offen)).
+Every route of the hub answers within 100 ms (section 1, "Response time", rule E-87); a limit listed below that lets a route of the hub wait, hold or run longer is open as a place under that rule until the owner decides or its repair is merged ([part D](../KONZEPT.md#d-offen)); which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 
 - Item: Ceremony TTL
   - Value: 300 s

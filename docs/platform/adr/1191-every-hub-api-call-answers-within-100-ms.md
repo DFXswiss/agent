@@ -135,9 +135,20 @@ A call found later that belongs to one of these kinds is added to the same place
 A call or a statement over the bound is a bug.
 It is repaired as a bug fix in a pull request of its own, with the figures before and after, measured as section 2 says.
 It is never repaired behind a feature switch, and the repair never waits for another feature.
-A pull request that adds or changes a route or a statement shows that the call holds the bound at a volume like production's (the number of rows of the tables it reads, as production has them); a measurement on an empty or small database is no proof.
-A call that section 5 lists as open, by name, has no more room than any other: a pull request that touches it shows its figures before and after, must not make it slower, and repairs it where the pull request's topic is that call.
-A place listed in section 9 (a bound, a lock, a timeout, a test) lists that place, not the calls that pass through it or that it names; those calls keep the full duty above: a pull request that adds or changes such a call shows that it holds the bound at a volume like production's.
+This section alone states which calls are open and what a pull request that touches a call must show; every other document refers to it.
+
+Open calls are exactly the calls section 5 lists by name.
+Nothing else is an open call, also not a call that a place of section 9 names or that passes through such a place.
+
+A pull request that touches an open call shows the call's figures before and after, must not make it slower, and repairs it, so that it holds the bound, where the pull request's topic is that call.
+The property for which section 5 lists the call (its hold, its stream, its large transfer, its call to another system) is no defect of such a pull request.
+Everything the pull request itself adds to or changes in that call is judged like a change of any other call.
+
+Every other call has the full duty: a pull request that adds or changes it, or a statement behind it, shows that it holds the bound at a volume like production's (the number of rows of the tables it reads, as production has them); a measurement on an empty or small database is no proof.
+That includes a call that a place of section 9 names or that passes through one and that section 5 does not list by name.
+
+A place of section 9 (a bound, a lock, a timeout, a test) is open as a place: it contradicts the rule until its repair is merged or the owner decides on it.
+It gives no call any room.
 
 ### 7. What the rule requires of its enforcement
 
@@ -160,7 +171,7 @@ This rule covers every call of the hub, also the calls no page waits for: the de
 
 ### 9. Texts that state otherwise today
 
-These texts, settings and tests state a bound, a wait or a timeout of the hub that does not fit the rule; each keeps its behaviour and is open under the rule until the owner decides or the repair is merged.
+These texts, settings and tests state a bound, a wait or a timeout of the hub that does not fit the rule; each keeps its behaviour and is open as a place (section 6) until the owner decides or its repair is merged.
 
 Texts:
 
@@ -170,9 +181,10 @@ Texts:
 - [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/loki/query`: the hub sends the query to the log store inside the request and answers with its result ([ADR-775](775-production-logs-through-the-hub.md)); the request to the log store may take 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`).
 - [03-api.md section 5](../spec/03-api.md#5-browser-live-channel), [01-requirements.md](../spec/01-requirements.md) and [09-milestones.md](../spec/09-milestones.md): an event reaches the browser's live channel within 300 ms at the 95th percentile.
 - [07-testing.md](../spec/07-testing.md) PERF-03 (and PERF-05, which holds PERF-03), restated by [ADR-048](048-outbox-push-pacing-start-to-start.md) and [ADR-050](050-hedged-outbox-push.md): runner outbox write to browser frame within 300 ms at the 95th percentile, a chain that holds the outbox push and the live channel of the hub.
+  ADR-048 also chooses its push interval by keeping PERF-03 at the 95th percentile at or below 240 ms.
 - [05-runner.md section 7](../spec/05-runner.md#7-terminal-recording-adr-016): pane to browser within 1 s at the 95th percentile, a chain that holds the same calls of the hub.
 - [ADR-106](106-vnc-when-a-human-is-needed.md) ("pairs them (at most 120 s)") and [05-runner.md](../spec/05-runner.md) sections 11.3a and 11.3b (`unpaired` after 120 s): the terminal and remote screen channels wait up to 120 s for their other end (`agent_hub.vnc.relay.PAIR_SECONDS`).
-- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed): it states a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes.
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed): its summary states an answer within 100 ms at the 95th percentile, and its section on tests a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes.
   At the time of this decision neither its routes nor that test, the histogram `agent_hub_pulls_read_seconds` or the alert exist in the code (no route of `src/agent_hub` serves `pulls`, and the name of the histogram appears in no file of `src/` or `tests/`).
 - [07-testing.md](../spec/07-testing.md) PERF-06: the hub's health may take 1 s at the 95th percentile.
 - [The runbook of the hub's storage](../runbooks/hub-storage.md) (`agent-hub storage-cleanup`, `agent_hub.storage.classes`, a manual step of the operator): a batch that lifts the refuse-change trigger of an archive table or of `hub.row_history` holds a SHARE ROW EXCLUSIVE lock on that table until its commit.
@@ -212,4 +224,5 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 
 - `CONTRIBUTING.md` states the rule in its section "Every hub call within 100 ms", and every review asks for it (`REVIEW.md`, section "Every hub call within 100 ms (E-87)").
 - A route or statement that is slow today is no permission: it is a bug until it is repaired.
-- A call whose nature does not fit, named in section 5, stays open in part D until the owner decides, with the duties of section 6 for such a call for every change that touches it; a call that only passes through a place of section 9 or is named there keeps the full duty of section 6; nobody else grants an exemption, also not in a pull request, a runbook or a test.
+- The calls section 5 lists stay open in part D until the owner decides; nobody else grants an exemption, also not in a pull request, a runbook or a test.
+- Which calls are open and what a pull request that touches a call must show is stated in section 6.

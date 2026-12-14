@@ -347,7 +347,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
   the result sealed under the workgroup key (an envelope in the event format, kind `host.answer`, signed by the
   owner's agent), which only the session's device opens after it verified the author as the task owner's agent; a
   refusal is a reason of a closed list, never a laptop text.
-  The holds of the device's request and of the bridge's long poll (up to 20 s each) are open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9).
+  The device's request and the bridge's long poll, each held up to 20 s, are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
   The existing primitives sealed what they could: the hub
   stored the envelope (since the addendum of 2026-12-12 below it holds it only in memory until the device takes it) and content-free audit rows (`host.use`: type, outcome, duration), never a command, path or
   output; the runner of the own device sees both in plaintext until P7, as decision 5 accepts.

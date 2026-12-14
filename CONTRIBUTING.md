@@ -270,10 +270,9 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
   It is taken per route and for every single request; a percentile is a reporting aid, never the bound.
 - Work that needs longer is rebuilt so that the call answers within the bound (ADR-1191 section 4); the bound is never raised.
 - Only the owner exempts a call; until the owner decides, a call that cannot end with one answer within the bound by its nature (a live channel, a long poll or held request, a transfer large in bytes, a call to another system inside the request) is listed as open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
-  Being listed there is no exemption: a change that touches a listed call shows its figures before and after, must not make it slower, and repairs it where the change's topic is that call.
-  Listed are the calls of ADR-1191 section 5, by name; a place listed in its section 9 (a bound, a lock, a timeout, a test) lists that place, not the calls that pass through it or that it names, and those calls keep the full duty to show that they hold the bound at a volume like production's.
+  Being listed there is no exemption.
 - A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
-- A pull request that adds or changes a hub route or a statement shows that it holds the bound at a volume like production's (a listed call that the change does not repair: the point above).
+- Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory

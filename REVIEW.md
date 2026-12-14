@@ -349,19 +349,20 @@ Each of these is a defect:
 
 This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-100-ms)): no API call of the hub takes longer than 100 ms, for every single request.
 The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
-For a change that adds or changes a hub route or a database statement of the hub, each of these is a defect:
+Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+Each of these is a defect of a change:
 
-- The pull request does not show, with figures measured that way at a volume like production's, that the call answers within 100 ms and that no statement behind it takes longer.
-- A statement reads a large table without an index that fits its filter and order, or computes per request a figure that grows with the data.
-- The call waits for another system (GitHub, the log store, a mail server, any outside service) inside the request.
-- The call repeats per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
+- The change adds or changes a hub route or a database statement without the figures ADR-1191 section 6 asks for, measured that way at a volume like production's.
+- The change adds or changes a route or a database statement so that the call or the statement takes longer than 100 ms, measured that way at a volume like production's; in an open call this counts for what the change adds or changes, not for the property for which ADR-1191 section 5 lists the call.
+- The change makes an open call slower, or its topic is an open call and it does not repair that call so that it holds the bound.
+- The change adds or changes a statement that reads a large table without an index that fits its filter and order, or that computes per request a figure that grows with the data.
+- The change makes a call wait for another system (GitHub, the log store, a mail server, any outside service) inside the request.
+- The change makes a call repeat per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
 - The change raises the bound, measures something narrower (only the handler, only the time to the first byte, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
 - The change adds an exemption the owner did not decide: an entry of an exemption list, a route left out of a check, or a text that grants a call more time.
-- A repair of a call over the bound comes without its figures before and after, or together with other work in the same pull request.
+- The change repairs a call over the bound without its figures before and after, or together with other work in the same pull request.
 
-Not a defect of a change: a call listed as open under E-87 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change does not touch.
-Listed as open are the calls of ADR-1191 section 5, by name; a place listed in section 9 (a bound, a lock, a timeout, a test) lists that place, not the calls that pass through it.
-A change that touches such a call shows its figures before and after, must not make it slower, and repairs it where the change's topic is that call, so that it then meets the first point above; every other point above applies to it as to any other call.
+Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after.
 
 ## Test coverage
 

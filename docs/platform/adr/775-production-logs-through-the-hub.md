@@ -156,7 +156,7 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   Parsing and shaping run in a worker thread, never on the hub's event
   loop.
   There is no other path and no other method.
-  The call to the log store inside the request, with its deadline of 20 s, is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9).
+  With its call to the log store inside the request and the deadline of 20 s, `POST /v1/device/loki/query` is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - The result `{result_type, entries: [{ts, labels, line}], series: [{labels, values}], rows_total, truncated}`: the
   streams merged and ordered by time in the requested direction (each line cut to 2000 characters, at most `limit`),
   or the series of a metric query; at most 200 KiB.
