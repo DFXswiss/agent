@@ -73,7 +73,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import involvement, tasks
+from agent_platform import involvement, tasks, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import PULL_STATUS, Keys, preferred_device, submit, wait
@@ -607,6 +607,11 @@ def _task_row(account: Account, task: str) -> dict[str, Any]:
     return cast(dict[str, Any], tasks.task_answer(account, uuid_argument(task))["task"])
 
 
+def _with_urls(account: Account, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each link or task item with the link of its task (`url`, `weblinks`), from the organization it names."""
+    return [{**item, **weblinks.linked(account, item.get("org_id"), item)} for item in items]
+
+
 # --- commands ---
 
 
@@ -641,7 +646,7 @@ def pr_list(
             _with_states(account, (place_org, place_wg, task), items, seconds, fresh=fresh, read_stale=False)
         links.extend(items)
         skipped += left_out
-    return {"links": links, "unverified": skipped}
+    return {"links": _with_urls(account, links), "unverified": skipped}
 
 
 def pr_show(
@@ -652,12 +657,17 @@ def pr_show(
     platform keeps (`watch`, ADR-608) or the fresh read through a device."""
     repo, number = parse_ref(ref)
     found = involvement.read(account, _places(account, wg), (repo, number), ref, open_row)
-    links = found["links"]
+    links = _with_urls(account, found["links"])
+    involved = {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated", "unread")}
     result: dict[str, Any] = {
         "repo": repo,
         "number": number,
         "links": links,
-        "involved": {key: found[key] for key in ("tasks", "entries", "platform", "note", "truncated", "unread")},
+        "involved": {
+            **involved,
+            "tasks": _with_urls(account, found["tasks"]),
+            "entries": _with_urls(account, found["entries"]),
+        },
         "unverified": found["unverified"],
     }
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
@@ -703,7 +713,7 @@ def pr_link(account: Account, ref: str, task: str) -> dict[str, Any]:
     org = find_org(account, wg)
     existing = lookup(account, (repo, number), wg)
     if existing:
-        return {"created": False, "link": existing[0]}
+        return {"created": False, "link": _with_urls(account, existing[:1])[0]}
     epoch = seal_epoch(account.org_log(org).state, WG, wg)
     ring = account.keys(org)
     key = ring.get((WG, wg, epoch))
@@ -727,7 +737,7 @@ def pr_link(account: Account, ref: str, task: str) -> dict[str, Any]:
     if opened is None or key_of(str(opened["repo"]), number) != key_of(repo, number):
         raise unverified("response_invalid")
     _titled(account, org, wg, [opened])
-    return {"created": answer.get("created") is True, "link": opened}
+    return {"created": answer.get("created") is True, "link": _with_urls(account, [opened])[0]}
 
 
 def pr_unlink(account: Account, ref: str, wg: str | None) -> dict[str, Any]:
@@ -743,7 +753,12 @@ def pr_unlink(account: Account, ref: str, wg: str | None) -> dict[str, Any]:
             account.call("DELETE", target)
             removed.append(link)
     kept = [link for link in links if link["origin"] == "device"]
-    return {"repo": pull[0], "number": pull[1], "unlinked": removed, "kept": kept}
+    return {
+        "repo": pull[0],
+        "number": pull[1],
+        "unlinked": _with_urls(account, removed),
+        "kept": _with_urls(account, kept),
+    }
 
 
 def _chosen_task(links: list[dict[str, Any]], task: str | None) -> str:

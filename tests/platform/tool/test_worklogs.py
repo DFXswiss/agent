@@ -179,7 +179,9 @@ def test_log_work_sends_the_log_and_answers_the_hubs_figures(paired: Account, do
         "remaining_seconds": 21600,
         "replaces_id": LOG,
     }
-    assert found["task"] == {"task_id": TASK, "number": 7, "handle": "#7"}
+    # the task's page (`agent_platform.weblinks`), from the organization its row names
+    url = f"{paired.origin.rstrip('/')}/o/{ORG}/t/{TASK}"
+    assert found["task"] == {"task_id": TASK, "url": url, "number": 7, "handle": "#7"}
     assert found["time"]["remaining"] == {"seconds": 23400, "text": "6h 30m"}
     assert (found["worklog"]["time"], found["worklog"]["note"]) == ({"seconds": 5400, "text": "1h 30m"}, None)
     worklogs.log_work(paired, TASK, "1h", leave=True)

@@ -3140,6 +3140,7 @@ the feature `model.access_order`.
 - **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
+  A record the gateway answered itself (`gateway_refusal`, §10.2) is no observation and goes to the hub as no `access_observation`.
 - **Moves, waits and their reports** (ADR-818 §6, step 4): the hub decides them and writes the session's wait and
   the audit `session.model_switched` itself.
   The runner sends no model-quota `session_wait` and no
@@ -3262,6 +3263,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   A `429` carries the provider's `Retry-After` of the
   record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
   access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11).
+  A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as no `access_observation`.
   The runner moves no session to another file; the
   session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
@@ -3295,6 +3297,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   error answer with a provider's `Retry-After` of whole seconds adds them as `retry_after` (FIX-02 amendment
   2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
   (`model.retry`, the section on model rate limits below).
+  A request the gateway answered itself - a missing credential (`503`), the turn gate (`403`), a model outside the allow-list (`400`), the daily budget (`429`), a provider it could not reach (`502`) - adds `gateway_refusal: true` (guest change `OWN-REFUSAL`).
+  Its status is no answer of the provider: the runner sends no `access_observation` for it and brings no quota read forward (`model.orders.observation`, `model.usage`).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
@@ -3583,6 +3587,7 @@ what the runner does: it carries the order out and reports facts.
   `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
   send their readings.
+  A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`, §10.2) is no answer of the provider and goes to the hub as no `access_observation`.
   The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
   deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
   6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
@@ -3598,6 +3603,7 @@ what the runner does: it carries the order out and reports facts.
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
   900 s passed since the `429` (log `runner.quota read_after_limit key=…`).
+  The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 - **Wait.**
   An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is
   suspended before its first prompt (`runner.model_pause`, kind `wait`, with the hub's `until` and `dfx_choice`); a

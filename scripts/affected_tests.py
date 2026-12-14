@@ -100,13 +100,17 @@ WHOLE_READ = ("contracts", "images")
 DATA_SUFFIXES = (".json", ".md", ".txt", ".toml", ".yaml", ".yml", ".sql", ".sh", ".in")
 """Source files besides modules that can name other files (`ORIGIN.json` names the hub files the runner copies)."""
 DATA_LIMIT = 1_000_000
-SHARD_SECONDS = 490.0
+SHARD_SECONDS = 360.0
 """The measured worker-seconds of `tests/platform/shard_seconds.json` (under coverage, `scripts/pytest_shard.py`) one
 platform shard may hold. GitHub's runners differ in speed by up to 1.6 times: in the pull request run of 9 December
 (48185335087, nineteen shards dealt by the table of 8 December) a shard of 627 worker-seconds (by the table renewed that
-day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. 490 stay within the
-390 s of tests the 9-minute job leaves after about 2.5 minutes of setup also at the slowest rate seen, 0.745 s per
-worker-second (365 s, 6 % below); on the 8 December fit (112 s + 0.313 s per worker-second) they take about 265 s."""
+day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. On 14 December the
+runners were slower still: in the manual run 49291998056 on staging, thirty-nine shards of 484 worker-seconds each (490
+held 0.745 s per worker-second within the 390 s the job leaves after its setup) took 419 to 441 s of tests where they
+finished, 0.87 to 0.91 s per worker-second, and thirty-three ran out of their 9 minutes, most of them past 95 % of their
+tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setup. 360 take at most 360 s at that rate,
+504 s with the longest setup seen, 7 % below the 9 minutes; on the 8 December fit (112 s + 0.313 s per worker-second)
+they take about 225 s."""
 MAX_SHARDS = 128
 """The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): half of
 the 256 jobs GitHub allows in one matrix, and about seven rounds of the organization's 20 concurrent GitHub jobs; the
@@ -499,8 +503,8 @@ def _measured(name: str, seconds: dict[str, float]) -> float:
 
 def oversized(files: list[str], seconds: dict[str, float]) -> list[str]:
     """The test files that alone hold more than `SHARD_SECONDS`: no shard count splits a file, so each runs in a shard
-    of its own (`fits`). `SHARD_SECONDS` keeps about 6 % to the 9 minutes on the slowest runner seen and about 30 % on
-    a typical one, so a file a little above it still passes alone; a file far above it runs out of time in its own
+    of its own (`fits`). `SHARD_SECONDS` keeps about 7 % to the 9 minutes on the slowest runner seen and far more on a
+    typical one, so a file a little above it still passes alone; a file far above it runs out of time in its own
     shard, whose job summary names its seconds. `ci_plan.py` names every such file in the log of `plan`: split it."""
     return sorted(name for name in set(files) if _measured(name, seconds) > SHARD_SECONDS)
 

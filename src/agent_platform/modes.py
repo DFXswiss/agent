@@ -9,6 +9,8 @@
   one step (the needed ones first);
 - `task mode off --task --mode NAME [--mode NAME …]`: switch them off (`DELETE /v1/tasks/{task}/modes/{mode}`).
 
+Both answers carry the task's link `url`, read before the first change (`agent_platform.weblinks.of_task`).
+
 `task create --mode` (`tasks.task_create`, field `modes` of `POST /v1/tasks`) chooses modes with the task, and
 `task show` lists the task's modes (`view`). The agent acts for its person (way `tool`); nothing here switches a mode
 on by itself. Catalogue v1 has no settings, so there is no `--mode-setting` yet.
@@ -24,6 +26,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -103,11 +106,21 @@ def modes_list(account: Account) -> dict[str, Any]:
     return {"modes": modes, "lines": [mode_line(row) for row in modes]}
 
 
+def _link(account: Account, task: str) -> dict[str, Any]:
+    """The task's link (`weblinks.of_task`), read before any mode changes; an unknown task is `mode_or_task`."""
+    try:
+        return weblinks.of_task(account, task)
+    except PlatformError as error:
+        raise refusal(error, unknown=True) from None
+
+
 def modes_on(account: Account, task: str, names: list[str]) -> dict[str, Any]:
     """Switches the modes on in the order given; a refusal names the ones already on (`switched_on`)."""
     task = uuid_argument(task)
+    wanted = mode_names(names)
+    link = _link(account, task)
     switched: list[dict[str, Any]] = []
-    for name in mode_names(names):
+    for name in wanted:
         try:
             answer = account.call("PUT", _path(task, name), {})
         except PlatformError as error:
@@ -119,19 +132,20 @@ def modes_on(account: Account, task: str, names: list[str]) -> dict[str, Any]:
         if not isinstance(row, dict) or row.get("mode") != name:
             raise PlatformError("hub_refused", reason="response_invalid")
         switched.append(row)
-    return {"task_id": task, "modes": switched}
+    return {"task_id": task, **link, "modes": switched}
 
 
 def modes_off(account: Account, task: str, names: list[str]) -> dict[str, Any]:
     """Switches the modes off (at once for new steps, ADR-098 section 3)."""
     task = uuid_argument(task)
     wanted = mode_names(names)
+    link = _link(account, task)
     for name in wanted:
         try:
             account.call("DELETE", _path(task, name))
         except PlatformError as error:
             raise refusal(error, unknown=True) from None
-    return {"task_id": task, "off": wanted}
+    return {"task_id": task, **link, "off": wanted}
 
 
 def view(account: Account, org: str, row: Mapping[str, Any]) -> dict[str, Any]:

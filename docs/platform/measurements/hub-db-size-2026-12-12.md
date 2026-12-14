@@ -10,6 +10,10 @@ The owner decided on 2026-12-14: the six archives of rows nothing reads are drop
 #1133 (`5f0a51b0a`) recorded the decision and added the migration `20261214104832_drop_unneeded_archives` ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
 The archives are dropped on develop since #1133 (merged 2026-12-14); in production from the release that carries it (the release pull request #1152, staging to main, was still a draft on 2026-12-14).
 Merged since: #1128 (decision d), #1144 (follow-up of #1135), #1046 (no workspace or log objects at the hub) and #1133; #1129 (decision a) is closed as superseded.
+**Superseded on 2026-12-14 (later the same day):** the owner chose decision B, a narrower cleanup instead of the full drop of #1133 („der hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“).
+The drop is not retired: migration `20261214104832_drop_unneeded_archives` stays as merged and drops the archives wherever it runs, and `20261214151831_restore_archives` creates them again, empty, wherever they are missing ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+The owner decided that production never runs the full drop: the release that carries #1133 to production must not run without the required operator step ([runbook hub storage](../runbooks/hub-storage.md) §8); without it the full drop would run and about 49 GB of archive rows would be lost.
+The narrower cleanup follows in its own pull request.
 Dates in the notes are those of a decision or a merge, not of the effect in production.
 Sections 2.1, 2.4, 3, 4 and 6 carry notes "Update of 2026-12-14"; sections 1.1, 2.3, 4a and 5 were updated in place.
 
@@ -170,7 +174,7 @@ Parts:
    The runbook records that `agent-hub storage-cleanup --phase browser` removed 19,155 stored `browser.action` events (1.13 GB) from the production hub on 2026-12-12 ([runbook](../runbooks/hub-storage.md) section 3).
    Decision f covers whatever the dry run still finds; the space returns to the disk only with a reclaim of `event`, which decision i does not include, and is otherwise reused by new events.
 2. **Terminal recordings, if the E-46 cleanup never ran (leftover; owner decision j).**
-   Rule E-46 orders that every stored `session.terminal` event goes, through one run of `agent-hub storage-cleanup --phase terminal` ([ADR-111](../adr/111-bounded-hub-storage.md) section 2).
+   Rule E-46 orders that every stored `session.terminal` event goes, through one run of `agent-hub storage-cleanup --apply --class terminal` (formerly `--phase terminal`, which without `--apply` now only counts; [ADR-111](../adr/111-bounded-hub-storage.md) section 2).
    No run on production is recorded in the repository; on 2026-12-01 there were about 4.35 million such events, about 8 GB with their indexes.
    Whether any remain is the figure `SELECT count(*), sum(size) FROM hub.event WHERE kind = 'session.terminal'`, part of `--measure`.
 3. **Operation results and run outputs (decided and built for new events).**
@@ -289,7 +293,7 @@ Update of 2026-12-14: a, b and c were overtaken by the decision of k, which drop
 - **i. Reclaim.**
   Run `storage-reclaim` (`VACUUM FULL`) of `context_chunk`, `outbox_receipt` and `metric_sample` in a maintenance window.
 - **j. Terminal recordings.**
-  Run `storage-cleanup --phase terminal` if terminal events remain.
+  Run `storage-cleanup --apply --class terminal` if terminal events remain (`--phase terminal` without `--apply` only counts them since #1127).
 - **k. Exception to E-66 for the archives (decided 2026-12-14).**
   Proposed: an exception to E-66 and E-67 so that the hub's code stops archiving the rows of a, b and c, recorded in KONZEPT as an addendum.
   Decided on 2026-12-14, wider than proposed, as an amendment of [E-66](../KONZEPT.md#e-66) ("Ergänzt am 2026-12-14 – was nichts liest und nichts braucht, wird gelöscht"; ADR-111 addendum 2026-12-14).

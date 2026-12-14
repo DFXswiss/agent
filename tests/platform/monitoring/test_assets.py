@@ -173,6 +173,7 @@ SPEC_RULES = {
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
+    "agent-hub-database-growth": "60m",  # task 01a2699c: a day's growth above the runbook's expected rate
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
     "agent-runner-reads-slow": "0m",  # HOT-46

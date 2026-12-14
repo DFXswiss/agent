@@ -54,6 +54,7 @@ from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical_memory_mib
+from agent_runner.vm.lima import blocking
 from agent_runner.workvm import accounts, firewall, image, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
@@ -426,7 +427,7 @@ class Bases:
             return image
         lima = self.command.lima(slot, self.prefix)
         name = lima.name(base_suffix(image))
-        if await asyncio.to_thread(lima.get, name) is None:
+        if await blocking(lima.get, name) is None:  # before every clone: never in the default pool (`lima.blocking`)
             disk = image_disk(image, self.images)
             if not disk.is_file():
                 self.log(f"runner.workvm.base.failed slot={slot} path={disk}")
@@ -435,7 +436,7 @@ class Bases:
             if not path.exists():
                 path.write_text(base_template(self.template.read_text(encoding="utf-8"), disk))
                 path.chmod(0o644)
-            await asyncio.to_thread(lima.create, name, str(path))
+            await blocking(lima.create, name, str(path))
         return name
 
 
