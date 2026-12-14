@@ -318,6 +318,10 @@ def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> 
     renewed = _wait(keys, 30)
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert limits.renewed(connection, writer.id, renewed) == [UUID(session)]
+    # `limits.renewed` keeps no cause: the stored column is NULL and the hub derives `version`
+    assert keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s", limits.own_key(writer.id)) == [
+        (None,)
+    ]
     assert _history(keys, primary)["limits"][0]["end"] == {"cause": "version", "at": format_time(renewed)}
     # once the owner no longer reads the session's workgroup, the limit keeps its session and task and names neither
     # the workgroup, the organization nor the device
@@ -331,6 +335,46 @@ def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> 
         None,
     )
     assert item["task_id"] is not None
+
+
+def _stored(keys: Keys, record: str) -> list[str | None]:
+    """The column `hub.access_limit.ended_by` of every limit of a record, oldest first."""
+    rows = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s ORDER BY at, id", record)
+    return [row[0] for row in rows]
+
+
+def test_the_cause_of_an_end_is_read_from_its_column(keys: Keys) -> None:
+    """The writers of `limits` name the cause of an end in `hub.access_limit.ended_by`: a block of a record ended by
+    an answered request of a session on it shows `success` - without the column the hub would derive `reading` for
+    it - and a block ended by a readable reading shows `reading`."""
+    writer = keys.bill.scene.writer.id
+    answered_record = _further(keys, writer, 20, fetched=_now(keys))
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, answered_record)
+    read_record = _further(keys, writer, 25, fetched=_now(keys))
+    _wait(keys, 300)
+    assert _observe(keys, session, answered_record, "401") == ["blocked"]
+    answered_block = _now(keys)
+    _wait(keys, 1)
+    assert _observe(keys, _session(keys), read_record, "401") == ["blocked"]
+    read_block = _now(keys)
+    # an answered request of the session on the record, made after the block, ends it (`limits.worked`)
+    answered = _wait(keys, 5)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.worked(connection, UUID(session), answered, answered_record, now=answered) == answered_record
+    assert _stored(keys, answered_record) == ["success"]
+    [item] = _history(keys, answered_record)["limits"]
+    assert (item["at"], item["end"]) == (
+        format_time(answered_block),
+        {"cause": "success", "at": format_time(answered)},
+    )
+    # a readable reading of the other record taken after its block ends it (`limits.read`)
+    fetched = _wait(keys, 5)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.read(connection, read_record, fetched, full=False) == 1
+    assert _stored(keys, read_record) == ["reading"]
+    [item] = _history(keys, read_record)["limits"]
+    assert (item["at"], item["end"]) == (format_time(read_block), {"cause": "reading", "at": format_time(fetched)})
 
 
 def test_pages_of_fifty_newest_first(keys: Keys) -> None:

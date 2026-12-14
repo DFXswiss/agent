@@ -51,7 +51,7 @@ UNTIL, VERSION, READING, ENDED = "until", "version", "reading", "ended"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 _LIMITS = (
-    "SELECT l.id, l.kind, l.at, l.until, l.ended_at, to_jsonb(l) ->> 'ended_by', l.model, l.reason, l.identity,"
+    "SELECT l.id, l.kind, l.at, l.until, l.ended_at, l.ended_by, l.model, l.reason, l.identity,"
     " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id FROM hub.access_limit l"
     " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE x.session_id = l.session_id"
     " AND x.access_key = l.access_key AND x.at = l.at AND x.received_at = l.created_at"
@@ -60,8 +60,8 @@ _LIMITS = (
     " WHERE l.access_key = %(key)s AND (%(at)s::timestamptz IS NULL OR l.at < %(at)s"
     " OR (l.at = %(at)s AND l.id < %(id)s)) ORDER BY l.at DESC, l.id DESC LIMIT %(limit)s"
 )
-"""The limits of one access key, newest first, after the cursor `(at, id)` (none: from the newest). `ended_by` is read
-from the row as JSON, so the query also runs on a schema without that column (it is then null)."""
+"""The limits of one access key, newest first, after the cursor `(at, id)` (none: from the newest). `ended_by` is the
+column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`) set."""
 
 
 @dataclass(frozen=True)
