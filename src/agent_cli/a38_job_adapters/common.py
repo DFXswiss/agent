@@ -524,6 +524,7 @@ class JobRuntime:
         self.interrupt_status = 0
         self._cleanup_deadline: float | None = None
         self._cleaning = False
+        self._signal_kill_pending = False
         self._group_cleanup_uncertain = False
         self._held_locks: list[str] = []
         self._pg_container: str | None = None
@@ -673,21 +674,40 @@ class JobRuntime:
             self._cleanup_deadline = time.monotonic() + CLEANUP_BUDGET_S
 
     def _on_signal(self, status: int) -> None:
+        # The handler only sends SIGTERM and never waits: it may run inside
+        # Popen._wait of the foreground child, holding its waitpid lock, so a
+        # poll here could not reap the dead leader and the zombie would keep
+        # the group alive until the cleanup budget ran out. run_argv waits for
+        # and kills the group once the lock is released.
         self.interrupted = True
         self.interrupt_status = status
         self._begin_cleanup_deadline()
-        try:
-            self._kill_foreground_within_deadline()
-        except OSError as exc:
-            # Signal provenance is authoritative even if a platform-level
-            # ownership operation fails. Cleanup uncertainty remains hard.
-            self._record_group_cleanup_error(
-                "signal termination", self._child_pgid, exc
-            )
+        pgid = self._child_pgid
+        if pgid is not None:
+            self._signal_kill_pending = True
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except OSError as exc:
+                # Signal provenance is authoritative even if a platform-level
+                # ownership operation fails. Cleanup uncertainty remains hard.
+                self._record_group_cleanup_error("signal termination", pgid, exc)
         if self._cleaning:
             # Cap already started; stop diagnostics by remaining deadline only.
             return
         raise JobInterrupted(status)
+
+    def _finish_signal_termination(self) -> None:
+        """Wait for and kill the signalled foreground group, outside the signal handler."""
+        while True:
+            try:
+                self._kill_foreground_within_deadline()
+            except JobInterrupted:
+                # A further signal while waiting: the deadline stays, so wait again.
+                continue
+            self._signal_kill_pending = False
+            return
 
     def _remaining_cleanup_s(self) -> float:
         if self._cleanup_deadline is None:
@@ -800,13 +820,16 @@ class JobRuntime:
             popen_kwargs["stdout"] = stdout
             popen_kwargs["stderr"] = stderr
         proc = subprocess.Popen(**popen_kwargs)  # noqa: S603
-        self._child = proc
-        self._child_pgid = proc.pid
         try:
+            self._child = proc
+            self._child_pgid = proc.pid
             command_deadline = (
                 time.monotonic() + timeout_s if timeout_s is not None else None
             )
             while True:
+                if self._signal_kill_pending:
+                    # A signal during cleanup: the handler only sent SIGTERM.
+                    self._finish_signal_termination()
                 if command_deadline is None:
                     poll_timeout = 0.2
                 else:
@@ -874,7 +897,12 @@ class JobRuntime:
                         list(argv), code, out or "", err or ""
                     )
                     break
+        except JobInterrupted:
+            # The waitpid lock the handler may have interrupted is released here.
+            self._finish_signal_termination()
+            raise
         finally:
+            self._signal_kill_pending = False
             if self._child is proc:
                 self._child = None
                 self._child_pgid = None

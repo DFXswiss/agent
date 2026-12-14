@@ -292,6 +292,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   know which model an access does not cover).
   It marks nothing and moves nothing.
   Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as no `access_observation`.
+  Amended 2026-12-14 (record version): a `401`, `403` or `402` of a further subscription also names `record_version`, the version of the record the session's gateway held when the guest journaled the answer (see the amendment entry below "Limits in the hub").
   A **success** needs no item of its
   own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
   access the session runs on.
@@ -313,7 +314,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
   new version of the record or when its current version is shown to work after the block (below).
-  A `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
+  Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
+  An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
   A reading the usage endpoint refused (`unavailable`) ends nothing, and a usage item without the time of its request ends nothing either.
   The end is kept with its cause in `hub.access_limit.ended_by` (`reading` or `success`); nothing is deleted.
@@ -347,6 +349,19 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   Nothing is
   deleted: a limit ends by its time, by a new version of its record or by an end a newer fact sets
   ([E-66](../KONZEPT.md#e-66)).
+- **Amendment 2026-12-14: a refusal names the record version its gateway held.**
+  A renewal of a record of the organization exchanges the refresh token at the provider, which revokes the former access token at once, and the hub's write of the renewed record follows later.
+  Requests that still carry the former token are refused with `401`, measured on production from 91 s before the hub's write to 138 s after it, on the renewing device and on others; a time window around the write cannot tell such a refusal from a refusal of the record of now.
+  So a `401`, `403` or `402` of a further subscription names the version of the record the session's gateway held when the guest journaled the answer (`record_version` of `access_observation`, towards a hub with `model_fallback.api` 5).
+  The runner keeps, per session, the version its gateway was provisioned with, since when, and the version of the same record before it; it measures and reports and judges nothing (`agent_runner.model.orders.provisioned`, `version_at`).
+  The hub judges by mechanism (`agent_hub.models.limits`): a version older than the record's current one is the refusal of a token a later write replaced, and a version the hub does not hold yet is no fact about any version it holds - both block nothing, make no limit and are no act of the session, and the session keeps its order.
+  A refusal of the current version blocks nothing while the record was written within 180 s before it or after it (`REACH`): the runner names the version its gateway held when the guest journaled the answer, so a request sent with the former token just before the gateway got the new one names the new one.
+  The latest refusal of the former token on a device other than the renewing one was measured 138 s after the write; 180 s is a margin over that, not a bound.
+  The cost: a freshly written record whose token is really dead is not blocked for up to 180 s, and as the runner's continuation gives each refused session at most 3 tries in 300 s, some sessions may show the error instead of being moved.
+  Later, a refusal of the current version blocks that version, and the block carries the version the observation names, never a newer one: a refusal that reaches the hub before the hub's write of the renewal blocks only the old version, and the write ends the block.
+  The session gets the current token by the existing path: the write notifies every eligible device (`credentials_changed`, the hint `credentials {owner_id}`), the device reads the record again and its renewal provisions every session bound to it.
+  A record removed meanwhile and a token file have no version to compare and are judged as before; an observation without a version (a runner before the amendment) keeps the time guard of 60 s around the hub's write.
+  The version is the device's word: one that names an older version only keeps its own observation from blocking, which a device can do already by not reporting, and a newer or out-of-range version blocks nothing or is refused with the item (1 to 2^31 - 1, the record's column).
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times

@@ -59,6 +59,8 @@ def test_the_first_hardware_name_decides_the_class_once(hub: HubHarness) -> None
     class (no new VM) until an operator sets one, and a later name does not give it one either."""
     key, other = hub.keys.device(), hub.keys.device()
     device, second = key.principal.principal_id, other.principal.principal_id
+    assert device is not None
+    assert second is not None
     with hub.pool.connection() as connection:
 
         def stored(which: object) -> tuple[object, object]:
