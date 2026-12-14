@@ -219,6 +219,9 @@ describe("the change of a task's handling", () => {
     for (const reason of ['running', 'closed', 'orchestrator', 'analysis', 'started'])
       expect(handlingRefusal(new HubError('conflict', 409, { reason }))).toBe(reason);
     expect(handlingRefusal(new HubError('conflict', 409, { reason: 'other' }))).toBeNull();
+    // `profile` counts only with `409 combination_unavailable` (ADR-1012 section 7)
+    expect(handlingRefusal(new HubError('combination_unavailable', 409, { reason: 'profile' }))).toBe('profile');
+    expect(handlingRefusal(new HubError('conflict', 409, { reason: 'profile' }))).toBeNull();
     expect(handlingRefusal(new HubError('unavailable', 503))).toBeNull();
     expect(handlingRefusal(new Error('conflict'))).toBeNull();
   });
