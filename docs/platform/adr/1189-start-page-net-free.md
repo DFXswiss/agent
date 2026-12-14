@@ -1,0 +1,142 @@
+# ADR-1189: The start page shows net free of DFX Workspace and its course
+
+Status: Accepted (2026-12-14; order of the owner).
+Behind the feature switch `start_net_free` (ADR-906 §11; its switches are in `src/agent_hub/features.json`).
+While the switch is on it amends [ADR-796](796-calm-pages.md) (the start page of WP-1), [ADR-076](076-situation-view-and-attention-categories.md) (the situation view as the start page) and [ADR-095](095-main-agents-with-names.md) §5 ("By person" on the start page).
+It also amends [ADR-097](097-process-analysis.md) §6 ("Optimize processes" on the start page) and [ADR-642](642-every-view-in-one-place.md) §6 (a second place of the figure and the chart).
+
+- [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
+- Deviates from DESIGN.md: no
+- Summary: While the switch `start_net_free` is on, the start page `/o/:org` shows only its heading, the link to "My subscriptions", the figure "Net free (DFX Workspace)" and the chart "Net free over time", from the same reads and the same components as "My subscriptions".
+  Everything the situation view offered on the start page stays reachable from its natural place: the badge of the decisions and the lists by situation and by person on "Tasks", "New task" on the workgroup page, the subscription requests on "My subscriptions", the milestones on their navigation entry.
+  While the switch is off the start page is the situation view as before.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner ordered on 2026-12-14, looking at the page "My subscriptions" (`/subscriptions`): „Netto frei (DFX Workspace) 8,1 % diese zahl gehoert auf die startseite.“
+And: „Netto frei im Verlauf als diagramm ebenfalls“ and „das was heute auf der startseite ist kann weg“.
+
+Until this change the start page `/o/:org` was the situation view of [06-web.md](../spec/06-web.md) §4.0: the summary of the open tasks by situation, "New task" with the composer, the first ten tasks of the chosen situation or the first ten people, the subscriptions that wait for a login under "Needs a decision" and the milestone line.
+The figure "Net free (DFX Workspace)" and the course "Net free over time" stood only on "My subscriptions" ([ADR-091](091-subscriptions-at-a-glance.md) §3c, [ADR-796](796-calm-pages.md) section 8).
+
+What exists and is built on:
+
+- Existing: the hub's figures of the subscriptions and their course
+  - Where: `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` (ADR-091 §3e)
+  - What the start page takes from it: the headline of the category "DFX Workspace" and the course of net free, unchanged
+- Existing: the page "My subscriptions"
+  - Where: `web/src/ui/screens/subscriptions/SubscriptionsScreen.tsx`
+  - What the start page takes from it: its reads, its figure and its chart, moved into the shared module `web/src/ui/subscriptions/NetFree.tsx`
+- Existing: the feature switches of the hub
+  - Where: `agent_hub.features`, `src/agent_hub/features.json`, published in `features` of `GET /v1/config`
+  - What the start page takes from it: the switch `start_net_free`
+- Added: the start page of net free, the places of the situation view's parts on "Tasks" and on the workgroup page, the badge on "Tasks"
+  - Where: `web/src/ui/screens/home/NetFreeScreen.tsx`, `home/routes.tsx`, `home/Badge.tsx`, `home/hooks.ts`, `tasks/TasksLandingScreen.tsx`, `tasks/TaskListScreen.tsx`, `tasks/nav.ts`
+  - Why nothing existing does the job: no page outside "My subscriptions" showed the figure, and no page but the start page held the situation view's parts
+
+## Decision
+
+### 1. The page
+
+While the switch is on, the route `/o/:org` (right `org:member`) shows the page `home.netfree`, in this order:
+
+1. the heading "Home" and the link "Go to your AI subscriptions" (`home.netfree.subscriptions`) to `/subscriptions`;
+2. the figure "Net free (DFX Workspace)" as the one figure of a summary (`home.netfree.overview`, the figure `home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %" in German), "–" while the hub names none;
+3. the chart "Net free over time" (`home.netfree.chart`) with its controls: the range, the switch "Preview", the legend, the sentences behind the (i) and the data table, as on "My subscriptions" (ADR-091 §3c and §3d, ADR-796 section 8 point 6).
+
+Nothing else stands on the page.
+The chart is the general variant: the switch "Fable" (ADR-091 §3a) and the chart "Token use per hour" stay on "My subscriptions" only.
+The page is a calm page (rule E-70): one figure, no list, the chart open as on "My subscriptions" (the exception of ADR-796 section 8 point 1 to C6 holds for this chart here as well).
+
+While the switch is off, `/o/:org` is the situation view of 06-web.md §4.0 as before, and nothing of this ADR applies.
+
+### 2. One source of the figure
+
+The figure and the course are the hub's (rule E-58, CONTRIBUTING.md "The frontend shows what the database holds"): the page reads exactly what "My subscriptions" reads, `GET /v1/me/subscriptions` and `GET /v1/me/subscriptions/summary` with the window of the chosen range, and computes nothing.
+Both pages use the same components of `web/src/ui/subscriptions/NetFree.tsx`: `useSubscriptionsRead` (the reads, the load state, the sign-in of a locked session), `useFreeFigure` (the figure) and `NetFreeChart` (the chart below its controls).
+So the two places show the same number from the same answer, and a change of the figure or the chart changes both.
+
+### 3. Rights and states
+
+The page discloses nothing new: it shows to a user what "My subscriptions" shows to the same user, the user's own subscriptions and the shared ones the hub lists for them, with the same rights.
+It reads nothing about the organization of the route; the figure is the user's, the same in every organization.
+The states are those of "My subscriptions":
+
+- until the list and its figures are there: "Loading the subscriptions…";
+- a failed read: its reason and "Reload";
+- a user without any subscription (a member without subscriptions): the empty text of "My subscriptions" (`home.netfree.empty`) and the link to "My subscriptions", no figure and no chart;
+- a locked session: the sign-in, back to the page afterwards.
+
+### 4. The switch
+
+The switch is `start_net_free` in `src/agent_hub/features.json` (one line per environment, ADR-906 §11), published in `features` of `GET /v1/config` (contracts/changes/START-NET-FREE.md).
+No route, request field or answer field of the hub is behind it: the page reads the routes of "My subscriptions", which answer whatever the switch.
+A hub that sends no `start_net_free` is read as off.
+The web client loads only the code of the page the switch names.
+
+### 5. Every part of the former start page and its place
+
+Nothing is removed (ADR-796 section 1): while the switch is on, every part of the situation view is reached from its natural place.
+
+- Part: the summary of the open tasks by situation (the six figures, "More situations", "n open", "Finished today")
+  - Place: "Tasks" (`/o/:org/tasks`): the closed control "By situation" (`tasks.situations`) with the hub's open total ("n open", `tasks.situations.total`) and one link per situation (`tasks.situation.link`) to its sub-page `/o/:org/situation?show=<situation>`
+  - Numbers: each link names the hub's number of its tile, counted over every organization of the user as the tiles were; the control "Situation" of the page lists the first ten tasks of four of them
+- Part: the first ten tasks of the chosen situation with "Show all {n}"
+  - Place: the sub-page `/o/:org/situation?show=<situation>`, unchanged, with every task of the situation
+- Part: "In other organizations"
+  - Place: the sub-page `/o/:org/situation?show=<situation>`, above its list: the other organizations with tasks of that situation and the hub's number of each, each a link to the same sub-page there
+- Part: the view "By person" (`?by=person`)
+  - Place: the link "By person" (`tasks.people`) on "Tasks" to the sub-page `/o/:org/people`, unchanged
+- Part: "New task" (`home.new`, `?new=1`) with the composer, the workgroup selector and the suggestions
+  - Place: "New task" (`tasks.new`) of each workgroup page `/o/:org/w/:wg`, its composer with the suggestions while the switch is on; the empty state of "Tasks" leads to `/o/:org/w/<default workgroup>?new=1`
+  - Old address: `/o/:org?new=1` leads to "New task" of the workgroup the former composer preselected (the default workgroup, else the first one the user may write); a user who may write none stays on the start page
+- Part: "Optimize processes" of the organization (scope `org`)
+  - Place: the closed control "Process analysis" (`tasks.org-analysis`) on "Tasks", for a user who may write a workgroup
+- Part: the note for a user who may write no workgroup (`home.read-only`)
+  - Place: "Tasks", in the place of "Process analysis" (`home.read-only`)
+- Part: the link to "My subscriptions"
+  - Place: the start page of net free (`home.netfree.subscriptions`)
+- Part: the subscriptions that wait for their owner's login or check under "Needs a decision" ("Log in now")
+  - Place: "My subscriptions" (the figure "Action needed" and the rows below the charts, ADR-796 section 8 point 3); the notification of each stays
+- Part: the link to the tasks of the default workgroup under "Finished today"
+  - Place: the workgroup in the navigation
+- Part: the milestone line
+  - Place: the navigation entry "Milestones"
+
+The sub-pages `/o/:org/situation` and `/o/:org/people` stay; their way back reads "All tasks" and leads to `/o/:org/tasks`.
+An address of the situation view (`/o/:org?show=<situation>`, `/o/:org?by=person`) leads to the sub-page of that list, so links and bookmarks keep opening their target (C6).
+
+### 6. The badge
+
+The badge of the tasks that wait for a decision of the user (`needs_decision_mine` of the hub's counters) stands, while the switch is on, on the navigation entry "Tasks" instead of "Home": in the sidebar, on the icon rail and in the phone's bottom bar.
+It is never on both.
+Reason: the start page lists no task, and the landing page of "Tasks" lists these tasks under the situation "Needs my decision" (`?situation=mine`, the same counter).
+
+### 7. One place of each view
+
+Rule E-61 allows one presentation of a view.
+The owner's order puts the figure and the chart of "My subscriptions" on the start page as well; they are one component with one source (section 2), and `web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this order as the reason.
+The start page shows nothing else of the subscriptions and links to their one place.
+
+## Consequences
+
+- The start page answers one question: how much of DFX Workspace is free, and how that went over time.
+- A person who looks for the tasks opens "Tasks", where the badge now stands.
+- The situation view's code stays and serves the start page while the switch is off; its sub-pages serve both states.
+- The volume suite also measures `/o/:org` with the switch on (`web/e2e/volume/home.spec.ts`).
+
+## Open decisions of the owner
+
+- **D-1189-1 – The badge.**
+  Applied: while the switch is on the badge of `needs_decision_mine` stands on "Tasks".
+  Alternative: it returns to "Home", which then shows a number the page does not list.
+- **D-1189-2 – Notifications without a place of their own.**
+  A notification whose target names only the organization opens `/o/:org` (`notificationTarget`, default case), which is now the net free page.
+  Alternative: such notifications open "Tasks".
+- **D-1189-3 – The public landing text.**
+  The landing page says in `how.3.body` of `web/src/core/i18n/lazy/landing.en.json` and `landing.de.json` that the start page shows what needs a decision, what is stuck, what is running and what is finished.
+  While the switch is on that is no longer true of the start page; the text is to be reworded when the switch is on in production.
+- **D-1189-4 – The code of the situation view.**
+  Whether the start page of the situation view (`HomeScreen`) is removed once the switch is on in every environment, keeping its sub-pages, or stays as the page of the switch off.

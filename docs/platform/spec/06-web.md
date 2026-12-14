@@ -186,12 +186,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796)
+  - Screen while the feature `start_net_free` is on: the start page of net free: the figure "Net free (DFX Workspace)" and the chart "Net free over time" (§4.0 "Start page of net free", ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation`
   - Screen: its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
+  - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page then (§5.1a, ADR-1189)
   - Right: org:member
 - Route: `/o/:org/people`
   - Screen: the full list of its view "By person": every person with open main agents, with search and order (§4.0a, ADR-796)
+  - Way back while the feature `start_net_free` is on: `/o/:org/tasks`, as for `/o/:org/situation` (ADR-1189)
   - Right: org:member
 - Route: `/o/:org/tasks`
   - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
@@ -663,6 +666,8 @@ The home of an organization shows ONE overview of all tasks, across every organi
 workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei").
 In this order: the
 overview with the link to the subscriptions in its head, "New task" (the composer), the list of the chosen tile.
+This is the start page while the feature `start_net_free` (`src/agent_hub/features.json`) is off.
+While it is on, `/o/:org` shows the start page of net free instead ("Start page of net free" at the end of this section, [ADR-1189](../adr/1189-start-page-net-free.md)); the sub-pages `/o/:org/situation` and `/o/:org/people` stay in both states.
 
 - **A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; work package WP-1 of
   [calm-pages-work-packages.md](../calm-pages-work-packages.md)).
@@ -760,10 +765,12 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   The navigation entry Home (sidebar,
   icon rail, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
+  While the feature `start_net_free` is on, the same badge stands on the navigation entry "Tasks" instead, never on both (§5.1a, ADR-1189 §6).
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
   first two levels).
+  By the owner's order of 2026-12-14 its figure "Net free (DFX Workspace)" and its chart "Net free over time" also stand on the start page of net free while the feature `start_net_free` is on, as the same components from the same reads (ADR-1189 §2 and §7).
   **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
@@ -1258,6 +1265,23 @@ overview with the link to the subscriptions in its head, "New task" (the compose
 - Live: stream frames `attention` update the entry and the tiles (batched, counters refetched at most once per
   second); works fully on a phone (single column, controls
   ≥ 44 px).
+- **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehoert auf die startseite.“).
+  While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` and nothing of the situation view above.
+  The page shows, in this order, and nothing else:
+  1. the heading "Home" and the link "Go to your AI subscriptions" (`home.netfree.subscriptions`) to `/subscriptions`;
+  2. the summary `home.netfree.overview` with one figure, "Net free (DFX Workspace)" (`home.netfree.overview.figure.free`): the hub's headline of the category "DFX Workspace" in the percentage of the locale ("8,1 %"), "–" while the hub names none;
+  3. the chart "Net free over time" (`home.netfree.chart`) with the row of the range and "Preview", the legend, the (i) and the data table, as on "My subscriptions", in the general variant: no switch "Fable" and no chart "Token use per hour".
+
+  The page reads what "My subscriptions" reads, with the same rights, and nothing more (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range): the components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
+  Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`) with the link, and no figure and no chart; a locked session signs in again.
+  An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
+  `/o/:org?new=1` leads to "New task" of the workgroup the composer of the situation view preselected, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
+  What the situation view offered stays reachable (ADR-1189 §5):
+  - the situations with their numbers and "By person" on "Tasks" (§5.1a), their sub-pages with the way back "All tasks" to `/o/:org/tasks`;
+  - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
+  - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
+  - the subscriptions that wait for a login on "My subscriptions", and the milestones on their navigation entry "Milestones".
+  The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
 
 ### 4.0a Main agents, their people and their names (KOR-52, [ADR-095](../adr/095-main-agents-with-names.md))
 
@@ -1295,6 +1319,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`).
   Works on a phone (single column,
   controls ≥ 44 px).
+  While the feature `start_net_free` is on, the start page shows no view "By person": the link "By person" (`tasks.people`) on "Tasks" (§5.1a) leads to the sub-page `/o/:org/people`, whose way back leads to `/o/:org/tasks`, and `/o/:org?by=person` leads to the sub-page (ADR-1189 §5).
 - **Audit** (§9.2): an actor `main_agent` / `subagent` reads "Main agent `<name> #42` on behalf of `<person>`" /
   "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response with the handles the hub
   computed, `handle` and `main_handle`, rule E-58; the name when the task's name is in the store, else the handle);
@@ -1304,6 +1329,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
 
 The situation view and the workgroup view (§5.1) show the button "Prozesse optimieren" to a person who may write a
 workgroup (there: this workgroup).
+While the feature `start_net_free` is on, the button of scope `org` stands on "Tasks" (§5.1a) instead of the start page, behind the closed control "Process analysis" (`tasks.org-analysis`), for a person who may write a workgroup (ADR-1189 §5).
 It opens a dialog with the workgroup (default: the default workgroup in the
 situation view – scope `org` –, the current one in the workgroup view – scope `wg`), the period (1, 7, 30 or 90 days,
 preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar." (the
@@ -1376,6 +1402,8 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   failed send repeats the same request only while the model is unchanged.
   While the list is not read (or a hub of an
   older release has none) the field is not shown and the task takes the default.
+
+While the feature `start_net_free` is on, the start page has no composer (§4.0, ADR-1189 §5): the composer of each workgroup page (§5.1, "New task") shows the suggestion chips, and the empty state of "Tasks" (§5.1a) and `/o/:org?new=1` lead to "New task" of a workgroup page (`/o/:org/w/<wg>?new=1`, §4.0 "Start page of net free").
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -1471,6 +1499,7 @@ tasks and one figure per ticket status.
 For users with `wg:write`, "New task" (`tasks.new`, `?new=1`) is one control
 that opens the composer and "Capture task", and "Process analysis" (`tasks.analysis`) a labelled disclosure with one
 sentence of what it is and "Optimize processes" (§4.0b).
+While the feature `start_net_free` is on, the composer behind "New task" also shows the suggestion chips of §4.1, which the start page then no longer has (ADR-1189 §5).
 Then the ten tasks with the newest activity and "Show all {n}"
 (the hub's total) to the sub-page `/o/:org/w/:wg/all`: every task in the sub-page shell (`FullListPage`, heading "All
 tasks of <workgroup>", the way back) and its one filter bar with three visible controls (C5) – the title search (the
@@ -1541,6 +1570,18 @@ the link reads "Show all" only while the hub has not delivered it.
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
+
+**While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
+
+- the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar, and none on "Home";
+- below the list, `tasks.start-views`: the closed control "By situation" (`tasks.situations`) with the hub's `open_total` over every organization of the user ("n open", `tasks.situations.total`, `data-count`) and one link per situation of §4.0 (`tasks.situation.link`, `data-tile`, `data-count`) to its sub-page `/o/:org/situation?show=<tile>`;
+- each such link names the number of its tile as the tiles of §4.0 count it: the hub's counter over every organization of the user, "Needs a decision" with the user's subscriptions that need their owner, "–" while the counters are unknown;
+- the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
+- for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
+- for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
+- in the empty state of the list, "Create a task in <default workgroup>" (`tasks.overview.create`) to `/o/:org/w/<default workgroup>?new=1`, which opens "New task" there (§5.1), instead of the start page.
+
+The sub-pages of the situations and of "By person" lead back to this page ("All tasks").
 
 The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
 rest of this section describes.
@@ -4465,6 +4506,7 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
+  The badge of the decisions on the user's own tasks (`needs_decision_mine`) stands on the entry Home, and on the entry Tasks instead while the feature `start_net_free` is on (§4.0, §5.1a, ADR-1189 §6).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
   pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
   reached from the link "All monitors" of a task's monitor block.
@@ -4785,6 +4827,7 @@ most a link to it ("Go to your AI subscriptions"), whose label may be the one fi
 credit in the header).
 The former exception "another page may show the same information in its own context" is
 withdrawn.
+One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
 second rendering of the same data is a defect (REVIEW.md "Every view in one place").
@@ -4840,6 +4883,7 @@ A **sub-page** is a route below it that a person opens on purpose.
   - Criterion: Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
+    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1).
 - #: C7
   - Criterion: Time for people never shows milliseconds.
     Overviews and lists show relative time ("vor 5 Min.") with the exact local date and time on demand, by keyboard and by touch, not by hover only.

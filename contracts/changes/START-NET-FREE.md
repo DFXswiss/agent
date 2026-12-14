@@ -2,6 +2,7 @@
 
 Additive contract change (ADR-027 section 3): a new feature switch of the hub, `start_net_free`.
 While it is on, the start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace" and its course instead of the situation view.
+The page and where the parts of the situation view are reached then: [ADR-1189](../../docs/platform/adr/1189-start-page-net-free.md), [06-web.md](../../docs/platform/spec/06-web.md) §4.0 and §5.1a.
 
 An older client ignores the new field of `GET /v1/config`.
 An older hub sends no `start_net_free`, which every client reads as off: the switch is the hub's (ADR-906 section 11), no client holds one of its own.
