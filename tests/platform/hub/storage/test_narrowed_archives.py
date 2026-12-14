@@ -2,17 +2,19 @@
 `20261214164822_narrow_archives`, `agent_hub.storage.history.NARROWED_BY`).
 
 - the probe of a production release: `develop`'s whole chain (the drop `20261214104832`, the restore `20261214151831`,
-  this migration) on a database of production's shape (archives, full-copy triggers, rows) - with or without the
-  former operator step every archive row stays (`agent-hub migrate` records the drop without running it,
-  `migrate.RECORDED_ONLY`); a database that ran the drop before (DEV, STG) gets empty archives; either way the
-  triggers end narrowed. No live table is rewritten or scanned, and a second run
-  changes nothing and locks no live table;
+  this migration) on a database of production's shape (archives, full-copy triggers, rows): `agent-hub migrate`
+  records the drop without running it (`migrate.RECORDED_ONLY`, #1224), the restore changes nothing, every archive row
+  stays and the triggers end narrowed; no live table is rewritten or scanned, and a second run changes nothing and
+  locks no live table. The former operator step (the drop's row inserted by hand) ends in the same state; a database
+  that ran the drop before (DEV, STG) gets empty archives, narrowed the same way;
 - the order: the files rule refuses this migration without the restore's file, `agent-hub migrate` itself does not
   check a `requires` line (it applies an older restore after this migration), so the migration refuses to run before
   the restore;
 - per class, a deleted row that must still be archived and one that must not, with a case for every condition of the
   two predicates: the chunks of a checkpoint superseded within its session go, the last checkpoint of each session,
-  logs and uploads stay; no receipt and no nonce is archived; a sample its bucket's rollup took in goes, a work VM
+  logs and uploads stay (also an upload older than a complete checkpoint, and a checkpoint followed only by a newer
+  log, live or archived); a live successor is found through the index `context_object_task`, never by reading the
+  live table; no receipt and no nonce is archived; a sample its bucket's rollup took in goes, a work VM
   sample that did not run, a sample received after the rollup became final (a stalled pass), a sample of another
   kind's rollup and a sample without a rollup stay; rollups are archived as before, with `received_through`;
 - the trigger's literals match the Python they copy (`rollup.ran`, `BUCKET_SECONDS`); `ran` also accepts a NULL
@@ -35,6 +37,7 @@ from agent_hub.db import migrate
 from agent_hub.db.migrate import MigrationFileError, compose, load_migrations, run_migrate
 from agent_hub.http.nonces import insert_nonce, purge_nonces
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP, ran, roll_up
+from agent_hub.storage.classes import SUPERSEDED
 from agent_hub.storage.history import (
     ARCHIVED,
     ARCHIVED_WHEN,
@@ -221,15 +224,21 @@ def test_the_trigger_copies_the_python_it_mirrors(owner: Connection) -> None:
 # --- the probe of a production release --------------------------------------------------------------------------------
 
 
-def test_a_production_release_with_the_operator_step_keeps_every_row_and_narrows(
-    hub_db: HubDatabase, tmp_path: Path
-) -> None:
+def recorded_drop(owner: Connection) -> list[tuple[Any, ...]]:
+    return owner.execute("SELECT name FROM hub.schema_version WHERE version = 20261214104832").fetchall()
+
+
+def test_a_production_release_keeps_every_row_and_narrows(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """The release as production takes it, without a step by hand: the run records the drop without running it
+    (`migrate.RECORDED_ONLY`, #1224), the restore changes nothing, and this migration narrows the triggers."""
     production(hub_db, tmp_path)
-    operator_step(hub_db)
-    # up to the restore first, to observe this migration alone on production's catalog
+    # up to the restore first (drop and restore in one run: the drop is recorded only), to observe this migration
+    # alone on production's catalog
     restored = directory(tmp_path / "restored", leave_out={NARROWED_BY})
+    assert migrate.recorded_only(load_migrations(restored)) == frozenset({migration(DROPPED_BY).version})
     assert run_migrate(hub_db.migrate_env(), directory=restored)[1] == 0
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert recorded_drop(owner) == [("drop_unneeded_archives",)]
         kept = {name: body for name, body in sources(owner).items() if name == "attachment_chunk_removed"}
         before = counts(owner)
         locked, scanned, changed = observed(owner, hub_db)
@@ -253,18 +262,28 @@ def test_a_production_release_with_the_operator_step_keeps_every_row_and_narrows
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
 
 
-def test_a_production_release_without_the_operator_step_keeps_every_row_and_narrows(
-    hub_db: HubDatabase, tmp_path: Path
-) -> None:
-    """The run records the drop without running it (`migrate.RECORDED_ONLY`, #1224), the restore changes nothing, and
-    this migration narrows the triggers: no operator step is needed."""
+def test_one_run_of_the_whole_chain_keeps_every_row_and_narrows(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """The automatic production release: one `agent-hub migrate` with the drop, the restore and this migration pending
+    records the drop without running it (`migrate.RECORDED_ONLY`) and ends narrowed with every archive row."""
     production(hub_db, tmp_path)
+    assert migrate.recorded_only(load_migrations()) == frozenset({migration(DROPPED_BY).version})
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
         assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
-        recorded = owner.execute("SELECT name FROM hub.schema_version WHERE version = 20261214104832").fetchall()
-    assert recorded == [("drop_unneeded_archives",)]
+        assert recorded_drop(owner) == [("drop_unneeded_archives",)]
+
+
+def test_the_former_operator_step_ends_in_the_same_state(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A release of a commit without #1224 needed the drop's row inserted by hand (runbook hub-storage section 8); with
+    it the run ends where `RECORDED_ONLY` ends."""
+    production(hub_db, tmp_path)
+    operator_step(hub_db)
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert catalog(owner) == NARROWED
+        assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
+        assert recorded_drop(owner) == [("drop_unneeded_archives",)]
 
 
 def test_a_database_that_ran_the_drop_ends_narrowed_with_empty_archives(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -380,6 +399,68 @@ def test_an_incomplete_newer_object_supersedes_nothing(store: Store) -> None:
     store.checkpoint(session, state="uploading")  # live, newer, not complete
     delete(store, older)
     assert archived_objects(store) == {older}
+
+
+def test_an_upload_older_than_a_complete_checkpoint_keeps_its_chunks(store: Store) -> None:
+    """Only a complete checkpoint can be superseded (`r.state = 'complete'`): an upload never committed is no
+    checkpoint, also when a newer complete one of its session exists."""
+    session = store.session()
+    upload = store.checkpoint(session, state="uploading")
+    store.checkpoint(session)
+    delete(store, upload)
+    assert archived_objects(store) == {upload}
+
+
+def test_a_newer_log_supersedes_no_checkpoint(store: Store) -> None:
+    """Only a newer context checkpoint supersedes (`n.kind = 'context'`), live or archived: a log of the same session
+    does not."""
+    session = store.session()
+    live_case = store.checkpoint(session)
+    store.checkpoint(session, kind="log")  # newer, live, complete
+    delete(store, live_case)
+    assert archived_objects(store) == {live_case}
+    other = store.session()
+    archived_case = store.checkpoint(other)
+    log = store.checkpoint(other, kind="log")  # newer, complete, archived first
+    delete(store, log)
+    delete(store, archived_case)
+    assert archived_objects(store) == {live_case, log, archived_case}
+
+
+def plan_nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every node of a JSON plan."""
+    found = [plan]
+    for child in plan.get("Plans", []):
+        found.extend(plan_nodes(child))
+    return found
+
+
+def live_lookups(owner: Connection, query: str) -> list[dict[str, Any]]:
+    """The plan nodes of `query` that read the live `hub.context_object` as the successor `n`, planned with sequential
+    scans disabled: a node that can use an index uses it, one that cannot stays a sequential scan."""
+    with owner.transaction(force_rollback=True):
+        owner.execute("SET LOCAL enable_seqscan = off")
+        row = owner.execute(f"EXPLAIN (FORMAT JSON) {query}").fetchone()
+    assert row is not None
+    nodes = plan_nodes(row[0][0]["Plan"])
+    return [node for node in nodes if node.get("Relation Name") == "context_object" and node.get("Alias") == "n"]
+
+
+def test_a_live_successor_is_found_through_the_task_index(owner: Connection) -> None:
+    """Review 1: the chunk trigger looked up a live successor by `session_id`, which no index of `context_object`
+    starts with, so it read the whole live table once per deleted chunk. With the session's task it is a lookup of
+    `context_object_task (task_id, session_id, id DESC) WHERE state = 'complete'` - in the trigger and in the class
+    `checkpoint-superseded`, which share the predicate."""
+    body = sources(owner)["context_chunk_removed"]
+    condition = body[body.index("IF EXISTS") + len("IF ") : body.index(" THEN")]
+    trigger = "SELECT " + condition.replace("OLD.object_id", "'00000000-0000-7000-8000-000000000001'::uuid")
+    cleanup = f"SELECT 1 FROM hub.context_chunk_removed t WHERE {SUPERSEDED}"
+    for query in (trigger, cleanup):
+        [lookup] = live_lookups(owner, query)
+        assert lookup["Node Type"] in ("Index Scan", "Index Only Scan"), lookup
+        assert lookup["Index Name"] == "context_object_task", lookup
+        assert "task_id = r.task_id" in lookup["Index Cond"], lookup
+        assert "session_id = r.session_id" in lookup["Index Cond"], lookup
 
 
 def test_one_delete_of_a_whole_session_keeps_only_its_newest_checkpoint(store: Store) -> None:

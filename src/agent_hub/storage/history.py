@@ -524,7 +524,7 @@ ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
     {
         "context_chunk": (
             "the chunk of an object that no newer complete context checkpoint of the same session supersedes (live or"
-            " archived): the last checkpoint of each session, logs, uploads and objects without a session; decided at"
+            " archived): the last checkpoint of each session, logs and uploads; decided at"
             " the commit (deferred constraint trigger), the inverse of the class checkpoint-superseded"
         ),
         "metric_sample": (

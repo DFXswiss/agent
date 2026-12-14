@@ -18,7 +18,14 @@
 --   `agent-hub storage-cleanup` (`agent_hub.storage.classes.SUPERSEDED`, #1127), inverted. The trigger becomes a
 --   deferred constraint trigger: the predicate needs the object in `context_object_removed`, so the decision waits
 --   for the commit, when every delete of the transaction is done, whatever the order of the deletes (a chunk deleted
---   before its object) and of the AFTER triggers of a cascade.
+--   before its object) and of the AFTER triggers of a cascade. A live successor is looked up by task, session and ID
+--   through the index `context_object_task (task_id, session_id, id DESC) WHERE state = 'complete'`: the hub writes
+--   an object's `task_id` and `session_id` from the session's own row (`contexts.store.own_session`), and nothing
+--   changes either later, so a session's objects all carry its one task. An archived successor is found through
+--   `context_object_removed_session` below. So each deleted chunk costs two index lookups, not a scan of the live
+--   table. `context_object.session_id` is NOT NULL, so every archived object of a checkpoint has a session.
+--   On DEV and STG a live older checkpoint whose newer one went while the chunk archive was dropped is not archived
+--   later either: the newer one's metadata in `context_object_removed` supersedes it.
 -- - `metric_sample` -> `metric_sample_removed`: a sample unless the rollup of its 5-minute bucket took it in: it counts
 --   for a rollup (`agent_hub.monitoring.rollup.ran`, here on `OLD`) and its `received_at` is at most the new column
 --   `metric_rollup.received_through` of that bucket's rollup, the newest `received_at` the rollup pass took in
@@ -84,10 +91,10 @@ CREATE OR REPLACE FUNCTION hub.context_chunk_removed() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM hub.context_object_removed r WHERE r.id = OLD.object_id AND r.kind = 'context'
-      AND r.state = 'complete' AND r.session_id IS NOT NULL
+      AND r.state = 'complete'
       AND NOT EXISTS (SELECT 1 FROM hub.context_object o WHERE o.id = r.id)
-      AND (EXISTS (SELECT 1 FROM hub.context_object n WHERE n.session_id = r.session_id AND n.kind = 'context'
-            AND n.state = 'complete' AND n.id > r.id)
+      AND (EXISTS (SELECT 1 FROM hub.context_object n WHERE n.task_id = r.task_id AND n.session_id = r.session_id
+            AND n.kind = 'context' AND n.state = 'complete' AND n.id > r.id)
         OR EXISTS (SELECT 1 FROM hub.context_object_removed n WHERE n.session_id = r.session_id
             AND n.kind = 'context' AND n.state = 'complete' AND n.id > r.id))) THEN
     RETURN NULL;

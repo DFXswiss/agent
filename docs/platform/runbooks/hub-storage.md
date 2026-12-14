@@ -7,8 +7,11 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
 below bound the **live** tables, what readers load.
 What leaves a live table moves into its archive
-`hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
-`hub.row_history` (migration `20261210092540_row_history`).
+`hub.<table>_removed` (migration `20261210092541_removed_archives`), except what the owner's decision B of 2026-12-14
+names as not needed (migration `20261214164822_narrow_archives`, `agent_hub.storage.history.ARCHIVED_WHEN` and
+`NOT_ARCHIVED`): the chunks of a checkpoint a newer complete checkpoint of its session supersedes, outbox receipts,
+request nonces and raw samples the rollup of their bucket took in are deleted without a copy.
+Every other delete or overwrite is kept in `hub.row_history` (migration `20261210092540_row_history`).
 The database therefore grows; section 6 says how to size the disk.
 
 ## 1. What bounds what
@@ -17,7 +20,7 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: the transcript (without Claude Code's `file-history`) and a git reference, no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; checkpoints sealed before still hold what git did not hold and stay until a newer one of their task replaces them, E-66); at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each;
     `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`)
   - Where: the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum
-  - What is kept: `context_object_removed`, `context_chunk_removed`
+  - What is kept: `context_object_removed` (every removed object); `context_chunk_removed` the chunks of the last checkpoint of each session, not those of a checkpoint a newer complete checkpoint of its session supersedes (decision B)
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: no new log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12: the hub takes no object of kind `log`), so `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing;
     the logs stored before go a closed task's `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days after it closed
@@ -35,11 +38,15 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Outbox receipts
   - Bound of the live table: an hour, below the device's position
   - Where: job `outbox.prune_receipts` (10 min)
-  - What is kept: `outbox_receipt_removed`
+  - What is kept: nothing since decision B (no copy trigger); `outbox_receipt_removed` holds the receipts archived before
+- Data: Request nonces
+  - Bound of the live table: 600 s (the replay window)
+  - Where: job `request_nonce.purge` and every insert
+  - What is kept: nothing since decision B (no copy trigger); `request_nonce_removed` holds the nonces archived before
 - Data: Raw metric samples
   - Bound of the live table: 7 hours (rollups 90 days)
   - Where: the rollup pass (5 min)
-  - What is kept: `metric_sample_removed`, `metric_rollup_removed`
+  - What is kept: `metric_sample_removed` the samples no rollup took in (a work VM that did not run, a sample received after its rollup's `received_through`, a bucket without a rollup or with one written before that column), for 90 days (class `sample-unrolled-expired`); `metric_rollup_removed` every rollup
 - Data: Every other table
   - Bound of the live table: its named bound
   - Where: `agent_hub.storage.bounds`, checked by `test_bounds.py`
@@ -105,8 +112,9 @@ The archive classes follow the owner's decision of 2026-12-14, which replaces th
 Delete: checkpoint chunks superseded within the same session, outbox receipts including `dfx_key_state`, request
 nonces, metric samples that have a rollup.
 Keep: the last checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days.
-Pull request #1182 (task 01a2739a) retired the drop and restored the archives (`20261214151831_restore_archives`); a
-later pull request of that task writes the rule for the rows the hub archives from now on.
+Pull request #1182 (task 01a2739a) retired the drop and restored the archives (`20261214151831_restore_archives`);
+migration `20261214164822_narrow_archives` applies the same rule to the rows the hub removes from then on: they are
+not copied into the archives (section 1).
 The classes here clean the rows that already sit in the archives, by hand, after the owner's dry-run decision.
 An archive class works on whichever schema the hub has: where a table it reads does not exist (a hub on which the
 drop ran before `20261214151831_restore_archives`), it reports 0 rows and its line names the missing table
@@ -125,9 +133,12 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 - `nonce-archive` (`request_nonce_removed`): every archived request nonce; the replay check reads only the live table.
 - `sample-archive` (`metric_sample_removed`): archived raw samples that the rollup of their 5-minute bucket took in: the
   rollup exists (live, or archived where `metric_rollup_removed` exists), the sample counts for a rollup (a stopped work
-  VM's does not) and arrived within 6 h of the bucket's start (the rollup is recomputed for 7 h).
-- `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in, taken more than 90 days
-  ago.
+  VM's does not) and was received no later than the rollup's `received_through` (the newest receipt the rollup pass
+  took in, migration `20261214164822_narrow_archives`).
+  A rollup written before that column has none and counts as not known: its samples are not in this class.
+- `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in as `sample-archive` knows
+  it, taken more than 90 days ago - so the archived samples whose rollup predates `received_through` stay up to 90
+  days.
   The owner's "metric samples without a rollup for 90 days" is read as a retention: such a sample is kept 90 days,
   then it goes.
 - `history-queue-jitter` (`row_history`): versions of `device_vm_queue` that changed only the entries' `since`, by less
@@ -268,8 +279,9 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   `context_chunk_removed` since 2026-12-10 - does not apply while that archive is dropped.
   No daily figure of `event`, `audit` and `row_history` is measured yet; 2 GiB a day is about 3 % of the database a
   day, far above what these tables took at their sizes of 2026-12-14, and a day above it means a table lost its bound.
-  With the archives that #1182 restored, the narrower rule of a later pull request of task 01a2739a decides what they
-  take from then on: measure again after that release (the `growth` line names each archive that exists).
+  With the archives that #1182 restored, `20261214164822_narrow_archives` decides what they take from then on (section
+  1): receipts and nonces nothing, the chunks of the last checkpoint of each session and the samples no rollup took in
+  an amount not measured yet - measure it after that release (the `growth` line names each archive that exists).
   Replace it by the measurement within the first two weeks after the release: the line `growth` of
   `storage-cleanup --measure` gives the rows and bytes each keep table took per day of the last 14 days, and
   `agent_hub_table_bytes` the day's growth of `event` and `audit`; set the threshold (`agent-platform.yaml`, refId C)
@@ -290,11 +302,15 @@ and one per 600 s of work within a turn, counted from the prompt that opens the 
 `session.context_saved` rows of one session seconds apart at every turn's end mean a runner of a release before 2026-12-14); in `row_history` up to 2.9 MB a day per session that makes requests
 all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
 115 MB per device whose full VM start queue changes at every 15 s sample, about 0.06-0.1 MB per subscription for the
-quota readings and from day 90 about 0.09 MB per subscription for the samples; about 0.2 KB per signed request in
-`request_nonce_removed` (moved 600 s after the request, kept for ever, exported with the owner of its key).
+quota readings and from day 90 about 0.09 MB per subscription for the samples.
+Since decision B (`20261214164822_narrow_archives`) receipts and nonces add nothing: their copy triggers are gone, and
+`outbox_receipt_removed` and `request_nonce_removed` keep only the rows archived before (about 0.2 KB per signed
+request until then, exported with the owner of its key) until the classes `receipt-archive` and `nonce-archive`
+remove them; the raw samples add only those no rollup took in, and the checkpoint archive only the chunks of the last
+checkpoint of each session, of logs and uploads.
 The repository names no
-count of signed requests, sessions, devices or subscriptions: measure them (the nonces of a day:
-`SELECT count(*) FROM hub.request_nonce_removed WHERE removed_at > now() - interval '1 day';` once the archive exists).
+count of signed requests, sessions, devices or subscriptions: measure them (the signed requests of the last 600 s:
+`SELECT count(*) FROM hub.request_nonce;`, the live replay window).
 
 Before deploying E-66:
 
