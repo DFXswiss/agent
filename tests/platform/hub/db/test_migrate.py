@@ -374,6 +374,26 @@ def test_every_piece_of_an_accepted_file_is_a_complete_statement(migrated_db: Hu
     assert _index(migrated_db, "principal_kind_split") is None  # created, then dropped by the last piece
 
 
+def test_compose_sends_each_piece_of_a_file_outside_a_transaction_as_written(hub_db: HubDatabase) -> None:
+    """`compose` (develop's, which binds only `{database}` and `{writer}` and keeps every other brace) on the pieces of
+    `statements`: the allow-list of a statement holds no brace, so no piece holds a placeholder, a doubled brace or a
+    quantifier, and the text sent is the piece's text. A brace is taken only in a comment line, which no piece keeps."""
+    commented = _outside("-- transaction: none\n-- {writer} {{x}} {0,15}\n" + ACCEPTED.split("\n", 1)[1])
+    files = [next(item for item in PACKAGE if item.name == "routing_indexes"), _outside(ACCEPTED), commented]
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        for migration in files:
+            parts = migrate.statements(migration)
+            assert parts
+            for part in parts:
+                assert "{" not in part.text
+                assert "}" not in part.text
+                assert migrate.compose(part, hub_db.name, hub_db.writer_role).as_string(owner) == part.text
+    for brace in ("{writer}", "{{0}}", "'a{0,15}'", "{0,15}"):
+        statement = f"CREATE INDEX CONCURRENTLY a ON hub.principal (id) WHERE kind = {brace};\n"
+        with pytest.raises(ValueError, match="character"):
+            migrate.statements(_outside(f"-- transaction: none\n{statement}"))
+
+
 def test_a_file_outside_a_transaction_that_cannot_be_split_fails_step_files(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
