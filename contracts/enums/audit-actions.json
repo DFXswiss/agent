@@ -486,6 +486,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.assignee",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },
