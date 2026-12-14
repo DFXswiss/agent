@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -454,6 +455,24 @@ def test_a_secondary_limit_ends_the_pass_and_keeps_the_queue(scene: Scene) -> No
     count = len(scene.github.queries)
     scene.run(30)
     assert scene.operations()[count:] == ["reconcile", "reconcile", "pull", "pull"]
+
+
+def test_a_hostile_review_comment_does_not_stop_the_reader(scene: Scene) -> None:
+    """Review 2 of #1166 on 114ae85a: a comment whose review block holds an integer beyond Python's digit limit made
+    `write_pull` raise on every pass, so the pull requests behind it were never stored. It is an invalid review now."""
+    huge = re.sub(r'"defects"\s*:\s*\d+', '"defects":' + "1" * 5000, review(1), count=1)
+    assert huge != review(1)
+    scene.github.repos[NAME].pulls[11].comments = [comment(102, huge)]
+    scene.run()
+    assert scene.reader.queue.stats()["waiting"] == 0
+    assert scene.one(
+        "SELECT count(*) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.full_name = %s", NAME
+    ) == (len(scene.github.repos[NAME].pulls),)
+    assert scene.one(
+        "SELECT review1_result FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        " WHERE r.full_name = %s AND p.number = 11",
+        NAME,
+    ) == ("invalid",)
 
 
 def test_a_failed_write_leaves_the_queue_whole(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

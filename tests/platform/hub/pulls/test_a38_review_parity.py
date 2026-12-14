@@ -8,6 +8,7 @@ change of the guard's parser that changes one of these answers fails here until 
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,34 @@ def test_the_hub_answers_as_the_guard(path: Path) -> None:
     assert hub.read_comment(body) == guard_answer(body)
     if hub.looks_like_review(body):
         assert hub.declaration_reasons(body) == guard_reasons(body)
+
+
+def hostile(body: str, value: str) -> str:
+    """A review comment whose `defects` holds `value` instead of its number."""
+    changed, count = re.subn(r'"defects"\s*:\s*\d+', lambda _: f'"defects":{value}', body, count=1)
+    assert count == 1
+    return changed
+
+
+@pytest.mark.parametrize(
+    # 20,000 levels stay within GitHub's 65,536 characters of a comment and exceed what the JSON decoder nests.
+    "value",
+    ["1" * 5000, "[" * 20000 + "]" * 20000],
+    ids=["integer-beyond-digit-limit", "nesting-beyond-recursion"],
+)
+def test_a_hostile_block_is_an_invalid_review_never_an_error(value: str) -> None:
+    """Anyone may comment on a core pull request: a block Python's JSON parser refuses with a `ValueError` or a
+    `RecursionError` is an invalid review, so it can never stop the reader (Review 2 of #1166 on 114ae85a)."""
+    body = next(
+        text
+        for text in (path.read_text(encoding="utf-8") for path in BODIES)
+        if (answer := hub.read_comment(text)) is not None and answer.result == "no_defect"
+    )
+    answer = hub.read_comment(hostile(body, value))
+    assert answer is not None
+    assert (answer.head, answer.result, answer.defects) == (None, "invalid", None)
+    with pytest.raises(hub.ReviewError, match="JSON is invalid"):
+        hub.loads_strict('{"defects":' + value + "}")
 
 
 def test_no_body_is_no_review() -> None:

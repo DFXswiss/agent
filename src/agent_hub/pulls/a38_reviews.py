@@ -113,6 +113,10 @@ def loads_strict(text: str) -> Any:
         raise
     except json.JSONDecodeError as exc:
         raise ReviewError(f"JSON is invalid: {exc.msg}") from exc
+    except (ValueError, RecursionError) as exc:
+        # A comment anyone may write: an integer beyond Python's digit limit or a nesting beyond the recursion limit
+        # is an invalid block, never an error of the reader.
+        raise ReviewError(f"JSON is invalid: {type(exc).__name__}") from exc
 
 
 def parse_review_block(body: str) -> dict[str, Any]:
@@ -990,10 +994,12 @@ def read_comment(body: str | None) -> Review | None:
     run = 2 if _lane_ids_of(body) == set(RUNS[1]) else 1
     try:
         payload = parse_review_block(body)
-    except ReviewError:
+        head = _declared_sha(payload)
+        if mixes_report_and_review(body) or declaration_reasons(body):
+            return Review(run, head, "invalid", None)
+        defects = int(payload["defects"])
+    except (ValueError, RecursionError):
+        # `ReviewError` is a `ValueError`. Anyone may comment on a core pull request: whatever the body holds, it is
+        # at most an invalid review.
         return Review(run, None, "invalid", None)
-    head = _declared_sha(payload)
-    if mixes_report_and_review(body) or declaration_reasons(body):
-        return Review(run, head, "invalid", None)
-    defects = int(payload["defects"])
     return Review(run, head, "defects" if defects > 0 else "no_defect", defects)
