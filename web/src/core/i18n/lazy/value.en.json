@@ -118,7 +118,7 @@
   "settings.failed": "The stored prices and tiers could not be read: {reason}",
   "settings.reload": "Reload",
   "subscription.pool": "Operator pool",
-  "subscription.former": "Former member or removed record",
+  "subscription.no-member": "No active member of the organization",
   "prices.title": "Monthly price per tier",
   "prices.intro": "The price of one subscription of the tier for 30 days, in US dollars. A saved price applies from now on, and before the first price of a tier also to the past. An empty field means no price.",
   "prices.placeholder": "No price",

@@ -361,7 +361,7 @@ def test_settings_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User,
         SCHEMAS.validate("api/org-costs-value-settings-put.request.json", route.bodies[0])
         assert shown["written"] == answer["written"]
         assert len(shown["prices"]) == len(answer["prices"])
-        # a former member, the operator's pool or a record that is gone: no owner, no name
+        # an owner who is no active member of the organization or a record that is gone: no owner, no name
         added = ("label", "owner_name", "set_by_name")
         assert [{k: v for k, v in r.items() if k not in added} for r in shown["assignments"]] == answer["assignments"]
         assert all(row["owner_name"] is None for row in shown["assignments"])

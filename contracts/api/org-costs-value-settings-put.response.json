@@ -99,7 +99,7 @@
                 "type": "null"
               }
             ],
-            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null for the operator's pool, a former member or a record that no longer exists"
+            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null whenever the owner is no active member of the organization or the record no longer exists"
           }
         },
         "required": [

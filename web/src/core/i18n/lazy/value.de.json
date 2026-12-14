@@ -118,7 +118,7 @@
   "settings.failed": "Die gespeicherten Preise und Stufen konnten nicht gelesen werden: {reason}",
   "settings.reload": "Neu laden",
   "subscription.pool": "Pool des Betreibers",
-  "subscription.former": "Ehemaliges Mitglied oder entfernter Eintrag",
+  "subscription.no-member": "Kein aktives Mitglied der Organisation",
   "prices.title": "Monatspreis pro Stufe",
   "prices.intro": "Der Preis eines Abos der Stufe für 30 Tage, in US-Dollar. Ein gespeicherter Preis gilt ab jetzt und vor dem ersten Preis einer Stufe auch für die Vergangenheit. Ein leeres Feld heisst: kein Preis.",
   "prices.placeholder": "Kein Preis",

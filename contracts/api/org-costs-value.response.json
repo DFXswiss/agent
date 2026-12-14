@@ -314,7 +314,7 @@
                 "type": "null"
               }
             ],
-            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null when the owner is no active member: a pool record of an operator who is no member, or a record that only served sessions of the organization, for example of a former member"
+            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null whenever the owner is no active member of the organization (for example an operator whose pool reaches it, or the owner of a record that served its sessions and who never was a member or left)"
           },
           "pool": {
             "type": "boolean",

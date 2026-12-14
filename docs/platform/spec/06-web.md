@@ -4368,7 +4368,7 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   A field that holds no price is marked and stops the save; a refused save names its reason.
   Every other member reads the prices in the table of the tiers and one line says that an admin sets them.
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
-  The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "Former member or removed record" while it has neither.
+  The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
   No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
   Each row also shows its stored tier, when its record was created, its active days, its cost and why it is counted.
   The search filters by that name.

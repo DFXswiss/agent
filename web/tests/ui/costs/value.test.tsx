@@ -816,9 +816,12 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getByTestId('value.loading')).toBeInTheDocument();
   });
 
-  it('names a record without an owner in the organization plainly, and waits for the stored tiers', async () => {
+  it('names a record whose owner is no active member plainly, and waits for the stored tiers', async () => {
+    // also a record that only served the organization's sessions, of an owner who is no active member and whose pool
+    // does not reach the organization now
     const subscriptions = (answerOf().subscriptions as Record<string, unknown>[]).map((row) => ({
       ...row,
+      counted_by: 'served',
       owner_id: null,
       pool: false,
     }));
@@ -828,14 +831,33 @@ describe('the counted subscriptions and their tiers', () => {
       { role: 'admin' },
     );
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
-    expect(screen.getAllByTestId('value.subscription.name.text')[0]).toHaveTextContent(
-      /^Former member or removed record$/,
-    );
+    expect(screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent)).toEqual([
+      'No active member of the organization',
+      'No active member of the organization',
+    ]);
+    expect(screen.getAllByTestId('value.subscription.counted').map((item) => item.textContent)).toEqual([
+      'Served its sessions',
+      'Served its sessions',
+    ]);
     expect(screen.getByTestId('value.settings.loading')).toBeInTheDocument();
     for (const select of screen.getAllByTestId('value.subscription.tier')) {
       expect(select).toBeDisabled();
       expect(select).toHaveValue('');
     }
+  });
+
+  it('names such a record in German', async () => {
+    const [first, ...rest] = answerOf().subscriptions as Record<string, unknown>[];
+    const subscriptions = [{ ...first, counted_by: 'served', owner_id: null, pool: false }, ...rest];
+    open(
+      PAGE,
+      hub(() => answerOf({ subscriptions })),
+      { role: 'admin', locale: 'de' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.name.text')[0]).toHaveTextContent(
+      /^Kein aktives Mitglied der Organisation$/,
+    );
   });
 });
 

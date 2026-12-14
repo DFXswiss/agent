@@ -318,7 +318,7 @@ export const tierName = (t: (key: string) => string, tier: Tier | null): string 
   t(tier === null ? 'value.tier.none' : `value.tier.${tier}`);
 
 /** A subscription for an admin: its owner by the organization's member list, the operator's pool, or the plain
- *  wording of a record without an owner in the organization (a former member or a removed record). No part of its ID
+ *  wording of a record whose owner is no active member of the organization (`owner_id` null). No part of its ID
  *  is shown (C9, ADR-796): the row's tier and the creation of its record tell two of one owner apart, and
  *  `NameWithId` hands out the ID on request. */
 export function useSubscriptionLabel(org: string): (row: ValueSubscription) => string {
@@ -326,7 +326,7 @@ export function useSubscriptionLabel(org: string): (row: ValueSubscription) => s
   const person = usePersonName(org);
   return (row) => {
     if (row.pool) return t('value.subscription.pool');
-    if (row.ownerId === null) return t('value.subscription.former');
+    if (row.ownerId === null) return t('value.subscription.no-member');
     return person(row.ownerId);
   };
 }
