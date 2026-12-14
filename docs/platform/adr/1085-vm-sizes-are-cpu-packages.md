@@ -8,7 +8,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 - Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.065 USD per package and hour is added but not put in force.
-  The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page, which presents parallelism as the main advantage and shows the 12 offers with cores, RAM, disk and price (from 0.065 USD per hour), although billing is still off.
+  The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page; this pull request adds the public hub route `GET /api/public/vm-offers` with the offers, their prices and the cost calculation, and a separate pull request builds the page, which sells autonomous agents in high numbers.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -23,6 +23,9 @@ The public page, the same day: „bitte auch die agent.dfx.swiss page so ergänz
 On the sentence „Das Verkaufsargument ist Parallelität, nicht der Preis.
 Auf einem Laptop laufen eine Handvoll Agenten, auf der Plattform Dutzende gleichzeitig und rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
 Wer so arbeiten will, hat lokal keine Alternative.“ the owner wrote: „das hast du korrekt erkannt! wichtig: stell sicher dass agent.dfx.swiss auf der website exakt das als vorteil verkauft und präsentiert“; and: „das können wir im marketing nutzen! bereits ab 0.065 USD pro Stunde nutzbar, im sekundentakt abgerechnet“ (D14).
+On the calculator: „wir sollten auf der webiste auch einen kleinen rechner haben wo man auswählen kann wieviel ram ein agent braucht und dann kann man sich ausrechnen was es kostet welche anzahl von ki agenten autonom laufen zu lassen. wichtig: wir vermarkten vor allem autonome agenten die man in hoher stückzahl laufen lassen kann“ (D14).
+On what the page sells (verbatim in [E-83](../KONZEPT.md#e-83)): AI agents in the cloud that can use a whole Mac mini, rented as a Mac mini, or request an Ubuntu VM, so they work autonomously with the environment they need and scale beyond local hardware (D14):
+„Es geht hier darum, Agenten einfach laufen lassen zu können in hoher Zahl mit hoher Zuverlässigkeit, die alles besitzen, was sie brauchen, um arbeiten zu können.“
 
 What was built before this decision:
 
@@ -140,7 +143,7 @@ Origin of 0.065 USD, the owner's rule: the purchase of one device plus its elect
 - Package-hours a year at 25 % utilisation: 12 packages × 8'760 h × 0.25 = 26'280.
 - Price: 1'700.89 / 26'280 = 0.0647 USD, rounded up to 0.065 USD so the income is not below the cost.
 
-Reason: the owner's order quoted in the context; the dedicated Mac ([ADR-325](325-dedicated-mac.md)) is no Lima VM and keeps its price.
+Reason: the owner's order quoted in the context; the dedicated Mac ([ADR-325](325-dedicated-mac.md)) is no Lima VM and keeps the 1.44 USD per hour of the former `default` for billing only; its price is not decided (D14).
 
 ### D12 - No feature switch
 
@@ -159,17 +162,29 @@ The database changes in two migrations, named in the pull request with their ste
 
 Reason: a record must say what was handed out in the unit that is billed; history is not rewritten ([E-66](../KONZEPT.md#e-66)).
 
-### D14 - One catalogue, shown on the public page
+### D14 - One catalogue, one public route, the page in its own pull request
 
 `contracts/vm/packages.json` is the single source of the 12 packages: for each N its cores, `memory_mib` and `disk_gib` (D3).
 Hub, runner, CLI, web and the public page read it; no other place keeps its own list or table of the sizes.
-The public page agent.dfx.swiss shows the 12 offers and, for each, what one gets: CPU cores, RAM and disk.
-It presents parallelism as the main advantage: many agents at once, around the clock, steerable from the phone and visible to the team.
-It shows the price from 0.065 USD per hour and the price of each of the 12 offers, from the single sources `contracts/vm/packages.json` and the price list `docs/platform/billing/price-list-2026-12-14.json` (D11); no price is written into the page itself.
-It states the granularity of billing as it is really built.
+
+This pull request adds the public hub route `GET /api/public/vm-offers`, without sign-in.
+It answers the 12 offers with cores, RAM, disk and price per hour from the catalogue and the price list `docs/platform/billing/price-list-2026-12-14.json` (D11), and the cost calculation of the page's calculator: from the RAM one agent needs and the number of agents, the packages and their cost.
+The hub computes that result, not the page ([E-58](../KONZEPT.md#e-58)).
+
+The public page agent.dfx.swiss is built in a separate pull request; it reads only that route.
+What it must present (rule E-83 point 8):
+
+- above all autonomous AI agents that run in high numbers with high reliability, each with everything it needs: an Ubuntu VM on request, a whole Mac mini as a dedicated Mac ([ADR-325](325-dedicated-mac.md)), scalable beyond local hardware;
+- parallelism as the main advantage: many agents at once, around the clock, steerable from the phone and visible to the team;
+- the 12 offers with cores, RAM, disk and price, from 0.065 USD per hour;
+- the calculator;
+- the granularity of billing as it is really built.
+
 So the page advertises a price while billing is still off and no price list is in force; switching billing on stays a separate decision of the owner.
-This replaces the first version of this decision, under which the page showed no price.
-Reason: the owner's orders to show the 12 offers, to sell exactly parallelism as the advantage and to use the price from 0.065 USD per hour in marketing; one catalogue and one price list keep the page, the refusal sentence of D2, what a device creates and what is charged from ever differing.
+The price of the whole Mac mini is not decided by the owner: the list of 2026-12-14 keeps the 1.44 USD per hour of the former `default` for billing only, and neither the route nor the page shows a Mac price unless the owner decides one.
+This replaces the earlier versions of this decision (first no price on the page, then the page inside this pull request).
+Reason: the owner's orders to show the 12 offers, to sell parallelism and autonomous agents in high numbers, to use the price from 0.065 USD per hour in marketing and to offer a calculator;
+one catalogue and one price list keep the route, the page, the refusal sentence of D2, what a device creates and what is charged from ever differing, and the separate page pull request keeps this one to the sizes.
 
 ## Running VMs
 
@@ -199,6 +214,8 @@ The guest tools change with the runner, because the guest is part of the runner'
 ## What stays open
 
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
+- The price of renting a whole Mac mini: a decision of the owner (D14).
+- The public page itself: a separate pull request (D14).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
 - Overbooking: not ordered (for the disk it is excluded by D3).

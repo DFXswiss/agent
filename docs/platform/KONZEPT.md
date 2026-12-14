@@ -3544,14 +3544,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Strom eines Jahres: 613.2 kWh (70 W höchste Leistungsaufnahme, durchgehend) zu 26.5 Rp./kWh (Median der Haushalte 2027 der ElCom) = CHF 162.50 = USD 189.12.
      Zusammen USD 1'700.89.
      Bei 25 % Auslastung sind das 12 Pakete × 8'760 h × 0.25 = 26'280 Paketstunden im Jahr; 1'700.89 / 26'280 = 0.0647 USD, aufgerundet auf 0.065 USD, damit die Einnahmen nicht unter den Kosten liegen.
-  8. **Die öffentliche Seite zeigt die 12 Angebote.**
-     Die Seite agent.dfx.swiss zeigt die 12 Angebote und je Angebot, was man bekommt: CPU-Kerne, RAM und Festplatte.
-     Ihre einzige Quelle ist der Katalog `contracts/vm/packages.json`, derselbe für Hub, Runner, CLI, Web und Seite; keine Stelle hält eine eigene Liste der Grössen.
-     Als wichtigsten Vorteil präsentiert die Seite die Parallelität: viele Agenten gleichzeitig, rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
-     Sie zeigt den Preis ab 0,065 USD pro Stunde und den Preis jedes der 12 Angebote, aus den einzigen Quellen `contracts/vm/packages.json` und der Preisliste `docs/platform/billing/price-list-2026-12-14.json`.
-     Wie fein abgerechnet wird, nennt sie so, wie es tatsächlich gebaut ist.
+  8. **Die öffentliche Seite verkauft autonome Agenten in hoher Zahl.**
+     Die Seite agent.dfx.swiss verkauft vor allem autonome KI-Agenten, die in hoher Zahl und mit hoher Zuverlässigkeit laufen und alles haben, was sie zum Arbeiten brauchen: eine Ubuntu-VM auf Anforderung, einen ganzen Mac Mini als dedizierten Mac, skalierbar über die Hardware hinaus, die man lokal hätte.
+     Als wichtigsten Vorteil präsentiert sie die Parallelität: viele Agenten gleichzeitig, rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
+     Sie zeigt die 12 Angebote und je Angebot, was man bekommt (CPU-Kerne, RAM, Festplatte) und was es kostet, ab 0,065 USD pro Stunde.
+     Ein kleiner Rechner nimmt den RAM je Agent und die Anzahl Agenten und zeigt die nötigen Pakete und ihre Kosten; das Ergebnis rechnet der Hub ([E-58](#e-58)), nicht die Seite.
+     Grössen und Preise kommen nur aus dem Katalog `contracts/vm/packages.json` (derselbe für Hub, Runner, CLI, Web und Seite; keine Stelle hält eine eigene Liste) und der Preisliste vom 2026-12-14.
+     Wie fein abgerechnet wird, nennt die Seite so, wie es tatsächlich gebaut ist.
      Damit wirbt die Seite mit einem Preis, obwohl die Abrechnung noch ausgeschaltet und keine Preisliste in Kraft ist; das Einschalten der Abrechnung bleibt ein eigener Entscheid des Auftraggebers.
-     Das ersetzt die frühere Fassung dieses Punkts, nach der die Seite keinen Preis zeigte.
+     Den Preis des ganzen Mac Mini hat der Auftraggeber nicht entschieden: Die Preisliste vom 2026-12-14 behält dafür nur zur Abrechnung die 1,44 USD pro Stunde des früheren `default`, und die Seite zeigt keinen Mac-Preis, solange er nicht entscheidet.
+     Das ersetzt die früheren Fassungen dieses Punkts.
 - **Wortlaut:** „geld verdienen wir mit der vermietung von LIM VM Kapazität“ – „der zentrale Hub Koordinator ist kostenlos“ –
   „wir könnnten ram und cpu fix koppeln“ –
   „ok, nehmen wir an das grösste packet das wir verkaufen ist 12 Kern, 24 GB RAM, aber wenn wir mehrere Kunden haben dann überbuchen wir leicht“ –
@@ -3566,14 +3568,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Auf einem Laptop laufen eine Handvoll Agenten, auf der Plattform Dutzende gleichzeitig und rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
   Wer so arbeiten will, hat lokal keine Alternative.“: „das hast du korrekt erkannt! wichtig: stell sicher dass agent.dfx.swiss auf der website exakt das als vorteil verkauft und präsentiert“ –
   „das können wir im marketing nutzen! bereits ab 0.065 USD pro Stunde nutzbar, im sekundentakt abgerechnet“ –
+  „wir sollten auf der webiste auch einen kleinen rechner haben wo man auswählen kann wieviel ram ein agent braucht und dann kann man sich ausrechnen was es kostet welche anzahl von ki agenten autonom laufen zu lassen. wichtig: wir vermarkten vor allem autonome agenten die man in hoher stückzahl laufen lassen kann“ –
+  „Unsere KI-Agenten in der Cloud haben die Möglichkeit, auf einen vollwertigen Mac Mini zuzugreifen.
+  Das ist auch ein Angebot von uns, dass wir das gesamte Mac Mini als Mac Mini vermieten.
+  Dann kann ein KI-Agent alles machen, was man so auf einem Mac Mini machen kann.
+  Oder er kann eine Ubuntu Virtual Machine anfordern und kann dort alles machen, was man auf einer Ubuntu-Maschine machen kann.
+  Das gibt einem die Möglichkeit, dass der KI-Agent sehr autonom, eigenständig, effektiv arbeiten kann, weil er auch über die Umgebung verfügt, die er braucht, um arbeiten zu können.
+  Und das Ganze halt skalierbar, also man hat nicht die Begrenzung auf die Hardware, die man sonst lokal zur Verfügung hätte.
+  Und das müssen wir so verkaufen, das müssen wir so vermarkten auf der Webseite.
+  Es geht hier darum, Agenten einfach laufen lassen zu können in hoher Zahl mit hoher Zuverlässigkeit, die alles besitzen, was sie brauchen, um arbeiten zu können.“ –
   zu den Einzelheiten der Umsetzung: „eigenständig arbeiten und selber entscheiden“
 - **Bezug:** **Ändert** [E-79](#e-79) Punkt 1: Der Kunde wählt Kerne und RAM nicht mehr unabhängig voneinander, sondern nur die Anzahl Pakete; die Punkte 2 bis 4 von E-79 bleiben, und die grösste Grösse erfüllt Punkt 2.
   Zu E-79 Punkt 5 (Preis je Kern nach Chip-Generation): Der Paketpreis ist vorerst für jede Generation gleich; ein Preis je Generation bleibt offen.
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46); hält [E-78](#e-78) (der Hub entscheidet die Grösse, das Gerät führt aus).
   Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)) ist keine Lima-VM und kein Paket.
 - **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: der Katalog `contracts/vm/packages.json`, die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen,
-  die 12 Angebote auf der öffentlichen Seite, die Kerne der Session-VM je Workgroup und die Preisliste vom 2026-12-14 (nicht in Kraft).
-  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /api/public/vm-offers` mit den 12 Angeboten, ihren Preisen und dem Rechner.
+  Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
+  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers) und der Preis des ganzen Mac Mini (Entscheid des Auftraggebers); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4021,8 +4033,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-79](#e-79), [E-83](#e-83) Mindesthardware und Preis
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine der 12 Paketgrössen, jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
-    Die Preisliste vom 2026-12-14 (0,065 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5)
-  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers
+    Die Preisliste vom 2026-12-14 (0,065 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5).
+    Den Preis des ganzen Mac Mini hat der Auftraggeber nicht entschieden; die Preisliste behält dafür nur zur Abrechnung 1,44 USD pro Stunde, und die öffentliche Seite zeigt keinen Mac-Preis (E-83 Punkt 8)
+  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation und Preis des Mac Mini: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt
