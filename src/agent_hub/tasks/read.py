@@ -24,7 +24,9 @@
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
   backfill has not derived one; the state of its agent on the web client's tab "Details"), `model_switch`, the task's
   newest model switch (`model_switch`, null without one), and `usage`, the task totals of the chat's usage strip
-  (`agent_hub.consumption.totals.usage_totals`, over every session of the task).
+  (`agent_hub.consumption.totals.usage_totals`, over every session of the task). `urgency_hold(task)` is the open hold
+  of the task's main session by the urgency rule (ADR-1148 section 7 point 2), which the route adds while the switch
+  `urgency_quota_pause` is on.
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
@@ -409,6 +411,17 @@ def model_switch(connection: Connection, task: UUID) -> dict[str, Any] | None:
         return None
     at, session, detail = found
     return {"at": rows.as_json(at), "session_id": rows.as_json(session), **{key: detail[key] for key in SWITCH_FIELDS}}
+
+
+def urgency_hold(
+    connection: Connection, task: UUID, now: datetime, platform: PlatformState | None
+) -> dict[str, Any] | None:
+    """`urgency_hold` of `GET /v1/tasks/{task}` (ADR-1148 section 7 point 2): the open hold of a live session of the
+    task with the organization's figure now (`agent_hub.urgency.store.task_hold`, read from the database at the
+    request), null without one. The route asks only while the switch `urgency_quota_pause` is on."""
+    from agent_hub.urgency import store as urgency  # noqa: PLC0415 - the urgency area derives tasks through this area
+
+    return urgency.task_hold(connection, task, now, platform)
 
 
 def get_task(connection: Connection, task: UUID) -> dict[str, Any]:

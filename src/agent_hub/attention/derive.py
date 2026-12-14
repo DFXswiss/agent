@@ -4,13 +4,23 @@
 
 1. task `closed` → `done/closed`;
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
-2a. the main session is live (not `stopped`/`failed`) and waits for model quota - a wait time set (a `suspended`
-   transition with `model_quota_exhausted` or the item `session_wait`, any live state including the start chain) or
-   `suspended` with that reason → `needs_decision/quota_choice` (ref: the session) when DFX access would be available
-   (`dfx_choice`), the task has no consent yet and the org's credit is not exhausted, else `blocked/quota_wait` (ref:
-   the session; before 2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In
-   progress"); both carry the session's `wait_until`. A cleared wait gives the other rules back. The runner waits only
-   while no access the session may use is usable (`agent_runner.model.operator`);
+2a. the main session is live (not `stopped`/`failed`) and waits:
+   a. it is held by the urgency rule (ADR-1148 section 7: an open row of `hub.urgency_hold`, read only while the
+      switch `urgency_quota_pause` is on, `Inputs.main_held`) → `needs_decision/credit_empty` (ref: the session) while
+      the org's credit is exhausted (credit first, ADR-081 section 4 point 6), else `blocked/urgency_hold` (ref: the
+      session); neither carries `wait_until` - the `until` of a held order is the hub's next look, no time the task
+      continues. The hold comes before the quota wait of b: the hub writes the wait of a held order into the session
+      (`wait_until`) and the runner suspends it with `model_quota_exhausted`, and a wait of the session's own ends the
+      hold (cause `quota_wait`), so a quota wait that is shown is never the hold's;
+   b. otherwise it waits for model quota - a wait time set (a `suspended` transition with `model_quota_exhausted` or
+      the item `session_wait`, any live state including the start chain) or `suspended` with that reason →
+      `needs_decision/quota_choice` (ref: the session) when DFX access would be available (`dfx_choice`), the task has
+      no consent yet and the org's credit is not exhausted, else `blocked/quota_wait` (ref: the session; before
+      2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In progress"); both carry the
+      session's `wait_until`. A cleared wait gives the other rules back. The runner waits while no access the session
+      may use is usable (`agent_runner.model.operator`) or while the hub orders a wait although one is (the urgency
+      rule of a, ADR-1148 section 4); a quota wait keeps its record also while the credit is used up (ADR-1148
+      section 10 point 1);
 3. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`) is
    a. a `human.question` / `human.approval` that `succeeded` (`QUESTION_TYPES`) → `needs_decision/question` /
       `needs_decision/approval`, or
@@ -54,7 +64,8 @@ The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 sec
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull request waits for the merge), `decision` (another
 decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked` record: somebody must
-push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the card's "Paused"),
+push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the card's "Paused";
+`blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is low, ADR-1148),
 `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`:
 nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview
 and the tools count the same tasks.
@@ -107,6 +118,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "quota_wait",
                 "skills_unavailable",
                 "conflict_untold",
+                "urgency_hold",
             ),
         ),
         WORKING: (
@@ -215,6 +227,11 @@ ENDED = frozenset({"stopped", "failed"})
 QUOTA_CHOICE: Outcome = (NEEDS_DECISION, "quota_choice")
 QUOTA_WAIT: Outcome = (BLOCKED, "quota_wait")
 """No agent works while the main session waits for model quota: never "In progress" (2026-12-01)."""
+URGENCY_HOLD: Outcome = (BLOCKED, "urgency_hold")
+"""Rule 2a a (ADR-1148 section 7): the urgency rule holds the main session while the free subscription quota of its
+organization is below the threshold of the task's urgency; it continues by itself or when the urgency is raised."""
+CREDIT_EMPTY: Outcome = (NEEDS_DECISION, "credit_empty")
+"""Rule 2a a: a held task whose organization's credit is used up shows the credit first (ADR-081 section 4 point 6)."""
 GITHUB_WAIT: Outcome = (WORKING, "github_wait")
 """An operation of the task waits for the GitHub account's quota and goes on by itself at `wait_until` (HOT-52)."""
 MODEL_RETRY: Outcome = (WORKING, "model_retry")
@@ -248,7 +265,7 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
-        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1],)),
+        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1], URGENCY_HOLD[1])),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
         SITUATION_WORKING: (WORKING, None),
@@ -275,7 +292,7 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
-        BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", "": "failed"}),
+        BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", "": "failed"}),
         DONE: MappingProxyType({CLOSED: "closed", UNSTARTED: "none", "": "result"}),
         # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well
         WORKING: MappingProxyType(
@@ -287,7 +304,8 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
 other reason of the category. The words are `working` (an agent works, also while an action of it runs or waits for
 the GitHub quota, or its helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
 or decide), `merge` (its pull request waits for the merge), `assigned` (it waits for its person), `starting` (it waits
-for a computer or starts), `failed` (stuck), `paused` (it waits for model quota), `closed` and `none` (nobody started an
+for a computer or starts), `failed` (stuck), `paused` (it waits for model quota, or the urgency rule holds it), `closed`
+and `none` (nobody started an
 agent on it). Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
@@ -320,6 +338,8 @@ NEXT_ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
         BLOCKED: MappingProxyType(
             {
                 "model_access_missing": "model",
+                # a raised urgency lifts the hold whose threshold the figure then reaches (ADR-1148 section 7 point 5)
+                URGENCY_HOLD[1]: "urgency",
                 # a new attempt (the newest prompt again, a new main session) can help; the runner makes the
                 # replacement of a VM set aside again (HOT-34)
                 **dict.fromkeys(
@@ -331,7 +351,8 @@ NEXT_ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
 )
 """The next step a person may take on a record (ADR-076 section 8): an answer, approve or decline, connect GitHub,
 assign a computer, continue after an empty balance, continue with DFX access (ADR-081 section 5), the model settings,
-"Try again" only where a new attempt can help; nothing for every other record ("Open task" is always offered).
+raise the urgency of a task the urgency rule holds (ADR-1148 section 7), "Try again" only where a new attempt can
+help; nothing for every other record ("Open task" is always offered).
 `blocked/device_failed` offers nothing: the task continues on another device by itself, also one a platform operator
 chose a device for (ADR-087 section 3 as rule E-78 point 6 changes it)."""
 AUTOMATIC = "automatic"
@@ -461,7 +482,9 @@ class Inputs:
     model_consent: bool = False
     """The task's consent to DFX model access (ADR-081 section 5)."""
     credit_exhausted: bool = False
-    """The org's credit is exhausted (read only for a main session waiting for model quota)."""
+    """The org's credit is exhausted (read only for a main session that waits for model quota or is held)."""
+    main_held: bool = False
+    """The main session has an open hold of the urgency rule (ADR-1148; read only while its switch is on)."""
     assigned_to: UUID | None = None
     """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
     github_wait_until: datetime | None = None
@@ -530,15 +553,25 @@ def _scheduling(inputs: Inputs) -> Attention:
     return Attention(*(known or (WORKING, "queued")))
 
 
+def live(main_state: str | None) -> bool:
+    """The task has a main session that did not end (rule 2a)."""
+    return main_state is not None and main_state not in ENDED
+
+
 def waits(main_state: str | None, main_reason: str | None, wait_until: datetime | None) -> bool:
-    """Rule 2a: the main session is live and waits for model quota (module docstring)."""
-    if main_state is None or main_state in ENDED:
+    """Rule 2a b: the main session is live and waits for model quota (module docstring)."""
+    if not live(main_state):
         return False
     return wait_until is not None or (main_state == SUSPENDED and main_reason == MODEL_QUOTA)
 
 
+def _held(inputs: Inputs) -> Attention:
+    """Rule 2a a (module docstring): credit first, else the hold; no `wait_until`."""
+    return _session(CREDIT_EMPTY if inputs.credit_exhausted else URGENCY_HOLD, inputs.main_id)
+
+
 def _quota(inputs: Inputs) -> Attention:
-    """Rule 2a (module docstring)."""
+    """Rule 2a b (module docstring)."""
     if inputs.main_dfx_choice and not inputs.model_consent and not inputs.credit_exhausted:
         return Attention(*QUOTA_CHOICE, "session", inputs.main_id, inputs.main_wait_until)
     return Attention(*QUOTA_WAIT, "session", inputs.main_id, inputs.main_wait_until)
@@ -588,6 +621,8 @@ def derive(inputs: Inputs) -> Attention:
     if inputs.task_state == "failed":
         reason = inputs.main_reason or inputs.task_reason or ""
         return _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
+    if inputs.main_held and live(inputs.main_state):
+        return _held(inputs)
     if waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until):
         return _quota(inputs)
     asked = _last_turn(inputs)

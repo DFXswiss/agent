@@ -14,6 +14,10 @@
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
 
+While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
+`agent_hub.urgency.store.summary_holds`), read in the route's transaction from the database at the request; switched
+off the field is absent and the rule is not asked.
+
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
 under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with kind `claude_subscription`): a
 new record is never primary, and a write of the primary record is `403 forbidden` (it is written through `PUT
@@ -61,7 +65,7 @@ from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.features import WORKSPACE_USAGE
+from agent_hub.features import URGENCY_QUOTA_PAUSE, WORKSPACE_USAGE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import occasions
@@ -71,6 +75,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
 from agent_hub.subscriptions import hours, store, summary, tokens, usage
+from agent_hub.urgency import store as urgency
 from agent_hub.usage import binding
 from agent_hub.usage.polling import central_for, polls_for
 from agent_hub.workgroups.routes import path_id
@@ -270,15 +275,20 @@ async def get_subscriptions_summary(
         "ahead": ahead,
     }
     query = summary.checked(params, now)
+    held = context.config.features.enabled(URGENCY_QUOTA_PAUSE)
 
-    def work(connection: Any) -> summary.Inputs:
+    def work(connection: Any) -> tuple[summary.Inputs, dict[str, Any] | None]:
         platform = platform_state(connection, context.config.platform_root_key)
-        return summary.read(connection, user, query, platform, now)
+        holds = urgency.summary_holds(connection, user, now, platform) if held else None
+        return summary.read(connection, user, query, platform, now), holds
 
     # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, off the
     # event loop
-    inputs = await _in_transaction(context, work)
-    return await _encoded(await asyncio.to_thread(summary.compute, inputs, query, now))
+    inputs, holds = await _in_transaction(context, work)
+    body = await asyncio.to_thread(summary.compute, inputs, query, now)
+    if holds is not None:
+        body["urgency_holds"] = holds
+    return await _encoded(body)
 
 
 @router.get("/v1/subscriptions/{id}", auth="browser", right="user", read_resource="subscription")

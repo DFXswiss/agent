@@ -14,7 +14,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    to the commit, so a transaction never waits for the audit lock while it holds an attention row: the attention row
    adds no cycle to the existing lock order (the order of the task, session and audit locks among the other writers is
    unchanged by this area);
-2. reads the inputs (`read_inputs`) and derives the record (`agent_hub.attention.derive`);
+2. reads the inputs (`read_inputs`; the open hold of the urgency rule, `agent_hub.urgency.store.open_hold`, only while
+   the switch `urgency_quota_pause` is on, ADR-1148) and derives the record (`agent_hub.attention.derive`);
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
@@ -178,12 +179,25 @@ _LAST_TURN = (
 _NO_PROMPT = datetime.fromisoformat("0001-01-01T00:00:00+00:00")
 
 
-def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: datetime) -> bool:
-    """Whether the org's credit is exhausted - read only for a main session waiting for model quota."""
+def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: datetime, *, held: bool) -> bool:
+    """Whether the org's credit is exhausted - read only for a main session that waits for model quota or is held by
+    the urgency rule (`held`, rule 2a)."""
     main_state, main_reason, wait_until, org_id = inputs
-    if not waits(main_state, main_reason, wait_until):
+    if not held and not waits(main_state, main_reason, wait_until):
         return False
     return credit.exhausted(connection, org_id, now)
+
+
+def _held(connection: Connection, main_id: UUID | None) -> bool:
+    """Whether the main session has an open hold of the urgency rule (rule 2a a, which counts it only for a live main
+    session; ADR-1148 section 7) - read only while the switch `urgency_quota_pause` is on: switched off the rule is not
+    asked at all."""
+    from agent_hub.urgency import rule  # noqa: PLC0415 - the urgency area derives tasks through this module
+    from agent_hub.urgency import store as urgency  # noqa: PLC0415 - as above
+
+    if main_id is None or not rule.enabled():
+        return False
+    return urgency.open_hold(connection, main_id) is not None
 
 
 def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> Read:
@@ -212,6 +226,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
             },
         ).fetchall()
         last_turn = tuple(Operation(*operation) for operation in found)
+    held = _held(connection, main_id)
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -226,7 +241,8 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         main_wait_until=wait_until,
         main_dfx_choice=bool(dfx_choice),
         model_consent=bool(consent),
-        credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
+        credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now, held=held),
+        main_held=held,
         assigned_to=assigned_to,
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation goes on by itself at that time anyway

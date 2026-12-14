@@ -81,6 +81,7 @@ BY_RECORD = {
     "blocked/quota_wait": "paused",
     "blocked/skills_unavailable": "failed",
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
+    "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -135,6 +136,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "conflict_untold", None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", None),
+        # it continues by itself, and a raised urgency lifts the hold at once (ADR-1148 section 7 point 5)
+        ("blocked", "urgency_hold", "urgency"),
         # it moves by itself, also with a device chosen by hand (rule E-78 point 6, ADR-087 section 3)
         ("blocked", "device_failed", None),
         ("working", "working", None),

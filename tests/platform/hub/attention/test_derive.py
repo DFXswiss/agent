@@ -273,6 +273,46 @@ def test_a_main_session_waiting_for_model_quota() -> None:
         assert reason in derive.CATEGORIES[category][1]
 
 
+def test_a_main_session_held_by_the_urgency_rule() -> None:
+    """Rule 2a a (ADR-1148 section 7): a held main session is `blocked/urgency_hold` without `wait_until`, before the
+    quota wait its held order makes; the used-up credit is shown first; an ended main session is never held."""
+    until = datetime(2026, 12, 14, 12, 15, tzinfo=UTC)
+    held = Attention("blocked", "urgency_hold", "session", MAIN)
+    credit = Attention("needs_decision", "credit_empty", "session", MAIN)
+    # the wait of a held order: the runner suspends the session with `model_quota_exhausted`, the hub set its wait
+    waiting = {"main_state": "suspended", "main_reason": "model_quota_exhausted", "main_wait_until": until}
+    assert derive.derive(_inputs("idle", **waiting)) == Attention("blocked", "quota_wait", "session", MAIN, until)
+    assert derive.derive(_inputs("idle", main_held=True, **waiting)) == held
+    # never the choice of DFX access: a hold never crosses to it (section 2 point 7)
+    assert derive.derive(_inputs("idle", main_held=True, main_dfx_choice=True, **waiting)) == held
+    # held before the runner carried the order out, and before a question of the last turn
+    asked = [_op("human.question", "succeeded")]
+    assert derive.derive(_inputs("working", main_state="working", main_held=True)) == held
+    assert derive.derive(_inputs("idle", main_state="idle", main_held=True, last_turn=asked)) == held
+    # credit first (ADR-081 section 4 point 6): the hold shows the credit; a quota wait keeps its record (section 10)
+    assert derive.derive(_inputs("idle", main_held=True, credit_exhausted=True, **waiting)) == credit
+    assert derive.derive(_inputs("working", main_state="working", main_held=True, credit_exhausted=True)) == credit
+    assert derive.derive(_inputs("idle", credit_exhausted=True, **waiting)).reason == "quota_wait"
+    # an ended or missing main session is never held; a closed or failed task keeps its record
+    assert derive.derive(_inputs("idle", main_state="stopped", main_held=True)) == Attention("done", "idle")
+    assert derive.derive(_inputs("idle", main_state="failed", main_held=True)) == Attention("done", "idle")
+    assert derive.derive(_inputs("idle", main_id=None, main_held=True)) == Attention("done", "unstarted")
+    assert derive.derive(_inputs("closed", main_state="suspended", main_held=True)) == Attention("done", "closed")
+    assert derive.derive(_inputs("failed", main_state="suspended", main_held=True, main_reason="oom")) == Attention(
+        "blocked", "session_failed", "session", MAIN
+    )
+    assert derive.URGENCY_HOLD[1] in derive.CATEGORIES[derive.URGENCY_HOLD[0]][1]
+    assert derive.CREDIT_EMPTY[1] in derive.CATEGORIES[derive.CREDIT_EMPTY[0]][1]
+    assert derive.served("blocked", "urgency_hold", owner=MAIN, ref_id=MAIN) == {
+        "agent_state": "paused",
+        "since_kind": "paused",
+        "overview": "no_agent",
+        "situation": "paused",
+        "next_action": "urgency",
+        "waits_for": str(MAIN),
+    }
+
+
 def test_an_operation_waiting_for_the_github_quota() -> None:
     """HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself - "In
     progress" with the time; a question of the last turn and the model-quota wait come first."""

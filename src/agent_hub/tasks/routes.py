@@ -13,7 +13,9 @@ E-41): `POST /v1/tasks` with only the `task.meta` captures a task without an age
 changes status, urgency, person and topic (`agent_hub.tasks.fields`, whose fields are an extension point), and the
 task list filters by them. While the feature `work_management` is on (ADR-906 section 11), `GET /v1/tasks/{task}`
 answers the caller's `reader` beside the row and `GET /v1/workgroups/{wg}/tasks` the `readers` of its rows
-(`agent_hub.tasks.reader`).
+(`agent_hub.tasks.reader`). While the feature `urgency_quota_pause` is on (ADR-1148 section 7 point 2),
+`GET /v1/tasks/{task}` also answers `urgency_hold`, the open hold of the task's main session by the urgency rule
+(`read.urgency_hold`, null without one); switched off the field is absent and the rule is not asked.
 `POST /v1/device/pr-outcomes` (`device:session`, HOT-53): the device reports what became of the pull requests its
 sessions opened, and the system books a task whose pull requests all ended as completed (`agent_hub.tasks.completion`).
 Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links` and
@@ -53,12 +55,12 @@ from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
-from agent_hub.features import WORK_MANAGEMENT
+from agent_hub.features import URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs import rights
-from agent_hub.orgs.logs import member_orgs
+from agent_hub.orgs.logs import member_orgs, platform_state
 from agent_hub.placement.service import AUTOMATIC, Requested
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -672,6 +674,9 @@ def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
         body = read.get_task(connection, task)
         if context.config.features.enabled(WORK_MANAGEMENT):
             body["reader"] = reader.readers(connection, user, [task])[0]
+        if context.config.features.enabled(URGENCY_QUOTA_PAUSE):
+            platform = platform_state(connection, context.config.platform_root_key)
+            body["urgency_hold"] = read.urgency_hold(connection, task, context.clock(), platform)
         return body
 
 
