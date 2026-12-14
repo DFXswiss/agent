@@ -10,7 +10,8 @@ pass at a time. A pass:
    evenly over it (the first one at once), and after a throttled time every repository is due at once and read
    before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
-   listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch; it puts every pull request
+   listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
+   it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key); it puts every pull request
    whose state fields differ from the stored ones, and every one the hub holds open that GitHub no longer lists, into
    the dirty queue (`queue.QUEUE`, reason `reconcile`);
 3. reads what the dirty queue holds due: a pull request in full (all pages of its comments and checks), written by
@@ -209,6 +210,7 @@ class Reader:
                 private=page.private,
                 default_branch=page.default_branch,
                 open_issues=int(page.open_issues or 0),
+                one_review_authors=page.guard,
                 now=now,
             )
             for branch in page.branches:
@@ -276,9 +278,10 @@ class Reader:
         assert pull is not None
         whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
         entry = self.entries.get(repo.key)
-        context_of = store.Context(
-            frozenset(() if entry is None else entry.heavy_suites), self.waivers.get(repo.id, ())
-        )
+        # the waiver list this process read last, else the one the database keeps (`hub.core_repo.one_review_authors`,
+        # shared with the webhook hand-off); none read yet: no waiver, two reviews stay required
+        waiver = self.waivers.get(repo.id, repo.one_review_authors or ())
+        context_of = store.Context(frozenset(() if entry is None else entry.heavy_suites), waiver)
         with transaction(context.pool) as connection:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now

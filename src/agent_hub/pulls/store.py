@@ -52,6 +52,9 @@ class Repo:
     reconcile_seconds: int | None
     reader_reset_at: datetime | None
     branches: tuple[str, ...]
+    one_review_authors: tuple[str, ...] | None = None
+    """`one_review_authors` of the repository's `.github/pr-guard.json` as the reader last wrote it; None while it
+    has not read the file."""
 
     @property
     def key(self) -> str:
@@ -63,8 +66,9 @@ def listed(connection: Any) -> list[Repo]:
     """The listed repositories in a stable order (organization, listing, ID) with their listed branches."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.full_name, r.alias, r.default_branch, r.read_error, r.reader, r.reconcile_seconds,"
-        " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}')"
-        " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
+        " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}'),"
+        " r.one_review_authors FROM hub.core_repo r"
+        " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
         " WHERE r.unlisted_at IS NULL GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
     ).fetchall()
     return [
@@ -79,6 +83,7 @@ def listed(connection: Any) -> list[Repo]:
             reconcile_seconds=row[7],
             reader_reset_at=row[8],
             branches=tuple(row[9]),
+            one_review_authors=None if row[10] is None else tuple(row[10]),
         )
         for row in rows
     ]
@@ -111,21 +116,24 @@ def write_repo(
     private: bool,
     default_branch: str | None,
     open_issues: int,
+    one_review_authors: tuple[str, ...] | None,
     now: datetime,
 ) -> bool:
-    """GitHub's facts of a repository after a successful read (its read error cleared); True when an answered value
-    changed."""
+    """GitHub's facts of a repository after a successful read (its read error cleared) and, when the reader read the
+    guard file this time, its `one_review_authors` (an empty list for a missing file or key); True when an answered
+    value changed."""
     before = connection.execute(
-        "SELECT github_id, private, default_branch, open_issues, read_error FROM hub.core_repo"
+        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
         " WHERE id = %s FOR UPDATE",
         (repo.id,),
     ).fetchone()
+    authors = before[5] if one_review_authors is None else list(one_review_authors)
     connection.execute(
         "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
-        " read_error = NULL, read_at = %s WHERE id = %s",
-        (github_id, private, default_branch, open_issues, now, repo.id),
+        " read_error = NULL, one_review_authors = %s, read_at = %s WHERE id = %s",
+        (github_id, private, default_branch, open_issues, authors, now, repo.id),
     )
-    return tuple(before or ()) != (github_id, private, default_branch, open_issues, None)
+    return tuple(before) != (github_id, private, default_branch, open_issues, None, authors)
 
 
 def _write_checks(

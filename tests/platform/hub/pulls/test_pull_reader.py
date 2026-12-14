@@ -512,6 +512,11 @@ def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene
     pull.comments = [comment(102, review(1))]
     scene.run()
     assert scene.pull(11, "merge_ready, review2_count") == (True, 0)
+    # the list is kept for the webhook hand-off; a repository without the file keeps an empty list
+    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == (["dev-one"],)
+    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE alias = 'api'") == (None,)
+    scene.run(30)
+    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = 'dfxswiss/invented-docs'") == ([],)
 
     def guard_reads() -> list[bool]:
         return [
@@ -521,7 +526,7 @@ def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene
         ]
 
     assert guard_reads() == [True]
-    scene.run(60)
+    scene.run(30)
     scene.run(540)
     assert guard_reads() == [True, False, True]
     # an author the file does not name needs Review 2
@@ -529,6 +534,31 @@ def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene
     pull.updated = "2026-11-21T12:20:00Z"
     scene.run(600)
     assert scene.pull(11, "merge_ready, class") == (False, "waiting")
+    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == ([],)
+
+
+def test_a_reader_that_has_not_read_the_guard_file_derives_with_the_stored_list(scene: Scene) -> None:
+    # a new hub process reads a pull request before its first reconciliation of the repository: the list the database
+    # keeps decides the waiver, matched without case
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.author = "dev-one"
+    pull.comments = [comment(102, review(1))]
+    scene.run()
+    repo = scene.repo().id
+    for stored, ready in ((["DEV-ONE"], True), ([], False)):
+        scene.reader.waivers.clear()
+        with scene.writer.transaction():
+            scene.writer.execute("UPDATE hub.core_repo SET one_review_authors = %s WHERE id = %s", (stored, repo))
+        scene.reader.queue.enqueue(Key.pull(repo, 11), "comment")
+        scene.run(3)
+        assert scene.pull(11, "merge_ready") == (ready,)
+    # never read: no waiver
+    scene.reader.waivers.clear()
+    with scene.writer.transaction():
+        scene.writer.execute("UPDATE hub.core_repo SET one_review_authors = NULL WHERE id = %s", (repo,))
+    scene.reader.queue.enqueue(Key.pull(repo, 11), "comment")
+    scene.run(3)
+    assert scene.pull(11, "merge_ready") == (False,)
 
 
 def test_without_the_app_every_repository_is_not_configured(
