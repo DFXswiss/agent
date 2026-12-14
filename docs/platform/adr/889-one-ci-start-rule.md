@@ -265,8 +265,9 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    for a head pushed after the poll's list of pull requests applies once that head is listed; a check that already
    has a run on the head is not started twice (push a new commit to run it again) - except one whose run ended
    `error`, a fault of the platform (amendment of #1061, contracts/changes/CI-RETRY.md): a new command that names it
-   replaces that run by a new one, never a run that ended `failure` or `success`, and a handled command starts
-   nothing again. A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
+   replaces that run by a new one under its next key, also after a restart of the controller (its ledger keeps the
+   key and end of such a run, `ended`, so the runner never joins the old `error`), never a run that ended `failure` or
+   `success`, and a handled command starts nothing again. A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
    the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
    schedule says; a heavy check never does (ADR-902: heavy suites start only by hand), only by a new command.
    A light check the command names runs
@@ -276,7 +277,10 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    (`.../<name>#<n>`), also after a restart of the controller, whose ledger keeps the count while the draft waits.
    The runner never joins a check the controller stopped (`area.NOT_JOINED`): a restarted controller that no longer
    knows the count of a check that ended asks for its first key again, and that check runs anew instead of answering
-   the stopped attempt's `cancelled` (post-merge Review 1 of #895).
+   the stopped attempt's `cancelled` (post-merge Review 1 of #895). A check that ended under a later key than its
+   first (a run again after an infrastructure fault, or by a new command after an `error`) is kept with that key in
+   the ledger (`ended`): a restarted controller asks for that key, so the runner joins its result - a success after a
+   retry stays a success (amendment of #1061).
    Every heavy check that has a run on a head gets
    its own status `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate`
    (`controller.posts_check`).

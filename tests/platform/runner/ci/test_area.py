@@ -1032,9 +1032,7 @@ def test_every_reason_of_the_hubs_schedule_has_a_producer() -> None:
 
 
 @pytest.mark.parametrize("reason", sorted(PRODUCERS))
-def test_the_area_ends_a_check_with_each_reason_of_the_hubs_schedule(
-    world: World, spool: Path, reason: str
-) -> None:
+def test_the_area_ends_a_check_with_each_reason_of_the_hubs_schedule(world: World, spool: Path, reason: str) -> None:
     if reason == "timeout":
         world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=0)
 

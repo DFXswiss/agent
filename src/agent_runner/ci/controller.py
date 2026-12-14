@@ -142,8 +142,9 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A light check that ended `error` with
   a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
-  names the attempts. A heavy check never runs again by itself (ADR-902), only by a new command (step 2a). `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and
-  `cancelled` never run again by themselves, and without the hub's schedule nothing does.
+  names the attempts. A heavy check never runs again by itself (ADR-902), only by a new command (step 2a).
+  `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and `cancelled` never run again
+  by themselves, and without the hub's schedule nothing does.
 
 **An outdated head keeps nothing** (owner rule of 2026-12-10: only the current head of a pull request is checked): a
 head that is superseded or whose pull request closed releases every check at once - a queued one never reaches the
@@ -796,6 +797,10 @@ def orphan_of(value: object) -> Orphan | None:
     )
 
 
+EndedKey = tuple[str, int, str, str, str]
+"""An ended run of the ledger (`Controller.ended_runs`): repository key, pull request number, head SHA, digest of the
+definition and check name."""
+
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
 head SHA and the check names (`ALL_HEAVY` for every heavy check; none in a handled command that named no check)."""
@@ -1128,6 +1133,9 @@ class Controller:
     """The hub's retry schedule of checks as the runner handed it on this tick (`_ask_retry`, `area.schedule_of`):
     `attempts`, `backoff_s`, `reasons`; None - an older hub or runner, or a runner that did not answer - repeats
     nothing (`_again`)."""
+    ended_runs: dict[EndedKey, tuple[int, str]] = field(default_factory=dict)
+    """Ended runs of an earlier start whose key a restart must know: the attempt (`Run.attempt`) and the end state, from
+    the ledger (`ended`), taken up by `_new_run` (Review 1 round 3 of #1061)."""
     schedule_known: bool = False
     """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
     (no device state since its start) or is away: an `error` end then waits unjudged (`Run.unjudged`)."""
@@ -1224,6 +1232,7 @@ class Controller:
                 await self._pull(repository, pull)
                 await self._between()
             await self._settle(repository, pulls)
+            self._prune_ended(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
             await self._releases(repository, pulls)
@@ -1281,6 +1290,7 @@ class Controller:
             self.log("ci.ledger_invalid")
             return
         self._load_commands(orders, pending)
+        self._load_ended(data.get("ended", []))
         if "orders" not in data:
             # a ledger of a start before #895 knows no handled command: the first successful and complete read of each
             # repository marks the commands it returns handled without applying them, so the deploy replays none
@@ -1355,6 +1365,79 @@ class Controller:
             ),
         ).entry()
 
+    def _ended_entries(self) -> list[dict[str, Any]]:
+        """The ended runs whose key a restart must know (`ended_runs`): of every followed head each run that ended under
+        a later key than the first (`Run.attempt`) or ended `error`, and the entries of an earlier start no run took up
+        yet (`_new_run`; `_prune_ended` drops those of a closed pull request or an older head)."""
+        found: dict[EndedKey, tuple[int, str]] = dict(self.ended_runs)
+        for head in self.heads.values():
+            for run in head.runs:
+                if run.state in FINAL and (run.attempt or run.state == "error"):
+                    key = (head.repository.key, head.number, head.sha, head.version, run.check.name)
+                    found[key] = (run.attempt, run.state)
+        return [
+            {
+                "repo": repo,
+                "number": number,
+                "sha": sha,
+                "version": version,
+                "name": name,
+                "attempt": attempt,
+                "state": state,
+            }
+            for (repo, number, sha, version, name), (attempt, state) in sorted(found.items())
+        ]
+
+    def _load_ended(self, entries: object) -> None:
+        """The ended runs of the ledger (`ended`, absent in a ledger of an older start); an entry that does not fit is
+        left out."""
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            repo, number, sha, version, name, attempt, state = (
+                entry.get(key) for key in ("repo", "number", "sha", "version", "name", "attempt", "state")
+            )
+            if (
+                isinstance(repo, str)
+                and self.config.repository(repo) is not None
+                and isinstance(number, int)
+                and not isinstance(number, bool)
+                and number >= 1
+                and isinstance(sha, str)
+                and SHA.fullmatch(sha) is not None
+                and isinstance(version, str)
+                and VERSION.fullmatch(version) is not None
+                and isinstance(name, str)
+                and NAME.fullmatch(name) is not None
+                and isinstance(attempt, int)
+                and not isinstance(attempt, bool)
+                and attempt >= 0
+                and state in FINAL
+            ):
+                self.ended_runs[(repo.lower(), number, sha, version, name)] = (attempt, str(state))
+
+    def _prune_ended(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Forget the ended runs of an earlier start whose pull request is closed or has another head now."""
+        current = {pull.number: pull.head_sha for pull in pulls}
+        for key in [key for key in self.ended_runs if key[0] == repository.key and current.get(key[1]) != key[2]]:
+            del self.ended_runs[key]
+
+    def _new_run(self, head: Head, check: Check, now: float, *, ordered: bool) -> Run:
+        """A run of `check` for the head. A restarted controller knows the key of a run of the same head and definition
+        that ended under an earlier start (`ended_runs`, Review 1 round 3 of #1061): an unordered run (a light check
+        queued again after the restart) asks for that key, so the runner joins its result - a success after a retry
+        stays a success; a run a person's new command orders for a check whose run ended `error` takes the next key,
+        so it runs anew instead of joining the error (`_order_again`)."""
+        run = Run(check, now, want=("pending", "queued"), ordered=ordered)
+        key = (head.repository.key, head.number, head.sha, head.version, check.name)
+        found = self.ended_runs.pop(key, None)
+        if found is not None:
+            attempt, state = found
+            run.attempt = attempt + 1 if ordered and state == "error" else attempt
+            if run.attempt != attempt:
+                self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
+        return run
+
     def _save_ledger(self) -> None:
         """Write the ledger when it changed: every followed head with an open check, every orphan not decided yet,
         every cancel the runner has not taken and the manual commands, handled and pending (atomically, mode 0600; a
@@ -1369,13 +1452,16 @@ class Controller:
             {"repo": repo, "number": number, "sha": sha, "names": sorted(names)}
             for (repo, number), (sha, names) in self.pending.items()
         ]
-        data = {
+        data: dict[str, Any] = {
             "heads": heads,
             "cancels": self.cancels,
             "orders": orders,
             "pending": pending,
             "seeding": sorted(self.seeding),
         }
+        ended = self._ended_entries()
+        if ended:  # absent while no ended run needs its key kept (and in a ledger of an older start)
+            data["ended"] = ended
         text = json.dumps(data, sort_keys=True)
         if text == self.ledger_text:
             return
@@ -1946,11 +2032,8 @@ class Controller:
         if not head.queued_at:
             head.queued_at = format_time(datetime.fromtimestamp(self.wall(), UTC))
         head.runs.extend(
-            Run(
-                check,
-                now,
-                want=("pending", "queued"),
-                ordered=check.name in head.orders or (check.heavy and ALL_HEAVY in head.orders),
+            self._new_run(
+                head, check, now, ordered=check.name in head.orders or (check.heavy and ALL_HEAVY in head.orders)
             )
             for check in wanted
         )

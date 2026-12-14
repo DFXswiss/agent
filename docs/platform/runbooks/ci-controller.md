@@ -725,7 +725,9 @@ so the checks start within `poll_seconds`; a heavy check then waits for the defe
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
 (push a new commit to run it again) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
 a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
-number=<n> check=<name>`). A check that ended `failure` or `success` is never run again by a command.
+number=<n> check=<name>`), also after a restart of the controller - the ledger keeps the key and end of such a run
+(`ended`), so the runner never joins the old `error`. A check that ended `failure` or `success` is never run again by a
+command.
 
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
 device state (`ci_retry`: 3 runs, 60 s and then 300 s, the closed reasons such as `workvm_unavailable`, `vm_lost`,
@@ -768,14 +770,18 @@ label `ci`: the restarted controller follows it again and it ends with its resul
 One that had
 ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
 light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
-digest.
+digest. A light check that ended under a later key than its first (a run again after an infrastructure fault) is asked
+for under that key (the ledger's `ended`), so within the hour the runner joins that run's result: a success after a
+retry stays a success.
 The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.
 A repository that
 requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
 `github.merge` holds it.
-To run the heavy check again, post the command again.
+To run the heavy check again, post the command again: one that ended `error` runs anew under its next key (the
+ledger's `ended` keeps its key across the restart); one that ended `failure` or `success` is not run again (push a new
+commit).
 A command for another head applies once
 that head is the head again, as above.
 A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled

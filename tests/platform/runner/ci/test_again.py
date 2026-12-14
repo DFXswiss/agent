@@ -23,7 +23,11 @@ from .test_controller import HEAVY_DEFINITION, VERSION, FakeGitHub, FakeLink, _c
 
 HEAVY_VERSION = hashlib.sha256(HEAVY_DEFINITION).hexdigest()[:12]
 """The digest of the heavy definition in the keys of its checks (`definition.version_of`)."""
-SCHEDULE = {"attempts": 3, "backoff_s": [60, 300], "reasons": ["workvm_unavailable", "vm_lost", "upstream_error"]}
+SCHEDULE = {
+    "attempts": 3,
+    "backoff_s": [60, 300],
+    "reasons": ["workvm_unavailable", "vm_lost", "upstream_error", "runner_restarted"],
+}
 """A schedule as the runner hands it on (`area.schedule_of`)."""
 
 
@@ -209,7 +213,10 @@ class LateLink(ScheduleLink):
         return await super().call(op, **body)
 
 
-@pytest.mark.parametrize(("schedule", "last"), [(SCHEDULE, ("pending", "retry 2/3 after runner_restarted")), (None, ("error", "error (runner_restarted)"))])
+@pytest.mark.parametrize(
+    ("schedule", "last"),
+    [(SCHEDULE, ("pending", "retry 2/3 after runner_restarted")), (None, ("error", "error (runner_restarted)"))],
+)
 def test_an_error_end_waits_until_the_runner_knows_the_hubs_schedule(
     tmp_path: Path, schedule: dict[str, Any] | None, last: tuple[str, str]
 ) -> None:
@@ -258,7 +265,7 @@ def test_a_kept_error_end_is_judged_without_a_schedule_after_its_limit(tmp_path:
     _tick(control, poll=False)
     assert _statuses(github, "agent/unit")[-1] == ("error", "error (runner_restarted)")
     assert any(line == "ci.check_unjudged_ended number=7 check=unit" for line in logs)
-    assert len(late.ops("check")) == 2  # never run again without the hub's schedule
+    assert late.ops("check") == []  # never run again without the hub's schedule
 
 
 def test_a_restart_of_the_controller_keeps_the_hubs_wait(tmp_path: Path) -> None:
@@ -346,6 +353,91 @@ def test_a_heavy_check_runs_again_only_by_a_persons_command(tmp_path: Path) -> N
     orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
     _tick(control)
     assert [body["key"] for body in schedule_link.ops("check")] == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
+
+
+class JoinLink(ScheduleLink):
+    """A runner that joins a `check` of a key it ran within the hour (`area.Area.check`, `KEEP_S`): the same check ID,
+    and so its result - also across a restart of the controller (`keys` and `results` shared)."""
+
+    def __init__(self, schedule: dict[str, Any] | None, keys: dict[str, str], results: dict[str, Any]) -> None:
+        super().__init__(schedule)
+        self.keys = keys
+        self.results = results
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "check" and body["key"] in self.keys:
+            self.calls.append((op, body))
+            return {"check_id": self.keys[body["key"]]}  # joined: the earlier check, with its result
+        answer = await super().call(op, **body)
+        if op == "check":
+            self.keys[body["key"]] = answer["check_id"]
+        return answer
+
+
+def test_after_a_restart_a_light_check_whose_retry_passed_stays_a_success(tmp_path: Path) -> None:
+    """Review 1 round 3 of #1061: attempt 0 ended `vm_lost`, retry #1 passed; the controller restarts within the hour
+    and queues the light checks again. It must ask for the key of the run that passed (#1), so the runner joins that
+    success - never the first key, which would join the `error` and post "retry 2/3" over the success."""
+    keys: dict[str, str] = {}
+    control, _link, github, clock, _logs = _scene(tmp_path, {**SCHEDULE, "backoff_s": [0]})
+    link = JoinLink({**SCHEDULE, "backoff_s": [0]}, keys, {})
+    control.link = link
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)  # queued again
+    clock[0] += 10.0
+    _tick(control, poll=False)  # retry #1 starts
+    link.finish("ck-000000000003")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1][0] == "success"
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path)
+    link2 = JoinLink(SCHEDULE, keys, link.results)
+    link2.next_check = 10
+    restarted.link = link2
+    clock2[0] = clock[0]
+    _tick(restarted)
+    clock2[0] += 10.0
+    _tick(restarted, poll=False)
+    unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
+    assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]  # the key of the run that passed: joined
+    assert _statuses(github2, "agent/unit")[-1][0] == "success"
+    assert not any(description.startswith("retry") for _state, description in _statuses(github2, "agent/unit"))
+
+
+def test_after_a_restart_a_new_command_runs_a_heavy_error_check_anew(tmp_path: Path) -> None:
+    """Review 1 round 3 of #1061: a heavy check ended `vm_lost`; the controller restarts within the hour; a person's
+    new command must run it anew under the next key - joining the first key would hand back the old `error` at once
+    and consume the comment."""
+    keys: dict[str, str] = {}
+    control, link0, github, clock, orders = _ordered(tmp_path)
+    for body in link0.ops("check"):
+        keys[body["key"]] = f"ck-{len(keys) + 1:012x}"
+    link0.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link0.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control)
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (vm_lost)")
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, None)
+    github2.files["develop"] = HEAVY_DEFINITION
+    link2 = JoinLink(None, keys, link0.results)
+    link2.next_check = 10
+    restarted.link = link2
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    restarted.commands = commands
+    clock2[0] = clock[0]
+    _tick(restarted)  # the handled command 1 starts nothing
+    assert link2.ops("check") == []
+    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    clock2[0] += 10.0
+    _tick(restarted)
+    assert [body["key"] for body in link2.ops("check")] == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "running")
 
 
 # -- a person's new command for a check that ended `error` -------------------------------------------------------

@@ -32,10 +32,13 @@ device's desired state").
   status; after the last run its `error` names the attempts ("... after M attempts"). The ledger keeps the count of
   each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the contract's 3600 s from a
   restart on) and the reason with the schedule's `attempts` (`again`), all absent in a ledger of an older start, so a
-  restart of the controller keeps the bound, the wait and the status.
+  restart of the controller keeps the bound, the wait and the status. Of a run that ended under a later key than its
+  first, or ended `error`, the ledger keeps the key and the end (`ended`, absent in a ledger of an older start): a
+  restarted controller asks for that key, so the runner joins its result (a success after a retry stays a success),
+  and a new command for a check whose run ended `error` takes the next key and runs anew.
 
 ## A person's new command after an `error`
 
 Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR-889) now also runs a check again
-whose run on that head ended `error` - never one that ended `failure` or `success` - when a new comment names it; a
-handled comment is never applied again.
+whose run on that head ended `error` - never one that ended `failure` or `success` - when a new comment names it, also
+after a restart of the controller; a handled comment is never applied again.
