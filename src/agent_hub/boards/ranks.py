@@ -46,6 +46,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import rank
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -300,6 +301,7 @@ def move_many(
     ]
     low, high = gap(connection, org, found, anchor.after, tasks)
     if in_place(low, high, current):
+        unchanged()
         return {"ranks": [{"task_id": str(task), "rank": old} for task, old in zip(tasks, current, strict=True)]}
     planned = plan(connection, org, low, high, moved=tasks, current=current)
     actor = Actor("user", user)

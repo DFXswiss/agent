@@ -243,21 +243,26 @@ def _head_json(row: Sequence[Any]) -> dict[str, Any]:
 
 
 def board_json(connection: Connection, row: Sequence[Any]) -> dict[str, Any]:
-    """A stored board with every stored column in its order (archived ones with `archived_at` and no statuses) and the
-    live statuses of its topic's workflow that stand in no live column (`unmapped`)."""
+    """A stored board with every stored column in its order (archived ones with `archived_at` and no statuses), the
+    statuses of a column in the order of the topic's workflow (`live_keys`), and the live statuses of the workflow that
+    stand in no live column (`unmapped`)."""
     board, topic = row[0], row[2]
     mapped = _mapped(connection, board)
+    live = live_keys(connection, topic)
+    place = {key: index for index, (key, _category) in enumerate(live)}
     columns = [
         {
             "column_id": str(column),
-            "statuses": mapped.get(column, []) if archived is None else [],
+            "statuses": sorted(mapped.get(column, []), key=lambda key: place.get(key, len(place)))
+            if archived is None
+            else [],
             "wip_max": wip_max,
             "archived_at": _time(archived),
         }
         for column, _position, wip_max, archived in _columns(connection, board)
     ]
     shown = {key for column in columns if column["archived_at"] is None for key in column["statuses"]}
-    unmapped = [key for key, _category in live_keys(connection, topic) if key not in shown]
+    unmapped = [key for key, _category in live if key not in shown]
     return {**_head_json(row), "columns": columns, "unmapped": unmapped}
 
 
