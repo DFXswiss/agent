@@ -309,7 +309,7 @@ also opens that page of the chosen one.
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.
 - The figure "Net free (DFX Workspace)" and the chart "Net free over time" (`NetFreeChart`) on "My subscriptions" and, while the feature `start_net_free` is on, on Home ([ADR-1189](1189-start-page-net-free.md), the owner's order of 2026-12-14): one component with the same reads and figures; Home shows nothing else of the subscriptions and links to their one place.
-  The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)").
+  The exception is recorded at [KONZEPT E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)").
 
 ### 7. The check
 

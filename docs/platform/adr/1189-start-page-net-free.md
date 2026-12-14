@@ -119,10 +119,15 @@ Reason: the start page lists no task, and the landing page of "Tasks" lists thes
 ### 7. One place of each view
 
 Rule E-61 allows one presentation of a view.
-The owner's order of 2026-12-14 is the owner's written exception for exactly this second place, recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)") and mirrored at [E-30](../KONZEPT.md#e-30).
+The owner's order of 2026-12-14 is the owner's written exception for exactly this second place, recorded at [KONZEPT E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)") and mirrored at [E-30](../KONZEPT.md#e-30).
 Its scope: while the switch is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" stand on the start page as well, from the same hub answer and the same components (section 2), with no second computation.
 Everything else of the subscriptions stays at its one place, "My subscriptions", to which the start page links.
 `web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this order as the reason.
+
+### 8. The public landing text
+
+The public landing page (06-web.md §2.4a) names the app, not the start page, as the place that shows what needs a decision, what is stuck, what is running and what is finished (`how.3.body` of `web/src/core/i18n/lazy/landing.en.json` and `landing.de.json`: "agent.dfx.swiss shows you …").
+So the text is true in both states of the switch, and switching it changes no text.
 
 ## Consequences
 
@@ -139,9 +144,6 @@ Everything else of the subscriptions stays at its one place, "My subscriptions",
 - **D-1189-2 – Notifications without a place of their own.**
   A notification whose target names only the organization opens `/o/:org` (`notificationTarget`, default case), which is now the net free page.
   Alternative: such notifications open "Tasks".
-- **D-1189-3 – The public landing text.**
-  The landing page says in `how.3.body` of `web/src/core/i18n/lazy/landing.en.json` and `landing.de.json` that the start page shows what needs a decision, what is stuck, what is running and what is finished.
-  While the switch is on that is no longer true of the start page; the text is to be reworded when the switch is on in production.
 - **D-1189-4 – The code of the situation view.**
   Whether the start page of the situation view (`HomeScreen`) is removed once the switch is on in every environment, keeping its sub-pages, or stays as the page of the switch off.
 - **D-1189-5 – The current navigation entry of the sub-pages.**
