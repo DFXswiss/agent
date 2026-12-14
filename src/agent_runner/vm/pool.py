@@ -1,9 +1,11 @@
 """Warm pool and clone provisioning (docs/platform/spec/05-runner.md sections 3.2, 3.3, 4.5; ADR-009).
 
-`Provisioner.create(golden, pool=..., cpus=N)` makes one VM of N cores and `2048 * N` MiB RAM
-(`agent_runner.vm_size`; a pool VM has the pool's `VM_POOL_CPUS`) from the ready golden:
+`Provisioner.create(golden, pool=..., cpus=N)` makes one VM of N cores, `2048 * N` MiB RAM and `15 * N` GiB disk
+(`agent_runner.vm_size`; a pool VM has the pool's `VM_POOL_CPUS`; the golden has the disk of one package, which the
+clone grows) from the ready golden:
 
-1. `limactl clone --tty=false --set .cpus=N --set .memory="XGiB" [--set <self-test provisioning>] <golden>
+1. `limactl clone --tty=false --set .cpus=N --set .memory="XGiB" --set .disk="DGiB" [--set <self-test provisioning>]
+   <golden>
    <prefix>arp-<8 hex>` (APFS clone, ~0.05 s). The Lima name and the `vm-<8 hex>` ID are independent random values.
 2. `limactl start -y --set '.param.AGENT_GUEST_CONTROL_TOKEN="<token>"' <name>`: 32 random bytes (b64u) handed to
    the guest before boot; `agent-guest-harden.service` installs it as `/etc/agent-guest/control-token`. Lima writes
@@ -611,7 +613,12 @@ class Provisioner:
 
             return run
 
-        sets = [f".cpus = {cpus}", f'.memory = "{memory_gib(vm_size.memory_mib(cpus))}GiB"']
+        # cores, RAM and disk of the package size (ADR-1085 D3): the golden has the disk of one package, grown here
+        sets = [
+            f".cpus = {cpus}",
+            f'.memory = "{memory_gib(vm_size.memory_mib(cpus))}GiB"',
+            f'.disk = "{vm_size.disk_gib(cpus)}GiB"',
+        ]
         if pool:
             sets.append(SELFTEST_SET)
         await env.blocking(locked(env.lima.clone), golden.lima_name, name, sets=sets)

@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from agent_runner import files, registry, service, taskkeys
+from agent_runner import files, registry, service, taskkeys, vm_size
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
@@ -108,7 +108,10 @@ def _announce(config: Config, announce: Callable[[str, dict[str, str | int]], No
     applies (ADR-009 addendum); a former size setting is translated into the sizes in cores
     (`config.TRANSLATED_NAMES`) - a warning at every start until the device configuration names the new setting."""
     for name in config.ignored:
-        announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
+        if name == "POOL_SIZE":
+            announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
+        else:  # VM_DISK_GIB: the disk follows the cores (ADR-1085 D3)
+            announce("config_ignored", {"name": name, "disk_gib_per_core": vm_size.GIB_PER_CPU})
     for name in config.translated:
         target = "WORKVM_MAX_CPUS" if name == "WORKVM_MAX_SIZE" else "VM_POOL_CPUS"
         value = config.workvm_max_cpus if name == "WORKVM_MAX_SIZE" else config.vm_pool_cpus

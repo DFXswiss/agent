@@ -21,8 +21,8 @@
    start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its cores are the larger of
    the requested `cpus` and what the resource declaration of the command's script in the exported workspace needs
    (`resources.declared`, ADR-390); neither is `vm_size_invalid`, there is no default size. The result and the
-   `test.run` event carry `resources` (declared need, cores, reason `declared`, `not_declared` or `enlarged`), the
-   event also `cpus`, `memory_mib` and `disk_gib`; an invalid declaration fails the operation `params_invalid`
+   `test.run` event carry `resources` (declared need, cores, reason `declared` or `requested`), the event also
+   `cpus`; an invalid declaration fails the operation `params_invalid`
    (`vm_size_invalid` for cores or RAM that are no package), more cores than the device gives `limit_exceeded`
    (nothing ran).
 4. The run row (`runner.test_run`, state `running`) and the `test.run` event `running` are written; the workspace is
@@ -988,8 +988,6 @@ class TestRuns:
             **contentfree.run_command(run.command),
             "cwd": run.cwd[:RUN_COMMAND_LIMIT],
             "cpus": run.cpus,
-            "memory_mib": vm_size.memory_mib(run.cpus),
-            "disk_gib": vm_size.disk_gib(run.cpus),
             "state": state,
             "exit_code": result.get("exit_code"),
             "started_at": _iso(run.started_at),

@@ -12,10 +12,11 @@
   helper answers. A new VM keeps the person whose turn requested it (`triggered_by`, ADR-083 section 2): the operation's
   acting user, or for a VM obtained implicitly by a tool call the session's acting user at that moment
   (`credentials.acting.stamp`).
-- **size: cores** (`agent_runner.vm_size`, owner rule of 2026-12-14): a work VM has N packages of 1 CPU core and
-  2 GiB RAM, 1 <= N <= 12 (`SIZES`, keyed by cores); every request names N (`cpus` of `workvm.request` and of the
+- **size: cores** (`agent_runner.vm_size`, rule E-83, ADR-1085): a work VM has N packages of 1 CPU core, 2 GiB RAM
+  and 15 GiB disk, 1 <= N <= 12 (`SIZES`, keyed by cores); every request names N (`cpus` of `workvm.request` and of the
   calls `workvm_exec` / `workvm_browse` that must obtain a VM) or a resource declaration names it. A size name, cores
-  outside 1-12 and a start without either are `vm_size_invalid` - there is no default size. Pool entries have
+  outside 1-12 and a start without either are `vm_size_invalid` - there is no default size (a tool call answers
+  `params_invalid` with the same sentence, `TOOL_SIZE_ERROR`). Pool entries have
   `POOL_CPUS`, a login VM `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
 - **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its
   command runs (the files through the guest's export of listed paths) before it chooses or obtains the VM, and the
@@ -24,9 +25,10 @@
   `deleted`, reason `resized`) unless a call or a job is in progress in it (then the tool error `unavailable`, or
   `limit_exceeded` of `workvm.request`: a VM never shrinks and a running job is never ended); an implicit start in
   flight that is smaller is cancelled and started again with more cores. Every exec job records `resources`
-  (declared need, cores, reason `declared` / `not_declared` / `enlarged`, a sentence) in its `workvm.run` event and
-  its result, e.g. "No resource declaration - 4 CPU / 8 GiB." An invalid declaration is `params_invalid` naming the
-  file and line (`vm_size_invalid` for cores or RAM that are no package), more cores than the device gives
+  (declared need, cores, reason `declared` / `requested` / `enlarged`, a sentence) in its `workvm.run` event and its
+  result, e.g. "No resource declaration - 4 CPU / 8 GiB." An invalid declaration is `params_invalid` naming the file
+  and line (also for cores or RAM that are no package, `vm_size_invalid` of the operations), more cores than the
+  device gives
   `params_invalid` (`limit_exceeded` of the operations) naming its largest work VM. A guest before
   `guest_features.RESOURCES` gets no `resources`.
 - **public repositories** (ADR-552, `public_ci`): a `workvm_exec` of the A38 local CI report (`agent a38 run`) for a
@@ -185,6 +187,11 @@ POOL_CPUS = 4
 """The cores of a work VM pool entry (spec 11 section 7); a request of other cores is cloned on demand."""
 LOGIN_CPUS = 4
 """The cores of a login VM (`obtain_login`)."""
+TOOL_SIZE_ERROR = "params_invalid"
+"""The tool error of a call whose size is refused (no `cpus` and no declaration for a VM it must obtain, invalid
+cores, a size name, RAM that is not twice the cores): the closed code list of `mcp/objects.json#/$defs/tool_error`
+has no `vm_size_invalid`, so the call answers `params_invalid` with the fixed sentence and the reason of `vm_size`
+(the guest refuses an out-of-range `cpus` itself, journal record `platform.refused` `vm_size_invalid`)."""
 POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
@@ -3772,13 +3779,18 @@ class WorkVms:
         try:
             requested = requested_cpus(arguments)
         except OperationFailed as failed:
-            raise CallFailed(failed.code, str(failed.message)) from None
+            raise CallFailed(TOOL_SIZE_ERROR, str(failed.message)) from None
         need: Need | None = None
         if tool == "workvm_exec":
             command, cwd = str(arguments["command"]), str(arguments.get("cwd", WORKSPACE))
             await self._public_a38(session, command, cwd)
             _vault_checks(arguments)
-            need = await self._declared(env, session, command, cwd)
+            try:
+                need = await self._declared(env, session, command, cwd)
+            except CallFailed as failed:
+                if failed.error != vm_size.CODE:
+                    raise
+                raise CallFailed(TOOL_SIZE_ERROR, failed.message) from None
         try:
             return need, self.size_for(need, requested)
         except OperationFailed as failed:
@@ -3998,7 +4010,7 @@ class WorkVms:
             self._renew_place(key)  # the session learns of the time-out only now
             raise CallFailed("unavailable", str(failed.failure))
         if choice is None:
-            raise CallFailed(vm_size.CODE, vm_size.message(vm_size.CORES_MISSING))
+            raise CallFailed(TOOL_SIZE_ERROR, vm_size.message(vm_size.CORES_MISSING))
         return self._begin(session, choice.cpus, key)
 
     def _begin(self, session: LocalSession, cpus: int, key: tuple[str, str] | None = None) -> Starting:

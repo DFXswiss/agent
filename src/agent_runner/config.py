@@ -40,9 +40,10 @@ DeviceKind = Literal["org", "platform"]
 POOL_SIZE = 1
 """The warm pool of every device, platform and own devices alike: exactly one ready VM, fixed in the code and no
 setting (ADR-009 addendum of 2026-11-26)."""
-RETIRED_NAMES = ("POOL_SIZE",)
+RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB")
 """Former settings that are no longer read: a set one is accepted (no `config_invalid`, so an old `runner.env` or plist
-still starts), listed in `Config.ignored` and reported once at the daemon's start."""
+still starts), listed in `Config.ignored` and reported once at the daemon's start. `VM_DISK_GIB`: the disk of every VM
+is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package."""
 TRANSLATED_NAMES = ("VM_CPUS", "VM_MEMORY_MIB", "WORKVM_MAX_SIZE")
 """Former size settings that are read once more and translated into the sizes in cores (`agent_runner.vm_size`):
 `VM_CPUS` with `VM_MEMORY_MIB` into `VM_POOL_CPUS` when the RAM is exactly twice the cores in GiB and the cores are
@@ -61,7 +62,6 @@ NAMES = (
     "HUB_URL",
     "PLATFORM_ROOT_KEY",
     "VM_POOL_CPUS",
-    "VM_DISK_GIB",
     "MEMORY_RESERVE_MIB",
     "VM_LOAD_MAX_PERCENT",
     "VM_DISK_FREE_MIN_MIB",
@@ -154,7 +154,6 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # the cores of the session-VM warm pool and of the golden image (RAM twice the cores in GiB, `vm_size`); the size
     # of a new workgroup VM is the hub's `vm_cpus` of its placement, a running VM keeps its size
     "VM_POOL_CPUS": (4, 1, 12),
-    "VM_DISK_GIB": (20, 5, 65_536),
     # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
     "VM_LOAD_MAX_PERCENT": (85, 10, 100),
     # ... and while its guest's root file system has at least this free (`vm.room`, ADR-539)
@@ -237,7 +236,6 @@ class Config:
     platform_root_key: str | None
     vm_pool_cpus: int
     """`VM_POOL_CPUS`: the cores of the session-VM warm pool and of the golden image (1-12, `agent_runner.vm_size`)."""
-    vm_disk_gib: int
     memory_reserve_mib: int | None
     """The host reserve when set; None: the host's base need on every device (`vm.capacity.host_reserve_mib`)."""
     session_idle_seconds: int
@@ -397,6 +395,11 @@ class Config:
         return vm_size.memory_mib(self.vm_pool_cpus)
 
     @property
+    def vm_disk_gib(self) -> int:
+        """The disk of a session-VM pool VM: 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3)."""
+        return vm_size.disk_gib(self.vm_pool_cpus)
+
+    @property
     def contexts_dir(self) -> Path:
         """The encrypted checkpoint cache (KOR-33)."""
         return self.home / "contexts"
@@ -478,7 +481,6 @@ def load_config(
         hub_url=hub_url,
         platform_root_key=root_key,
         vm_pool_cpus=_pool_cpus(raw, integers["VM_POOL_CPUS"]),
-        vm_disk_gib=integers["VM_DISK_GIB"],
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
         vm_disk_free_min_mib=integers["VM_DISK_FREE_MIN_MIB"],

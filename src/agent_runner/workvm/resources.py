@@ -19,7 +19,7 @@ script a job runs may state its N itself - for the implicit start of `workvm_exe
   directly above a rule applies to every target without its own.
 
 `cpus` (1-12) is required; `memory` (`<n>MiB` or `<n>GiB`) is optional and, when given, exactly twice the cores in
-GiB; `disk` (`<n>GiB`) is optional and at most the disk of a VM of that many cores (`vm_size.disk_gib`); every key at
+GiB; `disk` (`<n>GiB`) is optional and, when given, exactly 15 GiB per core (`vm_size.disk_gib`); every key at
 most once, nothing else on the line. **Strict**: a declaration line that does not follow this format (also
 `agent-resources` without its colon, `agent-resources=` or in another casing), two declarations in one header or
 comment block, or an `agent-resources` entry of a `package.json` that is not a text in this format is an error that
@@ -59,8 +59,9 @@ with declarations need the largest value of each (`Need.merge`). Files are read 
 files `workvm_sync` mirrors into the VM's `/workspace`), not from the VM: a file only in the VM has no declaration.
 
 **Choice** (`choose`): the cores of the declaration and the cores the request names (`cpus`), the larger of both;
-`declared` when a declaration names them, else `not_declared`; neither is no choice (None: the caller refuses an
+`declared` when the declaration chose them, else `requested`; neither is no choice (None: the caller refuses an
 implicit start with `vm_size_invalid`, there is no default size); more cores than the device gives fail (`TooLarge`).
+`enlarged` is a VM that was too small and replaced (`enlarged`); `not_declared` is history only.
 """
 
 from __future__ import annotations
@@ -85,7 +86,9 @@ MESSAGE_LIMIT = 1024
 """Characters of a `resources` message and of a tool error sentence (`mcp/objects.json#/$defs/tool_error`)."""
 WORKSPACE = "/workspace"
 DECLARED = "declared"
+REQUESTED = "requested"
 NOT_DECLARED = "not_declared"
+"""History only: the reason of a record written before the sizes in cores (no declaration: `standard`)."""
 ENLARGED = "enlarged"
 KEYWORD = "agent-resources"
 
@@ -209,7 +212,7 @@ class Need:
 
 @dataclass(frozen=True)
 class Choice:
-    """The cores a job's VM has and why (`declared`, `not_declared`, `enlarged`), with the sentence shown for it.
+    """The cores a job's VM has and why (`declared`, `requested`, `enlarged`), with the sentence shown for it.
     `memory_mib` is the VM's RAM: twice the cores in GiB for every new VM (`vm_size.memory_mib`), the stored value of
     an older VM a job runs on (`on_vm`)."""
 
@@ -218,7 +221,7 @@ class Choice:
     need: Need | None
     memory_mib: int
     previous: int | None = None
-    """The cores of the VM (or of the request) that was too small (`enlarged`)."""
+    """The cores of the VM that was too small (`enlarged`)."""
 
     def message(self) -> str:
         given = vm_size.label(self.cpus, self.memory_mib)
@@ -298,12 +301,11 @@ def _memory(cpus: int, number: int, unit: str, path: str, line: int) -> None:
 
 
 def _disk(cpus: int, number: int, unit: str, path: str, line: int) -> int:
-    """A declared disk in GiB: at most the disk of a VM of `cpus` cores (the disk follows the cores)."""
-    most = vm_size.disk_gib(cpus)
-    if unit != "GiB" or not 1 <= number <= most:
-        raise DeclarationError(
-            path, line, f"disk must be from 1GiB to {most}GiB, the disk of a VM of {cpus} cores (disk={most}GiB)"
-        )
+    """A declared disk in GiB: exactly the disk of a VM of `cpus` cores, 15 GiB per core (ADR-1085 D1 and D3: the
+    disk follows the cores and is never chosen on its own)."""
+    disk = vm_size.disk_gib(cpus)
+    if unit != "GiB" or number != disk:
+        raise DeclarationError(path, line, f"disk is 15GiB per core, disk={disk}GiB for {cpus} cores")
     return number
 
 
@@ -942,9 +944,9 @@ async def declared(command: str, cwd: str, read: Read) -> Need | None:
 
 
 def choose(need: Need | None, requested: int | None, *, max_cpus: int) -> Choice | None:
-    """The cores for `need` and the cores a request names (`requested`, already checked 1-12): the larger of both
-    (`declared` when a declaration names them, else `not_declared`); None when neither names any. `TooLarge` above
-    `max_cpus`, the largest work VM of the device."""
+    """The cores for `need` and the cores a request names (`requested`, already checked 1-12): the larger of both,
+    `declared` when the declaration chose them (also when both name the same), else `requested`; None when neither
+    names any. `TooLarge` above `max_cpus`, the largest work VM of the device."""
     if need is None and requested is None:
         return None
     cpus = max(need.cpus if need is not None else 0, requested or 0)
@@ -954,17 +956,16 @@ def choose(need: Need | None, requested: int | None, *, max_cpus: int) -> Choice
             f"{asked} needs {vm_size.label(cpus)}, more than the largest work VM of the device,"
             f" {vm_size.label(max_cpus)}."
         )
-    choice = Choice(cpus, NOT_DECLARED if need is None else DECLARED, need, vm_size.memory_mib(cpus))
-    if need is not None and requested is not None and need.cpus > requested:
-        return enlarged(choice, requested)  # the request named fewer cores than the declaration
-    return choice
+    reason = DECLARED if need is not None and need.cpus == cpus else REQUESTED
+    return Choice(cpus, reason, need, vm_size.memory_mib(cpus))
 
 
 def on_vm(need: Need | None, cpus: int, memory_mib: int) -> Choice:
-    """What a job records that runs on a VM of `cpus` cores and `memory_mib` RAM (also an older VM)."""
-    return Choice(cpus, NOT_DECLARED if need is None else DECLARED, need, memory_mib)
+    """What a job records that runs on a VM of `cpus` cores and `memory_mib` RAM (also an older VM): `declared` with a
+    declaration, else `requested` (the cores the VM was requested with)."""
+    return Choice(cpus, REQUESTED if need is None else DECLARED, need, memory_mib)
 
 
 def enlarged(choice: Choice, previous: int) -> Choice:
-    """`choice` as the replacement of a VM (or a request) of `previous` cores that was too small."""
+    """`choice` as the replacement of a VM of `previous` cores that was too small."""
     return Choice(choice.cpus, ENLARGED, choice.need, choice.memory_mib, previous)

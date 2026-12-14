@@ -1,11 +1,11 @@
-"""The size of a VM of this runner: a number of packages of 1 CPU core and 2 GiB RAM (owner rule of 2026-12-14).
+"""The size of a VM of this runner: a number of packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (rule E-83,
+ADR-1085).
 
 Every VM the runner starts - a workgroup (session) VM, a work VM, a test run VM, a browser VM, a login VM, a CI VM and
-the VMs of both warm pools - has N packages, 1 <= N <= 12: N CPU cores, `2048 * N` MiB RAM, and the disk of today's
-work VMs (`disk_gib`: 50 GiB up to 4 cores, 100 GiB up to 8, 200 GiB up to 12; the disk is no part of the package).
-The number of cores is the only input of a size; RAM and disk follow (`catalogue`). A size name (`standard`, `large`,
-`xlarge`) is no input any more: it is read only from stored history and from an older device configuration
-(`from_old_name`).
+the VMs of both warm pools - has N packages, 1 <= N <= 12: N CPU cores, `2048 * N` MiB RAM and `15 * N` GiB disk.
+The number of cores is the only input of a size; RAM and disk follow (`catalogue`, a copy of the one catalogue
+`contracts/vm/packages.json` that a test compares with it). A size name (`standard`, `large`, `xlarge`) is no input
+any more: it is read only from stored history and from an older device configuration (`from_old_name`).
 
 Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid`), whose message starts with
 `SENTENCE` and ends with one short reason (`CORES_MISSING`, `out_of_range`, `not_twice`, `name_gone`).
@@ -20,6 +20,8 @@ MIN_CPUS = 1
 MAX_CPUS = 12
 MIB_PER_CPU = 2048
 """The RAM of one package."""
+GIB_PER_CPU = 15
+"""The disk of one package (ADR-1085 D3)."""
 CODE = "vm_size_invalid"
 SENTENCE = (
     "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12,"
@@ -73,10 +75,9 @@ def memory_mib(cpus: int) -> int:
 
 
 def disk_gib(cpus: int) -> int:
-    """The disk of a VM of `cpus` cores in GiB (today's disks; no part of the package)."""
-    if cpus <= 4:
-        return 50
-    return 100 if cpus <= 8 else 200
+    """The disk of a VM of `cpus` cores in GiB: 15 per core, free with every core and never chosen on its own
+    (ADR-1085 D3)."""
+    return GIB_PER_CPU * cpus
 
 
 def catalogue() -> Mapping[int, tuple[int, int, int]]:

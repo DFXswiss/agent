@@ -11,11 +11,12 @@ controller that answers them (`subagents`, RUN-08). Two kinds cover the rest:
 - `platform.refused {code, tool, method?}` - an MCP request the guest refused before forwarding or answering it. A
   refused read tool (`params_invalid`, `rate_limited` or - for `get_subagent_result` asked for the session itself -
   `not_found`, with the name of a read tool) is a read attempt: audit `read.session.<tool>` with result `rejected` and
-  `result_count` 0, no event (nothing was read). A body over the limit (`size_exceeded`) names no tool. Every refusal
-  gets one fact line `runner.session_api refused session_id=... code=... tool=... method=...` (KOR-10: the guest
-  journals only the first refused read of a rate-limited stretch); `method` names the method of a `method_not_found`
-  (a request method of the protocol by name, else `other`; `-` for every other refusal and for an older guest that
-  does not send it, HOT-09).
+  `result_count` 0, no event (nothing was read). A refused size (`vm_size_invalid` of `request_operation`,
+  `workvm_exec` or `workvm_browse`, ADR-1085) is no read: only its fact line. A body over the limit (`size_exceeded`)
+  names no tool. Every refusal gets one fact line `runner.session_api refused session_id=... code=... tool=...
+  method=...` (KOR-10: the guest journals only the first refused read of a rate-limited stretch); `method` names the
+  method of a `method_not_found` (a request method of the protocol by name, else `other`; `-` for every other refusal
+  and for an older guest that does not send it, HOT-09).
 
 Both run in the journal page's transaction for a session that runs on this VM; a body outside the contract is refused
 (`JournalRecordInvalid`) and the journal moves on. The guest is not trusted: the bodies are closed enums and a count,
@@ -63,6 +64,10 @@ METHODS = frozenset(
 )
 """The names a `method_not_found` may carry (`contracts/guest/journal/record.json#/$defs/body_platform_refused`)."""
 TOOLS = READ_TOOLS | {"request_operation"}
+VM_SIZE_INVALID = "vm_size_invalid"
+SIZED_TOOLS = frozenset({"request_operation", "workvm_exec", "workvm_browse"})
+"""The tools whose size the guest refuses itself (`vm_size_invalid`: no number of packages 1-12, a size name, or a
+missing size of a call that must obtain a VM; rule E-83, ADR-1085 D2 and D8): no read, only the fact line."""
 MAX_COUNT = 2**53 - 1
 
 
@@ -91,6 +96,8 @@ def parse_refused(body: Mapping[str, Any]) -> tuple[str, str | None, str | None]
         return code, None if tool is None else str(tool), None
     if (code == RATE_LIMITED and tool in READ_TOOLS) or (code, tool) == OWN_SESSION:
         return str(code), str(tool), None
+    if code == VM_SIZE_INVALID and tool in SIZED_TOOLS:
+        return code, str(tool), None
     raise JournalRecordInvalid(REFUSED)
 
 

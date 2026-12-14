@@ -16,7 +16,8 @@ and the interval is attributed:
   bears the whole interval, with the person whose turn requested it, `workvm.triggered_by`).
 
 Towards a hub of `billing.api >= 2` every item of a VM with a known capacity carries it (`cpus`, `memory_mib`,
-`disk_gib`; `MeteredVm.capacity`): the workgroup VM's row and the device's VM disk, a work VM's row; a Mac has none.
+`disk_gib`; `MeteredVm.capacity`): the workgroup VM's row with 15 GiB disk per core (`vm_size.disk_gib`, ADR-1085
+D3), a work VM's row; a Mac has none.
 A VM sized in cores (`agent_runner.vm_size`: every workgroup VM and every new work VM) names no size in its items and
 always carries its capacity, whose `cpus` are its packages; only a Mac (`mac`) and a work VM of a stored former size
 name (`standard`, `large`, `xlarge`) name a `size`.
@@ -45,7 +46,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner import registry
+from agent_runner import registry, vm_size
 from agent_runner.billing import state
 from agent_runner.credentials import acting
 from agent_runner.model.gateways import running_service
@@ -103,12 +104,6 @@ def pieces(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
     return found
 
 
-def vm_disk_gib(context: Any) -> int | None:
-    """The disk of the device's workgroup VMs (`VM_DISK_GIB`), None when the context has no configuration."""
-    value = getattr(getattr(context, "config", None), "vm_disk_gib", None)
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
-
-
 async def session_vms(context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]:
     """The running workgroup VMs with the sessions that hold them, their acting users at this moment and the VM's
     capacity."""
@@ -120,10 +115,9 @@ async def session_vms(context: Any, conn: AsyncConnection[Any]) -> list[MeteredV
     )
     held: dict[str, list[_Holder]] = {}
     sizes: dict[str, tuple[int, int, int | None]] = {}
-    disk = vm_disk_gib(context)
     for vm, session_id, depth, cpus, memory in await cursor.fetchall():
         holders = held.setdefault(str(vm), [])
-        sizes[str(vm)] = (int(cpus), int(memory), disk)
+        sizes[str(vm)] = (int(cpus), int(memory), vm_size.disk_gib(int(cpus)))  # 15 GiB per core (ADR-1085 D3)
         if session_id is not None:
             holders.append(_Holder(str(session_id), int(depth)))
     found = []
