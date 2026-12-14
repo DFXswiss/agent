@@ -13,10 +13,15 @@
 // feature, which runs only while the feature is on (`core/work/features.ts`); a test keeps every other module of the
 // client from naming such a kind (`tests/core/work/kinds.test.ts`).
 import type { PlatformConfig } from '../config/check';
-import { featureOn, WORK_MANAGEMENT } from './features';
+import { AUTO_FIX_CONFLICTS, featureOn, WORK_MANAGEMENT } from './features';
+
+/** The chat line of the hub's order "fix merge conflicts" (ADR-1088 section 10): other modules name it by this
+ *  constant, never by its text. */
+export const PR_FIX_INSTRUCTION = 'pr.fix_instruction';
 
 /** The sealed event kinds that belong to a feature: the kind and its feature. */
 export const KIND_FEATURES: Readonly<Record<string, string>> = {
+  [PR_FIX_INSTRUCTION]: AUTO_FIX_CONFLICTS,
   // a saved filter (ADR-906 section 6)
   'filter.profile': WORK_MANAGEMENT,
   // the names of a workflow with its statuses and transitions and of a resolution (ADR-906 section 1)

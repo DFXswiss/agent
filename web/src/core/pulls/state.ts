@@ -4,6 +4,7 @@
 // that they load with the pull-request code, not with the first screen (06-web.md section 12.2).
 import '../i18n/lazy/pulls';
 import {
+  type AutoFix,
   type AutoMerge,
   type LinkList,
   type PullLink,
@@ -97,6 +98,16 @@ export function setLinkAutoMerge(store: Store, link: PullLink, autoMerge: AutoMe
     const known = state.links[id];
     if (known === undefined) return state;
     return { ...state, links: { ...state.links, [id]: { ...known, autoMerge } } };
+  });
+}
+
+/** The hub's new auto-fix of a link (ADR-1088 section 7) replaces the one it had; a link no longer loaded stays out. */
+export function setLinkAutoFix(store: Store, link: PullLink, autoFix: AutoFix): void {
+  const id = idOf(link);
+  store.update('pulls', (state) => {
+    const known = state.links[id];
+    if (known === undefined) return state;
+    return { ...state, links: { ...state.links, [id]: { ...known, autoFix } } };
   });
 }
 

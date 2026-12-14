@@ -22,7 +22,8 @@
 //   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome. A row may carry
 //   `untold` (ADR-608, the bound): since when and why the hub could not have the link's conflict told, or nobody read
 //   the link; kept as the hub sent it and shown on the situation view's line (`ui/screens/home/PullLine.tsx`); a
-//   malformed one or an unknown reason refuses the row like a malformed `watch`.
+//   malformed one or an unknown reason refuses the row like a malformed `watch`. A row may carry `auto_fix` (ADR-1088,
+//   `core/pulls/autoFix.ts`) while the hub has the feature `auto_fix_conflicts` on; a malformed one shows no auto-fix.
 // - `findLinks`: the links of a pasted pull request under every epoch of the workgroup the browser holds (the tag of
 //   each epoch, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`; `404` is none) – a pull request linked already is
 //   shown with its task, never moved silently (idea 40).
@@ -40,7 +41,7 @@ import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
 import { addLink, listFailed, listKey, listLoading, listPage, type PullLink, removeLink } from './state';
-import { parseUntold, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
+import { parseAutoFix, parseUntold, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -82,6 +83,8 @@ interface LinkRow {
   readonly watch?: unknown;
   /** Why the link is past the bound of ADR-608 (`pr_untold`); null within it, absent from an older hub. */
   readonly untold?: unknown;
+  /** The link's automatic conflict resolution (ADR-1088); absent while the hub has the feature off. */
+  readonly auto_fix?: unknown;
   /** In a task's list: the task, when it watches this link of a closed task (ADR-608, adopted links). */
   readonly watching_task_id?: string;
 }
@@ -161,6 +164,8 @@ export async function openLink(
   const autoMerge = parseAutoMerge(row.auto_merge);
   const watch = watchOf(row.watch);
   const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
+  // ADR-1088: a malformed `auto_fix` shows no auto-fix and leaves the rest of the row as it is
+  const autoFix = parseAutoFix(row.auto_fix) ?? null;
   const base = {
     wg,
     epoch,
@@ -174,6 +179,7 @@ export async function openLink(
     ...(autoMerge === null ? {} : { autoMerge }),
     ...(watch === null ? {} : { watch }),
     ...(untold === null ? {} : { untold }),
+    ...(autoFix === null ? {} : { autoFix }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };

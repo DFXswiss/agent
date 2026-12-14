@@ -6,7 +6,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { OTHER_KINDS } from '../../../src/core/store/focus';
-import { WORK_MANAGEMENT } from '../../../src/core/work/features';
+import { AUTO_FIX_CONFLICTS, WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { KIND_FEATURES, kindServed, servedKinds } from '../../../src/core/work/kinds';
 import older from '../../../../contracts/fixtures/api/config.response/valid/basic.json';
 import off from '../../../../contracts/fixtures/api/config.response/valid/features-off.json';
@@ -26,7 +26,7 @@ function sources(directory: string): string[] {
 describe('the event kinds of a feature (ADR-906 section 11)', () => {
   it('holds the table of the shared vectors, which the hub holds too', () => {
     expect(KIND_FEATURES).toEqual(vectors.kind_features);
-    expect(new Set(Object.values(KIND_FEATURES))).toEqual(new Set([WORK_MANAGEMENT]));
+    expect(new Set(Object.values(KIND_FEATURES))).toEqual(new Set([WORK_MANAGEMENT, AUTO_FIX_CONFLICTS]));
     // every kind of the table is a kind the resync pull would name
     for (const kind of Object.keys(KIND_FEATURES)) expect(OTHER_KINDS).toContain(kind);
   });

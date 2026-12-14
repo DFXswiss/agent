@@ -15,7 +15,8 @@
 //   reads again;
 // - "Unlink" for a link a person made (users with write access to the workgroup);
 // - "Who worked on it" (ADR-650, `Involved`): every task and session that took part in the pull request;
-// - the auto-merge line as the hub decided it and, for writers, "Auto-merge settings" (ADR-695, `AutoMerge.tsx`).
+// - the auto-merge line as the hub decided it and, for writers, "Auto-merge settings" (ADR-695, `AutoMerge.tsx`);
+// - the conflict auto-fix line as the hub decided it and, for writers, its switch (ADR-1088, `AutoFix.tsx`).
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The row stacks on a phone.
 import { useState } from 'react';
@@ -33,6 +34,7 @@ import { useI18n } from '../i18n';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { AutoFixBlock } from './AutoFix';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { Involved } from './Involved';
@@ -289,6 +291,7 @@ export function PullRow({
       {display.kind === 'found' && display.migrations !== null && <MigrationLines check={display.migrations} />}
       {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
       <AutoMergeBlock link={link} writer={writer} />
+      <AutoFixBlock link={link} writer={writer} />
       {display.kind === 'found' && display.conflict === 'conflict' && display.fork && (
         <p className="text-sm text-gray-700" data-testid="pulls.fork">
           {t('pulls.fork')}

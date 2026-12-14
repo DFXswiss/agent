@@ -46,6 +46,8 @@ export const OTHER_KINDS: readonly string[] = [
   'operation.result',
   'org.profile',
   'platform.read',
+  // the hub's order "fix merge conflicts" handed to a session (ADR-1088 section 10): one per order
+  'pr.fix_instruction',
   'prompt',
   // the rules of the organization and of a workgroup (ADR-478 section 2): one per change, never in masses
   'rules.org',

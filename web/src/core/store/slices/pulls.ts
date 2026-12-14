@@ -14,9 +14,11 @@
 // - the live frame `pr_watch` (PR-LIST-OPEN) sets the kept state (`watch`) and the `untold` of ADR-608 of a link the
 //   browser holds, or clears either when the frame carries none, so its row changes as a device's watch report or the
 //   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
+//   A frame that carries the link's `auto_fix` (ADR-1088 section 10) sets it as well (`parseAutoFix`).
 //
 // The action functions and selectors live in `core/pulls/state.ts`: slices load with the first screen, the pull-request
 // code only when it is shown (06-web.md section 12.2).
+import { parseTime } from '../../encoding/time';
 import { type PullRef, pullKey } from '../../pulls/address';
 import type { PullState } from '../../pulls/checks';
 import { isRecord } from '../../registry';
@@ -52,6 +54,108 @@ export interface PullLink {
   /** The hub's `untold` of the link (ADR-608, amendment of 2026-12-12): since when and why its conflict was not told
    *  to the task's agent, or nobody read it, past the bound; absent within the bound, when told or settled. */
   readonly untold?: PullUntold;
+  /** The link's automatic conflict resolution as the hub decided it (ADR-1088 section 10, `core/pulls/autoFix.ts`);
+   *  absent while the hub has the feature `auto_fix_conflicts` off, from an older hub and for a malformed field. */
+  readonly autoFix?: AutoFix;
+}
+
+/** The setting of a link's automatic conflict resolution (ADR-1088 section 7): a link without a record is `on`. */
+export type AutoFixSetting = 'on' | 'off';
+
+/** `state` of `pr_link.auto_fix` (`enums/auto-fix-states.json`). */
+export const AUTO_FIX_STATES = ['idle', 'ordered', 'handed', 'taken', 'blocked'] as const;
+
+/** `reason` of a blocked state (`enums/auto-fix-reasons.json`, ADR-1088 section 8). */
+export const AUTO_FIX_REASONS = [
+  'fork_unwritable',
+  'branch_protected',
+  'repo_not_allowed',
+  'identity',
+  'not_connected',
+  'no_task',
+  'wake_failed',
+] as const;
+
+/** The states of an order of the hub (ADR-1088 sections 4 to 6). */
+export const AUTO_FIX_ORDER_STATES = [
+  'ordered',
+  'handed',
+  'taken',
+  'outdated',
+  'superseded',
+  'lost',
+  'refused',
+  'blocked',
+] as const;
+
+/** `pr_link.auto_fix` of contracts/api/objects.json as a row shows it; the client decides none of it (E-58). */
+export interface AutoFix {
+  readonly setting: AutoFixSetting;
+  /** The hub's decision whether auto-fix is in effect for the link. */
+  readonly effective: boolean;
+  readonly state: (typeof AUTO_FIX_STATES)[number];
+  /** The reason of a blocked state, else null. */
+  readonly reason: (typeof AUTO_FIX_REASONS)[number] | null;
+  /** When the hub last ordered a fix of the link; null when never. */
+  readonly lastOrderedAt: string | null;
+  /** The newest order, null when there is none. */
+  readonly order: {
+    readonly id: string;
+    readonly state: (typeof AUTO_FIX_ORDER_STATES)[number];
+    readonly at: string;
+  } | null;
+}
+
+const AUTO_FIX_KEYS = ['setting', 'effective', 'state', 'reason', 'last_ordered_at', 'order'];
+const ORDER_KEYS = ['id', 'state', 'at'];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function isTime(value: unknown): value is string {
+  try {
+    parseTime(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const exactKeys = (value: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+function parseOrder(value: unknown): AutoFix['order'] | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !exactKeys(value, ORDER_KEYS)) return undefined;
+  const { id, state, at } = value;
+  if (typeof id !== 'string' || !UUID.test(id) || !isTime(at)) return undefined;
+  if (!(AUTO_FIX_ORDER_STATES as readonly unknown[]).includes(state)) return undefined;
+  return { id, state: state as (typeof AUTO_FIX_ORDER_STATES)[number], at };
+}
+
+/** The hub's `auto_fix` of a link row or a `pr_watch` frame (ADR-1088 section 10): null when absent or null, the
+ *  value when it is of the contract's form, undefined for any other form. */
+export function parseAutoFix(value: unknown): AutoFix | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !exactKeys(value, AUTO_FIX_KEYS)) return undefined;
+  const { setting, effective, state, reason, last_ordered_at: lastOrderedAt } = value;
+  const order = parseOrder(value.order);
+  if (
+    (setting !== 'on' && setting !== 'off') ||
+    typeof effective !== 'boolean' ||
+    !(AUTO_FIX_STATES as readonly unknown[]).includes(state) ||
+    !(reason === null || (AUTO_FIX_REASONS as readonly unknown[]).includes(reason)) ||
+    !(lastOrderedAt === null || isTime(lastOrderedAt)) ||
+    order === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    setting,
+    effective,
+    state: state as AutoFix['state'],
+    reason: reason as AutoFix['reason'],
+    lastOrderedAt: lastOrderedAt as string | null,
+    order,
+  };
 }
 
 /** `pr_untold` of contracts/api/objects.json as a row shows it: the hub's time it counts from, what that time is
@@ -195,8 +299,8 @@ function watchOf(value: unknown): PullWatch | null | undefined {
 }
 
 /**
- * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` (PR-LIST-OPEN, ADR-608): a device's watch report or the
- * hub's pass over the bound changed the kept state of a link or its `untold`; a link the browser holds takes both at
+ * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold, auto_fix?}` (PR-LIST-OPEN, ADR-608, ADR-1088): a device's
+ * watch report or the hub's pass over the bound changed the kept state of a link or its `untold`; a link the browser holds takes both at
  * once - an absent or null `untold` clears the one it held, so the line never mixes a new state with an old reason -
  * and its row shows them live (`core/pulls/view.ts`, `ui/screens/home/PullLine.tsx`). The
  * key is `linkId` of `core/pulls/state.ts` (kept out of this module: slices load with the first screen). A frame of
@@ -207,16 +311,21 @@ function applyWatch(store: Store, data: unknown): void {
   if (!Number.isSafeInteger(data.epoch)) return;
   const watch = watchOf(data.watch);
   const untold = parseUntold(data.untold);
-  if (watch === undefined || untold === undefined) return;
+  // `auto_fix` (ADR-1088 section 10): an absent one (a hub with the feature off) leaves the link's as it is, null
+  // clears it, another form refuses the frame
+  const autoFix = data.auto_fix === undefined ? undefined : parseAutoFix(data.auto_fix);
+  if (watch === undefined || untold === undefined || (data.auto_fix !== undefined && autoFix === undefined)) return;
   const id = `${data.wg_id} ${data.epoch as number} ${data.tag}`;
   store.update('pulls', (state) => {
     const link = state.links[id];
     if (link === undefined) return state;
-    const { watch: _old, untold: _oldUntold, ...rest } = link;
+    const { watch: _old, untold: _oldUntold, autoFix: oldAutoFix, ...rest } = link;
+    const kept = autoFix === undefined ? oldAutoFix : autoFix;
     const changed: PullLink = {
       ...rest,
       ...(watch === null ? {} : { watch }),
       ...(untold === null ? {} : { untold }),
+      ...(kept === null || kept === undefined ? {} : { autoFix: kept }),
     };
     return { ...state, links: { ...state.links, [id]: changed }, status: supersede(state.status, link, changed) };
   });
