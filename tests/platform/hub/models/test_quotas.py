@@ -42,10 +42,12 @@ def test_the_binding_window_and_the_state_of_one_subscription() -> None:
     assert bound(window("five_hour", 100, passed)) == {**window("five_hour", 100, passed), "used_percent": 0}
     assert name(window("weekly:opus", 100, soon)) is None
     assert name() is None
-    # usable, or exhausted until the last full window resets; a passed or unknown reset does not exhaust
+    # usable, or exhausted until the last full window resets; a passed reset does not exhaust, an unknown one exhausts
+    # for an unknown time (`now`, 2026-12-15: one state for the decision, "My subscriptions" and an outage)
     assert state(window("five_hour", 100, soon), window("seven_day", 13, later)) == parse_time(soon)
     assert state(window("five_hour", 100, soon), window("seven_day", 100, later)) == parse_time(later)
-    assert state(window("five_hour", 100, passed), window("seven_day", 100, None)) is None
+    assert state(window("five_hour", 100, passed), window("seven_day", 50, None)) is None
+    assert state(window("five_hour", 100, passed), window("seven_day", 100, None)) == now
     assert state(window("weekly:opus", 100, soon)) is None
     assert state(limited=True) == now
     assert state(limited=True, until=parse_time(soon)) == parse_time(soon)
@@ -94,20 +96,16 @@ def test_the_state_for_using_fable_only() -> None:
     assert name(window("weekly:opus", 99, later), window("weekly:Fable", 10, later), fable=True) == "weekly:Fable"
     assert name(window("weekly:Fable", 100, passed), window("seven_day", 5, later), fable=True) == "seven_day"
     assert quotas.subscription_state([window("weekly:Fable", 100, passed)], now, fable=True) is None
-    # for Fable a used-up week without a known reset blocks too (release unknown); without the switch it does not
+    # a used-up week without a known reset blocks (release unknown), for Fable and without the switch alike
     open_week = [window("five_hour", 10, soon), window("seven_day", 100, None), window("weekly:Fable", 20, later)]
-    assert quotas.subscription_usage(open_week, now, fable=True) == {
-        "usable": False,
-        "binding": "seven_day",
-        "release": None,
-    }
-    assert quotas.subscription_usage(open_week, now)["usable"] is True
+    unknown = {"usable": False, "binding": "seven_day", "release": None}
+    assert quotas.subscription_usage(open_week, now, fable=True) == unknown
+    assert quotas.subscription_usage(open_week, now) == unknown
     # also beside another used-up window with a known reset: the 5 hours' reset is no release, it stays unknown
     both = [window("five_hour", 100, soon), window("seven_day", 100, None), window("weekly:Fable", 20, later)]
-    assert quotas.subscription_usage(both, now, fable=True)["release"] is None
-    assert quotas.subscription_usage(both, now, fable=True)["usable"] is False
-    # without the switch the 5 hours alone count: released when they reset
-    assert quotas.subscription_usage(both, now)["release"] == soon
+    for fable in (True, False):
+        assert quotas.subscription_usage(both, now, fable=fable)["release"] is None
+        assert quotas.subscription_usage(both, now, fable=fable)["usable"] is False
     # without a week of Fable the 5 hours and the week count
     plain = [window("five_hour", 10, soon), window("seven_day", 20, later)]
     assert quotas.subscription_usage(plain, now, fable=True) == {

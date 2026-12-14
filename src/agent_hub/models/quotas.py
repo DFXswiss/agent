@@ -30,8 +30,9 @@ reading shows, for the own subscription those of the newest measuring device wit
   highest use, a window whose reset has passed counting 0 (it is free again), the week on a tie.
 - `subscription_state(windows, now, ...)`: None while it is usable, else its release: it is exhausted while a window
   of the whole subscription reads at least 100 % with a reset in the future (released when the last of them resets)
-  or its latest limit has no release time or one in the future. A token file brings from its device only whether
-  it can be read; the hub decides by the same rule over its windows whether it is used up (`used_up_file`).
+  or without a known reset (then for an unknown time), or its latest limit has no release time or one in the future.
+  A token file brings from its device only whether it can be read; the hub decides by the same rule over its windows
+  whether it is used up (`used_up_file`).
 
 The same rule with `fable=True` is the state for using Fable only (the switch "Fable" of "My subscriptions", ADR-091
 section 3a): the counted windows are the 5 hours, the week and the week of Fable (`weekly:<model>` whose model names
@@ -123,11 +124,12 @@ def subscription_state(
     """None while a subscription is usable, else its release (module docstring): a counted window (with `fable` also
     the week of Fable, with `family` the week of that model family, ADR-641 section 6) at 100 % or more with a reset in
     the future (released when the last of them resets), or a latest limit (`limited`) without a release (`until`, then
-    `now`) or with one in the future. For a model (`fable` or `family`) a used-up window without a known reset blocks
-    too, and then the release is unknown (`now`, shown as none) whatever the others reset."""
+    `now`) or with one in the future. A used-up counted window without a known reset blocks too - for the whole
+    subscription as for a model (2026-12-15: one state for the decision, "My subscriptions" and the notice of an
+    outage) -, and then the release is unknown (`now`, shown as none) whatever the others reset."""
     counted = FABLE if fable else family
     used_up = [window for window in windows if _counted(window["window"], counted) and window["used_percent"] >= FULL]
-    if counted is not None and any(window["resets_at"] is None for window in used_up):
+    if any(window["resets_at"] is None for window in used_up):
         # it blocks for an unknown time: a later reset of another used-up window is no release
         return now
     releases = [
@@ -285,15 +287,10 @@ def operator_files(connection: Connection, org: UUID, now: datetime) -> list[dic
 
 def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, datetime | None]:
     """Whether a reading shows the whole subscription used up, and until when: by `subscription_state` without a
-    family (a window of the whole subscription at 100 % or more with a reset in the future, released when the last
-    of them resets), or for an unknown time (None) while such a window has no known reset - as a used-up week of a
-    model blocks for an unknown time. A week per model never counts."""
-    open_ended = any(
-        window["window"] in WHOLE and window["used_percent"] >= FULL and window["resets_at"] is None
-        for window in windows
-    )
+    family (a window of the whole subscription at 100 % or more, released when the last of them resets), None for an
+    unknown release (such a window without a known reset). A week per model never counts."""
     release = subscription_state(windows, now)
-    return open_ended or release is not None, None if open_ended else release
+    return release is not None, None if release is None or release <= now else release
 
 
 def used_up_file(entry: dict[str, Any], now: datetime) -> dict[str, Any]:

@@ -532,10 +532,13 @@ _TOLD = (
     " AND d.source IN ('shared', 'file') AND d.wait IS NULL), '-infinity')"
 )
 """An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
-without a wait (`hub.access_decision`, `agent_hub.models.access.record`) since it was written. While every
-subscription of the organization is used up as a whole or exhausted or blocked (`agent_hub.models.access.org_outage`)
-no session can get such an order, so one is the moment the organization's state was free again; a time of the next
-try, a passed release or a placement during a deferral of another session ends no outage."""
+without a wait (`hub.access_decision`, `agent_hub.models.access.record`) since it was written. The candidates of a
+decision (`agent_hub.models.access._shared`, `_files`) read the same whole-subscription rule
+(`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of the organization
+(`agent_hub.models.access.org_outage`), and a used-up or blocked candidate gives no such order. So while that state
+is an outage no new one is recorded, and the next one marks a moment the organization's subscriptions served again.
+A time of the next try or a passed release alone ends no outage. Orders of the hosted orchestrator are logged under
+its own organization and end none of the organization whose subscriptions it uses."""
 
 
 def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None, now: datetime) -> list[Notification]:

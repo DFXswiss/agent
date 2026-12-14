@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.models import access, limits
+from agent_hub.models import access, limits, quotas
 from agent_hub.models.access import FILE, Order, Outage
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
@@ -304,6 +304,32 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys) -> 
     for state in ("usable", "deferred"):
         _files(keys, keys.device, _file("used", 100), _file("free", 5, state))
         assert outage(granted=True) is None
+
+
+def test_a_further_subscription_used_up_without_a_known_reset_is_one_state_everywhere(keys: Keys) -> None:
+    """Review 1 at c93031a: a further subscription whose five hours read 100 % without a reset is used up for an
+    unknown time for the decision, "My subscriptions" and the state of the organization alike - no session gets an
+    order on it without a wait while the organization is in an outage, and the admins are told once."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    open_ended = [window("five_hour", 100, None)]
+    record = _further(keys, writer, windows=open_ended)
+    assert quotas.further_usage(open_ended, T0, None) == {"usable": False, "binding": "five_hour", "release": None}
+    with keys.hub.pool.connection() as connection:
+        assert access.org_outage(connection, UUID(keys.org), T0, None) == Outage(None)
+    parent = _session(keys)
+    for minutes in range(0, 60, 20):
+        at = T0 + timedelta(minutes=minutes)
+        # a main session waits on it, a child waits with no access to start on
+        for session, trigger, key in (
+            (_session(keys), access.START, record),
+            (_child(keys, parent), access.CHILD, None),
+        ):
+            order = _decide(keys, session, at, trigger=trigger)
+            assert order is not None
+            assert order.wait_until is not None  # never an order without a wait on it
+            assert order.key == key
+    assert _notices(keys) == [(admin, keys.org, None) for admin in _admins(keys)]
 
 
 def test_an_organization_without_subscriptions_for_the_session_has_no_outage(keys: Keys) -> None:
