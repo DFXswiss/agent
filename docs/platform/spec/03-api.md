@@ -188,6 +188,7 @@ The hub is operated as exactly one process
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
     Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
     `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
+    `urgency_quota_pause` is the switch of the urgency rule (ADR-1148 §9): while it is off the hub holds no session by urgency and its answers name no `urgency_hold` (§4.6) and no `urgency_holds` (§4.8).
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `POST /v1/invites/lookup`
@@ -1031,6 +1032,9 @@ lifetimes from `created_at`.
 `GET /v1/tasks/{task}` adds `model_switch` (the newest audit row `session.model_switched`
 of the task with `at`, `session_id` and its detail, null without one), `GET /v1/sessions/{session}` adds
 `device_online` (the hub's presence of the session's device, null without one).
+While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), `GET /v1/tasks/{task}` also adds `urgency_hold`, the open hold of the task's main session by the urgency rule (ADR-1148 §7), null without one.
+It is `{session_id, urgency, threshold, variant, held_since, figure}`, where `figure` is `{free_percent, measured_at}` of the organization's figure now in the variant of the hold, null while the organization has none (`agent_hub.urgency.store.task_hold`).
+While the switch is off the field is absent.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's
 place below its main agent, the handle `#<task number>.<agent_path>`; null for a main session; KOR-52, ADR-095 §1)
@@ -1056,7 +1060,7 @@ had a session, written before HOT-53, which `attention.recheck` re-derives once 
 (`working`, `result`, `question`, `merge`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; 06-web.md
 §4.0), `since_kind` the words of its "since" line, `overview` (`working`, `waiting`, `no_agent`) and `situation` (the
 tiles of HOT-53) of an open task (both null for a closed one), `next_action` the next step a person may take (`answer`,
-`approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`; null: none but opening the task; a
+`approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`; null: none but opening the task; a
 `blocked/device_failed` task moves by itself, also with a device chosen by hand, rule E-78) and `waits_for` the person
 it waits for (the person of `needs_decision/assigned`, else the task's owner; the filter `mine`).
 A change of the
@@ -1069,6 +1073,8 @@ given, kept for tasks stored with them; absent otherwise): the step of the count
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative).
+The record `blocked/urgency_hold` (ADR-1148 §7) carries no `wait_until`: its main session is held by the urgency rule while its organization's free subscription figure is below the threshold of the task's urgency, and it continues by itself; its `agent_state` and `situation` are `paused`, its `next_action` is `urgency` (raise the task's urgency).
+While the organization's credit is used up such a task is `needs_decision/credit_empty` instead (credit first, ADR-081 §4 point 6).
 Every change is sent to the org's browsers as the stream frame `attention` (the `attention_row`) for
 users who read the task's workgroup; a refresh that changes nothing sends nothing.
 Only `needs_decision` and `blocked`
@@ -2205,6 +2211,9 @@ the rank of every subscription in the orders of "Sort by" of the full list `/sub
 the preview of the next 7 days without further use with the times of 50, 75 and 100 % and per line the subscriptions that do not recover without an action (`held`, per reason `blocked` or `unknown_release`: they count at now and leave the line just after it; ADR-091 §3d as of 2026-12-12);
 with `since` (required for it), `until` (default now, at most 92 days) and `step` (at least 300 seconds, at most 400 steps) the course per line and step (ADR-091 §3c, from the samples of `subscription_sample` and `operator_sample`, 90 days: each step at its end, now for the step that holds now;
 a step without a measurement of the line in it or at most 30 minutes before its end is null, and so is a step that starts after the hub's now), and with the course `ahead` (seconds, at most 92 days) `ahead`: the preview again, as long as the chart's range (the page reads the range and one step more with `ahead=R`, ADR-091 §3d; null without `ahead`).
+While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`) the answer also holds `urgency_holds` `{thresholds:{low,normal,high},orgs:[{org_id,held,general,fable}]}` (ADR-1148 §7): per organization the caller is an active member of, by ID, `held` the tasks whose main session the urgency rule holds now and per variant the organization's figure `{free_percent,measured_at}\|null`.
+The organization's figure is the headline of `workspace` over the subscriptions the sessions of that organization may use - the further subscriptions the one rule releases for it and, while it is granted, the operator's token files, never an own subscription of a member (`summary.org_rows`, `summary.org_figure`); every member sees it, also one without the platform role `operator`.
+While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&session][&task]` →
@@ -3343,7 +3352,9 @@ receive → browser frame: p95 < 300 ms on LAN.
     the model access the hub decided for it - `{seq,kind:"subscription"|"api_key"|"platform"|null,source?:"own"|"shared"|"file",subscription_id?,file?,wait:{until,dfx_choice}|null,cause:{trigger,reason,former?:{access,why,until}}}`; `seq` grows with every new order of the session;
     `cause.former` - only for a session that ran on an access before - names that access (`subscription`, `api_key`, `operator`, `platform`), why the session leaves it (`why`: `exhausted`, `removed`, `unusable`, `released`, `model`) and, only with `exhausted`, until when it is used up (`until`, else null): the fields the runner renders the continuation sentence from (ADR-081 §5);
     `source` names the access of that kind - `own` the owner's own record, `shared` the further subscription `subscription_id`, `file` the token file `file` of this device; none for `platform` and without a kind; `kind` null: the session gets no access, `cause.reason` says why;
-    `wait`: nothing the session may use is free, a main session with a kind starts on that access and waits until `wait.until`.
+    `wait`: nothing the session may use is free, a main session with a kind starts on that access and waits until `wait.until`;
+    or, with `cause.reason` `urgency_hold` (ADR-1148 §4), the urgency rule holds the main session on the organization's subscription the order names: `wait.until` is then the time of the hub's next look, not a release, `dfx_choice` is false, and the runner carries it out like every wait;
+    `cause.trigger` `urgency` names a decision the hub made again because the task's urgency changed.
     A runner that announced the feature `model.access_order` provisions exactly the ordered access after its own check, never another one, and reports a refused order as `access_refused`; without the field - a session the hub has not decided for, a hub with `subscriptions.api` below 6 - such a runner starts and resumes the session on no model access, and it fails with `access_order_missing`.
     An order made for such a runner is a placement that counts for the next choice; an order for an older runner, which reads past the field and still chooses itself, is recorded as not applied.
     A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
@@ -3906,6 +3917,9 @@ and the audit `session.model_switched` itself, with the access order it makes (`
 that obeys the orders sends neither the model-quota `session_wait` nor an audit item with that action (the GitHub
 quota wait, `cause:"github_quota"`, and the continuation after a model error, `cause:"model_retry"`, stay the
 runner's).
+The hub also writes the audit rows of the urgency rule itself (ADR-1148 §8; actor `hub`, with the task and the session, no outbox item).
+`session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`; `free_percent` null without a figure).
+The continued turn after a release keeps the runner's audit `session.continued` with the cause `model`.
 
 **Accepted for compatibility, no longer current** (ADR-818 §7 and §14 step 5: an old runner towards a new hub).
 A

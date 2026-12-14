@@ -257,6 +257,10 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
   - Type: gauge
   - Labels: `device`
+- Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
+  - Type: gauge / counter
+  - Labels: `urgency` (`low`, `normal`, `high`)
+  - No alert: a hold is the intended behaviour.
 - Metric: `agent_runner_device_vms_broken`
   - Type: gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3)
   - Labels: –

@@ -3600,6 +3600,8 @@ what the runner does: it carries the order out and reports facts.
   (`hub.session.wait_until`, `dfx_choice`, `wait_at`); the runner sends no `session_wait` for a model wait (the item
   stays for the wait on GitHub quota, cause `github_quota`, and for the continuation after a model error, cause
   `model_retry`, below).
+  The hub may also order a wait while the ordered access is usable: the urgency rule holds a main session on the organization's subscriptions while their free figure is below the threshold of the task's urgency (`cause.reason` `urgency_hold`, ADR-1148 §5; the switch `urgency_quota_pause` of `src/agent_hub/features.json`).
+  The runner carries out such an order like every wait and reads neither the reason, a threshold nor a figure: it suspends the session with `model_quota_exhausted`, holds its prompts, and continues an interrupted turn with the sentence of an available access once the order names the access without a wait.
 - **Running sessions** (reconcile step `model_fallback`, after `billing`, on every desired state and every 5 s; one
   run at a time per daemon – a run that starts while another is still working waits for it, so two runs never pause
   or resume the same session concurrently).

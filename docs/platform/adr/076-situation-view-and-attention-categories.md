@@ -61,6 +61,8 @@ Note (2026-12-02): the words a card shows for its state are those of 06-web.md s
 ("Result ready – waiting for you" for `idle`, …); the words of this table remain the reasons' plain words beside them.
 
 ### 2. Derivation (deterministic, first rule that applies)
+Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) (2026-12-14): a task whose main session the urgency rule holds is `blocked/urgency_hold` (state word and situation `paused`, next action `urgency`, no `wait_until`), and `needs_decision/credit_empty` while its organization's credit is used up.
+
 Inputs: the task row, its main session (newest of depth 0) with the end of its previous turn (its last `idle` before
 its newest `working`; the guest may request an operation a moment before it reports `working`, so the start of the
 turn is no reliable bound), the time of the task's newest `prompt` event (the last human input), the operations of

@@ -200,6 +200,7 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
    (§3) and the session receives one fixed sentence as its continuation prompt (§5).
 3. **Nothing allowed** – the session is suspended with the reason `model_quota_exhausted`, `wait_until` and
    `dfx_choice` (§3) in its transition; a prompt that arrives meanwhile stays pending (as for credit).
+   (Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), 2026-12-14:) the same wait also holds a main session while its access is usable, when the urgency rule holds it on the organization's subscriptions; it ends when the hub releases the hold.
    The pause ends by
    itself when its `until` is reached, when an access becomes available earlier (a quota poll releases it, a file is
    renewed) or when the owner's setting or the task's consent allows a `dfx` access; the session is resumed and gets

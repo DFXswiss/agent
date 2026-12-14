@@ -282,6 +282,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
 
 ### 6. After the choice: the runner reports, the hub decides
 
+Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) (2026-12-14): the hub also orders a wait while the access is usable, when the urgency rule holds a main session on the organization's subscriptions (reason `urgency_hold`), and decides again with the trigger `urgency` when a task's urgency changes.
+
 - **Facts from the runner.**
   The runner sends what its gateway observed as a new outbox item
   `access_observation {session_id, seq, status, at}`, with `status` one of `401`, `403`, `429`, `402` or

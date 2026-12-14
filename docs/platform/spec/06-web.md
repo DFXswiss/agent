@@ -293,7 +293,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
   - Right: user
 - Route: `/subscriptions`
-  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
+  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the line of the urgency rule while its switch is on (ADR-1148), the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
   - Right: user
 - Route: `/subscriptions/all`
   - Screen: its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
@@ -716,11 +716,11 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   - Tile: `stuck`
     - English: Stuck
     - Deutsch: Steckt fest
-    - Counter: records: `open_stuck`: `blocked` except `quota_wait` (what somebody must push; its restart is HOT-51's); cards "Failed"
+    - Counter: records: `open_stuck`: `blocked` except `quota_wait` and `urgency_hold` (what somebody must push; its restart is HOT-51's); cards "Failed"
   - Tile: `paused`
     - English: Paused
     - Deutsch: Pausiert
-    - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused"
+    - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself – and `blocked/urgency_hold` – held by the urgency rule and continues by itself (ADR-1148); cards "Paused"
   - Tile: `result`
     - English: Result ready
     - Deutsch: Ergebnis liegt vor
@@ -781,6 +781,10 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
   for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
   subscription that holds no token yet, with its "Log in now".
+  While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), one line below the figures names the urgency rule per organization of the user that has a figure or a held task ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary).
+  For example: "Urgency rule – DFX: 3 tasks paused, 5.2 % free (pauses Low below 10 %, Normal below 6 %, High below 3 %)" / "Dringlichkeitsregel – DFX: 3 Aufgaben pausiert, 5,2 % frei (pausiert Niedrig unter 10 %, Normal unter 6 %, Hoch unter 3 %)".
+  The figure is the hub's for the organization in the variant the switch "Fable" shows, the count and the thresholds are the hub's, and every number is formatted by locale; the count links to the task overview of the paused tasks (§5.1a, `situation=paused`), the one place of that list (E-61, `one-place.test.tsx`).
+  While the switch is off the line is not shown.
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
@@ -1181,11 +1185,11 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
-    - When (the hub's record): every `blocked` record except `quota_wait`
+    - When (the hub's record): every `blocked` record except `quota_wait` and `urgency_hold`
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
-    - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
+    - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well) and `blocked/urgency_hold` (held by the urgency rule, continues by itself, ADR-1148)
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1238,6 +1242,9 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
+  `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency.
+  Its words: "Paused – the organization's free subscription quota is below the threshold of this task's urgency; continues by itself" / "Pausiert – das freie Abo-Kontingent der Organisation liegt unter der Schwelle der Dringlichkeit dieser Aufgabe; geht von selbst weiter".
+  It offers "Raise urgency" / "Dringlichkeit erhöhen" (the hub's `next_action` `urgency`), which opens the task's urgency field (§5.2b) to a writer of the task; a higher urgency whose threshold the figure reaches releases the task at once.
   Users without write access see the entry without controls.
 - **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
   composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open
@@ -2042,6 +2049,11 @@ A session the platform continued after its access was renewed (cause `renewed`, 
 a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei".
 It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
+
+Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments) in one line:
+"Paused: the organization's free subscription quota is 4.2 % (below 6 % for the urgency Normal) – continues by itself or when the urgency is raised" / "Pausiert: das freie Abo-Kontingent der Organisation liegt bei 4,2 % (unter 6 % für die Dringlichkeit Normal) – geht von selbst weiter oder wenn die Dringlichkeit erhöht wird".
+The figure is the hub's `figure.free_percent` in the variant of the hold, formatted by locale; without a figure the line names the threshold only.
+Without a hold, and while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is off and the field is absent, nothing is shown.
 
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 

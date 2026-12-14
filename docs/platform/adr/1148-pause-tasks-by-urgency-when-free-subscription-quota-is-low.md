@@ -45,7 +45,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 1. The main session (depth 0) of a task whose walk gives it an access of the organization's subscriptions (source `shared` or `file`) without a wait.
 2. Not a subagent session: the runner never pauses one (ADR-081 §4 point 4); a running child ends its turn, its result waits for its held parent like every other prompt, and a held parent requests no new child.
 3. Not a session on the owner's own subscription or API key, not one on DFX access (credit pays it, ADR-062 §6) and not one in the relay form of ADR-1027: none of them draws on the organization's subscriptions.
-4. Not the hosted orchestrator (ADR-320): it is the person's control channel, through which a held task's urgency is raised.
+4. Not the hosted orchestrator (ADR-320), by the owner's decision: it is the person's control channel, through which a held task's urgency is raised.
 5. Not a session on a runner that does not carry out access orders (ADR-818 §7): nothing could hold it.
 6. Not a task of urgency `urgent`.
 7. The hold never moves a session to another access: a held session waits on the subscription the walk gave it, and never crosses to DFX access because of the hold.
@@ -55,6 +55,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 1. A session of §2 is held when the figure of §1 is below the threshold of its task's urgency: `low` 10 %, `normal` 6 %, `high` 3 % (`agent_hub.urgency.rule.THRESHOLDS`).
 2. A held session is released once the figure is at its threshold or above and the hold has lasted at least `HOLD_MIN` (15 minutes).
    The threshold is the owner's literal one; the minimum hold stops a figure that moves around the threshold from pausing and continuing a session more often than every 15 minutes.
+   The owner decided the 15 minutes of the minimum hold and of the next look (§4 point 2).
 3. It is released at once, whatever the minimum hold, when its task's urgency is raised to an urgency whose threshold the figure reaches (or to `urgent`), when the organization has no figure, when the switch is off, when the walk no longer gives it an access of §2 point 1, or when the walk gives it a wait of its own (a used-up access, ADR-081 §4 point 3).
 4. **Without a figure the rule holds nothing (fail open).**
    No figure means no subscription of the organization has a reading with a figure (`org_figure` is None), and a measurement gap must never stop the platform.
@@ -77,6 +78,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    A running turn is interrupted, the session is suspended, and every prompt and wake that arrives meanwhile stays pending.
    A new main session of a held task starts on the ordered access and keeps its first prompt back.
 2. When the hub releases the hold, the order names the access without a wait; an interrupted session is resumed and gets the continuation sentence of an available access, an idle one stays suspended until its next prompt, which is then delivered.
+   By the owner's decision the rule has no continuation sentence of its own: the device stays as it is (§10 point 2).
 3. No code of the device changes, and no device decides anything: no threshold, no figure and no urgency reach it (rule E-76, ADR-820).
    `tests/platform/test_runner_decisions.py` needs no new entry.
 4. **Credit first** (ADR-081 §4 point 6): a session held for credit and by this rule is continued only when neither holds (`billing.pause.credit_holds`), and the hub shows the credit reason first (§7).
@@ -95,10 +97,12 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 1. **Attention**: a held task is `blocked/urgency_hold` (ADR-076), its state word `paused`, its situation `paused` ("No agent", continues by itself), its next action `urgency` (raise the urgency), and the record carries no `wait_until`.
    While its organization's credit is used up it is `needs_decision/credit_empty` instead (credit first).
    A change to the record is an occasion of ADR-076 §5 like every `blocked` record.
+   By the owner's decision that existing notification of the attention record stays, and the rule has no notification of its own.
 2. **Task page**: `GET /v1/tasks/{task}` names the open hold (`urgency_hold`: the session, the urgency, the threshold, the variant, since when, and the figure now with its time, null without one).
    The page shows one line beside the line of a model switch: paused because its organization's free subscription quota is below its threshold, the figure now, and that it continues by itself or when the urgency is raised.
 3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization of the caller, the figure of each variant and how many tasks the rule holds now (`urgency_holds`), with the thresholds.
    The page shows one line with that count and a link to the task overview of the paused tasks (rule E-61: the list stays in its one place).
+   By the owner's decision every member of the organization sees its figure, also one without the platform role `operator` whose figure includes the operator's token files: it is one percentage per variant, with no subscription, name or count of files in it.
 4. **Agent tool**: `agent-platform task show` prints the hold, `agent-platform subscriptions summary` the line of "My subscriptions", and the attention texts name the reason.
 5. A person lifts the hold of one task by raising its urgency (§3 point 3).
 6. While the switch `urgency_quota_pause` is off (`src/agent_hub/features.json`), the hub holds nothing and names nothing new: `urgency_hold` and `urgency_holds` are absent from the answers.
@@ -116,6 +120,18 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 1. `urgency_quota_pause` in `src/agent_hub/features.json` and `agent_hub.features.FEATURES`; `GET /v1/config` publishes it (`features.urgency_quota_pause`).
 2. The rule reads it from the bound hub configuration (`agent_hub.scheduler.settings.AccessSettings.features`).
    Switched off, the next look of the hub (within 60 s) releases every open hold with the cause `switch_off`.
+
+### 10. Known limits
+
+1. **Credit first in the attention record of a quota wait.**
+   ADR-081 §4 point 6 says the credit reason is shown first, but rule 2a of `agent_hub.attention.derive` shows `blocked/quota_wait` for a quota wait also while the organization's credit is used up (the credit only takes the choice of DFX access away).
+   A hold of this rule follows the ADR and shows `needs_decision/credit_empty`; the quota wait keeps its present record.
+2. **The words of the device are those of a model quota wait.**
+   The runner suspends a held session with the reason `model_quota_exhausted`, continues it with the sentence "The model quota is available again", and audits `session.continued` with the cause `model`.
+   Only the hub's records name the hold: the attention record, `urgency_hold` of the task, `hub.urgency_hold` and the audit of §8.
+3. **No push notification of a move that a change of urgency causes.**
+   The step after a change of the task's fields gets no connection pool, so when the decision it makes moves a session to another access, the audit row `session.model_switched` is written but its notification `model.switched` is not published.
+   A hold or a release alone is no move and is not affected.
 
 ## Alternatives considered
 
@@ -150,6 +166,6 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
   - 02-data-model.md §2.4 (`urgency_hold`);
   - 03-api.md §4.6.0 (attention), the task answer of §4.6, §4.8 (`GET /v1/me/subscriptions/summary`), §6.1 (the cause of an order) and the audit actions;
   - 05-runner.md §10 (a wait the hub orders while an access is usable);
-  - 06-web.md §2.4 (`/subscriptions`), §4.0 (the reason) and §5.1c (the line of the task page);
+  - 06-web.md §2.4 (`/subscriptions`), §4.0 (the reason, the tiles and "My subscriptions") and §5.1c (the line of the task page);
   - 08-monitoring.md §3 (the metrics) and 11-agent-access.md (the tool's output).
 - The texts that say a session waits only while no access is usable change with this decision: ADR-081 §4 point 3, ADR-818 §6, the docstring of `agent_hub.attention.derive` (rule 2a) and 05-runner.md §10.
