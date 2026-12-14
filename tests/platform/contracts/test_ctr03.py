@@ -52,11 +52,13 @@ SPEC_CREDENTIAL_KINDS = (
     "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
     " cloudflare_pages"  # ADR-524 (contracts/changes/CFP-01.md)
     " telegram_bot"  # ADR-706
+    " openai_api_key openai_subscription"  # the second agent program's records under CK (owner decision 2026-12-14)
 )
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
-    " model.check model.login"  # ADR-1027: offered only to a central executor
+    " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
+    " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {

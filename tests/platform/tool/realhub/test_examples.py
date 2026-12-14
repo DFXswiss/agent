@@ -11,8 +11,9 @@ an agent alone registered for it. The examples that cannot run here
 stand in `EXCEPTIONS` with their reason; every entry names a command that exists, and the commands that change or
 end the account run last (`LAST`); the ones that take the account's only organization run for an agent alone
 (`ALONE`). An example that renames what later examples name is undone right after it
-(`RESTORE`). The hub's limit of an agent is lifted, so no example is only refused with `429 rate_limited`. The
-examples run in `PARTS` tests, each on a hub and account of its own, a group of commands whole in one part (`parts`).
+(`RESTORE`). The commands of `LIVE_SESSION` get a live session of the account for `<session_id>`. The hub's limit of
+an agent is lifted, so no example is only refused with `429 rate_limited`. The examples run in `PARTS` tests, each on
+a hub and account of its own, a group of commands whole in one part (`parts`).
 """
 
 from __future__ import annotations
@@ -83,6 +84,10 @@ RESTORE = {
 # Commands whose example waits for a device's answer for its default `--wait` (60 s), which the device double never
 # gives: the wait is cut to one second, as a written `--wait` is (the wait itself is not under test).
 SHORT_WAIT = ("mac restore",)
+# Commands whose `<session_id>` is the live session of the account (`live_session`), not a well-formed unknown one:
+# the hub refuses an unknown agent of a booking as `request_invalid` (`agent_hub.macbooking.routes`). The other
+# examples keep an unknown session, which they refuse on the merits.
+LIVE_SESSION = ("wg mac-booking",)
 REFUSED = {"invalid_argument", "internal"}
 # `rate_limited`: the example did not run (the test lifts the agent's limit, so it never is a refusal on the merits)
 HUB_REFUSED = {"request_invalid", "invalid_argument", "internal", "rate_limited"}
@@ -177,6 +182,7 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     assert set(ALONE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert set(RESTORE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert all(name in found and "--wait" not in found[name] for name in SHORT_WAIT)
+    assert all(name in found and "<session_id>" in found[name] for name in LIVE_SESSION)
     # every command that runs is in exactly one part, a group of commands in one part, `LAST` at the end of its part
     made = parts()
     assert len(made) == PARTS
@@ -230,10 +236,24 @@ def one_org(real: RealHub) -> tuple[Tool, dict[str, str]]:
     return tool, {"<org_id>": str(made["org_id"]), "<wg_id>": str(made["default_wg"])}
 
 
+def live_session(real: RealHub, task: str, device: str) -> str:
+    """A live session of the task on the device, as the scheduler starts one: the agent of `LIVE_SESSION` (the device
+    of the test carries no booking, so the hub refuses `wg mac-booking --book` on the merits, `409 conflict`
+    `no_mac`)."""
+    session = str(uuid7())
+    with real.harness.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " SELECT %s, id, org_id, wg_id, owner_id, %s, 0, 'working', %s FROM hub.task WHERE id = %s",
+            (session, device, real.harness.clock(), task),
+        )
+    return session
+
+
 def account(real: RealHub) -> tuple[dict[str, str], Tool]:
-    """An org with a workgroup, a device, a task, a whiteboard entry, an invitation, a second member and a direct
-    message of that member to the account's user, all made by agents without a person; a third agent alone gives its
-    recovery code to `recover`."""
+    """An org with a workgroup, a device, a task, a second task with a live session, a whiteboard entry, an invitation,
+    a second member and a direct message of that member to the account's user, all made by agents without a person; a
+    third agent alone gives its recovery code to `recover`."""
     ada, ada_id = alone(real, "Ada")
     bob, bob_id = alone(real, "Bob")
     org = str(run_ok(ada, "org", "create", "--session-vm-cpus", "4", "--name", "Acme")["org_id"])
@@ -242,6 +262,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
     real.fleet.platform.post({"type": "org_platform_access", "org": org, "granted": True})
     run_ok(ada, "device", "assign", "--wg", wg)
     task = str(run_ok(ada, "task", "create", "--wg", wg, "--text", "Fix the login bug")["task_id"])
+    built = str(run_ok(ada, "task", "capture", "--wg", wg, "--title", "Build the app")["task_id"])
+    agent = live_session(real, built, device.id)
     entry = run_ok(ada, "whiteboard", "add", "--org", org, "--wg", wg, "--text", "A note")
     invited = run_ok(ada, "org", "invite", "--org", org)
     assert run_ok(bob, "org", "join", stdin=str(invited["invite_link"]))["org_id"] == org
@@ -256,6 +278,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<org_id>": org,
         "<wg_id>": wg,
         "<task_id>": task,
+        "live session": agent,
         "<device_id>": device.id,
         "<user_id>": bob_id,
         "<user_id|account code|invite_id>": bob_id,
@@ -310,6 +333,8 @@ def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pyt
     for name in order:
         for example in variants(found[name]):
             runner, put = (eve, {**values, **eve_values}) if name in ALONE else (ada, values)
+            if name in LIVE_SESSION:
+                put = {**put, "<session_id>": values["live session"]}
             argv, stdin = split(example, put)
             if name in SHORT_WAIT:
                 argv = [*argv, "--wait", "1"]

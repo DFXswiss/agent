@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-view.request.json",
   "title": "GET /v1/orgs/{org}/boards/{board}/view request",
-  "description": "Query of GET /v1/orgs/{org}/boards/{board}/view (03-api.md section 4.6.11, ADR-906 section 3): lane, and the hub part of a query (query, tz) as the task list takes it, without an order.",
+  "description": "Query of GET /v1/orgs/{org}/boards/{board}/view (03-api.md section 4.6.12, ADR-906 section 3): lane, and the hub part of a query (query, tz) as the task list takes it, without an order.",
   "type": "object",
   "properties": {
     "lane": {

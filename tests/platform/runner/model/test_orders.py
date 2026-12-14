@@ -1530,6 +1530,70 @@ def test_a_refusal_names_the_record_version_the_gateway_held(
     case(store_dsn, tmp_path, body)
 
 
+def further(found: FKit, monkeypatch: pytest.MonkeyPatch, given: dict[str, Any]) -> None:
+    """The pool holds the further subscription `RECORD` in version 1, and the hub, which takes `record_version`,
+    orders `given` for session 1."""
+    pool = found.pool
+
+    async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+        return record == RECORD
+
+    monkeypatch.setattr(operator, "_shared_entry", read)
+    shared = {"api": 6, "shared": [{"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}]}
+    pool.shared.setdefault(SHARED, Entry((0, 0, 1, 0), SHARED_TOKEN, None))
+    pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+    hub = {"model_fallback": {"api": orders.VERSION_API}}
+    found.set_desired({**obeying(listed(1, given), subscriptions=shared), **hub})
+
+
+def test_a_session_that_starts_on_a_further_subscription_names_the_record_version_of_its_start(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start's provisioning (`ordered._resolved`) keeps the version the gateway holds, as a renewal does: a `401`
+    journaled before the record's renewal names that version, one journaled after it the renewed one."""
+
+    async def body(found: FKit) -> None:
+        given = on_record()
+        further(found, monkeypatch, given)
+        found.wall.now = T0 + 100.0
+        assert (await found.start(1, access=orders.parse(given))).started
+        sid = session_id(1)
+        await found.state(sid, "working")
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 1, T0 + 100.0)}
+        found.pool.shared[SHARED] = Entry((0, 0, 2, 0), token(8), None)
+        found.wall.now = T0 + 200.0
+        await renew(found, sid)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 2, T0 + 200.0, 1, T0 + 100.0)}
+        usage_at(found, sid, 401, T0 + 150.0)
+        usage_at(found, sid, 401, T0 + 250.0)
+        await found.consume()
+        sent = [(item["status"], item.get("record_version")) for item in await found.kit.of_kind("access_observation")]
+        assert sent == [("401", 1), ("401", 2)]
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_reprovisioning_that_brings_the_renewed_record_keeps_its_version(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gateway that lost its credential after the record was renewed gets the renewed version from
+    `gateways.reprovision` before any renewal: that provisioning keeps the version and the former one."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order())
+        further(found, monkeypatch, on_record(2))
+        found.wall.now = T0 + 100.0
+        await renew(found, sid)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 1, T0 + 100.0)}
+        found.pool.shared[SHARED] = Entry((0, 0, 2, 0), token(8), None)
+        found.wall.now = T0 + 200.0
+        await gateways.reprovision(found.kit.session_env, sid)
+        assert secret(found.credentials()[-1][1]) == token(8)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 2, T0 + 200.0, 1, T0 + 100.0)}
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_the_version_a_gateway_held_follows_its_provisionings() -> None:
     """`orders.provisioned` and `orders.version_at` (module docstring): only a further subscription's entry with a
     version the contract takes is kept; another record starts without a former version."""

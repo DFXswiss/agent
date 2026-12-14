@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board.request.json",
   "title": "GET /v1/orgs/{org}/boards/{board} request",
-  "description": "Query of GET /v1/orgs/{org}/boards/{board} (03-api.md section 4.6.11, ADR-906 section 3): no parameters; {board} is a board ID or default-<topic ID>.",
+  "description": "Query of GET /v1/orgs/{org}/boards/{board} (03-api.md section 4.6.12, ADR-906 section 3): no parameters; {board} is a board ID or default-<topic ID>.",
   "type": "object",
   "properties": {},
   "additionalProperties": false

@@ -706,7 +706,7 @@ def _pin_for_new_task(
     first_only: bool,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
-    none and the model unchanged while the feature `multi_agent` is off. A model of a relayed family
+    none and the model unchanged while the feature `multi_agent` is off. A model of a further program's family
     (`check_model`, `agent_hub.models.allowed.check_task`) only for a task pinned to that family: else `400
     params_invalid` at `/model_id`."""
     found: tuple[Combination | None, str | None] = (None, model_id)
@@ -723,7 +723,7 @@ def _pin_for_new_task(
             window=window,
             first_only=first_only,
         )
-    if found[0] is None or not found[0].relayed:
+    if found[0] is None or not found[0].further:
         check_catalog_model(context.config.model_catalog, found[1])
     return found
 

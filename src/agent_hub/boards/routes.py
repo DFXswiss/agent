@@ -1,4 +1,4 @@
-"""Routes of the boards area (03-api.md section 4.6.11; ADR-906 section 3, work package WM-05). Every route belongs to
+"""Routes of the boards area (03-api.md section 4.6.12; ADR-906 section 3, work package WM-05). Every route belongs to
 the feature `work_management`: while it is off in the hub's environment the app is built without them
 (`agent_hub.http.routing.served_routes`).
 

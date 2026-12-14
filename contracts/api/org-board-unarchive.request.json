@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-unarchive.request.json",
   "title": "POST /v1/orgs/{org}/boards/{board}/unarchive request",
-  "description": "Body of POST /v1/orgs/{org}/boards/{board}/unarchive (03-api.md section 4.6.11, ADR-906 section 3): empty; it takes back the archive of a board.",
+  "description": "Body of POST /v1/orgs/{org}/boards/{board}/unarchive (03-api.md section 4.6.12, ADR-906 section 3): empty; it takes back the archive of a board.",
   "type": "object",
   "properties": {},
   "additionalProperties": false

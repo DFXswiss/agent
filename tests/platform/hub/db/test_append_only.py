@@ -251,6 +251,15 @@ def _row(table: str) -> dict[str, Any]:
             "source": "title",
             "at": NOW,
         },
+        # a revert of a core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages)
+        "core_pull_revert": {
+            "id": new(),
+            "org_id": new(),
+            "repo_id": None,
+            "number": 1,
+            "by_number": 2,
+            "found_at": NOW,
+        },
     }
     return rows[table]
 
@@ -294,7 +303,7 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["device_id"] = _device(connection)
     if table == "milestone_transition":
         row["milestone_id"] = _milestone(connection)
-    if table in ("core_pull_change", "core_pull_task"):
+    if table in ("core_pull_change", "core_pull_task", "core_pull_revert"):
         row["repo_id"] = _core_repo(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(

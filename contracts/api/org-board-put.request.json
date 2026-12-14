@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-put.request.json",
   "title": "PUT /v1/orgs/{org}/boards/{board} request",
-  "description": "Body of PUT /v1/orgs/{org}/boards/{board} (03-api.md section 4.6.11, ADR-906 section 3): the whole configuration of a board under a client-chosen UUIDv7. expected_version 0 creates it and then topic_id is required (never changed afterwards); every stored column is named in its order with its status keys and WIP limit, a column is archived by archived true and stays archived; at most 10 live and 50 stored columns.",
+  "description": "Body of PUT /v1/orgs/{org}/boards/{board} (03-api.md section 4.6.12, ADR-906 section 3): the whole configuration of a board under a client-chosen UUIDv7. expected_version 0 creates it and then topic_id is required (never changed afterwards); every stored column is named in its order with its status keys and WIP limit, a column is archived by archived true and stays archived; at most 10 live and 50 stored columns.",
   "type": "object",
   "properties": {
     "expected_version": {

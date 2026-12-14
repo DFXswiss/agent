@@ -645,7 +645,7 @@ and its drag and drop by WM-06): routes
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
-**Built by WM-05** (amendment of this section; the contract is 03-api.md §4.6.11, the tables 02-data-model.md §2.4.9,
+**Built by WM-05** (amendment of this section; the contract is 03-api.md §4.6.12, the tables 02-data-model.md §2.4.9,
 the contract changes `contracts/changes/WM-05.md`).
 
 - **The rank** is `task.rank`, a text of base-36 digits compared byte by byte, at most 40 characters and never ending
@@ -2540,7 +2540,7 @@ later reader looks for when lines have moved.
   - Place: `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`)
   - Built on by: every change; a rule as an actor (§8); the report projections (§7)
 - Existing element: the storage classes of the deletion ban
-  - Place: `src/agent_hub/storage/history.py:182` (`HISTORY`), `:359` (`CLASSES`)
+  - Place: `src/agent_hub/storage/history.py:194` (`HISTORY`), `:521` (`CLASSES`)
   - Built on by: every new table (§12, invariant 5)
 - Existing element: hub jobs
   - Place: `src/agent_hub/jobs/runner.py:28` (`Job`)

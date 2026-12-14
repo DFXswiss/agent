@@ -3,7 +3,8 @@
 from here (KONZEPT E-58): the client computes none.
 
 - `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`): the workgroup's live booking (`store.view`: state, device, minimum
-  period, end, whether the minimum was charged, every holder in order), `null` without one; whether a member may end
+  period, end, whether the minimum was charged, the newest `store.HOLDERS_MAX` holders in order with
+  `holders_truncated`), `null` without one; whether a member may end
   it now (`can_end`: active and its minimum period passed - the client computes nothing); the agents a member may
   give the Mac to (`store.agents`); the bounds of a booking's hours; and the prices of the list in force now
   (`mac_hour_micro_usd`, `minimum_charge_micro_usd` - for the live booking its own minimum, else the minimum of a new

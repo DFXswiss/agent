@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-lanes.request.json",
   "title": "GET /v1/orgs/{org}/boards/{board}/lanes request",
-  "description": "Query of GET /v1/orgs/{org}/boards/{board}/lanes (03-api.md section 4.6.11, ADR-906 section 3): the hub part of a query (query, tz), cursor and limit.",
+  "description": "Query of GET /v1/orgs/{org}/boards/{board}/lanes (03-api.md section 4.6.12, ADR-906 section 3): the hub part of a query (query, tz), cursor and limit.",
   "type": "object",
   "properties": {
     "query": {
