@@ -890,6 +890,125 @@ def test_a_checkpoint_holds_no_picture_of_the_browser_or_the_screen(
     assert stage_raw(control_client, reply.body).status == 200
 
 
+def test_the_conversations_other_files_hold_no_picture(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #1041: a tool result Claude Code saved in the companion directory because it was too large for its
+    line (``tool-results/``) is exported without its pictures too - picture objects of a JSON file and picture data
+    URLs of a text become the placeholder (also across two reads), a picture file is left out, and so is a file that
+    names a picture above ``COMPANION_CLEAN_MAX``; a file without a picture keeps its bytes."""
+    monkeypatch.setattr(files, "CHUNK", 64)  # small reads: marks across two reads
+    monkeypatch.setattr(transcript, "COMPANION_CLEAN_MAX", 4096)
+    base = build_session(manager, context)
+    results = base / "home" / ".claude" / "projects" / cwd_key(str(base / "work")) / CID / "tool-results"
+    results.mkdir(parents=True, exist_ok=True)
+    blocks = [{"type": "text", "text": "page"}, {"type": "image", "source": {"type": "base64", "data": PNG}}]
+    url = f"data:image/png;base64,{PNG}"
+    plain = b'a text that says "image" and data:image but holds no picture\n' * 3
+    files_written = {
+        "blocks.json": json.dumps(blocks).encode(),
+        "page.txt": b"x" * 100 + f'<img src="{url}"> and "image"'.encode() + b"\n",
+        "shot.png": b"\x89PNG",
+        "shot.JPEG": b"\xff\xd8",
+        "plain.txt": plain,
+        "large.txt": b"y" * 5000 + url.encode(),
+        "large-plain.txt": b"z" * 5000,
+    }
+    for name, data in files_written.items():
+        (results / name).write_bytes(data)
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": []})
+    assert reply.status == 200, reply.body
+    found = members(reply.body)
+    prefix = f"transcript/projects/{cwd_key(str(base / 'work'))}/{CID}/tool-results"
+    assert PNG.encode() not in reply.body
+    assert json.loads(found[f"{prefix}/blocks.json"]) == [blocks[0], {"type": "text", "text": PLACEHOLDER}]
+    assert found[f"{prefix}/page.txt"] == b"x" * 100 + f'<img src="{PLACEHOLDER}"> and "image"'.encode() + b"\n"
+    for name in ("shot.png", "shot.JPEG", "large.txt"):
+        assert f"{prefix}/{name}" not in found, name
+    assert found[f"{prefix}/plain.txt"] == plain
+    assert found[f"{prefix}/large-plain.txt"] == b"z" * 5000
+    head = json.loads(found["context.json"])
+    assert f"projects/{cwd_key(str(base / 'work'))}/{CID}/tool-results/shot.png" not in head["transcript_files"]
+    # the limit counts what the checkpoint holds: the file without its picture
+    session = context.state.session(OLD)
+    assert session is not None
+    exact = len(b"".join(found[name] or b"" for name in found if name.startswith("transcript/")))
+
+    def exported(limit: int) -> bytes:
+        stream = contexts.export_context(
+            session,
+            task_id=TASK,
+            agent_version=VERSION,
+            created_at="x",
+            workspace_max=1,
+            transcript_max=limit,
+            exclude=RULED,
+        )
+        return b"".join(stream)
+
+    assert PNG.encode() not in exported(exact)
+    with pytest.raises(FilesError) as error:
+        exported(exact - 1)
+    assert error.value.code == "size_exceeded"
+
+
+def test_a_cleaned_file_over_the_limit_is_refused(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file that names a picture is not bound by the limit while it is read (its picture may leave); the file
+    without its picture is, and a file without a picture above ``COMPANION_CLEAN_MAX`` is refused while it is read."""
+    build_session(manager, context)
+    session = context.state.session(OLD)
+    assert session is not None
+    source = tmp_path / "result.txt"
+    source.write_bytes(b"x" * 40 + f"data:image/png;base64,{PNG}".encode())
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with tarfile.open(tmp_path / "t.tar", mode="w", format=tarfile.PAX_FORMAT) as archive:
+        part = contexts._ContextExport(session, str(stage), archive, exclude=RULED, limit=40 + len(PLACEHOLDER))
+        handle = os.open(source, os.O_RDONLY)
+        try:
+            part.add_file(handle, "result.txt")  # read beyond the limit, cleaned exactly to it
+            assert part.bytes == 40 + len(PLACEHOLDER)
+            part.limit = part.bytes + 40 + len(PLACEHOLDER) - 1
+            os.lseek(handle, 0, os.SEEK_SET)
+            with pytest.raises(FilesError) as error:
+                part.add_file(handle, "again.txt")
+        finally:
+            os.close(handle)
+        assert error.value.code == "size_exceeded"
+        monkeypatch.setattr(files, "CHUNK", 8)
+        monkeypatch.setattr(transcript, "COMPANION_CLEAN_MAX", 16)
+        (tmp_path / "plain.txt").write_bytes(b"p" * 64)
+        part.limit = part.bytes + 32
+        handle = os.open(tmp_path / "plain.txt", os.O_RDONLY)
+        try:
+            with pytest.raises(FilesError) as plain:
+                part.add_file(handle, "plain.txt")  # no picture, above the clean limit and the transcript limit
+        finally:
+            os.close(handle)
+    assert plain.value.code == "size_exceeded"
+
+
+def test_companion_without_pictures() -> None:
+    assert transcript.companion_without_pictures(b"no picture", PLACEHOLDER) == b"no picture"
+    named = b'{"image": "a key named image, no picture object"}'
+    assert transcript.companion_without_pictures(named, PLACEHOLDER) == named  # JSON without a picture object
+    listed = json.dumps({"items": [{"type": "image", "data": PNG}]}).encode()
+    assert json.loads(transcript.companion_without_pictures(listed, PLACEHOLDER)) == {
+        "items": [{"type": "image", "data": PLACEHOLDER}]
+    }
+    text = f'"image" in a text, then data:image/jpeg;base64,{PNG} after'.encode()
+    cleaned = transcript.companion_without_pictures(text, PLACEHOLDER)
+    assert cleaned == f'"image" in a text, then {PLACEHOLDER} after'.encode()
+    assert transcript.companion_marked(b'..."image"...')
+    assert transcript.companion_marked(b"data:image/png")
+    assert not transcript.companion_marked(b"an image")
+
+
 def test_without_pictures_of_single_lines() -> None:
     plain = b'{"type":"user","message":{"content":"no picture"}}\n'
     assert transcript.without_pictures(plain, PLACEHOLDER) is plain

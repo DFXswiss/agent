@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import __version__, registry, toolsready
+from agent_guest import __version__, registry, toolsready, transcript
 from agent_guest import mcp as mcp_core
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
@@ -387,6 +387,85 @@ def test_get_context_is_forwarded_and_answered(
     assert (query["session_id"], query["tool"], query["arguments"]) == (SESSION_ID, "get_context", {})
     records, _ = context.journal.read(0, 100)
     assert [record["kind"] for record in records] == ["platform.query"]
+
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+"""A one-pixel PNG in base64: the picture of a laptop bridge screenshot (``host.browser.screenshot``)."""
+SCREENSHOT_OPERATION = {
+    "operation_id": "01a1ee56-5e00-7003-8f1b-340691d99f01",
+    "status": "succeeded",
+    "result": {
+        "ok": True,
+        "url": "https://example.com/",
+        "title": "Example",
+        "snapshot": None,
+        "truncated": False,
+        "image": {"format": "png", "data": PNG},
+    },
+}
+
+
+def test_a_picture_of_an_operation_result_reaches_the_agent_as_an_image_block(
+    mcp: McpClient, session: Session, fake_runner: Runner, schemas: SchemaSet
+) -> None:
+    """ADR-072 addendum 2026-12-12 "a checkpoint holds no picture" (Review 2 of #1041): the picture of a laptop bridge
+    screenshot (``host.browser.screenshot``, ``image {format, data}`` of the operation result) leaves the JSON text and
+    follows as an image item, so the conversation line Claude Code writes of the answer holds it only as image blocks,
+    which the checkpoint rule replaces - inside the text it would have reached the checkpoint as base64."""
+    fake_runner(lambda body: ok(SCREENSHOT_OPERATION))
+    result = mcp.tool("get_operation", {"operation_id": SCREENSHOT_OPERATION["operation_id"]})
+    assert schemas.errors("mcp/tools-call.result.json", result) == []
+    text, image = result["content"]
+    assert result["isError"] is False
+    assert PNG not in text["text"]
+    assert json.loads(text["text"])["result"]["image"] == {"format": "png", "image_item": 1}
+    assert image == {"type": "image", "data": PNG, "mimeType": "image/png"}
+    # the line of the answer as Claude Code writes it: the content blocks in the tool result, the MCP items as its
+    # `toolUseResult`; the checkpoint rule leaves no byte of the picture
+    blocks = [
+        {"type": "text", "text": text["text"]},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG}},
+    ]
+    record = {
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": blocks}]},
+        "toolUseResult": result["content"],
+    }
+    cleaned = transcript.without_pictures(json.dumps(record).encode() + b"\n", "[no picture]")
+    assert PNG.encode() not in cleaned
+    assert PNG[:40].encode() not in cleaned
+    found = json.loads(cleaned)
+    assert found["message"]["content"][0]["content"][1] == {"type": "text", "text": "[no picture]"}
+    assert found["toolUseResult"][1] == {"type": "image", "data": "[no picture]", "mimeType": "image/png"}
+
+
+def test_pictures_beyond_the_items_or_not_base64_never_stay_in_the_text() -> None:
+    """At most ``MAX_PICTURES`` image items; a further picture, one above ``MAX_PICTURE_CHARS`` and one that is no
+    base64 are named ``{format, omitted: true}``; an object that only looks alike (another key, another format) is no
+    picture and stays."""
+    pictures = [{"format": "jpeg", "data": PNG} for _ in range(mcp_core.MAX_PICTURES + 1)]
+    value = {
+        "many": pictures,
+        "large": {"format": "png", "data": "A" * (mcp_core.MAX_PICTURE_CHARS + 4)},
+        "broken": {"format": "png", "data": "not base64!"},
+        "other": {"format": "gif", "data": PNG},
+        "more": {"format": "png", "data": PNG, "note": "x"},
+    }
+    answer = mcp_core._result(value)
+    text, *images = answer["content"]
+    assert len(images) == mcp_core.MAX_PICTURES
+    assert {item["mimeType"] for item in images} == {"image/jpeg"}
+    found = json.loads(text["text"])
+    assert [item.get("image_item") for item in found["many"]] == [*range(1, mcp_core.MAX_PICTURES + 1), None]
+    assert found["many"][-1] == {"format": "jpeg", "omitted": True}
+    assert found["large"] == {"format": "png", "omitted": True}
+    assert found["broken"] == {"format": "png", "omitted": True}
+    assert found["other"] == value["other"]
+    assert found["more"] == value["more"]
+    assert mcp_core._result({"plain": [1, "x"]}) == {
+        "content": [{"type": "text", "text": '{"plain":[1,"x"]}'}],
+        "isError": False,
+    }
 
 
 def test_missing_arguments_count_as_empty(mcp: McpClient, session: Session, fake_runner: Runner) -> None:

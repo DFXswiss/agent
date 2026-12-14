@@ -20,9 +20,11 @@ but no branch names it. No file content, no blob list. The code comes back from 
   `Reference` by `checkpoint._reference`) in place of whatever the guest sent at that position;
 - for a guest without `CHECKPOINT-EXCLUDE`, given the hub's rule (`exclude`, `contexts.exclude` of the desired state,
   ADR-072 addendum 2026-12-12: the hub stores no pictures), with every picture of the lines of a conversation file
-  (`transcript/**.jsonl`) replaced by the rule's `image_placeholder` (`agent_guest.transcript.without_pictures`), as a
-  guest with the change does at its export. The runner applies the hub's rule only; the checkpoint waits without it
-  (`checkpoint`).
+  (`transcript/**.jsonl`) replaced by the rule's `image_placeholder` (`agent_guest.transcript.without_pictures`) and
+  the transcript's other files - tool results saved in the companion directory, todo lists - without pictures
+  (`_add_companion`: a picture suffix of the rule leaves the file out, its picture objects and data URLs become the
+  placeholder), as a guest with the change does at its export. The runner applies the hub's rule only; the
+  checkpoint waits without it (`checkpoint`).
 
 What a checkpoint does not hold is lost when the VM is lost, unless git holds it. `Unsaved` names it - paths and counts,
 never content (`unsaved` of `context.json`, at most `UNSAVED_PATHS` paths): `changed`, the files of a repository
@@ -64,7 +66,12 @@ from typing import IO, Any, BinaryIO, cast
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from agent_guest.transcript import without_pictures
+from agent_guest.transcript import (
+    COMPANION_CLEAN_MAX,
+    companion_marked,
+    companion_without_pictures,
+    without_pictures,
+)
 from agent_runner import sealfile
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto.kdf import hkdf
@@ -100,6 +107,8 @@ REBUILDABLE = frozenset(
 """Directory names whose content installing or running the tools builds again (left out unless git tracks below)."""
 LOCK = ".lock"
 PIECE = 1024 * 1024
+COMPANION_OVERLAP = 16
+"""The bytes of one piece kept for the next, so a picture mark across two pieces is found (`_add_companion`)."""
 NONCE = 12
 TAG = 16
 BLOB_KEY_INFO = b"agent-runner\0context-blobs"
@@ -601,6 +610,8 @@ def strip(
                 continue
             if entry.kind == "file" and placeholder is not None and _conversation(entry.path):
                 _add_conversation(written, entry, target, placeholder)
+            elif entry.kind == "file" and exclude is not None and placeholder is not None and _companion(entry.path):
+                _add_companion(written, entry, target, placeholder, exclude)
             elif entry.kind == "file":
                 assert entry.reader is not None
                 written.addfile(_member(entry), _Exact(entry.reader, entry.size))
@@ -612,6 +623,45 @@ def strip(
 def _conversation(path: str) -> bool:
     """A conversation file of the archive's transcript (`transcript/**.jsonl`)."""
     return path.startswith(f"{TRANSCRIPT}/") and path.endswith(".jsonl")
+
+
+def _companion(path: str) -> bool:
+    """One of the transcript's other files (`transcript/**`, no `.jsonl`): a tool result saved in the companion
+    directory, a todo list."""
+    return path.startswith(f"{TRANSCRIPT}/") and not path.endswith(".jsonl")
+
+
+def _add_companion(
+    written: tarfile.TarFile, entry: tarsafe.Entry, target: Path, placeholder: str, exclude: Mapping[str, Any]
+) -> None:
+    """The transcript's other file `entry` without pictures, as a guest with `CHECKPOINT-EXCLUDE` exports it: left out
+    with a picture suffix of the hub's rule or when it names a picture above `COMPANION_CLEAN_MAX`, else with its
+    pictures replaced (`agent_guest.transcript.companion_without_pictures`); staged sealed beside `target`."""
+    assert entry.reader is not None
+    suffixes = {str(suffix).casefold() for suffix in exclude["picture_suffixes"]}
+    if os.path.splitext(entry.path)[1].casefold() in suffixes:
+        return
+    staged = target.with_name(target.name + ".companion")
+    marked, tail = False, b""
+    try:
+        with sealfile.open_write(staged) as out:
+            reader = _Exact(entry.reader, entry.size)
+            while data := reader.read(PIECE):
+                marked = marked or companion_marked(tail + data)
+                tail = data[-COMPANION_OVERLAP:]
+                out.write(data)
+        if marked and entry.size > COMPANION_CLEAN_MAX:
+            return
+        info = _member(entry)
+        with sealfile.open_read(staged) as back:
+            if not marked:
+                written.addfile(info, _Exact(back, entry.size))
+                return
+            cleaned = companion_without_pictures(_read(back, entry.size), placeholder)
+        info.size = len(cleaned)
+        written.addfile(info, io.BytesIO(cleaned))
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def _add_conversation(written: tarfile.TarFile, entry: tarsafe.Entry, target: Path, placeholder: str) -> None:

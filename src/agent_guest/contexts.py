@@ -28,7 +28,12 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    so every line with a picture (a ``Read`` of an image, a screenshot of a tool, a pasted image) is written again
    without it (``transcript.without_pictures``: a content block becomes a text block with the hub's
    ``image_placeholder``, another picture object keeps its shape without its bytes, a line that names a picture but is
-   no JSON is left out). Nothing else of a transcript is ever changed. The rule comes with the export order
+   no JSON is left out). The conversation's other files (a tool result Claude Code saved in the companion directory
+   because it was too large for its line, a todo list) hold no picture either: a file with a picture suffix of the
+   rule is left out, a file that is one JSON value has its picture objects replaced the same way, and every picture
+   data URL in a file becomes the placeholder (``transcript.companion_without_pictures``; a file above
+   ``transcript.COMPANION_CLEAN_MAX`` that names a picture is left out). Nothing else of a transcript is ever
+   changed. The rule comes with the export order
    (``Exclude``, the hub's ``contexts.exclude`` of the desired state, which the runner passes on; an order without it
    is refused, ``control_routes.context``); the guest only applies it, since the sealed archive leaves the hub no way
    to check it. Settings, ``.claude.json``, commands, agents, skills, hooks and credentials are never exported, so a
@@ -116,7 +121,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import IO, Any, cast
 
 from agent_guest import files, fscrypt, transcript
 from agent_guest.driver import AGENT_KIND
@@ -153,6 +158,8 @@ SETTLE_POLL_SECONDS = 0.1
 SETTLE_MAX_SECONDS = 20.0
 TAIL_BYTES = 8 * 1024 * 1024
 TURN_KINDS = frozenset({"user", "assistant"})
+MARK_OVERLAP = 16
+"""The bytes of one read kept for the next, so a picture mark across two reads is found (``add_other``)."""
 UNSETTLED_STATES = frozenset({"agent_starting", "prompt_delivering", "working"})
 """States whose transcript is written all the time: exported at once (the periodic checkpoint)."""
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -262,27 +269,59 @@ class _ContextExport(files._Export):
             # a conversation file: its complete lines without pictures (a file that shrinks meanwhile is `unavailable`)
             os.lseek(fd, 0, os.SEEK_SET)
             length = self.add_conversation(_Reader(fd, complete_length(fd, info.st_size)), path, mode)
+        elif posixpath.splitext(path)[1].casefold() in self.rule.picture_suffixes:
+            self.skip(path, "picture")  # a picture file among the conversation's files: never in a checkpoint
+            return
         else:
-            # any other file as far as it can be read now (the session may be writing it)
+            # any other file as far as it can be read now (the session may be writing it), without its pictures
             with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
-                length = 0
-                while True:
-                    try:
-                        data = os.read(fd, files.CHUNK)
-                    except OSError:
-                        self.skip(path, "unreadable")
-                        return
-                    if not data:
-                        break
-                    length += len(data)
-                    if self.bytes + length > self.limit:
-                        raise FilesError("size_exceeded")
-                    spool.write(data)
-                spool.seek(0)
+                found = self.add_other(fd, path, spool)
+                if found is None:
+                    return
+                length = found
                 self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
         self.bytes += length
         self.added.add(path)
         self.files.append({"path": path, "size": length})
+
+    def add_other(self, fd: int, path: str, spool: IO[bytes]) -> int | None:
+        """Copy the file ``fd`` (no ``.jsonl``: a tool result saved in the companion directory, a todo list) into
+        ``spool``, without its pictures (``transcript.companion_without_pictures``), and rewind it; its length, or None
+        when it is left out - unreadable, or naming a picture above ``transcript.COMPANION_CLEAN_MAX``, which is not
+        cleaned in memory. The transcript limit applies to what the checkpoint holds: the file without its pictures,
+        so a file is measured at the end without its pictures; one above ``COMPANION_CLEAN_MAX`` and the limit is only
+        scanned on, not kept (a mark that still comes leaves it out, else it is ``size_exceeded``)."""
+        length, marked, over, tail = 0, False, False, b""
+        while True:
+            try:
+                data = os.read(fd, files.CHUNK)
+            except OSError:
+                self.skip(path, "unreadable")
+                return None
+            if not data:
+                break
+            length += len(data)
+            marked = marked or transcript.companion_marked(tail + data)
+            tail = data[-MARK_OVERLAP:]
+            if marked and length > transcript.COMPANION_CLEAN_MAX:
+                self.skip(path, "picture")
+                return None
+            over = over or (length > transcript.COMPANION_CLEAN_MAX and self.bytes + length > self.limit)
+            if not over:
+                spool.write(data)
+        if over:
+            raise FilesError("size_exceeded")
+        spool.seek(0)
+        if marked:
+            cleaned = transcript.companion_without_pictures(spool.read(), self.rule.image_placeholder)
+            spool.seek(0)
+            spool.truncate()
+            spool.write(cleaned)
+            spool.seek(0)
+            length = len(cleaned)
+        if self.bytes + length > self.limit:
+            raise FilesError("size_exceeded")
+        return length
 
     def add_conversation(self, reader: _Reader, path: str, mode: int) -> int:
         """The complete lines of a conversation file without pictures (``transcript.without_pictures``) as the member

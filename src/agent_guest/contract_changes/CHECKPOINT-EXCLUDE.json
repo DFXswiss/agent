@@ -1,9 +1,10 @@
 {
-  "summary": "The context export and the files export take the hub's rule of what leaves into the hub's storage (exclude), the files export names how many entries it left out (excluded); the context export refuses an order without the rule.",
+  "summary": "The context export and the files export take the hub's rule of what leaves into the hub's storage (exclude), the files export names how many entries it left out (excluded); the context export refuses an order without the rule; a picture of a tool result reaches the agent as an image item after the text (tools/call result).",
   "parts": [
     "contracts/guest/objects.json",
     "contracts/guest/session-context-export.request.json",
     "contracts/guest/session-files-export.request.json",
-    "contracts/guest/session-files-export.response.json"
+    "contracts/guest/session-files-export.response.json",
+    "contracts/mcp/tools-call.result.json"
   ]
 }

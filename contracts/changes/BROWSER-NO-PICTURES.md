@@ -71,6 +71,16 @@ The hub decides what a checkpoint leaves out and the devices apply it:
   nor listed. Without the hub's rule no copy is made and the run stays on its device. Fixtures
   `valid/with-exclude.json`, `invalid/exclude-without-tools.json`.
 
+- `mcp/tools-call.result.json`: after the text item, image items `{type: "image", data, mimeType}` (`image/png`,
+  `image/jpeg`, at most 8, each at most 160,000 base64 characters; fixtures `valid/with-image.json`,
+  `invalid/image-of-another-type.json`). A picture of a successful tool result - an object `{format, data}` such as
+  the `image` of the operation result of `host.browser.screenshot` - leaves the JSON text, which names it `{format,
+  image_item}` (or `{format, omitted: true}`), and follows as such an item: the conversation then holds it only as an
+  image block, which the checkpoint rule replaces. Before, the laptop bridge screenshot stood as base64 in the text
+  and reached `hub.context_object` (Review 2 of #1041). An agent reads the picture as before, now as a picture.
+- The conversation's other files of a checkpoint (tool results saved in the companion directory, todo lists): a
+  picture file is left out, picture objects of a JSON file and picture data URLs become the placeholder (no contract
+  field; ADR-072 addendum, point 2).
 - `guest/session-files-export.response.json`: `excluded` (only with `exclude`), how many entries the rule left out;
   above zero, a handed-over run's copy is not made and the run stays on its device, so it never gets another workspace
   (fixture `valid/with-excluded.json`).

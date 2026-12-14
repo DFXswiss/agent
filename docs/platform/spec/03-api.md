@@ -2162,7 +2162,12 @@ Refusals are journaled under a second bucket of the same size per session: the f
 journaled, the rest of the stretch is not, so a session cannot grow its records faster than the limits. The body
 limit of 1 MiB is checked after the authentication, so an oversized request of a session is journaled too
 (`size_exceeded`); an unauthenticated request is `401` and journals nothing. Results: `content:[{type:"text",text:<JSON>}]`, `isError` true for errors
-with JSON `{"error":<code>,"message":<English sentence>}`.
+with JSON `{"error":<code>,"message":<English sentence>}`. A picture in a successful result (an object `{format,data}`
+with `format` `png` or `jpeg`, such as the `image` of the operation result of `host.browser.screenshot`) follows the text
+as an image item `{type:"image",data,mimeType}` and the JSON names it `{format,image_item}` (at most 8; a further,
+oversized or malformed one `{format,omitted:true}`): the conversation holds a picture only as an image block, which a
+context checkpoint replaces (ADR-072 addendum 2026-12-12 "a checkpoint holds no picture",
+`contracts/mcp/tools-call.result.json`).
 
 The orchestrator session (ADR-082 §6.5, §9.7) has a second path, `POST /mcp-orchestrator`: same authentication, only for
 the session that is the claimed main orchestrator (else `404`), forwarded to the MCP server of its agent tool

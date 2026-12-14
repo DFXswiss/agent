@@ -304,6 +304,50 @@ def test_the_hubs_rule_takes_the_pictures_out_of_an_older_guests_conversation(tm
     assert not any(path == "work" or path.startswith("work/") for path in plain)
 
 
+def test_the_hubs_rule_takes_the_pictures_out_of_an_older_guests_other_transcript_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1041: an older guest also exports the tool results Claude Code saved in the companion directory
+    with their pictures; with the hub's rule `strip` writes them without - picture objects of a JSON file and data URLs
+    become the placeholder (also across two pieces), a picture file and a file that names a picture above
+    `COMPANION_CLEAN_MAX` leave, the rest stays byte for byte; without the rule nothing changes."""
+    from agent_hub.contexts.device_state import EXCLUDE  # noqa: PLC0415
+
+    monkeypatch.setattr(gitpart, "PIECE", 64)
+    monkeypatch.setattr(gitpart, "COMPANION_CLEAN_MAX", 4096)
+    rule = {key: list(value) if isinstance(value, list) else value for key, value in EXCLUDE.items()}
+    placeholder = str(rule["image_placeholder"])
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+    companion = CONVERSATION[: -len(".jsonl")]
+    blocks = [{"type": "text", "text": "page"}, {"type": "image", "source": {"type": "base64", "data": png}}]
+    written = {
+        f"{companion}/tool-results/blocks.json": json.dumps(blocks).encode(),
+        f"{companion}/tool-results/page.txt": b"x" * 100 + f"data:image/png;base64,{png} end".encode(),
+        f"{companion}/tool-results/shot.PNG": b"\x89PNG",
+        f"{companion}/tool-results/large.txt": b"y" * 5000 + f"data:image/png;base64,{png}".encode(),
+        f"{companion}/tool-results/plain.txt": b"nothing to see\n",
+    }
+    extra: list[tuple[str, bytes | None]] = [(companion, None), (f"{companion}/tool-results", None)]
+    extra += list(written.items())
+    source = tmp_path / "older.tar"
+    source.write_bytes(context_archive(work={}, extra=extra))
+    gitpart.strip(source, tmp_path / "ruled.tar", [], {}, LIMITS, exclude=rule)
+    found = members(tmp_path / "ruled.tar")
+    assert not [path for path, data in found.items() if data and png.encode() in data]
+    assert json.loads(cast(bytes, found[f"{companion}/tool-results/blocks.json"])) == [
+        blocks[0],
+        {"type": "text", "text": placeholder},
+    ]
+    assert found[f"{companion}/tool-results/page.txt"] == b"x" * 100 + f"{placeholder} end".encode()
+    assert f"{companion}/tool-results/shot.PNG" not in found
+    assert f"{companion}/tool-results/large.txt" not in found
+    assert found[f"{companion}/tool-results/plain.txt"] == b"nothing to see\n"
+    assert not list(tmp_path.glob("*.companion"))  # the staged copies are gone
+    gitpart.strip(source, tmp_path / "plain.tar", [], {}, LIMITS)
+    plain = members(tmp_path / "plain.tar")
+    assert {path: plain[path] for path in written} == written
+
+
 def test_kept_members() -> None:
     assert gitpart.kept("context.json")
     assert gitpart.kept("transcript/projects/x/y.jsonl")

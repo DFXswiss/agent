@@ -167,6 +167,13 @@ def without_pictures(line: bytes, placeholder: str) -> bytes:
     except (ValueError, RecursionError):
         return b""
     holder: list[Any] = [record]
+    if not _replace_pictures(holder, placeholder):
+        return line
+    return json.dumps(holder[0], ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+
+
+def _replace_pictures(holder: list[Any], placeholder: str) -> bool:
+    """Replace every object ``"type":"image"`` below ``holder`` (``_no_picture``); whether one was replaced."""
     changed = False
     stack: list[Any] = [holder]
     while stack:
@@ -177,9 +184,40 @@ def without_pictures(line: bytes, placeholder: str) -> bytes:
                 changed = True
             elif isinstance(item, (dict, list)):
                 stack.append(item)
-    if not changed:
-        return line
-    return json.dumps(holder[0], ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+    return changed
+
+
+DATA_URL_MARK = b"data:image/"
+"""The start of a picture written as a data URL (``data:image/png;base64,...``) into a text."""
+_DATA_URL_RE = re.compile(rb"data:image/[A-Za-z0-9.+-]{1,64};base64,[A-Za-z0-9+/=]*")
+COMPANION_CLEAN_MAX = 64 * 1024 * 1024
+"""The largest file of the conversation's other files (``companion_without_pictures``) that is cleaned in memory; a
+larger one that names a picture is left out of the checkpoint (``companion_marked``)."""
+
+
+def companion_marked(data: bytes) -> bool:
+    """Whether ``data`` (a piece of one of the conversation's other files) may hold a picture."""
+    return PICTURE_MARK in data or DATA_URL_MARK in data
+
+
+def companion_without_pictures(data: bytes, placeholder: str) -> bytes:
+    """One of the conversation's own files that is no ``.jsonl`` - a tool result Claude Code saved in the companion
+    directory (``projects/<cwd key>/<id>/tool-results/...``) because it was too large for the line, a todo list -
+    without pictures, for a context checkpoint (ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): a file
+    that is one JSON value has every object ``"type":"image"`` replaced as in a line (``without_pictures``) and is
+    written again as compact JSON; in every file each picture written as a data URL becomes ``placeholder``. Without
+    either the bytes are returned as they are."""
+    if PICTURE_MARK in data:
+        try:
+            holder: list[Any] = [json.loads(data)]
+        except (ValueError, RecursionError):
+            pass  # a text, not one JSON value: only its data URLs below
+        else:
+            if _replace_pictures(holder, placeholder):
+                data = json.dumps(holder[0], ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    if DATA_URL_MARK in data:
+        data = _DATA_URL_RE.sub(placeholder.encode("utf-8"), data)
+    return data
 
 
 @dataclass(frozen=True)

@@ -412,6 +412,22 @@ of a screenshot tool, a pasted image) as base64. Since the addendum "a checkpoin
    The transcript limit (§6) applies to the cleaned files. This is the one change of the transcript besides the cut
    after its last line feed: the addendum above keeps the transcript whole as the place of the file contents a session
    read or wrote, and a picture is no file content the hub may keep.
+   - **The conversation's other files** (Review 2 of #1041): a tool result Claude Code saves in the companion
+     directory because it is too large for its line (`tool-results/...`), and the todo lists, hold no picture either
+     (`agent_guest.transcript.companion_without_pictures`): a file with a suffix of the rule's `picture_suffixes` is
+     left out, a file that is one JSON value has its objects `"type":"image"` replaced as in a line, and every picture
+     written as a data URL (`data:image/<type>;base64,...`) becomes the placeholder; a file that names a picture and is
+     larger than `COMPANION_CLEAN_MAX` (64 MiB) is left out instead of being cleaned in memory. The limit counts the
+     cleaned file. For a guest without `CHECKPOINT-EXCLUDE` the runner does the same in `gitpart.strip`.
+   - **Pictures of tool results reach the conversation only as image blocks** (Review 2 of #1041): the guest's MCP
+     server gave every tool result to the agent as one text block, so a picture inside the result - the `image
+     {format, data}` of the operation result of `host.browser.screenshot`, the laptop bridge, up to 160,000 base64
+     characters - stood as base64 in the conversation line, where no object `"type":"image"` marks it. The guest lifts
+     every such picture (an object of exactly `format` `png`/`jpeg` and `data`) out of the JSON text and hands it to the
+     agent as an MCP image item after the text; the text names it `{format, image_item}` (`agent_guest.mcp._result`,
+     contract `mcp/tools-call.result.json`; at most 8, a further, oversized or malformed one `{format, omitted:
+     true}`). Claude Code writes such an item as an image block of the tool result and of its `toolUseResult`, and the
+     rule of this point replaces both. The agent still sees the picture.
 3. The archive is sealed before it reaches the hub (§3), so the hub cannot see a picture and cannot refuse one: it
    decides the rule, and the guest applies it at the export (tests: `tests/platform/guest/sessions/test_contexts.py`,
    the real export through the control route and the stage of its archive; `tests/platform/hub/device/test_state.py`
