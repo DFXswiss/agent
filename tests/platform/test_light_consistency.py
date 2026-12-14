@@ -152,6 +152,9 @@ RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TO
 """The step of the job `check` that runs the consistency tests of each suite."""
 NODE_PROJECT = re.compile(r"tests/(?:core|build|scripts)/[\w./-]+\.test\.ts")
 """The files of the Vitest project `node` (web/vitest.config.ts: `tests/{core,build,scripts}/**/*.test.ts`)."""
+INVENTORY = ROOT / "tests" / "platform" / "light-consistency-inventory.md"
+"""The heavy tests that check repository files as well, each with the point of the rule it misses."""
+INVENTORY_ENTRY = re.compile(r"^- `([^`]+)` - ", re.M)
 
 
 def check_job() -> dict[str, Any]:
@@ -186,6 +189,25 @@ def test_the_list_is_exactly_the_pinned_one() -> None:
 def test_these_tests_stay_listed() -> None:
     for suite, tests in STAY.items():
         assert set(tests) - set(LISTED[suite]) == set(), suite
+
+
+def inventory() -> list[str]:
+    """The repository paths of the heavy consistency tests that `INVENTORY` names, one list entry each."""
+    return INVENTORY_ENTRY.findall(INVENTORY.read_text(encoding="utf-8"))
+
+
+def test_every_path_of_the_inventory_exists() -> None:
+    paths = inventory()
+    assert paths
+    assert [path for path in paths if not (ROOT / path).is_file()] == []
+    assert len(paths) == len(set(paths))
+
+
+def test_no_test_is_both_in_the_inventory_and_on_the_list() -> None:
+    listed = TOOL.listed()
+    light = {TOOL.file_of(test) for test in listed["platform"]}
+    light |= {"web/" + TOOL.file_of(test) for test in listed["web"]}
+    assert set(inventory()) & light == set()
 
 
 def test_this_test_is_listed_itself() -> None:
