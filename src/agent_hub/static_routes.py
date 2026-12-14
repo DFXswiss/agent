@@ -95,6 +95,8 @@ SPA_ROUTES = (
     "/o/{org}/milestones/{milestone}/prs",
     "/o/{org}/milestones/{milestone}/tasks",
     "/o/{org}/milestones/{milestone}/items",
+    "/monitors",
+    "/monitors/all",
     "/notifications",
     "/orchestrator",
     "/community",

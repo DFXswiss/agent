@@ -65,6 +65,43 @@ below fails closed: until all of them are done, nothing merges and the pull requ
   page.
   The pull request's setting wins over the task's mode.
 
+## Markdown-only and tests-only pull requests (per repository)
+
+ADR-695, addendum of 2026-12-14: a pull request whose every changed file is Markdown, or whose every changed file is a
+test file, is a candidate without a setting or a mode, once its repository names the class in the trusted
+`.github/auto-merge.json` on its default branch and the steps above are done for the repository (merge account
+installed, allowed to merge into `develop`, workgroup switch on).
+The conditions of ADR-695 §3 stay the same.
+
+```json
+{
+  "schema": "auto-merge/v1",
+  "classes": {
+    "markdown": { "paths": ["**/*.md"], "except": ["CHANGELOG.md"] },
+    "tests": { "paths": ["**/*.spec.ts", "**/__tests__/**"], "except": ["**/jest.config.*"] }
+  }
+}
+```
+
+- `paths` (1-64) and `except` (0-64) are globs as in `.gitignore`; a class takes a path that one of its `paths` matches
+  and none of its `except` matches, and `markdown` takes only `.md` files.
+- The class of a pull request is decided from its full list of changed paths at the current head: every path - both
+  paths of a rename, the path of a deletion - must be taken by the same class; a mixed pull request, an empty one and
+  one whose list GitHub may have cut are in no class.
+- Write the test patterns from the repository's real conventions; leave out test configuration (`jest.config.*`,
+  `playwright.config.*`, `pytest.ini`, `conftest.py`), test workflows and anything that ships.
+- Prefer listing the folders a class may take over listing exceptions: a document nobody listed, also a new one, then
+  stays with a person.
+- Leave out every Markdown file a push deploys or publishes (a handbook, a package's README, legal texts) and every
+  document that sets rules (contribution and review rules, decisions, policies, specifications).
+- The file is a protected path: a person merges every change of it.
+  A key the file does not know makes the whole file no classes (fail closed).
+- The pull request's link on the task shows no auto-merge state while its head is in no class; in a class it shows the
+  first missing condition as any candidate does.
+  After the merge the merge account comments on the pull request with the class and the head, and the task's audit
+  row `pr.auto_merge` (`merged`) carries `change_class`.
+- A pull request set `off` is never merged by its class.
+
 ## Not built yet
 
 ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
@@ -78,7 +115,8 @@ one such row with `unread` and no facts until a report reads them again (the tas
 ## What a person still merges
 
 Every release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork, every pull
-request that changes a protected path of ADR-695 §4 (workflows, `.github/pr-guard.json`, `.github/a38.json`,
+request that changes a protected path of ADR-695 §4 (workflows, `.github/pr-guard.json`, `.github/auto-merge.json`,
+`.github/a38.json`,
 `.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
 every pull request without auto-merge.
 

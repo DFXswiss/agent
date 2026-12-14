@@ -493,6 +493,17 @@
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
         },
+        "monitor_state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "degraded",
+            "stale",
+            "paused",
+            "off"
+          ],
+          "description": "the state of the task's monitor as GET /v1/tasks/{task}/monitor names it (ADR-940 section 8): the record's state while the mode monitor is on and the task open (running while no record is written yet), off for a monitor whose mode is off or whose task is closed (closing the task ends the monitor); absent for a task that never had the mode and from an older hub"
+        },
         "combination": {
           "$ref": "#/$defs/agent_combination",
           "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
@@ -7169,6 +7180,10 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "by_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "const": true
         }
       },
       "required": [
@@ -7289,6 +7304,15 @@
         },
         "head_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "change_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; with none every other fact is its failing value (not read)",
+          "type": "string",
+          "enum": [
+            "markdown",
+            "tests",
+            "none"
+          ]
         }
       },
       "required": [

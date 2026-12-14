@@ -1957,7 +1957,8 @@
    "MAX_COMMITS": "external",
    "MAX_APPROVALS": "external",
    "NAME_MAX": "size",
-   "MAX_FILES": "external"
+   "MAX_FILES": "external",
+   "MAX_CLASS_PATTERNS": "size"
   },
   "src/agent_runner/logrepeat.py": {
    "MAX_KEYS": "answer"
@@ -3733,7 +3734,9 @@
    "/properties/operations/maximum": "integer"
   },
   "contracts/api/monitors-list.response.json": {
-   "/properties/monitors/maxItems": "page"
+   "/$defs/count/maximum": "integer",
+   "/properties/monitors/maxItems": "page",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/task-monitor-put.request.json": {
    "/properties/daily_cost_cap_micro_usd/maximum": "setting",
