@@ -310,7 +310,12 @@ def test_the_answer_is_the_main_sessions_output_never_a_subagents(
     hub.tasks[task]["task"]["state"] = "idle"
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
-    assert (waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (QUESTION, False, False, 0)
+    assert (waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (
+        QUESTION,
+        False,
+        False,
+        0,
+    )
 
 
 def test_an_ended_turn_is_waited_for_until_its_main_output_reached_the_hub(
@@ -333,7 +338,12 @@ def test_an_ended_turn_is_waited_for_until_its_main_output_reached_the_hub(
 
     clock = clocked(monkeypatch, [lambda: None, arrives])
     waited = tool.run("task", "wait", "--task", task)[1]
-    assert (waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (QUESTION, False, False, 2)
+    assert (waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (
+        QUESTION,
+        False,
+        False,
+        2,
+    )
 
 
 def test_the_wait_for_the_output_of_an_ended_turn_is_bounded(
