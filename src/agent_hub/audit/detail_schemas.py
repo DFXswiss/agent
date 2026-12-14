@@ -507,8 +507,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ]
@@ -697,6 +697,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "resolution.profile",
                         "type.profile",
                         "topic.key",
+                        "milestone.profile",
+                        "milestone.item",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -1041,8 +1043,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],
@@ -1050,8 +1052,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],
@@ -1142,6 +1144,232 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["operation_id"],
+    },
+    "milestone.cancel": {
+        "properties": {"state_before": [{"type": "string", "enum": ["open", "at_risk", "overdue"]}]},
+        "required": ["state_before"],
+    },
+    "milestone.create": {
+        "properties": {
+            "wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "responsible_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "target_day": [
+                {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}
+            ],
+            "target_time": [{"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}, {"type": "null"}],
+            "target_zone": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pa"
+                        "cific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+                    ),
+                    "maxLength": 64,
+                }
+            ],
+            "due_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["wg_id", "responsible_id", "target_day", "target_time", "target_zone", "due_at"],
+    },
+    "milestone.edit": {
+        "properties": {
+            "target_day_from": [
+                {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}
+            ],
+            "target_day_to": [
+                {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}
+            ],
+            "target_time_from": [{"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}, {"type": "null"}],
+            "target_time_to": [{"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}, {"type": "null"}],
+            "target_zone_from": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pa"
+                        "cific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+                    ),
+                    "maxLength": 64,
+                }
+            ],
+            "target_zone_to": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pa"
+                        "cific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+                    ),
+                    "maxLength": 64,
+                }
+            ],
+            "due_at_from": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "due_at_to": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "responsible_id_from": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "responsible_id_to": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": [],
+    },
+    "milestone.item_add": {
+        "properties": {
+            "item": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+        },
+        "required": ["item", "position"],
+    },
+    "milestone.item_done": {
+        "properties": {
+            "item": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["item"],
+    },
+    "milestone.item_remove": {
+        "properties": {
+            "item": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "position": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+        },
+        "required": ["item", "position"],
+    },
+    "milestone.item_undone": {
+        "properties": {
+            "item": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["item"],
+    },
+    "milestone.pr_link": {
+        "properties": {
+            "link": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}],
+            "task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["link", "wg_id", "epoch", "tag", "task_id", "session_id"],
+    },
+    "milestone.pr_unlink": {
+        "properties": {
+            "link": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}],
+            "task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["link", "wg_id", "epoch", "tag", "task_id", "session_id"],
+    },
+    "milestone.state": {
+        "properties": {
+            "seq": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "from": [
+                {"type": "string", "enum": ["open", "at_risk", "overdue", "reached", "cancelled"]},
+                {"type": "null"},
+            ],
+            "to": [{"type": "string", "enum": ["open", "at_risk", "overdue", "reached", "cancelled"]}],
+            "reasons": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^((due_soon|pr_closed|pr_missing|empty|prs_open|items_open)(,(due_soon|pr_closed"
+                        "|pr_missing|empty|prs_open|items_open)){0,5})?$"
+                    ),
+                    "maxLength": 64,
+                }
+            ],
+            "cause": [{"type": "string", "enum": ["write", "job"]}],
+            "notified": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["seq", "from", "to", "reasons", "cause", "notified"],
+    },
+    "milestone.task_link": {
+        "properties": {
+            "link": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["link", "task_id", "session_id"],
+    },
+    "milestone.task_unlink": {
+        "properties": {
+            "link": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["link", "task_id", "session_id"],
     },
     "model.provider_outside_allowlist": {
         "properties": {
@@ -2259,9 +2487,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.moderators": {"properties": {}, "required": []},
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
-    "read.direct_messages.conversations": {"properties": {}, "required": []},
-    "read.direct_messages.list": {"properties": {}, "required": []},
-    "read.direct_messages.message": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
@@ -2295,6 +2520,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.workgroup.usage": {"properties": {}, "required": []},
     "read.device.wraps": {"properties": {}, "required": []},
     "read.device_request": {"properties": {}, "required": []},
+    "read.direct_messages.conversations": {"properties": {}, "required": []},
+    "read.direct_messages.list": {"properties": {}, "required": []},
+    "read.direct_messages.message": {"properties": {}, "required": []},
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
@@ -2322,6 +2550,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.tasks.counts": {"properties": {}, "required": []},
     "read.me.telegram": {"properties": {}, "required": []},
     "read.me.vault_confirmations": {"properties": {}, "required": []},
+    "read.milestone": {"properties": {}, "required": []},
+    "read.milestones": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.monitoring.job": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
@@ -2763,8 +2993,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],
@@ -2895,8 +3125,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ]
@@ -2917,8 +3147,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 },
                 {"type": "null"},
@@ -2937,8 +3167,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ]
@@ -3010,8 +3240,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],
@@ -3205,6 +3435,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "resolution.profile",
                         "type.profile",
                         "topic.key",
+                        "milestone.profile",
+                        "milestone.item",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -3262,8 +3494,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],

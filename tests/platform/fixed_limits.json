@@ -528,8 +528,23 @@
    "PAGE_MAX": "time"
   },
   "src/agent_hub/events/routes.py": {
+   "KINDS_MAX": "answer",
    "MAX_EVENTS": "page",
    "MAX_SEQ": "integer"
+  },
+  "src/agent_hub/milestones/operations.py": {
+   "LIST_MAX": "page"
+  },
+  "src/agent_hub/milestones/service.py": {
+   "ITEMS_MAX": "open",
+   "OPEN_MAX": "open",
+   "PAGE_MAX": "page",
+   "PRS_MAX": "open",
+   "TASKS_MAX": "open",
+   "limit": "page"
+  },
+  "src/agent_hub/notifications/view.py": {
+   "SEQ_MAX": "integer"
   },
   "src/agent_hub/failover/watchdog.py": {
    "MAX_SECONDS": "time"
@@ -2517,6 +2532,25 @@
   "contracts/api/modes-list.response.json": {
    "/properties/modes/maxItems": "answer"
   },
+  "contracts/api/milestone.response.json": {
+   "/properties/items/maxItems": "open",
+   "/properties/missing/properties/items/maxItems": "open",
+   "/properties/missing/properties/prs/maxItems": "open",
+   "/properties/prs/maxItems": "open",
+   "/properties/tasks/maxItems": "open"
+  },
+  "contracts/api/milestones.response.json": {
+   "/properties/items/maxItems": "page"
+  },
+  "contracts/audit/milestone.item_add.json": {
+   "/properties/position/maximum": "integer"
+  },
+  "contracts/audit/milestone.item_remove.json": {
+   "/properties/position/maximum": "integer"
+  },
+  "contracts/audit/milestone.state.json": {
+   "/properties/seq/maximum": "integer"
+  },
   "contracts/api/objects.json": {
    "/$defs/github_choice/properties/usable/maxItems": "answer",
    "/$defs/github_choice/properties/usable_others/maxItems": "answer",
@@ -2542,7 +2576,10 @@
    "/$defs/creation_options/properties/pubKeyCredParams/maxItems": "answer",
    "/$defs/device_ref/properties/vms/maxItems": "answer",
    "/$defs/mailbox_use/properties/wgs/maxItems": "answer",
-   "/$defs/notification_detail/anyOf/21/properties/fields/maxItems": "answer",
+   "/$defs/milestone/properties/reasons/maxItems": "answer",
+   "/$defs/milestone_events/maxProperties": "page",
+   "/$defs/notification_detail/anyOf/20/properties/seq/maximum": "integer",
+   "/$defs/notification_detail/anyOf/22/properties/fields/maxItems": "answer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/default/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/large/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/session/anyOf/0/maximum": "integer",
@@ -3276,6 +3313,10 @@
    "/properties/models/additionalProperties/properties/max_output/maximum": "integer"
   },
   "contracts/ops/objects.json": {
+   "/$defs/result_milestone_list/properties/milestones/items/properties/reasons/maxItems": "answer",
+   "/$defs/result_milestone_list/properties/milestones/maxItems": "page",
+   "/$defs/result_milestone_show/properties/items/maxItems": "open",
+   "/$defs/result_milestone_show/properties/prs/maxItems": "open",
    "/$defs/actions_job/properties/excerpts/items/properties/line/maximum": "integer",
    "/$defs/actions_job/properties/excerpts/maxItems": "size",
    "/$defs/actions_job/properties/steps/maxItems": "answer",

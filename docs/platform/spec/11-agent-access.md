@@ -1048,6 +1048,30 @@ While the hub says on, every answer means what it says: a `404 not_found` is an 
 that does not exist or that the user cannot read.
 The tool holds no switch of its own.
 
+Milestones (ADR-1049 §11, `agent_platform.milestones`, the twin of the web pages `/o/:org/milestones…`):
+`milestone create --org|--wg --title --goal --target <YYYY-MM-DD> [--time <HH:MM>] [--tz <zone>] --responsible
+<user_id>|me`, `milestone list [--org] [--wg] [--state open|ended] [--task]`, `milestone show --milestone`, `milestone
+edit --milestone [--title] [--goal] [--target] [--time|--no-time] [--tz] [--responsible]`, `milestone close
+--milestone` (cancels), `milestone link-pr <owner>/<name>#<n> --milestone [--wg]`, `milestone unlink-pr
+<owner>/<name>#<n> --milestone`, `milestone link-task|unlink-task --milestone --task`, `milestone item add --milestone
+--text`, `milestone item done --milestone --item [--undo]` and `milestone item remove --milestone --item`; `--org` may
+be left out when the user is a member of one organization only (`org_ambiguous` otherwise).
+Every command asks the
+hub's switch first, `features.milestones` of `GET /v1/config`, and ends as `hub_refused` with `reason`
+`milestones_off` before any other request while it is not true.
+The title and goal (`milestone.profile`) and the texts
+of checklist items (`milestone.item`) are sealed and opened with the user's keys; the pull requests of a milestone are
+opened from their link rows with `pulls.open_row`.
+`link-pr` finds the link row with `pulls.lookup` in the milestone's
+workgroup (of a milestone of the organization in every workgroup of it the user reads, `--wg` chooses one): none is
+`pr_not_linked`, links in several workgroups are `invalid_argument` with `reason` `ambiguous` and `wgs`, a pull request
+the milestone holds under another link row is `invalid_argument` with `reason` `pr_in_milestone`.
+The hub's refusals
+`409 conflict` `milestone_ended` and `400 request_invalid` at a milestone field become `hub_refused` with `reason`
+`milestone_ended` and `milestone_field` (with `field`).
+The state, its reasons and the figures are the hub's; the tool
+computes none.
+
 The commands of the watchers (ADR-906 §9, work package WM-16a, `agent_platform.watchers`; 03-api.md §4.6 and
 §4.9): `task watch` and `task unwatch` (the user watches a task or
 stops), `task watchers` (the watchers page by page with the hub's total; `--add USER` adds another person),

@@ -1115,6 +1115,50 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the web client's query field of work package WM-11: find tasks with a query of the query language - the hub part as the filter `query` of the task list and the counters with `tz`, the rest evaluated over the rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6)
   - Command: `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter`
   - State: done
+- Action: milestones-overview
+  - Screen: screens/milestones (`/o/:org/milestones`, the one place of the milestone list: the hub's counts of the open ones - open, at risk, overdue -, then at most ten open milestones by target, each with its sealed title, state, target, the figures of merged pull requests and done checklist items and the responsible member; behind the feature `milestones`, ADR-1049 §9)
+  - Command: `milestone list --org` (the hub's counts and the open milestones by target with title, state, reasons and figures)
+  - State: done
+- Action: milestones-all
+  - Screen: screens/milestones (`/o/:org/milestones/all`: every milestone, filtered by `open|ended` and workgroup, searched over the opened titles)
+  - Command: `milestone list --org --wg --state`
+  - State: done
+- Action: milestones-home
+  - Screen: screens/home (the line "Milestones: overdue, at risk, open" from the hub's counts, ADR-1049 §9)
+  - Command: `milestone list --org` (its counts)
+  - State: done
+- Action: task-milestones
+  - Screen: screens/task (tab "Details": the milestones the task or one of its pull requests belongs to, ADR-1049 §9)
+  - Command: `milestone list --org --task`
+  - State: done
+- Action: milestone-detail
+  - Screen: screens/milestones (`/o/:org/milestones/:milestone` and its full lists `/prs`, `/tasks`, `/items`: state with reasons, target, responsible member, figures, what is missing, the pull requests opened from their link rows, the tasks and the checklist with its opened texts; `hidden` counts what the reader cannot read)
+  - Command: `milestone show --org --milestone`
+  - State: done
+- Action: milestone-create
+  - Screen: screens/milestones (`/o/:org/milestones/new`: title and goal sealed as `milestone.profile`, workgroup or none, target day, optional time, zone, responsible member)
+  - Command: `milestone create --org --wg --title --goal --target --time --tz --responsible`
+  - State: done
+- Action: milestone-edit
+  - Screen: screens/milestones (`/o/:org/milestones/:milestone/edit`: a new sealed title or goal, target or responsible member)
+  - Command: `milestone edit --org --milestone --title --goal --target --time|--no-time --tz --responsible`
+  - State: done
+- Action: milestone-cancel
+  - Screen: screens/milestones ("Cancel milestone" of the detail page, confirmed)
+  - Command: `milestone close --org --milestone`
+  - State: done
+- Action: milestone-prs
+  - Screen: screens/milestones (add a pull request linked to a task by its address, found in the milestone's workgroup or a chosen one; take one out)
+  - Command: `milestone link-pr --org --milestone --wg`, `milestone unlink-pr --org --milestone`
+  - State: done
+- Action: milestone-tasks
+  - Screen: screens/milestones (add a task, take one out)
+  - Command: `milestone link-task --org --milestone --task`, `milestone unlink-task --org --milestone --task`
+  - State: done
+- Action: milestone-items
+  - Screen: screens/milestones (the checklist: add an item with its sealed text, tick it or take the tick back, remove it)
+  - Command: `milestone item add --org --milestone --text`, `milestone item done --org --milestone --item --undo`, `milestone item remove --org --milestone --item`
+  - State: done
 
 ## Routes
 
@@ -1296,6 +1340,30 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: attention-view, home-overview
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
+- Route: `POST /v1/orgs/{org}/milestones`
+  - Actions: milestone-create
+- Route: `GET /v1/orgs/{org}/milestones`
+  - Actions: milestones-overview, milestones-all, milestones-home, task-milestones
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}`
+  - Actions: milestone-detail, milestone-edit
+- Route: `PUT /v1/orgs/{org}/milestones/{milestone}`
+  - Actions: milestone-edit
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/cancel`
+  - Actions: milestone-cancel
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/prs`
+  - Actions: milestone-prs
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end`
+  - Actions: milestone-prs
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/tasks`
+  - Actions: milestone-tasks
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end`
+  - Actions: milestone-tasks
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/items`
+  - Actions: milestone-items
+- Route: `PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done`
+  - Actions: milestone-items
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end`
+  - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
 - Route: `GET /v1/me/tasks/counts`

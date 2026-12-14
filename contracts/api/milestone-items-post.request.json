@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-items-post.request.json",
+  "title": "POST /v1/orgs/{org}/milestones/{milestone}/items request",
+  "description": "Add a checklist item with its sealed text (ADR-1049 sections 1, 5, 7): a contributor; the same ID in the same milestone answers the item, in another one 409 id_conflict; 50 live items are 413 quota_exceeded.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "chosen by the client: the ref of the sealed milestone.item"
+    },
+    "event": {
+      "$ref": "../common.json#/$defs/event",
+      "description": "the sealed event, stored in the same transaction (04-crypto.md section 4.3)"
+    }
+  },
+  "required": [
+    "id",
+    "event"
+  ],
+  "additionalProperties": false
+}

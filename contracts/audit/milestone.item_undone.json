@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/milestone.item_undone.json",
+  "title": "audit detail milestone.item_undone",
+  "description": "detail of audit rows with action milestone.item_undone: a checklist item was unticked (ADR-1049 section 6). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "item": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "item"
+  ],
+  "additionalProperties": false
+}
