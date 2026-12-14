@@ -1,8 +1,8 @@
 """The section `mac_bookings` of `GET /v1/device/state` (ADR-1106 section 3; `agent_hub.device.state`).
 
-While the switch `mac_booking` is on, every device gets the live bookings whose box is in its stock, oldest first, except
-a booking still pending on the `mac.request` that created it (`store.pending_request`: that request books the box in the
-runner's queue, and if it fails or expires the booking is void):
+While the switch `mac_booking` is on, every device gets the live bookings whose box is in its stock, oldest first,
+except a booking still pending on the `mac.request` that created it (`store.pending_request`: that request books the box
+in the runner's queue, and if it fails or expires the booking is void):
 `{booking_id, wg_id, minimum_hours, minimum_until, ends_at, holder_session_id, holder_seq}` (`holder_session_id` and
 `holder_seq` null while no session of the workgroup holds the Mac). The runner books a box for a member's booking that
 has none yet, gives the Mac to the holder a member assigned (a `holder_seq` above the one it carries out; never to a

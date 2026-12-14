@@ -446,8 +446,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
-        # Mac bookings (ADR-1106, 20261214091252_mac_booking, 20261214170512_mac_booking_duration): a request extends the
-        # end and the longest requested duration, the start moves the minimum period and the end, a member's end
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking, 20261214170512_mac_booking_duration): a request extends
+        # the end and the longest requested duration, the start moves the minimum period and the end, a member's end
         # overwrites the end (macbooking/store.py)
         "mac_booking": (
             Kept(
