@@ -143,7 +143,7 @@ It is never repaired behind a feature switch, and the repair never waits for ano
 This section alone states which calls are open and what a pull request that touches a call must show; every other document refers to it.
 
 Open calls are exactly the calls section 5 lists by name.
-After this rule is anchored, only a decision of the owner adds a call to section 5 or a place to section 9, never a pull request by its own listing, whether the call or place is new or existed then and is found later; until the owner has listed it, such a call has the full duty below and such a wait, bound, lock, timeout or test is no place.
+After this rule is anchored, only a decision of the owner adds a call to section 5 or a place to section 9, never a pull request by its own listing, whether the call or place is new or existed then and is found later; until the owner has listed it, such a call has the full duty below and such a bound, wait, lock, timeout, alarm or test is no place.
 Nothing else is an open call, also not a call that a place of section 9 names or that passes through such a place.
 
 A pull request that touches an open call shows the call's figures before and after, must not make it slower, and repairs it, so that it holds the bound, where the pull request's topic is that call.
@@ -153,7 +153,7 @@ Everything the pull request itself adds to or changes in that call is judged lik
 Every other call has the full duty: a pull request that adds or changes it, or a statement behind it, shows that it holds the bound at a volume like production's (the number of rows of the tables it reads, as production has them); a measurement on an empty or small database is no proof.
 That includes a call that a place of section 9 names or that passes through one and that section 5 does not list by name.
 
-A place of section 9 (a bound, a lock, a timeout, a test) is open as a place: it contradicts the rule until its repair is merged or the owner decides on it.
+A place of section 9 (a bound, wait, lock, timeout, alarm or test) is open as a place: it contradicts the rule until its repair is merged or the owner decides on it.
 It gives no call any room.
 
 ### 7. What the rule requires of its enforcement
@@ -177,7 +177,7 @@ This rule covers every call of the hub, also the calls no page waits for: the de
 
 ### 9. Texts that state otherwise today
 
-These texts, settings and tests state a bound, a wait or a timeout of the hub that does not fit the rule; each keeps its behaviour and is open as a place (section 6) until the owner decides or its repair is merged.
+These texts, settings and tests state a bound, wait, lock, timeout, alarm or test of the hub that does not fit the rule; each keeps its behaviour and is open as a place (section 6) until the owner decides or its repair is merged.
 
 Texts:
 
