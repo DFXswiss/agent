@@ -20,6 +20,7 @@ import { BUTTON } from './DevicePicker';
 import { useUnverifiable } from './unverifiable';
 // the texts of the Telegram bot's row (`telegram-bot.list.*`) load with the list, not with the first load
 import '../../../../core/i18n/lazy/telegram-bot';
+import '../../../../core/i18n/lazy/credentials';
 
 /** The one place of the Telegram bot: the section "Telegram" on its page (a page without an organization). */
 const TELEGRAM_PLACE = `${pagePath(telegram.page, null)}#${sectionAnchor(telegram.id)}`;
@@ -147,7 +148,7 @@ export function CredentialList({
               data-status={entry.status}
             >
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="font-medium">{t(`credentials.kind.${entry.kind}`)}</span>
+                <span className="font-medium">{t(`credentials-shell.kind.${entry.kind}`)}</span>
                 {shown !== null && <span data-testid={`credentials.item.${entry.kind}.detail`}>{shown}</span>}
                 {entry.summary?.kind === 'claude_subscription' && (
                   <SubscriptionOrigin summary={entry.summary} now={now} />
@@ -193,7 +194,7 @@ export function CredentialList({
       </ul>
       {deleting !== null && (
         <Dialog
-          title={t('credentials.delete.title', { kind: t(`credentials.kind.${deleting}`) })}
+          title={t('credentials.delete.title', { kind: t(`credentials-shell.kind.${deleting}`) })}
           testId="credentials.delete.dialog"
           busy={busy}
           onClose={() => setDeleting(null)}

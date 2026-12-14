@@ -15,12 +15,55 @@ import pytest
 from agent_hub.operations import labels
 from agent_hub.operations import register as register_module
 from agent_hub.operations.device_state import API
+from agent_runner.subagents.guest_features import LABEL_CODES
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NO_IDENTITY, NOT_CONTRACT, Ops
 
 ROOT = Path(__file__).resolve().parents[4]
 LABEL_TYPES = ("github.create_issue", "github.update_issue", "github.update_pull_request")
 BLOCKED = {"requested": True, "present": False, "review1": False}
+RUNNER_CODES_BEFORE_983 = frozenset(
+    {
+        "unknown_type",
+        "params_invalid",
+        "repo_not_allowed",
+        "repo_not_accessible",
+        "branch_protected",
+        "branch_exists",
+        "non_fast_forward",
+        "path_invalid",
+        "secret_detected",
+        "size_exceeded",
+        "github_not_connected",
+        "not_found",
+        "limit_exceeded",
+        "budget_exceeded",
+        "credit_exhausted",
+        "rights_denied",
+        "hub_unreachable",
+        "upstream_error",
+        "timeout",
+        "model_not_allowed",
+        "tree_mismatch",
+        "no_changes",
+        "workvm_unavailable",
+        "identity_forbidden",
+        "identity_unavailable",
+        "conflict_markers",
+        "conflicts_unresolved",
+        "merge_outdated",
+        "merge_pending",
+        "merge_unsupported",
+        "workspace_dirty",
+        "device_failed",
+        "repo_read_only",
+        "mode_not_instructed",
+        "mode_needs",
+        "device_short",
+    }
+)
+"""`agent_runner.operations.extensions.OPERATION_ERROR_CODES` of 0cfe1158, the production release before ADR-983: the
+decision parser of such a runner takes a refusal only with one of these codes."""
 
 
 def facts(requested: bool = True, present: bool | None = False, review1: bool | None = False) -> dict[str, Any]:
@@ -82,9 +125,26 @@ def test_the_incident_of_980_is_rejected(ops: Ops) -> None:
 
 @pytest.mark.parametrize("op_type", LABEL_TYPES)
 def test_a_type_that_sets_labels_without_the_facts_is_rejected(ops: Ops, op_type: str) -> None:
-    """An older runner, or one that leaves the facts out: the hub cannot see the parameters, so it refuses."""
+    """An older runner, or one that leaves the facts out: the hub cannot see the parameters, so it refuses - with a
+    code that runner reads (`labels.OUTDATED_CODE`). The incident of 2026-12-14: the hub answered `label_forbidden`,
+    which the decision parser of a runner without ADR-983 refused as an invalid answer and retried until every
+    `github.update_pull_request` of that runner expired as `hub_unreachable` ten minutes later."""
     _task, session = ops.session()
-    assert decide(ops, session, op_type, None)[1] == {"state": "rejected", "error_code": "label_forbidden"}
+    operation, answer = decide(ops, session, op_type, None)
+    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    assert ops.operation(operation)[:2] == ("rejected", "params_invalid")
+    assert set(answer) <= {"state", "replayed", "error_code"}  # the fields an older parser takes for a refusal
+
+
+def test_the_refusal_without_facts_is_a_code_a_runner_without_adr_983_knows() -> None:
+    assert labels.OUTDATED_CODE != labels.CODE
+    assert labels.OUTDATED_CODE in RUNNER_CODES_BEFORE_983
+    assert labels.CODE not in RUNNER_CODES_BEFORE_983
+    assert LABEL_CODES[labels.CODE] == labels.OUTDATED_CODE  # what a guest without ADR-983 gets as well
+    assert labels.refusal("github.update_pull_request", None) == "params_invalid"
+    assert labels.refusal("github.update_pull_request", labels.LabelFacts(**BLOCKED)) == "label_forbidden"
+    assert labels.refusal("github.update_pull_request", labels.LabelFacts(**facts(requested=False))) is None
+    assert labels.refusal("github.comment", None) is None
 
 
 @pytest.mark.parametrize(
@@ -113,7 +173,7 @@ def test_a_web_request_that_would_put_ci_on_an_issue_is_rejected(ops: Ops) -> No
     _task, session = ops.session()
     rejected = {"state": "rejected", "error_code": "label_forbidden"}
     assert decide(ops, session, "web.request", facts(review1=False, present=None))[1] == rejected
-    assert decide(ops, session, "web.request", None)[1] == rejected
+    assert decide(ops, session, "web.request", None)[1] == {"state": "rejected", "error_code": "params_invalid"}
     assert decide(ops, session, "web.request", facts(requested=False, present=None))[1]["state"] != "rejected"
 
 

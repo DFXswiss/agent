@@ -508,7 +508,7 @@ def test_a_repository_github_does_not_answer_and_a_client_that_does_not_open(
     @contextlib.asynccontextmanager
     async def closed(_context: Any, _operation: Any, _data: Any) -> AsyncIterator[Any]:
         raise ops.NotConnected()
-        yield  # type: ignore[unreachable]  # pragma: no cover - the generator form
+        yield  # type: ignore[unreachable]  # the generator form; never reached
 
     monkeypatch.setattr(ops, "identity_client", closed)
     run(overview.round_once(world.context, b"s", 500.0))
@@ -557,7 +557,7 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(403, "forbidden")
     run(overview.round_once(world.context, b"s", 1.0))
     assert world.github.asked == []
-    # a repository of more pages than the bound is read up to the bound
+    # a repository of several pages is read whole (`test_a_full_read_takes_every_page_github_lists`)
     world.hub.answers[("GET", overview.TARGET)] = {
         "entries": [entry_item()],
         "refresh_s": 60,
@@ -565,12 +565,11 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
         "min_interval_s": 5,
     }
     world.github.pages = [[node(1)], [node(2)], [node(3)]]
-    monkeypatch.setattr(overview, "PAGES_MAX", 2)
     # an epoch whose key does not open here is passed over for the link tags
     monkeypatch.setattr(overview, "_epochs", lambda _context, _wg: asyncio.sleep(0, [1, 5]))
     run(overview.round_once(world.context, b"s", 2.0))
     (body,) = reports(world)
-    assert len(body["pulls"]) == 2
+    assert len(body["pulls"]) == 3
     assert [link["epoch"] for link in body["pulls"][0]["links"]] == [1]
 
 
@@ -582,6 +581,50 @@ def test_a_large_repository_is_reported_in_parts(world: World, monkeypatch: pyte
     assert [len(body["pulls"]) for body in bodies] == [2, 2, 1]
     assert "snapshot" in bodies[0]
     assert all("snapshot" not in body for body in bodies[1:])
+
+
+def test_the_ended_pull_requests_are_read_in_the_hubs_order_each_once(world: World) -> None:
+    """The pull requests the hub holds open but GitHub no longer lists are read in the order the hub sent them, each
+    once: the device puts no order of its own on them."""
+    world.github.pulls = {9: node(9, state="MERGED"), 8: node(8, state="CLOSED")}
+    world.hub.answers[("GET", overview.TARGET)]["entries"] = [
+        entry_item(open=[open_item(9), open_item(1), open_item(8), open_item(9)])
+    ]
+    run(overview.round_once(world.context, b"s", 100.0))
+    (asked,) = [variables for name, variables in world.github.asked if name == "RepoPulls"]
+    assert {key: value for key, value in asked.items() if key[0] == "n" and key[1:].isdigit()} == {"n0": 9, "n1": 8}
+
+
+def test_a_full_read_takes_every_page_github_lists(world: World) -> None:
+    """A repository with more open pull requests than 20 pages of 100 (the former cut of the reader): every page is
+    read and every pull request reported, none left out silently."""
+    world.github.pages = [[node(page * 100 + item) for item in range(1, 101)] for page in range(25)]
+    run(overview.round_once(world.context, b"s", 100.0))
+    asked = [variables["after"] for name, variables in world.github.asked if name == "RepoOverview"]
+    assert asked == [None, *(str(index) for index in range(1, 25))]
+    assert sum(len(body["pulls"]) for body in reports(world)) == 2500
+
+
+def test_a_page_whose_cursor_does_not_move_ends_the_read() -> None:
+    """A GitHub answer out of form - a next page with the cursor just asked - ends the read instead of asking the same
+    page again."""
+
+    class Stuck:
+        def __init__(self) -> None:
+            self.asked: list[Any] = []
+
+        async def graphql_read(
+            self, _query: str, variables: dict[str, Any]
+        ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+            self.asked.append(variables["after"])
+            page = {"pageInfo": {"hasNextPage": True, "endCursor": "c"}, "nodes": [node(len(self.asked))]}
+            return {"repository": {**FACTS, "pullRequests": page}}, []
+
+    stuck = Stuck()
+    facts, nodes = run(overview.read_full(stuck, "o/r"))  # type: ignore[arg-type]
+    assert stuck.asked == [None, "c"]
+    assert [item["number"] for item in nodes] == [1, 2]
+    assert facts == overview.facts_of(FACTS)
 
 
 def test_every_due_pull_request_is_read_in_batches(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -609,7 +652,7 @@ def test_the_daemon_waits_without_a_hub(world: World, monkeypatch: pytest.Monkey
     monkeypatch.setattr(overview, "runtime", lambda _context: None)
 
     async def until(_context: Any, _event: asyncio.Event, seconds: float) -> bool:
-        raise AssertionError("no time of the device's own before the hub's first assignment")  # pragma: no cover
+        raise AssertionError("no time of the device's own before the hub's first assignment")
 
     monkeypatch.setattr(events, "until", until)
     state = overview.state_for(world.context)

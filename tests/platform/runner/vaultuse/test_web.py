@@ -27,6 +27,7 @@ import pytest
 
 from agent_runner import httpshare
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.vaultuse import address as address_rule
 from agent_runner.vaultuse import web
 from agent_runner.vaultuse.item import Opened
 
@@ -272,7 +273,7 @@ METADATA = _v4(169, 254, 169, 254)
     ],
 )
 def test_only_public_addresses(found: str, *, public: bool) -> None:
-    assert web.public(found) is public
+    assert address_rule.public(found) is public
 
 
 def test_the_host_is_resolved_on_the_device() -> None:

@@ -71,6 +71,9 @@ the hub decides as check H3a of `POST /v1/device/operations` (`agent_hub.operati
 `label_forbidden` when `requested` is not `false`, `present` is not `true` and `review1` is not `true`, and it refuses
 every type that can set labels whose registration names no `label_ci` (an older runner, or one that left the facts
 out): it cannot tell whether such a request adds `ci`, so it fails closed, whatever the request changes.
+That refusal carries `params_invalid`, a code every runner knows, not `label_forbidden` (amendment of 2026-12-14): a
+runner without this change does not know `label_forbidden`, took it as an invalid answer and retried it until the
+operation expired as `hub_unreachable` ten minutes later.
 The refusal is
 recorded like every refusal of the hub - the operation `rejected` with its code, its transition and the audit row
 `operation.rejected` - before anything is forwarded to a device.
@@ -143,7 +146,11 @@ again; the CI controller polls and needs neither.
 
 - The incident of #980 is refused: the label `CI` with a Review 1 of two defects on the head.
 - A runner older than this change, registering at a hub with this change, has every `github.update_pull_request`,
-  `github.update_issue`, `github.create_issue` and `web.request` refused (`label_forbidden`), also one without labels,
+  `github.update_issue`, `github.create_issue` and `web.request` refused (`params_invalid`), also one without labels,
   until it is updated: fail closed.
+  Production 2026-12-14, 08:03-09:20 UTC: the hub answered such a runner `label_forbidden`, which its decision parser
+  did not know, so every such operation hung for ten minutes and expired as `hub_unreachable`.
+  Since then the hub answers `params_invalid`, and a runner ends an operation at once on a refusal with a code it does
+  not know (`upstream_error`) instead of retrying it.
 - The pre-check of a type that sets labels reads GitHub only when the labels name `ci` (the target, then up to ten pages
   of comments and the permissions of the posters of matching comments).

@@ -144,6 +144,8 @@ class MacWorld:
     workspace: dict[str, bytes] = field(default_factory=dict)
     exports: list[str] = field(default_factory=list)
     known: list[int | None] = field(default_factory=list)
+    excludes: list[Mapping[str, Any] | None] = field(default_factory=list)
+    """The `exclude` rule of each export (the shared `FakeGuest` records it; a Mac's mirror never names one)."""
     transferred: list[int] = field(default_factory=list)
     old_guest: Exception | None = None
     also_omit: list[str] = field(default_factory=list)

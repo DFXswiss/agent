@@ -93,11 +93,11 @@
    file contents - the answer to the session keeps the whole result, owner decision of 2026-12-12; a duplicate on
    another device takes the stored form (no run is handed to another device, ADR-631 addendum of 2026-12-12);
    `connection_of`: for a type that needs a personal connection, the task owner - the only person whose connection
-   its checks and executor used or could use, HOT-14, ADR-636; `dedupe_tag`: the tag of the operation's registration when it had a dedupe slot), then
-   the
-   `operation_transition` (`succeeded`/`failed` with `result_event_id`), and the answer stored with the row; then `POST
-   /v1/pending/{id}/answer`. A result that does not fit into an event (E8) ends `failed` `size_exceeded`. A result with
-   `existing:true` (an open pull request found by the executor) is answered `status:"duplicate"` without `duplicate_of`.
+   its checks and executor used or could use, HOT-14, ADR-636; `dedupe_tag`: the tag of the operation's registration
+   when it had a dedupe slot), then the `operation_transition` (`succeeded`/`failed` with `result_event_id`), and
+   the answer stored with the row; then `POST /v1/pending/{id}/answer`. A result that does not fit into an event (E8)
+   ends `failed` `size_exceeded`. A result with `existing:true` (an open pull request found by the executor) is
+   answered `status:"duplicate"` without `duplicate_of`.
 6. **Duplicates** (`_duplicate`): the original's outcome from its local row or its verified `operation.result` event
    (`results.original_outcome`, an inbox pull per poll while the original is not local), counted only when the
    original carries this operation's dedupe tag (any other original the hub names stays unanswered), polled every second

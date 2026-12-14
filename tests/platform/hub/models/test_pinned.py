@@ -812,9 +812,14 @@ def test_effective_and_the_request_rules() -> None:
     assert not pinning.NONE.names_combination
 
 
-def test_a_captured_task_and_an_analysis_run_only_the_first_program(keys: Keys) -> None:
-    """ADR-1027 section 13: another program a captured task names is refused at `/agent_program`, and a workgroup
-    default of another program gives it the first program with the creator's current access."""
+GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
+TERMINAL = pinning.TERMINAL_WINDOW
+
+
+def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(keys: Keys) -> None:
+    """The owner's decision of 2026-12-14 (ADR-1027): a captured task takes a workgroup default of the second program
+    and may name it; the third program it names is refused at `/agent_program`, and a default of the third program
+    gives it the first program with the creator's current access."""
     desk, writer = _desk(keys), keys.bill.scene.writer
     assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
 
@@ -826,50 +831,121 @@ def test_a_captured_task_and_an_analysis_run_only_the_first_program(keys: Keys) 
 
     taken = captured()
     assert taken.status_code == 200, taken.text
-    assert taken.json()["task"]["combination"] == {**ALLOWED[0].as_json(None)}  # not the default's program
-    refused = captured(**CODEX_KEY)
+    assert taken.json()["task"]["combination"] == {**CODEX_KEY, "model_id": None}  # the default's program
+    codex = captured(**CODEX_KEY)
+    assert codex.status_code == 200, codex.text
+    assert codex.json()["task"]["combination"] == {**CODEX_KEY, "model_id": None}
+    refused = captured(**GOOGLE_KEY)
     assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/agent_program"]})
     named = captured(**CLAUDE_KEY)
     assert named.status_code == 200, named.text
     assert named.json()["task"]["combination"] == {**CLAUDE_KEY, "model_id": None}
+    # a default of the third program does not apply to a captured task
+    assert _put(keys, {**GOOGLE_KEY, "model_id": None}).status_code == 200
+    third = captured()
+    assert third.status_code == 200, third.text
+    assert third.json()["task"]["combination"] == {**ALLOWED[0].as_json(None)}
     # a task that is started takes the default's program as before
     started = desk.create(writer)
-    assert started.json()["task"]["combination"] == {**CODEX_KEY, "model_id": None}
-    # a window of the agent tool (`start`, E-56, ADR-544: the first program's terminal) takes the same rule
-    window = new_id()
-    events = desk.task_events(writer, window)[:1]
-    body = {"task_id": window, "wg_id": desk.wg, "events": events, "start": True}
-    opened = writer.browser.post("/v1/tasks", json=body)
+    assert started.json()["task"]["combination"] == {**GOOGLE_KEY, "model_id": None}
+    # an analysis takes the same rule (`limited`, `defaults.within`); a window has a test of its own below
+    hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
+    named_codex = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
+    named_google = pinning.Requested(dict(GOOGLE_KEY), frozenset(GOOGLE_KEY))
+    creator, user, root = _creator(keys), UUID(writer.id), hub.config.platform_root_key
+    with hub.pool.connection() as connection:
+        assert pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, limited=True) == (
+            ALLOWED[0],
+            None,
+        )
+        found = pinning.for_new_task(connection, wg, named_codex, None, catalog, creator=creator, limited=True)
+        assert found[0] == combinations.find(*CODEX_KEY.values())
+        with pytest.raises(HubError) as error:
+            pinning.for_new_task(connection, wg, named_google, None, catalog, creator=creator, limited=True)
+        assert error.value.detail == {"pointers": ["/agent_program"]}
+        # a default of a program the task runs applies as it is, with its model
+        assert defaults.within(connection, wg, user, root, None)[0] == combinations.find(*GOOGLE_KEY.values())
+        assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
+        codex_pin = combinations.find(*CODEX_KEY.values())
+        assert defaults.within(connection, wg, user, root, combinations.FULL_PROGRAMS) == (codex_pin, None)
+        assert defaults.within(connection, wg, user, root, pinning.WINDOW_PROGRAMS) == (ALLOWED[0], None)
+        assert _put(keys, {**CLAUDE_KEY, "model_id": None}).status_code == 200
+        assert defaults.within(connection, wg, user, root, pinning.WINDOW_PROGRAMS) == (ALLOWED[1], None)
+
+
+def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> None:
+    """A window (`start`, E-56, ADR-544: the person types into the first program's terminal): the second and the third
+    program have no terminal frontend - naming one is `409 combination_unavailable` with the reason `terminal_window`,
+    an unknown program `400` at `/agent_program`, and a default of another program gives it the first program."""
+    desk, writer = _desk(keys), keys.bill.scene.writer
+    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
+
+    def window(**extra: Any) -> Any:
+        task = new_id()
+        events = desk.task_events(writer, task)[:1]
+        body = {"task_id": task, "wg_id": desk.wg, "events": events, "start": True, **extra}
+        return writer.browser.post("/v1/tasks", json=body)
+
+    opened = window()
     assert opened.status_code == 200, opened.text
     # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
     # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
     assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
-    fresh = new_id()
-    named_window = writer.browser.post(
-        "/v1/tasks",
-        json={"task_id": fresh, "wg_id": desk.wg, "events": desk.task_events(writer, fresh)[:1], "start": True}
-        | CODEX_KEY,
-    )
-    assert (named_window.status_code, named_window.json()["detail"]) == (400, {"pointers": ["/agent_program"]})
-    # an analysis takes the same rule (`first_only`, `defaults.first_program`)
+    for named in (CODEX_KEY, GOOGLE_KEY):
+        refused = window(**named)
+        assert refused.status_code == 409, refused.text
+        assert (refused.json()["error"], refused.json()["detail"]) == ("combination_unavailable", {"reason": TERMINAL})
+    first = window(**CLAUDE_KEY)
+    assert first.status_code == 200, first.text
     hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
-    named_codex = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
-    creator, user, root = _creator(keys), UUID(writer.id), hub.config.platform_root_key
+    unknown = pinning.Requested({**CLAUDE_KEY, "agent_program": "x"}, frozenset(CLAUDE_KEY))
+    with hub.pool.connection() as connection, pytest.raises(HubError) as error:
+        pinning.for_new_task(connection, wg, unknown, None, catalog, creator=_creator(keys), window=True)
+    assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
+
+
+def test_a_task_handled_by_an_orchestrator_session_runs_only_the_first_program(keys: Keys) -> None:
+    """The owner's decision of 2026-12-13 (`first_only`, kept with the decision of 2026-12-14): another program such a
+    task names is `400 request_invalid` at `/agent_program` - no `terminal_window`, it is no window - and a default of
+    another program gives it the first program."""
+    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
+    hub, wg, catalog, creator = keys.hub, UUID(keys.bill.scene.wg), keys.hub.config.model_catalog, _creator(keys)
     with hub.pool.connection() as connection:
-        assert pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, first_only=True) == (
-            ALLOWED[0],
-            None,
-        )
-        with pytest.raises(HubError) as error:
-            pinning.for_new_task(connection, wg, named_codex, None, catalog, creator=creator, first_only=True)
-        assert error.value.detail == {"pointers": ["/agent_program"]}
-        # a default of the first program applies as it is, with its model
-        assert _put(keys, {**CLAUDE_KEY, "model_id": None}).status_code == 200
-        assert defaults.first_program(connection, wg, user, root) == (ALLOWED[1], None)
+        found = pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, first_only=True)
+        assert found[0] == ALLOWED[0]
+        for named in (CODEX_KEY, GOOGLE_KEY):
+            requested = pinning.Requested(dict(named), frozenset(named))
+            with pytest.raises(HubError) as error:
+                pinning.for_new_task(connection, wg, requested, None, catalog, creator=creator, first_only=True)
+            assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
+        claude = pinning.Requested(dict(CLAUDE_KEY), frozenset(CLAUDE_KEY))
+        named_first = pinning.for_new_task(connection, wg, claude, None, catalog, creator=creator, first_only=True)
+        assert named_first[0] == combinations.find(*CLAUDE_KEY.values())
 
 
-def test_a_session_of_another_program_never_becomes_the_main_orchestrator(keys: Keys) -> None:
-    """ADR-1027 section 13: the orchestrator's MCP server is wired for the first program only (reason `program`)."""
+@pytest.mark.parametrize(("program", "family"), [("claude-code", "claude"), ("codex-app-server", "openai")])
+def test_a_session_of_the_first_or_the_second_program_may_become_the_main_orchestrator(
+    keys: Keys, program: str, family: str
+) -> None:
+    """The owner's decision of 2026-12-14 (ADR-1027): the orchestrator's MCP server is wired for the second program as
+    well (`agent_guest.codex_runtime.config_text`), so its pin is no reason `program`."""
+    session = str(keys.bill.scene.start_session()[1])
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, %s, %s, 'api_key', %s FROM hub.session WHERE id = %s",
+        program,
+        family,
+        T0,
+        session,
+    )
+    with keys.hub.pool.connection() as connection:
+        found = orchestrator.facts(connection, UUID(session))
+    assert found.program is False
+    assert orchestrator.reason(found) != "program"
+
+
+def test_a_session_of_the_third_program_never_becomes_the_main_orchestrator(keys: Keys) -> None:
+    """ADR-1027 section 13: the orchestrator's MCP server is not wired for the third program (reason `program`)."""
     session = str(keys.bill.scene.start_session()[1])
     with keys.hub.pool.connection() as connection:
         assert orchestrator.facts(connection, UUID(session)).program is False

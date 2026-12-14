@@ -1039,8 +1039,11 @@ def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch:
         reported.extend(items)
         return []
 
+    async def settled(_deliverer: Any) -> None:
+        return None  # step 8 asks the hub like `report`; this test has no hub
+
     patched = (("assignment", assignment), ("local_links", local_links), ("own_forks", own_forks), ("_one", one))
-    for name, value in (*patched, ("report", report)):
+    for name, value in (*patched, ("report", report), ("settled", settled)):
         monkeypatch.setattr(watch, name, value)
     # a device not enrolled (`identity` None): the round's step 8 (`settled`) asks no hub
     deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(identity=None), log=lambda _l: None))

@@ -5,12 +5,15 @@ Rows of other workgroups and of the organization level never appear."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_hub.analysis import reads as analysis_reads
 from agent_hub.crypto.encoding import format_time
+from agent_runner.queries import analysis_api
 from tests.platform.hub.analysis.support import NOT_FOUND, Reads, invalid
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
@@ -147,6 +150,40 @@ def test_the_audit_of_a_workgroup_the_device_does_not_serve_is_not_found(reads: 
 )
 def test_audit_parameter_errors_name_the_parameter(reads: Reads, query: dict[str, str], pointer: str) -> None:
     assert reads.refused("audit", **query) == invalid(pointer)
+
+
+AUTO_MERGE_FIXTURES = Path(__file__).parents[4] / "contracts" / "fixtures" / "audit" / "pr.auto_merge" / "valid"
+
+
+def _auto_merge(reads: Reads, detail: dict[str, Any]) -> dict[str, Any]:
+    """The row of one `pr.auto_merge` audit entry with `detail` as the device route answers it."""
+    seq = reads.audit("pr.auto_merge", reads.ago(hours=1), detail=detail)
+    rows = [row for row in reads.ok("audit", action="pr.auto_merge")["rows"] if row["seq"] == seq]
+    assert len(rows) == 1
+    return dict(rows[0])
+
+
+def test_a_waiting_auto_merge_row_keeps_its_reason_and_the_fact_it_names(reads: Reads) -> None:
+    """ADR-695 section 10 point 6: a session learns from `list_audit` why auto-merge waits. The contract's waiting
+    row has 24 detail keys; the hub keeps 16, among them `reason` and the fact it names (`guard`), which come after
+    the first 16 by key order, and they reach the session through the runner's reduction."""
+    detail = json.loads((AUTO_MERGE_FIXTURES / "waiting.json").read_text(encoding="utf-8"))
+    assert len(detail) > analysis_reads.MAX_DETAIL_KEYS
+    row = _auto_merge(reads, detail)
+    kept = row["detail"]
+    assert len(kept) == analysis_reads.MAX_DETAIL_KEYS
+    assert list(kept)[:6] == ["event", "reason", "code", "attempt", "guard", "approvals"]
+    assert (kept["event"], kept["reason"], kept["guard"]) == ("waiting", "guard", "missing")
+    assert all(kept[key] == detail[key] for key in kept)
+    shown = analysis_api.audit_row(row, reads.scene.org, reads.wg)
+    assert shown is not None
+    assert shown["detail"] == kept
+
+
+def test_an_unread_auto_merge_row_comes_whole(reads: Reads) -> None:
+    """A waiting row whose facts became unread carries no facts (reason `unread`, no key of that name)."""
+    detail = {"epoch": 1, "event": "waiting", "attempt": None, "reason": "unread", "code": None}
+    assert _auto_merge(reads, detail)["detail"] == detail
 
 
 def test_without_since_the_longest_period_before_until_is_read(reads: Reads) -> None:
