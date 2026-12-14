@@ -148,6 +148,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
   by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §4 and §6, 2026-12-08: the hub walks this
   order and chooses within the pool - the most free quota by the figure of "My subscriptions", less the starts in
   flight -, and it keeps the blocks and the exhaustion.)
+  (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: a `401`/`403` of a record blocks only the record version the session's gateway held, and a refusal of a version a later write replaced blocks nothing.)
 - A use switched off (new version without the organization) withdraws the subscription at the next renewal: a bound
   session moves to another usable pool entry in place, or waits/fails as for an exhausted pool (ADR-081).
   (Amended by

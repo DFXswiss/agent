@@ -797,6 +797,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("at", TS),
         ("received_at", TS),
         ("retry_after", INT),  # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait
+        ("record_version", INT),  # ADR-818 section 6 amendment 2026-12-14, 20261214165218_observation_record_version
     ],
     "access_limit": [
         ("id", U),
@@ -1723,6 +1724,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_at", TS),
         ("ended_by", U),
         ("minimum_charged", BOOL),
+        ("duration_minutes", INT),  # 20261214170512_mac_booking_duration
     ],
     "mac_booking_holder": [
         ("id", U),

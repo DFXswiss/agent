@@ -10,7 +10,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   used up ("Deciding again" below).
 - `access_observation` (ADR-818 section 6; `device:session`, else `404 not_found` / `403 forbidden`; `404 not_found`
   also for an order `seq` the hub never made for the session): what the gateway of a session observed of the access
-  of that order, a `429` with the provider's `Retry-After` (`retry_after`, FIX-02 amendment 2026-12-11). The hub
+  of that order, a `429` with the provider's `Retry-After` (`retry_after`, FIX-02 amendment 2026-12-11), a `401`,
+  `403` or `402` of a further subscription with the record version the gateway was provisioned from
+  (`record_version`, the amendment of 2026-12-14 of ADR-818 section 6). The hub
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
   (not for a deferral, which holds for new placements only). Only the item's own content refuses it: an error of
@@ -267,7 +269,17 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
     at = min(moment(body.at), item.now)
     seen = limits.Observed(
-        session, body.seq, org, item.device, key, body.status, body.model, at, provisioned, body.retry_after
+        session,
+        body.seq,
+        org,
+        item.device,
+        key,
+        body.status,
+        body.model,
+        at,
+        provisioned,
+        body.retry_after,
+        body.record_version,
     )
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay

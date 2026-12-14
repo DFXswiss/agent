@@ -37,6 +37,10 @@
           "const": true,
           "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
         },
+        "child_vm_cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "subagent.request (ADR-1085), only with child_session_id and only to a device that announced the feature vm.cpus: the size of a new VM of the child, the session_vm_cpus of its workgroup that every entry of the device state names as vm_cpus - the child starts before the next device state lists it; the runner reads RAM and disk from the row of its device's class and starts no VM of a size the hub did not name"
+        },
         "child_access": {
           "anyOf": [
             {

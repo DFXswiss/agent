@@ -1008,3 +1008,23 @@ tests:
         alertname: agent-hub-github-hook-silent
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, owner: dfxswiss }
+
+  # A failed hand-off to the pull reader (ADR-1137): the push counter rises at minute 2 and fires at once, clearing once
+  # the increase left the 15-minute window; the check_run counter stays and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_handoff_failures_total{server="hub-host", event="push"}'
+        values: '0x8 1x100'
+      - series: 'agent_hub_github_handoff_failures_total{server="hub-host", event="check_run"}'
+        values: '2x108'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-github-handoff-failed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-hub-github-handoff-failed
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, event: push }
+      - eval_time: 25m
+        alertname: agent-hub-github-handoff-failed
+        exp_alerts: []
