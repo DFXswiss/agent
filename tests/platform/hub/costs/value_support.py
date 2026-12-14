@@ -2,7 +2,7 @@
 
 `Value` wraps the cost monitoring scene (`tests/platform/hub/costs/support.py`): token rows of `hub.cost_hour` written
 directly at chosen hours (the recording itself is ADR-1010's and tested there), subscription records with their use
-mirror and served tokens, the settings tables, and the two routes, whose answers the test client checks against
+mirror and served tokens, the settings tables, and the three routes, whose answers the test client checks against
 their contracts.
 """
 

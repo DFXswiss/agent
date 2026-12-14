@@ -1,9 +1,10 @@
 // The AI value overview of an organization (ADR-1164; 03-api.md section 4.11b; feature `ai_value`): the tokens of a
 // period valued twice, as the API value (list prices) and as the subscription value (the subscription cost of the
-// period spread over its tokens). Nothing is charged: both are comparison values. Two routes of the hub:
+// period spread over its tokens). Nothing is charged: both are comparison values. Three routes of the hub:
 //
 // - `GET /v1/orgs/{org}/costs/value` (both views at once; `?tasks=all` every task, `?people=all` every person, the
 //   hub's orders `tasks_sort`, `people_sort`, `models_sort`);
+// - `GET /v1/orgs/{org}/costs/value/settings` (an organization admin: the stored prices and tiers);
 // - `PUT /v1/orgs/{org}/costs/value/settings` (an organization admin: the monthly price per tier and the tier of each
 //   subscription).
 //

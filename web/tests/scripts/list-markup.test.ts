@@ -523,7 +523,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   // the AI value overview (ADR-1164): its tasks, people, models and subscriptions are OverviewLists and WindowedLists
   'src/ui/screens/costs/value/parts.tsx': {
     count: 1,
-    reason: 'the assumptions of one answer as sentences (a closed list of 17 codes, at most ten of the method)',
+    reason: 'the assumptions of one answer as sentences (a closed list of 18 codes, at most eleven of the method)',
   },
   'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx': {
     count: 1,
