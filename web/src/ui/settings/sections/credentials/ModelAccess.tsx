@@ -1,12 +1,17 @@
-// The model access of the families `openai` and `google` on the page "Model access" (ADR-1027; ADR-538 sections 1 to
-// 4, rule E-62), shown only while the hub has the feature `multi_agent` on. Four separate parts: the API key and the
-// subscription login of each family. Such a record is sealed only to the central executors (`core/credentials/
-// central.ts`): the browser cannot read it back, so each part shows what the hub holds - stored or not, its version,
-// whether a central executor can use it now - and offers save or replace, remove and a check. The check runs on the
-// central executor the hub names, never on a runner device: no device picker. No subscription login is offered here:
-// while the hub holds the subscription combination of a family back (`held` of its rows in `GET /v1/workgroups/{wg}` of
-// the active organization's default workgroup, `owner_decision_open`: the login token would reach the VM, ADR-1027),
-// its part says why; a record stored before can still be removed.
+// The model access of the family `google` on the page "Model access" (ADR-1027; ADR-538 sections 1 to 4, rule E-62),
+// shown only while the hub has the feature `multi_agent` on. Two separate parts: the API key and the subscription login
+// of the family. Such a record is sealed only to the central executors (`core/credentials/central.ts`): the browser
+// cannot read it back, so each part shows what the hub holds - stored or not, its version, whether a central executor
+// can use it now - and offers save or replace, remove and a check. The check runs on the central executor the hub
+// names, never on a runner device: no device picker. No subscription login is offered here: while the hub holds the
+// subscription combination back (`held` of its rows in `GET /v1/workgroups/{wg}` of the active organization's default
+// workgroup, `owner_decision_open`: the login token would reach the VM, ADR-1027), its part says why; a record stored
+// before can still be removed.
+//
+// The family `openai` is no part of this page any more: the owner decision of 2026-12-14 handles the second agent
+// program's credentials exactly like the first program's, so its API key and subscription login are records under the
+// user's `CK` in the list and flow of the credentials section (`ApiKey.tsx`, `ProgramSubscription.tsx`). A record of
+// that family the hub still holds for the central executor from before (`LegacyPart`) is only shown and removable.
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   type ModelCredential,
@@ -243,7 +248,44 @@ function SubscriptionPart({
   );
 }
 
-/** The four parts of the families `openai` and `google` (module comment). */
+/** A record of the family `openai` the hub holds for the central executor from before the owner decision of
+ *  2026-12-14 (module comment): shown with its version and removable, nothing else. */
+function LegacyPart({
+  kind,
+  stored,
+  onChanged,
+}: {
+  readonly kind: 'openai_api_key' | 'openai_subscription';
+  readonly stored: ModelCredential;
+  readonly onChanged: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const testId = `model.${kind}`;
+  const { status, run } = useRun(onChanged);
+  const title =
+    kind === 'openai_api_key' ? 'credentials.model.openai.api-key' : 'credentials.model.openai.subscription';
+  return (
+    <section className="flex flex-col gap-2" data-testid={testId}>
+      <h4 className="font-semibold">{t(title)}</h4>
+      <p className="text-sm" data-testid={`${testId}.legacy`}>
+        {t('credentials.model.legacy', { version: String(stored.version) })}
+      </p>
+      <button
+        type="button"
+        className={`${BUTTON} self-start`}
+        disabled={status === 'busy'}
+        onClick={() => void run(() => removeModelCredential(app.tasks, kind), 'removed')}
+        data-testid={`${testId}.remove`}
+      >
+        {t('credentials.model.remove')}
+      </button>
+      <Outcome status={status} testId={testId} />
+    </section>
+  );
+}
+
+/** The two parts of the family `google` and the records of `openai` from before (module comment). */
 export function ModelAccess() {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -276,18 +318,12 @@ export function ModelAccess() {
     );
   if (stored === null) return <p data-testid="model.loading">{t('credentials.loading')}</p>;
   const find = (kind: ModelKind) => stored.find((item) => item.kind === kind);
+  const legacyKey = find('openai_api_key');
+  const legacySubscription = find('openai_subscription');
   return (
     <div className="flex flex-col gap-6" data-testid="model">
       <h3 className="font-semibold">{t('credentials.model.title')}</h3>
       <p className="text-sm">{t('credentials.model.intro')}</p>
-      <KeyPart family="openai" kind="openai_api_key" stored={find('openai_api_key')} onChanged={load} />
-      <SubscriptionPart
-        family="openai"
-        kind="openai_subscription"
-        stored={find('openai_subscription')}
-        held={held('openai')}
-        onChanged={load}
-      />
       <KeyPart family="google" kind="google_api_key" stored={find('google_api_key')} onChanged={load} />
       <SubscriptionPart
         family="google"
@@ -296,6 +332,10 @@ export function ModelAccess() {
         held={held('google')}
         onChanged={load}
       />
+      {legacyKey !== undefined && <LegacyPart kind="openai_api_key" stored={legacyKey} onChanged={load} />}
+      {legacySubscription !== undefined && (
+        <LegacyPart kind="openai_subscription" stored={legacySubscription} onChanged={load} />
+      )}
     </div>
   );
 }

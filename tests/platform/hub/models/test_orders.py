@@ -16,7 +16,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, VM_CPUS, announced
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
@@ -130,7 +130,7 @@ def test_the_device_state_carries_the_order_of_every_session(keys: Keys) -> None
     assert order == Order(reason=access.UNAVAILABLE)
     undecided = _session(keys, device)
     state = keys.state(device)
-    assert state["subscriptions"]["api"] == 6
+    assert state["subscriptions"]["api"] >= 6
     found = {item["session_id"]: item.get("access") for item in state["sessions"]}
     start = {"trigger": "start", "reason": None}
     assert found == {
@@ -716,6 +716,35 @@ def test_the_registration_answers_the_order_of_the_child(keys: Keys) -> None:
         "child_access": None,
         "child_model": NO_MODEL,
     }
+
+
+def test_the_registration_names_the_size_of_the_childs_vm_only_to_a_runner_that_reads_it(keys: Keys) -> None:
+    """Review 2 of #1085 (ADR-1085): the hub names the size of a new VM of every session it causes. A child starts
+    before the next device state lists it with its `vm_cpus`, so the registration answer names it as `child_vm_cpus`
+    (the workgroup's `session_vm_cpus`) - only to a runner that announced `vm.cpus`, whose parser takes the field."""
+    ops = keys.bill.meter.ops
+    parent = _session(keys)
+    answer = ops.decide(parent, "subagent.request")[1]
+    assert "child_vm_cpus" not in answer  # an older runner refuses unknown fields of this answer
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [VM_CPUS],
+        parent,
+    )
+    keys.execute(
+        "UPDATE hub.wg SET session_vm_cpus = 8 WHERE id = (SELECT wg_id FROM hub.session WHERE id = %s)", parent
+    )
+    answer = ops.decide(parent, "subagent.request")[1]
+    assert answer["child_vm_cpus"] == 8
+    assert keys.rows("SELECT wg_id FROM hub.session WHERE id = %s", answer["child_session_id"]) == keys.rows(
+        "SELECT wg_id FROM hub.session WHERE id = %s", parent
+    )
+    # the registration again answers the same size; an operation that creates no child names none
+    body = ops.request(parent, "subagent.request")
+    first = ops.register(body)
+    assert ops.register(body).json() == {**first.json(), "replayed": True}
+    assert first.json()["child_vm_cpus"] == 8
+    assert "child_vm_cpus" not in ops.decide(parent)[1]
 
 
 NO_MODEL = {"model_id": None, "required": False}

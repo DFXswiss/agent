@@ -342,6 +342,10 @@
       "group": "device"
     },
     {
+      "action": "device.vm_class",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
@@ -1462,6 +1466,10 @@
       "group": "read"
     },
     {
+      "action": "read.task.glance",
+      "group": "read"
+    },
+    {
       "action": "read.monitors",
       "group": "read"
     },
@@ -1671,6 +1679,22 @@
     },
     {
       "action": "read.device.repo_overview",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pulls_summary",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pulls",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_changes",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull",
       "group": "read"
     },
     {

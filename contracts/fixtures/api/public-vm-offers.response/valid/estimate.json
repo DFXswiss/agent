@@ -1,0 +1,56 @@
+{
+  "vm_class": "M6",
+  "currency": "USD",
+  "per_package_hour_usd": 0.072,
+  "vm_billing_granularity": "millisecond",
+  "charged": false,
+  "price_list_valid_from": null,
+  "mac_per_hour_usd": 0.864,
+  "mac_minimum_hours": 24,
+  "mac_minimum_charge_usd": 20.736,
+  "offers": [
+    {
+      "cores": 1,
+      "memory_gib": 2,
+      "disk_gib": 15,
+      "price_per_hour_usd": 0.072
+    },
+    {
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 30,
+      "price_per_hour_usd": 0.144
+    },
+    {
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 60,
+      "price_per_hour_usd": 0.288
+    },
+    {
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 120,
+      "price_per_hour_usd": 0.576
+    },
+    {
+      "cores": 12,
+      "memory_gib": 24,
+      "disk_gib": 180,
+      "price_per_hour_usd": 0.864
+    }
+  ],
+  "estimate": {
+    "requested_packages": 3,
+    "rounded_up": true,
+    "packages_per_agent": 4,
+    "cores": 4,
+    "memory_gib": 8,
+    "disk_gib": 60,
+    "packages_total": 80,
+    "cost_per_hour_usd": 5.76,
+    "cost_per_day_usd": 138.24,
+    "cost_per_month_usd": 4204.8,
+    "hours_per_month": 730
+  }
+}

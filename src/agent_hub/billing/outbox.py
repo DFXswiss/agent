@@ -14,10 +14,18 @@
 - `runtime` (base handler claimed here): VM runtime attributed to a session of an org the pushing device serves (also
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
   item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
-  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. `runtime_ms` may not exceed the
-  interval `to - from`, the interval may not be longer than one hour (`MAX_INTERVAL`), and `to` may not lie after the
-  receive time by more than the clock skew allowance; an item that breaks one of them is refused (`request_invalid`)
-  before the extension records anything.
+  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. A Lima VM of a platform device is
+  charged unless the device's stored class is a class that is not sold (class M5; `agent_hub.vm_size.class_sql`,
+  owner decision of 2026-12-14: the operator's own workspace devices are never sold) - a platform device without a
+  class is charged like before the classes; the price per package and hour
+  is the price of class M6, and a dedicated Mac is charged as before -
+  under a list with `mac_minimum_hours` at least those hours per assignment (`mac_minimum`).
+  An item whose bearer is no session (`bearer_kind` workgroup, device or mac: a VM no session held) is checked - the
+  workgroup belongs to an org the device serves, the device is the pushing one - and books no charge: only a session
+  bearer is charged; its consumption is computed all the same.
+  `runtime_ms` may not exceed the interval `to - from`, the interval may not be longer than one hour
+  (`MAX_INTERVAL`), and `to` may not lie after the receive time by more than the clock skew allowance; an item that
+  breaks one of them is refused (`request_invalid`) before the extension records anything.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
@@ -43,6 +51,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.billing import mac as booked_mac
@@ -177,6 +186,18 @@ def platform_device(item: ItemContext) -> bool:
     return row is not None and row[0] == "platform"
 
 
+def device_class(item: ItemContext) -> str | None:
+    """The stored class of the pushing device (`agent_hub.vm_size.class_sql`), None for a device without a class;
+    its row exists, `platform_device` read it."""
+    row = cast(
+        tuple[str | None],
+        item.connection.execute(
+            f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s", (item.device,)
+        ).fetchone(),
+    )
+    return row[0]
+
+
 def book_tokens(item: ItemContext, body: UsageBody) -> None:
     """The token charge of one `usage` item (module docstring)."""
     ids = session_on_device(item, body.session_id)
@@ -214,25 +235,56 @@ def book_tokens(item: ItemContext, body: UsageBody) -> None:
     )
 
 
+def served_bearer(item: ItemContext, body: RuntimeBody) -> tuple[UUID, UUID, UUID, UUID] | None:
+    """The session of a session bearer (`served_session`), else None after the bearer is checked: a workgroup of an org
+    the device serves (`403`), the pushing device itself, or a Mac the item names as its VM (the body checks that; the
+    hub keeps no record of a device's Macs, so a Mac is the pushing device's)."""
+    if body.bearer_kind == "session":
+        return served_session(item, str(body.session_id))
+    if body.bearer_kind == "workgroup" and str(body.wg_id) not in {wg for _org, wg in item.view().assigned()}:
+        raise HubError("forbidden")
+    if body.bearer_kind == "device" and str(body.device_id) != str(item.device):
+        raise HubError("forbidden")
+    return None
+
+
 def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     """The runtime charge of one `runtime` item (module docstring)."""
-    ids = served_session(item, body.session_id)
+    ids = served_bearer(item, body)
     start, end = parse_time(body.from_), parse_time(body.to)
     too_long = end - start > MAX_INTERVAL
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or too_long or end > item.now + SKEW:
         raise HubError("request_invalid")
+    if ids is None:
+        # a VM no session held (a workgroup's idle VM, the warm pool, a Mac between tasks): no charge applies, its
+        # consumption is computed all the same by the extension `agent_hub.consumption.outbox`
+        return
     if booked_mac.charged_as_booking(item, ids, body):
         return  # a Mac of a workgroup's booking (ADR-1106): `agent_hub.billing.mac`
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return
+    stored = device_class(item)
+    if body.vm_kind != prices.MAC and stored is not None and not vm_size.sold(stored):
+        # a Lima VM of a device whose stored class is not sold (M5) is never charged (owner decision of 2026-12-14);
+        # its reserved capacity is still recorded by the extension `agent_hub.consumption.outbox`
+        return
     at = min(end, item.now)
     version = prices.in_force(item.connection, at)
     if version is None:
         return
-    size = "session" if body.vm_kind == "session" else body.size
-    amount = prices.runtime_charge(version.prices, size, body.runtime_ms)
-    quantity = {"runtime_ms": body.runtime_ms, "vm_kind": body.vm_kind, "size": size, "vm_id": body.vm_id}
+    held = prices.Held(vm_kind=body.vm_kind, size=body.size, cpus=body.cpus, memory_mib=body.memory_mib)
+    charged_ms = body.runtime_ms
+    if body.vm_kind == prices.MAC and version.prices.mac_minimum_hours > 0:
+        charged_ms -= mac_minimum(item, ids, body, held=held, version=version, interval=(start, end))
+        if charged_ms <= 0:
+            return  # within the hours the Mac's minimum paid already
+    amount = prices.runtime_charge(version.prices, held, charged_ms)
+    quantity: dict[str, Any] = {"runtime_ms": charged_ms, "vm_kind": body.vm_kind, "vm_id": body.vm_id}
+    if version.prices.per_package_hour is None:
+        quantity["size"] = prices.size_of(held)  # the size form: the price key, as before
+    elif body.vm_kind != prices.MAC:
+        quantity["packages"] = prices.held_packages(held)
     book(
         item,
         ids,
@@ -241,9 +293,61 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
         amount=amount,
         version=version.version,
         quantity=quantity,
-        count=body.runtime_ms,
+        count=charged_ms,
         triggered_by=body.triggered_by,
     )
+
+
+MAC_REQUEST = (
+    "SELECT id, finished_at FROM hub.operation WHERE task_id = %s AND type = 'mac.request' AND state = 'succeeded'"
+    " AND finished_at IS NOT NULL AND finished_at <= %s ORDER BY finished_at DESC, id DESC LIMIT 1"
+)
+"""The task's dedicated Mac assignment an item falls into: its latest succeeded `mac.request` up to the item's end."""
+MINIMUM_BOOKED = (
+    "SELECT 1 FROM hub.charge WHERE task_id = %s AND kind = 'runtime' AND quantity->>'mac_request' = %s LIMIT 1"
+)
+
+
+def mac_minimum(
+    item: ItemContext,
+    ids: tuple[UUID, UUID, UUID, UUID],
+    body: RuntimeBody,
+    *,
+    held: prices.Held,
+    version: prices.Version,
+    interval: tuple[datetime, datetime],
+) -> int:
+    """The milliseconds of a Mac item the minimum of its assignment covers (12-billing.md section 2): the first item of
+    a succeeded `mac.request` of the task books `mac_minimum_hours` of the Mac once (charge part 1, `mac_request` its
+    operation), and the share of every item inside those hours after the assignment is covered; only the time beyond
+    them is charged. A Mac without a succeeded request (an older hub's assignment) has no minimum."""
+    start, end = interval
+    row = item.connection.execute(MAC_REQUEST, (ids[2], end)).fetchone()
+    if row is None:
+        return 0
+    request, assigned = str(row[0]), cast(datetime, row[1])
+    hours = version.prices.mac_minimum_hours
+    if item.connection.execute(MINIMUM_BOOKED, (ids[2], request)).fetchone() is None:
+        minimum_ms = hours * 3_600_000
+        quantity = {"runtime_ms": minimum_ms, "vm_kind": prices.MAC, "vm_id": body.vm_id}
+        quantity |= {"mac_minimum_hours": hours, "mac_request": request}
+        book(
+            item,
+            ids,
+            kind="runtime",
+            at=min(end, item.now),
+            amount=prices.runtime_charge(version.prices, held, minimum_ms),
+            version=version.version,
+            quantity=quantity,
+            count=minimum_ms,
+            part=1,
+            triggered_by=body.triggered_by,
+        )
+    covered = min(end, assigned + timedelta(hours=hours)) - max(start, assigned)
+    if covered <= timedelta(0):
+        return 0
+    # the item's share of the covered part of its interval, as the meter splits a Mac's time among its sessions
+    return round(body.runtime_ms * (covered / (end - start)))
 
 
 HANDLERS: Mapping[str, Handler] = {"usage": book_tokens, "runtime": book_runtime}

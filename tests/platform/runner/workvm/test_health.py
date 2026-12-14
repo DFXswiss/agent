@@ -33,7 +33,7 @@ def test_a_silent_vm_raises_the_alarm_once_and_an_answer_ends_it(world: World) -
             alerts.append((vm.id, seconds))
 
         vms.deps.alert = alert
-        vm = await vms.obtain(session(), scope="task", size="standard")
+        vm = await vms.obtain(session(), scope="task", cpus=4)
         states: list[Any] = []
         await vms.health_pass()  # it answers
         states.append((vms.unresponsive(), (await vms.slot_state()).unresponsive))
@@ -63,7 +63,7 @@ def test_a_failing_alarm_keeps_the_log_line_and_a_gone_vm_is_forgotten(world: Wo
             raise RuntimeError("outbox down")
 
         vms.deps.alert = broken
-        vm = await vms.obtain(session(), scope="task", size="standard")
+        vm = await vms.obtain(session(), scope="task", cpus=4)
         world.helper_fail["list"] = ShellResult(255, b"", False)
         await vms.health_pass()
         world.now += timedelta(seconds=UNRESPONSIVE_SECONDS)
@@ -86,7 +86,7 @@ def test_without_an_alarm_sink_the_log_line_is_the_alarm(world: World) -> None:
     its log line."""
 
     async def body(vms: WorkVms) -> int:
-        vm = await vms.obtain(session(), scope="task", size="standard")
+        vm = await vms.obtain(session(), scope="task", cpus=4)
         world.helper_fail["list"] = ShellResult(124, b"", False)
         await vms.health_pass()
         world.now += timedelta(seconds=UNRESPONSIVE_SECONDS)
@@ -99,7 +99,7 @@ def test_without_an_alarm_sink_the_log_line_is_the_alarm(world: World) -> None:
 
 def test_an_answer_without_an_alarm_logs_nothing(world: World) -> None:
     async def body(vms: WorkVms) -> int:
-        vm = await vms.obtain(session(), scope="task", size="standard")
+        vm = await vms.obtain(session(), scope="task", cpus=4)
         vms.silent[vm.id] = world.now
         vms.heard(vm)
         vms.alerted.add(vm.id)  # an alarm whose silence is not known any more (a restart of the pass)
@@ -113,7 +113,7 @@ def test_an_answer_without_an_alarm_logs_nothing(world: World) -> None:
 
 def test_the_teardown_of_a_silent_vm_does_not_ask_it(world: World) -> None:
     async def body(vms: WorkVms) -> list[str]:
-        vm = await vms.obtain(session(), scope="task", size="standard")
+        vm = await vms.obtain(session(), scope="task", cpus=4)
         vms._started(vm, session(), "j-00000000000a", "exec", "sleep 1000")
         vms.alerted.add(vm.id)
         world.shell_calls.clear()

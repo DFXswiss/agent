@@ -82,8 +82,10 @@ def device_reads(real: RealHub, device: Actor, org: str, identity: str, author: 
 def test_company_account_defaults_and_task_choice(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     device, _seq = real.fleet.platform_device()
     real.fleet.platform.post({"type": "org_platform_access", "org": org, "granted": True})
     run_ok(ada.tool, "device", "assign", "--wg", wg)

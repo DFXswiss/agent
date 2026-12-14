@@ -425,8 +425,8 @@
 - risk: high
 
 ### MQ-29  The week of a required model's family
-- where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352); `src/agent_runner/model/gateways.py` `required_week` (157)
-- names: `agent_runner.model.limits:model_week_until`, `agent_runner.model.limits:family`, `agent_runner.model.limits:FAMILIES`, `agent_runner.model.limits:Limits.week_until`, `agent_runner.model.limits:Limits.used_up`, `agent_runner.model.gateways:required_week`, `agent_runner.model.operator:Pool.week_full`
+- where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352)
+- names: `agent_runner.model.limits:model_week_until`, `agent_runner.model.limits:family`, `agent_runner.model.limits:FAMILIES`, `agent_runner.model.limits:Limits.week_until`, `agent_runner.model.limits:Limits.used_up`, `agent_runner.model.operator:Pool.week_full`
 - kind: policy-check, estimate
 - decides: a session with a required model skips or leaves a subscription whose `weekly:<family>` window is full; a window without reset counts for `fetched_at + 900 s`.
 - inputs: this device's latest reading of the access, the model ID.
@@ -451,7 +451,7 @@
 - risk: high
 
 ### MQ-31  Pricing of usage
-- where: `src/agent_runner/model/usage.py` `usage_item` (151), `COST_BASIS` (82); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+- where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
 - names: `agent_runner.model.usage:usage_item`, `agent_runner.model.usage:COST_BASIS`, `agent_runner.model.catalog:Catalog.list_cost_micro_usd`, `agent_runner.model.catalog:PRICED_TOKENS`
 - kind: estimate
 - decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
@@ -544,8 +544,8 @@
 - risk: medium
 
 ### MQ-38  Renewing, moving and withdrawing a running session's credential
-- where: `src/agent_runner/model/gateways.py` `refresh_all` (356), `refresh` (316), `target` (114), `owner_target` (137), `operator_target` (175), `withdraw` (255), `_moved` (278), `on_purge` (380); `src/agent_runner/model/tasks.py` `tick` (37)
-- names: `agent_runner.model.gateways:refresh_all`, `agent_runner.model.gateways:target`, `agent_runner.model.gateways:operator_target`, `agent_runner.model.gateways:withdraw`, `agent_runner.model.gateways:_moved`, `agent_runner.model.gateways:KEEP`, `agent_runner.model.gateways:ENDED`, `agent_runner.model.gateways:RENEWED`, `agent_runner.model.gateways:MOVABLE`, `agent_runner.model.tasks:TICK_S`
+- where: `src/agent_runner/model/gateways.py` `refresh_all` (663), `refresh` (621), `target` (169), `owner_target` (419), `withdraw` (527), `on_purge` (688); `src/agent_runner/model/tasks.py` `tick` (37)
+- names: `agent_runner.model.gateways:refresh_all`, `agent_runner.model.gateways:target`, `agent_runner.model.gateways:withdraw`, `agent_runner.model.gateways:KEEP`, `agent_runner.model.gateways:ENDED`, `agent_runner.model.gateways:RENEWED`, `agent_runner.model.gateways:MOVABLE`, `agent_runner.model.tasks:TICK_S`
 - kind: choose, fallback, schedule, admit
 - decides: every 2 s and on every desired state: keep, re-provision, move the session to another pool entry, or take the access away and fail the session with `model_access_unavailable`.
 - inputs: the credential cache, the pool, the stamps in memory.
@@ -557,7 +557,7 @@
 - risk: high
 
 ### MQ-39  Re-provisioning after a guest restart
-- where: `src/agent_runner/model/gateways.py` `credential_missing` (456), `reprovision` (477)
+- where: `src/agent_runner/model/gateways.py` `credential_missing` (764), `reprovision` (785)
 - names: `agent_runner.model.gateways:credential_missing`, `agent_runner.model.gateways:reprovision`, `agent_runner.model.gateways:COOLDOWN_S`
 - kind: retry-policy, threshold
 - decides: a gateway that lost its credential gets it again at once, at most every 10 s.
@@ -570,7 +570,7 @@
 - risk: low
 
 ### MQ-40  The platform budget: refusal and the device's estimate of uncounted cost
-- where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (424)
+- where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (732)
 - names: `agent_runner.model.provision:platform_budget`, `agent_runner.model.provision:budget_exhausted`, `agent_runner.model.access:BUDGET`, `agent_runner.model.uncounted:budget`, `agent_runner.model.uncounted:uncounted_micro`, `agent_runner.model.uncounted:Marks.keep`, `agent_runner.model.uncounted:MAX_ITEMS`, `agent_runner.model.gateways:platform_budget_spent`
 - kind: admit, estimate, local-state
 - decides: refuses a platform session or subagent when the day's budget is spent; adds its own not yet counted cost to the hub's amount and never lets the amount fall within a day; a malformed budget counts as spent.
@@ -648,7 +648,7 @@
 - risk: low
 
 ### MQ-46  Which subscription and origin a request is booked to
-- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (195-246)
+- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (198-256)
 - names: `agent_runner.model.served:subscription`, `agent_runner.model.served:_own_access`, `agent_runner.model.served:_pooled`, `agent_runner.model.usage:handle`
 - kind: estimate, fallback
 - decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
@@ -713,7 +713,7 @@
 - risk: high
 
 ### MQ-51  Renewing refresh tokens and resolving write conflicts
-- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406)
+- where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (714)
 - names: `agent_runner.quota.renewal:Renewer.renew`, `agent_runner.quota.renewal:RENEW_BEFORE_S`, `agent_runner.quota.renewal:RETRY_S`, `agent_runner.quota.renewal:DEFAULT_EXPIRES_IN`, `agent_runner.quota.renewal:flush`, `agent_runner.quota.renewal:_rebase`, `agent_runner.quota.renewal:Renewer._refused`, `agent_runner.model.gateways:hand_over`
 - kind: schedule, retry-policy, choose, local-state
 - decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.

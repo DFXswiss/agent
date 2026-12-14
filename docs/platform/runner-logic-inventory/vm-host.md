@@ -244,6 +244,9 @@
 - two devices differ: the same workgroup gets VMs of different size and price on different devices; a changed setting drains running VMs.
 - verdict: moves
 - why: the hub sends the size with each VM order (it knows price list and demand); the device only reports what its hardware can hold.
+- since ADR-1085 (2026-12-14, rule E-84): the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`, 4 for every existing workgroup), and RAM and disk follow from the cores and the class of the device (`vm_class`, D15).
+  The device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image; `VM_CPUS` and `VM_MEMORY_MIB` are translated into it when they form a size of a class table, otherwise the pool has 4 cores with the warning `runner.config_size_replaced`, and `VM_DISK_GIB` is retired and ignored.
+  A VM of another size still takes no new session and is replaced or stopped once empty; a pool VM is taken only for a request of the same cores (D6).
 - adr538: none
 - risk: high
 
@@ -861,7 +864,8 @@ A hub decision needs either a measurement the hub requests at placement time or 
 - the refusal of an agent for a screen: VM-54 and `agent_hub/vnc/routes.py`;
 - the credit state: the hub computes it, the device applies the consequence (VM-44).
 
-**Device settings that change behaviour across devices** (each listed once above): `MEMORY_RESERVE_MIB` (VM-01), `CPU_LOAD_MAX_PERCENT` (VM-03), `VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB` (VM-14), `VM_LOAD_MAX_PERCENT`, `VM_DISK_FREE_MIN_MIB` (VM-12), `VM_IDLE_SECONDS` (VM-06, VM-24), `GUEST_OPERATOR_ROOT` (VM-17), `GOLDEN_TEMPLATE` (VM-30), `TEST_POOL_EMPTY` (VM-21), `MAC_QUEUE_SECONDS` (VM-42),
+**Device settings that change behaviour across devices** (each listed once above): `MEMORY_RESERVE_MIB` (VM-01), `CPU_LOAD_MAX_PERCENT` (VM-03), `VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB` (VM-14; since ADR-1085 only `VM_POOL_CPUS`),
+`VM_LOAD_MAX_PERCENT`, `VM_DISK_FREE_MIN_MIB` (VM-12), `VM_IDLE_SECONDS` (VM-06, VM-24), `GUEST_OPERATOR_ROOT` (VM-17), `GOLDEN_TEMPLATE` (VM-30), `TEST_POOL_EMPTY` (VM-21), `MAC_QUEUE_SECONDS` (VM-42),
 `MAC_IDLE_SECONDS`, `MAC_LOST_SECONDS` (VM-45), `MAC_OPERATORS` (VM-52), `MAC_MDM_COMMAND` (VM-50, already refused after ADR-538 P4/P6).
 `VM_PREFIX` only scopes the device's own instances and stays.
 

@@ -190,7 +190,7 @@ def test_a_task_of_a_workgroup_the_user_does_not_read_is_never_named(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, github: GitHub
 ) -> None:
     bob_tool, _bob, org, research = reader(tool, hub, tmp_path)
-    hidden = str(tool.run("wg", "create", "--org", org, "--name", "Board")[1]["wg_id"])
+    hidden = str(tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Board")[1]["wg_id"])
     seen, secret = new_task(tool, research, "Research it"), new_task(tool, hidden, "Board matter")
     device_involvement(hub, account, seen, PULL, "pushed", session=uuid7(), at=at(1))
     device_link(hub, account, secret, *PULL, session=uuid7())

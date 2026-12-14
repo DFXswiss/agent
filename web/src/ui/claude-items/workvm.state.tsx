@@ -3,7 +3,7 @@
 // the size and resources and, once stopped or deleted, the runtime. A body that does not follow the contract is a dim
 // line with the code. The detailed transcript (Ctrl+O) puts the time above it.
 import type { TimelineItem } from '../../core/chat/timeline';
-import { formatRuntime, parseWorkvmState } from '../../core/chat/workvm';
+import { formatRuntime, parseWorkvmState, sizeText } from '../../core/chat/workvm';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useStateTitle } from '../chat-items/workvm.state';
 import { useI18n } from '../i18n';
@@ -21,7 +21,7 @@ function State({ item }: ChatItemProps) {
   const parts = [
     stateTitle(vm),
     t('workvm.state.resources', {
-      size: t(`workvm.state.size.${vm.size}`),
+      size: t(sizeText(vm).key, sizeText(vm).values),
       cpus: vm.cpus,
       memory: gib.format(vm.memory_mib / 1024),
       disk: vm.disk_gib,

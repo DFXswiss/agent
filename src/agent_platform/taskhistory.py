@@ -19,7 +19,8 @@ the person's name from the member directory (for an agent account the name of it
 account or a main agent or subagent, `field_id` the custom field's ID (None otherwise), `source` `audit` or `event`.
 A person is shown by name where the directory has one, a topic by its name, a choice by its option's label. The other
 task of a link is shown by its ID when this user reads it, `unreadable` after the hub's `404`, and `unchecked` beyond
-the `READS_MAX` tasks one history asks about (`links_checked: false`).
+the `READS_MAX` tasks one history asks about (`links_checked: false`); its `url` is the link of its page when this user
+reads it, else null. The answer carries the task's own link `url` (`agent_platform.weblinks`).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import customfields, labels, tickets
+from agent_platform import customfields, labels, tickets, weblinks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -82,6 +83,7 @@ class Join:
 
     def __init__(self, account: Account, org: str) -> None:
         self.account = account
+        self.org = org
         self.reads: dict[str, bool] = {}
         self.links_checked = True
         self.state = account.org_log(org).state
@@ -187,7 +189,9 @@ class Join:
         relation = SEEN_IN.get(str(kind), kind) if direction == "in" else kind
         seen = self.readable(other) if isinstance(other, str) else False
         shown = other if seen else UNCHECKED if seen is None else UNREADABLE
-        link = {"link_id": detail.get("link_id"), "relation": relation, "task_id": shown}
+        # the other task's link only when this user reads it (a link joins two tasks of one organization)
+        url = weblinks.task_url(self.account, self.org, shown) if seen else None
+        link = {"link_id": detail.get("link_id"), "relation": relation, "task_id": shown, "url": url}
         self.add(at, actor, "link", (None, link) if linked else (link, None), source="audit")
 
     def readable(self, task: str) -> bool | None:
@@ -323,6 +327,7 @@ def task_history(account: Account, task: str) -> dict[str, Any]:
     join.events(events)
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, org, task),
         "org_id": org,
         "wg_id": wg,
         "entries": join.sorted(),

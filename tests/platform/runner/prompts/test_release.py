@@ -139,7 +139,7 @@ class R:
             WG,
         )
         other = await self.pk.session(OTHER)
-        await self.vms.request(other, {})
+        await self.vms.request(other, {"cpus": 4})
 
     async def waiting_request(self, sid: str = MAIN, operation: str | None = None) -> asyncio.Future[Any]:
         """A `workvm.request` of the session that waits in the queue (every later poll blocks until a wake); with
@@ -153,7 +153,7 @@ class R:
         self.vms.deps.sleep = hold
         local = await self.local_session(sid)
         with manager.for_operation(operation) if operation is not None else contextlib.nullcontext():
-            waiting = asyncio.ensure_future(self.vms.request(local, {}))
+            waiting = asyncio.ensure_future(self.vms.request(local, {"cpus": 4}))
         await asyncio.wait_for(polled.wait(), 5)
         return waiting
 
@@ -426,7 +426,7 @@ def test_a_held_lock_or_a_start_in_flight_is_busy_at_once_and_never_waited_for(r
 
     async def body(r: R) -> None:
         await r.child(state="idle")
-        vm = (await r.vms.request(await r.local_session(), {}))["workvm_id"]
+        vm = (await r.vms.request(await r.local_session(), {"cpus": 4}))["workvm_id"]
         found = []
         for lock in (r.pk.deliverer.lock(MAIN), r.turns.lock(CHILD), r.vms.vm_lock(vm)):
             async with lock:
@@ -688,11 +688,11 @@ def test_a_cut_is_busy_with_a_follow_up_a_job_or_a_call_that_reached_a_vm(
             if case == "handed":
                 await r.sql("UPDATE runner.prompt_delivery SET state = 'accepted' WHERE event_id = %s", second)
         elif case == "job":
-            await r.vms.request(child, {"scope": "session"})
+            await r.vms.request(child, {"cpus": 4, "scope": "session"})
             r.world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
         else:
             r.world.scripts["true"] = (b"", "exited", 0)
-            await r.vms.request(await r.local_session(), {})
+            await r.vms.request(await r.local_session(), {"cpus": 4})
             call = r.calls.spawn(
                 r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()),
                 tool="workvm_exec", arguments={"command": "true", "sync": "none"},
@@ -745,7 +745,7 @@ def test_a_cut_is_busy_after_a_browse_a_kill_or_a_browser_action_that_reached_it
             r.world.helper.jobs["j-000000000001"] = Job(command="sleep 600")
             arguments = {"job_id": "j-000000000001"}
         if tool != "browser_snapshot":
-            await r.vms.request(await r.local_session(), {})  # the task VM takes the second slot
+            await r.vms.request(await r.local_session(), {"cpus": 4})  # the task VM takes the second slot
         call = calls.spawn(
             r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()), tool=tool,
             arguments=arguments,
@@ -848,7 +848,7 @@ def test_a_turn_whose_only_call_was_answered_starting_is_cut_and_its_implicit_st
         r.vms.deps.sleep = hold
         call = r.calls.spawn(
             r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()),
-            tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0},
+            tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0, "cpus": 4},
         )  # fmt: skip
         assert call is not None
         await asyncio.wait_for(polled.wait(), 5)
@@ -891,7 +891,7 @@ def test_a_start_whose_slot_comes_free_during_the_cut_stays_held_and_is_cancelle
         r.vms.deps.sleep = hold
         call = r.calls.spawn(
             r.pk.kit.session_env, await r.pk.vm(), await r.local_session(), pending_id=str(uuid.uuid4()),
-            tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0},
+            tool="workvm_exec", arguments={"command": "true", "wait_seconds": 0, "cpus": 4},
         )  # fmt: skip
         assert call is not None
         await asyncio.wait_for(polled.wait(), 5)
@@ -1262,7 +1262,7 @@ class SlowLook:
             started = asyncio.ensure_future(browsers.open(context))
         else:
             with manager.for_operation(operation):
-                started = asyncio.ensure_future(self.r.vms.request(local, {}))
+                started = asyncio.ensure_future(self.r.vms.request(local, {"cpus": 4}))
         await asyncio.wait_for(self.looking.wait(), 5)
         return started
 
@@ -1615,7 +1615,7 @@ def test_after_a_restart_between_the_cut_and_the_interrupt_no_call_or_operation_
         assert (await r.local_session()).state == "stopping"
         fresh = moving.moves_of(r.env.context)
         assert (fresh.gated, fresh.leaving) == (set(), {})
-        assert await journal_call(r, "workvm_exec", {"command": "true"}) == {
+        assert await journal_call(r, "workvm_exec", {"cpus": 4, "command": "true"}) == {
             "status": "error",
             "error": {"error": "unavailable", "message": moving.MOVING},
         }
@@ -1829,7 +1829,7 @@ def test_the_jobs_are_read_before_the_locks_and_a_slow_answer_is_busy(
     it was asked."""
 
     async def body(r: R) -> None:
-        await r.vms.request(await r.local_session(), {})
+        await r.vms.request(await r.local_session(), {"cpus": 4})
         held: list[bool] = []
 
         async def slow(_vms: Any) -> bool:

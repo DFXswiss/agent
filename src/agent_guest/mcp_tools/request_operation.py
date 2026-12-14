@@ -7,10 +7,12 @@ local_error?}`` (pending call of kind
 
 * local check (05 §12 step 1): a ``type`` that is not in ``ops/INDEX.json`` is ``unknown_type``; ``params`` that do not
   match ``ops/<type>.params.json`` (closed objects, integers never booleans) are ``params_invalid`` with the JSON
-  pointers below ``/params``. Such a request is still forwarded with ``local_check:"rejected"`` and the error as
-  ``local_error`` (binding for the runner: it records the operation at the hub as rejected and never executes it,
-  contract change GST-07), and the tool returns ``{operation_id, status:"rejected", error}`` at once; any other
-  request carries ``local_check:"passed"`` (a hint: the runner repeats the formal checks)
+  pointers below ``/params``; a ``workvm.request`` or ``test.run`` that names a size name or a ``cpus`` that is no
+  size on offer is ``vm_size_invalid`` first (``agent_guest.vmsize``: the fixed sentence and one reason). Such a
+  request is still forwarded with ``local_check:"rejected"`` and the error as ``local_error`` (binding for the
+  runner: it records the operation at the hub as rejected and never executes it, contract change GST-07), and the
+  tool returns ``{operation_id, status:"rejected", error}`` at once; any other request carries
+  ``local_check:"passed"`` (a hint: the runner repeats the formal checks)
 * otherwise the tool waits up to ``WAIT_SECONDS`` (20 s, 03 §12) for the runner's answer to the pending call (sent when
   the operation is final, 05 §12 step 7) and returns it; no answer in time is ``{operation_id, status:"pending"}``
   (the runner pings ``operation.finished`` later; ``get_operation`` reads the result). ``mail.find`` waits for a mail
@@ -47,6 +49,7 @@ import threading
 import time
 from typing import Any
 
+from agent_guest import vmsize
 from agent_guest.clock import Clock, SystemClock, iso_ms, uuid7
 from agent_guest.mcp import Tool, ToolCall, ToolRefused
 from agent_guest.mcp_tools import _forward
@@ -80,6 +83,9 @@ def local_check(schemas: SchemaSet, kind: str, params: dict[str, Any]) -> dict[s
     """The operation error of a request the guest already knows to be invalid, else ``None``."""
     if kind not in known_types(schemas):
         return {"code": "unknown_type", "message": "The operation type is not known."}
+    sized = vmsize.operation_error(kind, params)
+    if sized is not None:
+        return sized
     violations = schemas.errors(f"ops/{kind}.params.json", params)
     if not violations:
         return None

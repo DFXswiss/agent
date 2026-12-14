@@ -10,7 +10,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   used up ("Deciding again" below).
 - `access_observation` (ADR-818 section 6; `device:session`, else `404 not_found` / `403 forbidden`; `404 not_found`
   also for an order `seq` the hub never made for the session): what the gateway of a session observed of the access
-  of that order, a `429` with the provider's `Retry-After` (`retry_after`, FIX-02 amendment 2026-12-11). The hub
+  of that order, a `429` with the provider's `Retry-After` (`retry_after`, FIX-02 amendment 2026-12-11), a `401`,
+  `403` or `402` of a further subscription with the record version the gateway was provisioned from
+  (`record_version`, the amendment of 2026-12-14 of ADR-818 section 6). The hub
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
   (not for a deferral, which holds for new placements only). Only the item's own content refuses it: an error of
@@ -47,7 +49,11 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   on DFX access (`access_origin: platform`) is the weight of its session in the next booking of the device's key
   (`agent_hub.models.dfx.record_cost`; only while the device holds a live key of the session's org). Platform devices
   are charged per request by the billing area instead. An item with output tokens is an answered request: it ends
-  the open streak of `429` answers of the access the session runs on (`agent_hub.models.limits.success`).
+  the open streak of `429` answers of the access the session runs on (`agent_hub.models.limits.success`), and, when
+  it names the time of its request (`at`), the block of the record that served it - its `subscription_id`, else the
+  access the session runs on, while the session's order in effect at that time named it - made before that time of
+  the record's current version, and the record's probation (`limits.worked`); the hub then decides again as after a
+  reading that ended a limit, with the trigger `observation`.
 
 **Deciding again** (`access_observation`, `access_refused`, `quota`, `operator_quota`). The handler keeps the fact and
 its limit in the push and finds the sessions concerned (`limits.sessions_on`), but it does not decide in the push: a
@@ -72,7 +78,8 @@ fails there is logged and leaves the stored fact. What decides again then:
 
 **A session without an access** has an order that names none: it is no placement (`access.applies`) and has no access
 key, so `limits.sessions_on` never finds it. A reading may end what left it without an access (the block of a token
-file, a subscription used up without a known release), so every reading also leaves the decision for the live
+file or of a record, a subscription used up without a known release), so every reading - and every success that ended
+a block - also leaves the decision for the live
 sessions without an access that its access may serve (`_serve`, `occasions.read`: the owner's sessions for an own
 subscription, the sessions of the organizations a further subscription is released for or the operator's token files
 are granted to) - only while such a session exists, and after a look without locks.
@@ -144,7 +151,8 @@ def _again(item: ItemContext, trigger: str, sessions: Sequence[UUID]) -> None:
 
 def _read(item: ItemContext, readings: list[Reading]) -> None:
     """New readings of some accesses (ADR-818 section 6): each ends the limits a newer fact ends (`limits.read`: the
-    block of a token file, and a streak mark once the reading shows the whole subscription used up), and the hub
+    block of a token file, the block of a record that works again, and a streak mark once the reading shows the whole
+    subscription used up; at the reading's time, never later than the hub's), and the hub
     decides again for the sessions on an access a reading shows used up - a window at 100 % or more, also the week of
     one model - or freed of a limit, else only for the sessions that wait on it; and for the live sessions without an
     access that one of the accesses may serve (`_serve`)."""
@@ -152,7 +160,7 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
     other: list[str] = []
     for key, windows, fetched in readings:
         full = quotas.subscription_state(windows, fetched) is not None
-        ended = limits.read(item.connection, key, fetched, full=full)
+        ended = limits.read(item.connection, key, min(fetched, item.now), full=full)
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
     found = {
@@ -163,14 +171,15 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
     _serve(item, [*changed, *other])
 
 
-def _serve(item: ItemContext, keys: Sequence[str]) -> None:
+def _serve(item: ItemContext, keys: Sequence[str], *, trigger: str = access.READING) -> None:
     """Leave for after the commit of the push the decision for the live sessions without an access that a reading of
-    the accesses `keys` may serve (`occasions.read`): an order without an access names no access key, so
-    `limits.sessions_on` never finds its session. Nothing is left while no live session is without an access."""
+    the accesses `keys` - or a success that ended a block of one (`trigger` `observation`) - may serve
+    (`occasions.read`): an order without an access names no access key, so `limits.sessions_on` never finds its
+    session. Nothing is left while no live session is without an access."""
     now = item.now
 
     def decide(context: Any) -> None:
-        occasions.read(context, keys, now)
+        occasions.read(context, keys, now, trigger=trigger)
 
     if keys and limits.unserved(item.connection):
         item.later.append(decide)
@@ -273,7 +282,17 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
     at = min(moment(body.at), item.now)
     seen = limits.Observed(
-        session, body.seq, org, item.device, key, body.status, body.model, at, provisioned, body.retry_after
+        session,
+        body.seq,
+        org,
+        item.device,
+        key,
+        body.status,
+        body.model,
+        at,
+        provisioned,
+        body.retry_after,
+        body.record_version,
     )
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay
@@ -301,10 +320,22 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
 
 def usage_item(item: ItemContext, body: UsageBody) -> None:
     """The extensions of `usage` of this area (module docstring): the weight of an org device's session on its key,
-    and the success that ends an open streak of the session's access."""
+    the success that ends an open streak of the session's access, and - for an item that names the time of its
+    request - the success that ends the block or the probation of a record that works again; the hub then decides
+    again for the sessions on that record and for those without an access it may serve, as after a reading that
+    ended a limit."""
     key_cost(item, body)
-    if body.delta.output_tokens > 0:
-        limits.success(item.connection, UUID(body.session_id), item.now)
+    if body.delta.output_tokens <= 0:
+        return
+    session = UUID(body.session_id)
+    limits.success(item.connection, session, item.now)
+    if body.at is None:
+        return
+    record = None if body.subscription_id is None else str(UUID(body.subscription_id))
+    key = limits.worked(item.connection, session, min(moment(body.at), item.now), record, now=item.now)
+    if key is not None:
+        _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
+        _serve(item, [key], trigger=access.OBSERVATION)
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:

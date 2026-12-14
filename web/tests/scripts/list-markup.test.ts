@@ -123,6 +123,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
   },
+  'src/ui/pulls/Person.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the responsible person of one pull-request link: the members of the org (its membership, ' +
+      'complete by design like the person of a task in TicketForm; PR-AGE-RESPONSIBLE)',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
@@ -399,6 +405,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'lines of a clipped diff (useClipped: at most 20 000 characters at a time)',
   },
+  // the shared parts of work management (ADR-906 section 10, WM-06)
+  'src/ui/work/DragDrop.tsx': {
+    count: 2,
+    reason:
+      'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
+      'categories of a status, the columns of a board, at most ten)',
+  },
+  'src/ui/work/KeyText.tsx': {
+    count: 1,
+    reason: 'the pieces of one sealed text around its keys (bounded by the text, at most the size of one event)',
+  },
+  'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
+  'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
   'src/ui/screens/members/Chips.tsx': {
     count: 1,
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
@@ -650,6 +669,18 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
     count: 1,
     reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
+  },
+  'src/ui/screens/wg-settings/MacBookingSection.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the live sessions of the workgroup that can take the Mac, to book it and to give it to ' +
+      'another one (the hub lists at most 200, workgroup-mac-booking.response, ADR-1106)',
+  },
+  'src/ui/vm/VmCpusSelect.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
+      'contracts/vm/packages.json: a closed set, ADR-1085)',
   },
   'src/ui/screens/repos/ManageScreen.tsx': {
     count: 1,
