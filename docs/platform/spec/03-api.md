@@ -4249,7 +4249,8 @@ the organization level (audit rows without a workgroup, the organization's billi
 The
 runner checks every row of the hub's answer (organization and workgroup, the contract's form) and drops the rest; an
 audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,32}`, values integers, booleans, null or
-strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters), a `target_id` outside that alphabet as null.
+strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters).
+A `target_id` outside `[A-Za-z0-9_.:/@+=-]{1,128}` is null.
 The hub chooses at most 16 detail entries of a row (§6.1): `event`, `reason`, `code`, `attempt` and `state` first,
 then the key the value of `reason` names when the detail has it, then the others by key order (ADR-097 §3).
 
