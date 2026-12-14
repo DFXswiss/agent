@@ -289,8 +289,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   `access_observation {session_id, seq, status, at}`, with `status` one of `401`, `403`, `429`, `402` or
   `model_not_in_plan` (as strings; with `model_not_in_plan` also `model`, the model the access refused - the hub must
   know which model an access does not cover).
-  Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as none.
   It marks nothing and moves nothing.
+  Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as none.
   A **success** needs no item of its
   own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
   access the session runs on.
@@ -477,9 +477,9 @@ The read of an access at once after
 a `429` is such a measurement and stays as well (`quota/after_limit.py`): it brings the next poll of that access
 forward, with the limits the read had before (one per access per 60 s, the wait the usage endpoint demands after
 its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
-Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 The architecture test allows this module by name and holds it to measurement: it imports the access keys only,
 writes no outbox item itself and holds no SQL.
+Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 
 An architecture test, `tests/platform/test_runner_decides_nothing.py`, in the style of
 `tests/platform/test_text_only.py` and the import-boundary tests, fails when one of these names or a ranking over
@@ -616,8 +616,8 @@ Each is applied in its simplest reading until the owner decides otherwise.
   - Question: Should the hub order a quota read on demand?
   - Applied: Not yet: the hub orders no read.
     The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`).
-    Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) brings no read forward.
     It marks nothing; the hub decides on the reading it is sent and on the observations.
+    Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) brings no read forward.
 - i
   - Question: Should the hub decide again at the moment a session resumes or continues?
   - Applied: Not built: a resume and a continuation provision the session's current order and do not ask the hub.

@@ -3260,10 +3260,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
   to the hub as `access_observation` (§10.1), and the hub blocks, defers and marks the access used up
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
   the deferral of 300 s for new placements only; ADR-818 §6).
-  A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as none of them.
   A `429` carries the provider's `Retry-After` of the
   record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
   access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11).
+  A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as none of them.
   The runner moves no session to another file; the
   session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
@@ -3599,11 +3599,11 @@ what the runner does: it carries the order out and reports facts.
   on the device `quota_poll_owners` names, a token file on its device - brings the next poll of the access forward
   and runs one round of the task `quota` at once, so the reading leaves with the items of the polls (`quota`,
   `operator_quota`).
-  The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
   At most one such read per access per 60 s, none before the wait the usage endpoint demanded
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
   900 s passed since the `429` (log `runner.quota read_after_limit key=…`).
+  The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 - **Wait.**
   An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is
   suspended before its first prompt (`runner.model_pause`, kind `wait`, with the hub's `until` and `dfx_choice`); a
