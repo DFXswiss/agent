@@ -149,7 +149,7 @@ The review does not change files.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
   A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created before this rule,
   until `develop` is merged into it once.
-  A heavy suite's canceller job also cancels on a push to develop, staging or main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's canceller job leaves these three branches alone (a group of its own, `<name>-none-<run id>`), because their push runs are the light checks themselves.
+  A push to develop, staging or main cancels nothing: every canceller job, light or heavy, gives it a group of its own (`<name>-none-<run id>`), because the push runs of these branches are the light checks themselves and a heavy suite a person started there runs to its end and reports on the commit it started on.
   On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
   each newer commit that leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter would match.
   Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
@@ -305,7 +305,8 @@ pytest -m timing
 Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
 Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
-Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of that branch cancels it.
+Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
+On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 

@@ -41,7 +41,8 @@ LIGHT_JOBS = frozenset({("platform-static.yml", "static"), ("platform-pr-check.y
 """Light jobs: format, lint, types, build, unit tests without services; under about five minutes on the runner."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
-"""The heavy suites a person starts by hand on a branch; a newer commit of that branch cancels them as well."""
+"""The heavy suites a person starts by hand on a branch; a newer commit of a feature branch cancels them as well, a
+newer commit of develop, staging or main does not (the run reports on the commit it started on)."""
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
@@ -106,10 +107,10 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "1e144bcec28e33863122375e4ce4040aafbdcf09d237097c6b4f3c489c045978",
-    f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
+    f"{WF}ci-cancel.yml": "1fd67507bca8abb19f8cc901b183dc3cef220ec04f34a0686ccded197f24e6fc",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "b7bec3f345702f5f7a94767f06b624a1e9cc555a7c12e8a445e980f988225843",
+    f"{WF}{RELEASE_GATE_FILE}": "9e2f1a0f24beb677d8a08b8bc5f0bc9abffdf7f916acc828bf98b596580bbad3",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -208,8 +209,8 @@ LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
 push run of their head's commit."""
 BRANCHES = frozenset({"develop", "staging", "main"})
 CANCEL_PUSH = {"branches": ["**"]}
-"""The push trigger of the canceller: every branch, develop, staging and main included (a heavy suite started by hand
-there ends with the next commit; the light jobs' groups leave these three branches alone, `LIGHT_CANCEL_KEY`)."""
+"""The push trigger of the canceller: every branch, develop, staging and main included; on these three branches every
+job's group is one of its own (`CANCEL_KEY`), so their push cancels nothing."""
 RELEASE_BASES = frozenset({"staging", "main"})
 """The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
 RELEASE_TYPES = ["opened", "synchronize", "reopened"]
@@ -365,19 +366,21 @@ CANCEL_EXPRESSION = (
     "format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) "
     "|| github.ref"
 )
-CANCEL_KEY = "${{ " + CANCEL_EXPRESSION + " }}"
-"""The key of a heavy suite's canceller group: the pushed ref, or for a closed pull request the ref of its head branch
-in this repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request,
-fork pull request or other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge`
-(the group of its own `pull_request` runs), built from its number: `github.ref` of a pull request closed by its merge is
-its base branch, so it is never the key, and the close never cancels the push runs of its head or its base."""
-LIGHT_CANCEL_KEY = (
+REF_CANCEL_KEY = "${{ " + CANCEL_EXPRESSION + " }}"
+"""`CANCEL_EXPRESSION` alone: the pushed ref, or for a closed pull request the ref of its head branch in this repository
+(`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request, fork pull request or
+other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge` (the group of its own
+`pull_request` runs), built from its number: `github.ref` of a pull request closed by its merge is its base branch, so
+it is never the key, and the close never cancels the push runs of its head or its base. No canceller job takes this key
+by itself: on a push to develop, staging or main it would cancel the run there (the mutations X-*-cancels-develop)."""
+CANCEL_KEY = (
     "${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
     "github.ref == 'refs/heads/main')) && format('none-{0}', github.run_id) || (" + CANCEL_EXPRESSION + ") }}"
 )
-"""The key of a light workflow's canceller group: `CANCEL_KEY`, but a push to develop, staging or main gets a group of
-its own (`none-<run id>`), so it never cancels the push run of these branches, which is the light check itself and the
-release pull request's result (ADR-957)."""
+"""The key of every canceller group, light and heavy: `REF_CANCEL_KEY`, but a push to develop, staging or main gets a
+group of its own (`none-<run id>`), so it never cancels a run there: the push run of a light workflow is the light check
+itself and the release pull request's result (ADR-957), and a heavy suite a person started there runs to its end and
+reports on the commit it started on (ADR-957, addendum)."""
 MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
@@ -816,10 +819,24 @@ def test_no_canceller_job_cancels_a_long_lived_branch_s_light_push_run(name: str
 
 @pytest.mark.parametrize("branch", sorted(BRANCHES))
 @pytest.mark.parametrize("name", sorted(HEAVY_SUITES))
-def test_a_push_of_a_long_lived_branch_cancels_a_heavy_suite_started_there(name: str, branch: str) -> None:
+def test_a_push_of_a_long_lived_branch_spares_a_heavy_suite_started_there(name: str, branch: str) -> None:
+    """A heavy suite a person started by hand on develop, staging or main runs to its end: the canceller job of the
+    next push of that branch takes a group of its own, so the run goes stale and reports on the commit it started on.
+    A newer manual run of the same suite on that branch still cancels it through the suite's own group."""
     workflows = committed()
     push = _run_on(f"refs/heads/{branch}", "push")
     dispatched = evaluate(_resolved_group(workflows[name]) or "", _run_on(f"refs/heads/{branch}", "workflow_dispatch"))
+    canceller = evaluate(canceller_group(workflows, name), push)
+    assert canceller == f"{workflows[name]['name']}-none-{push['run_id']}"
+    assert canceller != dispatched
+    assert workflows[name]["concurrency"]["cancel-in-progress"] is True
+
+
+@pytest.mark.parametrize("name", sorted(HEAVY_SUITES))
+def test_a_push_of_a_feature_branch_cancels_a_heavy_suite_started_there(name: str) -> None:
+    workflows = committed()
+    push = _run_on("refs/heads/feature", "push")
+    dispatched = evaluate(_resolved_group(workflows[name]) or "", _run_on("refs/heads/feature", "workflow_dispatch"))
     assert evaluate(canceller_group(workflows, name), push) == dispatched
 
 
@@ -901,8 +918,8 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
 def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, dict[Any, Any]]) -> list[str]:
     """X: the canceller (ADR-957) runs once on a push of any branch and on a closed pull request; each of its jobs joins
     exactly one target's group on that branch, cancels, takes no runner (it only calls `ci-cancel-nothing.yml`, whose
-    one job is skipped) and never carries a required check name. A light workflow's job leaves develop, staging and main
-    alone (`LIGHT_CANCEL_KEY`); a heavy suite's job cancels there too."""
+    one job is skipped) and never carries a required check name. Every job, light or heavy, leaves develop, staging and
+    main alone (`CANCEL_KEY`)."""
     if name == CANCEL_NOTHING:
         return _nothing_breaches(name, data)
     found: list[str] = []
@@ -944,10 +961,9 @@ def _canceller_job_breaches(where: str, job: dict[str, Any], target: str, target
         return found
     target_group = _resolved_group(target_data) if isinstance(target_data, dict) else None
     ref = "-${{ github.ref }}"
-    key = LIGHT_CANCEL_KEY if target in LIGHT_FILES else CANCEL_KEY
     if target_group is None or not target_group.endswith(ref):
         found.append(f"{where}: the target's group {target_group} is not keyed by the ref")
-    elif normal(str(concurrency.get("group"))) != normal(target_group[: -len(ref)] + "-" + key):
+    elif normal(str(concurrency.get("group"))) != normal(target_group[: -len(ref)] + "-" + CANCEL_KEY):
         found.append(f"{where}: canceller group {concurrency.get('group')} is not the target's group with its key")
     return found
 
@@ -2057,15 +2073,26 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "X-light-group-cancels-develop",
         CANCEL_FILE,
-        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update({"group": "platform-pr-check-" + CANCEL_KEY}),
+        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update(
+            {"group": "platform-pr-check-" + REF_CANCEL_KEY}
+        ),
         "canceller group",
     ),
     (
-        "X-heavy-group-spares-develop",
+        "X-heavy-group-cancels-develop",
         CANCEL_FILE,
-        lambda d: d["jobs"]["platform-web"]["concurrency"].update({"group": "platform-web-" + LIGHT_CANCEL_KEY}),
+        lambda d: d["jobs"]["platform-web"]["concurrency"].update({"group": "platform-web-" + REF_CANCEL_KEY}),
         "canceller group",
     ),
+    *[
+        (
+            f"X-heavy-group-cancels-develop-{job}",
+            CANCEL_FILE,
+            lambda d, job=job: d["jobs"][job]["concurrency"].update({"group": f"{job}-" + REF_CANCEL_KEY}),
+            "canceller group",
+        )
+        for job in ("test", "platform-runner", "platform-web-e2e")
+    ],
     (
         "X-two-targets-share-a-group",
         CANCEL_FILE,
@@ -2176,7 +2203,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d.update({"permissions": {"actions": "write"}}),
         "canceller with permissions",
     ),
-    # the canceller runs on every branch: develop, staging and main included (the heavy suites started there)
+    # the canceller's trigger stays every branch, develop, staging and main included: its groups decide what a push
+    # cancels (`CANCEL_KEY`), so no branch filter may move that decision into the trigger
     *[
         (
             f"X-canceller-push-{label}",
@@ -5176,11 +5204,19 @@ def test_the_docs_forbid_skip_markers(relative: str) -> None:
 GUARD_RELEASE_RULE = "a completed `pull_request` run of a fork or of any other head starts no guard job"
 """Review 1 pass 7 (1): the guard's `pull_request` branch is the release pull requests' only."""
 HEAVY_CANCEL_RULE = (
-    "A heavy suite's canceller job also cancels on a push to develop, staging or main, so a suite a person started by "
-    "hand there ends with the next commit of that branch; a light workflow's canceller job leaves these three branches "
-    "alone (a group of its own, `<name>-none-<run id>`), because their push runs are the light checks themselves."
+    "A push to develop, staging or main cancels nothing: every canceller job, light or heavy, gives it a group of its "
+    "own (`<name>-none-<run id>`), because the push runs of these branches are the light checks themselves and a heavy "
+    "suite a person started there runs to its end and reports on the commit it started on."
 )
-"""Review 1 pass 7 (2)."""
+"""Review 1 pass 7 (2); a heavy suite started by hand on develop, staging or main is no longer cancelled by the next
+push there (ADR-957, addendum)."""
+HEAVY_CANCEL_WRONG = (
+    "ends with the next commit of that branch",
+    "A heavy suite's canceller job also cancels on a push to develop",
+    "the heavy suites' jobs cancel there as well",
+    "a newer commit of that branch cancels it.",
+)
+"""The superseded rule: a push to develop, staging or main cancelled a heavy suite started there."""
 CONFLICT_CLOSE_RULE = (
     "Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run "
     "for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last "
@@ -5200,11 +5236,26 @@ def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative
     assert normal(CONFLICT_CLOSE_RULE) in _doc(relative)
 
 
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "docs/platform/adr/902-no-ci-before-review-1.md",
+        f"docs/platform/adr/{ADR_957}",
+        "CONTRIBUTING.md",
+        f".github/workflows/{CANCEL_FILE}",
+        f".github/workflows/{RELEASE_GATE_FILE}",
+    ],
+)
+def test_no_text_says_that_a_push_of_a_long_lived_branch_cancels_a_heavy_suite(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8").replace("\n# ", " "))
+    assert [wrong for wrong in HEAVY_CANCEL_WRONG if normal(wrong) in text] == []
+    assert "A push to staging cancels them" not in text
+
+
 @pytest.mark.parametrize("target", sorted(CANCEL_TARGETS))
-def test_each_canceller_job_s_key_matches_its_target_kind(target: str) -> None:
+def test_each_canceller_job_takes_the_key_that_spares_the_long_lived_branches(target: str) -> None:
     assert triggers(load(WORKFLOWS / CANCEL_FILE))["push"] == CANCEL_PUSH
-    key = LIGHT_CANCEL_KEY if target in LIGHT_FILES else CANCEL_KEY
-    assert normal(canceller_group(committed(), target)).endswith("-" + normal(key))
+    assert normal(canceller_group(committed(), target)).endswith("-" + normal(CANCEL_KEY))
 
 
 def test_a_feature_push_starts_one_canceller_run_without_a_runner() -> None:

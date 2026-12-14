@@ -191,10 +191,9 @@ and the pull request through the API, check out no code of it and build or test 
    `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
    Such
    markers must not be used on a branch of this repository.
-   A heavy suite's canceller job also cancels on a push to
-   develop, staging or main, so a suite a person started by hand there ends with the next commit of that branch; a
-   light workflow's canceller job leaves these three branches alone (a group of its own, `<name>-none-<run id>`),
-   because their push runs are the light checks themselves.
+   A push to develop, staging or main cancels nothing: every canceller job, light or heavy, gives it a group of its
+   own (`<name>-none-<run id>`), because the push runs of these branches are the light checks themselves and a heavy
+   suite a person started there runs to its end and reports on the commit it started on.
    On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
