@@ -124,7 +124,7 @@ The calls of these kinds:
   - Reason: a page holds up to 4 MiB of stored event bytes (`agent_hub.events.read.PAGE_BYTES`, used by `agent_hub.device.pull`), below 6 MiB of JSON by the comment of that constant.
   - Proposal: a page bound in bytes at which the measure of section 2, sending the answer included, stays within 100 ms.
 - `POST /v1/device/loki/query` (production logs, 03-api.md section 6.1, ADR-775).
-  - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, used in `agent_hub.loki.routes`); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
+  - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, applied in `agent_hub.loki.client.fetch`, which `agent_hub.loki.routes` calls); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
