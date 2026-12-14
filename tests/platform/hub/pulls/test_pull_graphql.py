@@ -142,9 +142,11 @@ def test_checks_runs_suites_and_statuses() -> None:
         status("ci/expected", "EXPECTED", node_id="SC_third"),
     ]
     checks = {(check.kind, check.name): check for check in graphql.parse_checks(nodes)}
-    assert checks[("check_run", "test")].outcome == "pending"
-    assert checks[("check_run", "build")].outcome == "success"
-    assert checks[("check_suite", "platform-static")].outcome is None
+    assert (checks[("check_run", "test")].status, checks[("check_run", "test")].conclusion) == ("in_progress", None)
+    assert checks[("check_run", "build")].conclusion == "success"
+    # the workflow name of a check run is its check suite's workflow (the reader reads it, ADR-1137 section 4)
+    assert checks[("check_run", "build")].workflow == "platform-static"
+    assert checks[("check_suite", "platform-static")].workflow == "platform-static"
     assert checks[("check_suite", "GitHub Actions")].workflow == ""
     assert ("check_suite", "check suite") in checks
     assert checks[("check_run", "orphan")].workflow == ""
@@ -158,7 +160,7 @@ def test_checks_runs_suites_and_statuses() -> None:
         datetime(2026, 11, 21, 11, 51, tzinfo=UTC),
         None,
     )
-    assert checks[("status", "ci/legacy")].outcome == "pending"
+    assert (checks[("status", "ci/legacy")].status, checks[("status", "ci/legacy")].conclusion) == ("pending", None)
     assert checks[("status", "ci/expected")].conclusion is None
     assert checks[("status", "agent/migrations")].github_id > 0
     assert checks[("status", "ci/legacy")].github_id != checks[("status", "agent/migrations")].github_id

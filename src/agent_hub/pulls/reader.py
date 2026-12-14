@@ -16,7 +16,12 @@ pass at a time. A pass:
 3. reads what the dirty queue holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
-4. sends the frame `pulls` (`{org_id}`) to the readers of every organization whose stored answer changed.
+4. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
+   changed.
+
+The CI of a head and the class, `counted`, `merge_ready`, `release` and `on_head` come from `agent_hub.pulls.derive`,
+shared with the webhook routing; the reader adds what only it reads: the one-review waiver of `.github/pr-guard.json`
+and the workflow name of each check run (its check suite's workflow run).
 
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
@@ -34,7 +39,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import core_repos, store
+from agent_hub.pulls import core_repos, frames, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -54,10 +59,8 @@ from agent_hub.pulls.graphql import (
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
 from agent_hub.pulls.rules import ci_of
-from agent_hub.stream.publish import Audience, publish
 
 LOG = logging.getLogger("agent_hub.pulls")
-FRAME = "pulls"
 PASS_SECONDS = 1.0
 GUARD_SECONDS = 600.0
 """How often a reconciliation reads `.github/pr-guard.json` of the default branch (ADR-1137 section 5)."""
@@ -95,8 +98,7 @@ class Reader:
         """One pass (module docstring); the organizations it sent the frame to."""
         self.entries = {entry.key: entry for entry in core_repos.load()}
         changed = self.loop.run_until_complete(self._pass(context))
-        for org in sorted(changed, key=str):
-            publish(Audience("org", org), FRAME, {"org_id": str(org)})
+        frames.send(changed)
         return changed
 
     async def _pass(self, context: Any) -> set[UUID]:

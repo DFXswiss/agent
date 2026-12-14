@@ -207,13 +207,6 @@ class Check:
     started_at: datetime | None
     completed_at: datetime | None
 
-    @property
-    def outcome(self) -> str | None:
-        """What a run or status counts as in `ci_counts`; None for a suite (it is no job)."""
-        if self.kind == "check_suite":
-            return None
-        return self.conclusion if self.conclusion is not None else "pending"
-
 
 def _status_id(node_id: str) -> int:
     """A commit status has no database ID in GraphQL: a positive 63-bit number derived from its node ID."""

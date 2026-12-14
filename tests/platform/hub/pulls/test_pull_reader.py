@@ -317,6 +317,7 @@ def test_every_kind_of_change_is_one_row(scene: Scene) -> None:
     pull = scene.github.repos[NAME].pulls[11]
     pull.head_sha, pull.updated = OTHER, "2026-11-21T12:05:00Z"
     pull.rollup = "PENDING"
+    pull.contexts = [check_run("test", 21, status="IN_PROGRESS", conclusion=None, workflow="platform-pr-check")]
     pull.comments.append(comment(104, "One more thought.", at="2026-11-21T12:04:00Z"))
     scene.run(60)
     kinds = {(kind, old, new) for kind, old, new, _ in scene.changes(11)}
@@ -572,7 +573,8 @@ def test_the_job_makes_one_reader_from_the_configuration(
 def test_a_listed_branch_github_does_not_have_keeps_its_head(scene: Scene) -> None:
     scene.run()
     del scene.github.repos[NAME].branches["develop"]
-    scene.github.repos[NAME].branches["staging"].rollup = None
+    staging = scene.github.repos[NAME].branches["staging"]
+    staging.rollup, staging.contexts = None, []
     scene.run(60)
     assert scene.writer.execute(
         "SELECT name, head_sha, ci FROM hub.core_branch WHERE name IN ('develop', 'staging') AND head_sha IS NOT NULL"

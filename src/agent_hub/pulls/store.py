@@ -14,6 +14,10 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `stored_pulls`: the state fields of the stored pull requests of a repository, for the reconciliation's comparison.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows.
+
+The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
+CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
+`merge_ready`, `release` and `on_head` are `derive.derive` with the one-review waiver the reader read.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.pulls import a38_reviews, rules
+from agent_hub.pulls import a38_reviews, derive, rules
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 
@@ -162,8 +166,9 @@ def _write_checks(
     return changed
 
 
-def _counts(checks: Sequence[Check]) -> dict[str, int]:
-    return rules.ci_counts(outcome for check in checks if (outcome := check.outcome) is not None)
+def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
+    """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses."""
+    return derive.rollup(check.conclusion for check in checks if check.kind in derive.ROLLUP_KINDS)
 
 
 def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
@@ -171,12 +176,11 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
     does not have keeps its last head."""
     if branch.head_sha is None:
         return False
-    ci = rules.ci_of(branch.rollup)
     before = connection.execute(
         "SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
-    counts = _counts(branch.checks)
+    ci, counts = _ci(branch.checks)
     connection.execute(
         "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
         " WHERE repo_id = %s AND name = %s",
@@ -288,11 +292,13 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
     return changed
 
 
-def _review_text(first: rules.RunState, second: rules.RunState) -> str:
-    def one(state: rules.RunState) -> str:
-        return f"{state.result or 'none'}{'@head' if state.on_head else ''}"
+def _review_text(first: str | None, first_on_head: bool, second: str | None, second_on_head: bool) -> str:
+    """The value of a `review` change row: each run's newest result, and `@head` while it names the current head."""
 
-    return f"1:{one(first)} 2:{one(second)}"
+    def one(result: str | None, on_head: bool) -> str:
+        return f"{result or 'none'}{'@head' if on_head else ''}"
+
+    return f"1:{one(first, first_on_head)} 2:{one(second, second_on_head)}"
 
 
 def _value(value: Any) -> str | None:
@@ -328,9 +334,9 @@ def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     if row is None:
         return None
     found = dict(zip(_COLUMNS, row, strict=True))
-    first = rules.RunState(0, found["review1_result"], found["review1_head_sha"], found["review1_on_head"])
-    second = rules.RunState(0, found["review2_result"], found["review2_head_sha"], found["review2_on_head"])
-    found["review"] = _review_text(first, second)
+    found["review"] = _review_text(
+        found["review1_result"], found["review1_on_head"], found["review2_result"], found["review2_on_head"]
+    )
     return found
 
 
@@ -344,23 +350,30 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         rules.ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)
         for comment, review in reviewed
     ]
-    first, second = rules.reviews(review_comments, pull.head_sha)
-    ci = rules.ci_of(pull.rollup)
-    facts = rules.Facts(
+    first, second = rules.reviews(review_comments)
+    ci, counts = _ci(pull.checks)
+    facts = derive.Facts(
         state=pull.state,
         draft=pull.draft,
-        head=pull.head,
         title=pull.title,
         labels=pull.labels,
+        base=pull.base,
+        head=pull.head,
+        head_sha=pull.head_sha,
         mergeable=mergeable,
         mergeable_current=current,
         ci=ci,
-        review1=first,
-        review2=second,
-        waived=rules.one_review(pull.author, context.one_review_authors),
+        review1_result=first.result,
+        review1_head_sha=first.head,
+        review2_result=second.result,
+        review2_head_sha=second.head,
+    )
+    derived = derive.derive(
+        facts,
+        derive.counting_base(repo.branches, repo.default_branch),
+        one_review=rules.one_review(pull.author, context.one_review_authors),
     )
     newest = max(pull.comments, key=lambda comment: (comment.at, comment.comment_id), default=None)
-    release = rules.release(pull.head)
     values: dict[str, Any] = {
         "title": pull.title,
         "author": pull.author,
@@ -382,23 +395,18 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "mergeable_current": current,
         "mergeable_pending_since": pending,
         "ci": ci,
-        "ci_counts": _counts(pull.checks),
+        "ci_counts": counts,
         "review1_count": first.count,
         "review1_result": first.result,
         "review1_head_sha": first.head,
-        "review1_on_head": first.on_head,
         "review2_count": second.count,
         "review2_result": second.result,
         "review2_head_sha": second.head,
-        "review2_on_head": second.on_head,
         "comments": pull.comment_count,
         "comment_id": None if newest is None else newest.comment_id,
         "comment_author": None if newest is None else newest.author,
         "comment_at": None if newest is None else newest.at,
-        "class": rules.class_of(facts),
-        "counted": rules.counted(pull.head, pull.base, default_branch=repo.default_branch, listed=repo.branches),
-        "merge_ready": rules.merge_ready(facts),
-        "release": release,
+        **derived.columns(),
         "read_at": now,
         "written_by": cause,
         "delivery_seq": None,
@@ -416,7 +424,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )
-    values["review"] = _review_text(first, second)
+    values["review"] = _review_text(first.result, derived.review1_on_head, second.result, derived.review2_on_head)
     changes = _changes(before, values)
     for kind, old, new in changes:
         connection.execute(
@@ -424,7 +432,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (new_id(now), repo.org_id, repo.id, pull.number, now, kind, _value(old), _value(new), cause),
         )
-    heavy = context.heavy if release else frozenset()
+    heavy = context.heavy if derived.release else frozenset()
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
     reviews = _write_reviews(connection, repo, pull, reviewed, now)
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)

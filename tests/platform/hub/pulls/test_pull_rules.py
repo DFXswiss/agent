@@ -1,31 +1,38 @@
-"""What the reader computes at write time (ADR-1137 section 5, ADR-1035 section 6 as amended; `pulls.rules`)."""
+"""What the reader computes at write time (ADR-1137 sections 3, 5 and 7): the shared derivation (`pulls.derive`),
+the reader's own facts for it (`pulls.rules`) and the frame `pulls` (`pulls.frames`)."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 
-from agent_hub.pulls import rules
-from agent_hub.pulls.rules import Facts, ReviewComment, RunState
+from agent_hub.pulls import derive, frames, rules
+from agent_hub.pulls.derive import Facts
+from agent_hub.pulls.rules import ReviewComment, RunState
+from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
 
 HEAD = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
 OLD = "0123456789abcdef0123456789abcdef01234567"
 AT = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
-CLEAN = RunState(1, "no_defect", HEAD, True)
 READY = Facts(
     state="open",
     draft=False,
-    head="feat/reader",
     title="01a273cf - Hub pulls: the reader",
     labels=(),
+    base="develop",
+    head="feat/reader",
+    head_sha=HEAD,
     mergeable="clean",
     mergeable_current=True,
     ci="success",
-    review1=CLEAN,
-    review2=CLEAN,
-    waived=False,
+    review1_result="no_defect",
+    review1_head_sha=HEAD,
+    review2_result="no_defect",
+    review2_head_sha=HEAD,
 )
 
 
@@ -41,34 +48,29 @@ READY = Facts(
         ("SOMETHING_NEW", "none"),
     ],
 )
-def test_the_ci_of_a_head_is_githubs_rollup(rollup: str | None, ci: str) -> None:
+def test_githubs_rollup_state_for_the_reconciliations_comparison(rollup: str | None, ci: str) -> None:
     assert rules.ci_of(rollup) == ci
 
 
-def test_the_counts_per_outcome() -> None:
-    assert rules.ci_counts(["success", "failure", "success", "pending"]) == {"failure": 1, "pending": 1, "success": 2}
-    assert rules.ci_counts([]) == {}
+@pytest.mark.parametrize(
+    ("results", "state", "counts"),
+    [
+        ([], "none", {}),
+        (["success", "neutral", "skipped"], "success", {"success": 1, "neutral": 1, "skipped": 1}),
+        (["success", None], "pending", {"success": 1, "pending": 1}),
+        (["success", "stale"], "pending", {"success": 1, "stale": 1}),
+        (["success", None, "timed_out"], "failure", {"success": 1, "pending": 1, "timed_out": 1}),
+        (["error"], "failure", {"error": 1}),
+    ],
+)
+def test_the_ci_rollup_of_a_head(results: list[str | None], state: str, counts: dict[str, int]) -> None:
+    assert derive.rollup(results) == (state, counts)
 
 
-def test_release_and_counted() -> None:
-    assert rules.release("develop")
-    assert rules.release("staging")
-    assert not rules.release("main")
-    assert not rules.release("feat/x")
-    listed = ("develop", "staging", "main")
-    assert rules.counted("feat/x", "develop", default_branch="main", listed=listed)
-    assert not rules.counted("feat/x", "main", default_branch="main", listed=listed)
-    assert not rules.counted("develop", "staging", default_branch="main", listed=listed)
-    # a repository without develop counts the pull requests into its default branch
-    assert rules.counted("feat/x", "main", default_branch="main", listed=("main",))
-    assert not rules.counted("feat/x", "other", default_branch="main", listed=("main",))
-    assert not rules.counted("feat/x", "main", default_branch=None, listed=("main",))
-
-
-def test_superseded_by_title_or_label_without_case() -> None:
-    assert rules.superseded("Superseded by #12", ())
-    assert rules.superseded("Fix", ("SUPERSEDED",))
-    assert not rules.superseded("Fix", ("bug",))
+def test_the_counting_base() -> None:
+    assert derive.counting_base(("develop", "main"), "main") == "develop"
+    assert derive.counting_base(("main",), "main") == "main"
+    assert derive.counting_base(("main",), None) is None
 
 
 def test_the_newest_review_of_each_run_counts() -> None:
@@ -78,13 +80,8 @@ def test_the_newest_review_of_each_run_counts() -> None:
         ReviewComment(9, 1, HEAD, "no_defect", AT + timedelta(minutes=1)),
         ReviewComment(12, 2, HEAD, "no_defect", AT),
     ]
-    first, second = rules.reviews(comments, HEAD)
-    assert first == RunState(3, "defects", HEAD, True)
-    assert second == RunState(1, "no_defect", HEAD, True)
-    assert not first.no_defect_on_head
-    assert second.no_defect_on_head
-    assert rules.reviews([], HEAD) == (RunState(), RunState())
-    assert rules.reviews([ReviewComment(1, 2, OLD, "no_defect", AT)], HEAD)[1] == RunState(1, "no_defect", OLD, False)
+    assert rules.reviews(comments) == (RunState(3, "defects", HEAD), RunState(1, "no_defect", HEAD))
+    assert rules.reviews([]) == (RunState(), RunState())
 
 
 def test_one_review_authors_match_without_case() -> None:
@@ -94,8 +91,16 @@ def test_one_review_authors_match_without_case() -> None:
 
 
 def test_merge_ready_needs_every_fact() -> None:
-    assert rules.merge_ready(READY)
-    assert rules.class_of(READY) == "merge_ready"
+    ready = derive.derive(READY, "develop")
+    assert (ready.merge_ready, ready.pull_class, ready.counted, ready.release) == (True, "merge_ready", True, False)
+    assert ready.columns() == {
+        "class": "merge_ready",
+        "counted": True,
+        "merge_ready": True,
+        "release": False,
+        "review1_on_head": True,
+        "review2_on_head": True,
+    }
     for change in (
         {"state": "merged"},
         {"draft": True},
@@ -104,32 +109,59 @@ def test_merge_ready_needs_every_fact() -> None:
         {"mergeable_current": False},
         {"ci": "pending"},
         {"ci": "none"},
-        {"review1": RunState(1, "defects", HEAD, True)},
-        {"review1": RunState(1, "no_defect", OLD, False)},
-        {"review2": RunState()},
-        {"review2": RunState(1, "invalid", HEAD, True)},
+        {"review1_result": "defects"},
+        {"review1_head_sha": OLD},
+        {"review2_result": None},
+        {"review2_result": "invalid"},
+        {"review2_head_sha": OLD},
     ):
-        assert not rules.merge_ready(replace(READY, **change)), change
-    # the one-review waiver: Review 1 alone suffices
-    assert rules.merge_ready(replace(READY, review2=RunState(), waived=True))
-    assert not rules.merge_ready(replace(READY, review1=RunState(), waived=True))
+        assert not derive.derive(replace(READY, **change), "develop").merge_ready, change
+    # the one-review waiver: Review 1 alone suffices, never without it
+    alone = replace(READY, review2_result=None, review2_head_sha=None)
+    assert derive.derive(alone, "develop", one_review=True).merge_ready
+    assert not derive.derive(replace(alone, review1_result=None), "develop", one_review=True).merge_ready
+
+
+def test_counted_and_release() -> None:
+    assert not derive.derive(replace(READY, base="main"), "develop").counted
+    assert not derive.derive(READY, None).counted
+    release = derive.derive(replace(READY, head="develop", base="staging"), "develop")
+    assert (release.release, release.counted, release.pull_class) == (True, False, "release")
 
 
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
-        ({"head": "develop", "draft": True}, "release"),
-        ({"head": "staging"}, "release"),
+        ({"head": "staging", "draft": True}, "release"),
         ({"title": "Superseded by #3", "draft": True}, "superseded"),
-        ({"labels": ("superseded",)}, "superseded"),
+        ({"labels": ("SUPERSEDED",)}, "superseded"),
         ({"draft": True, "mergeable": "conflict"}, "draft"),
         ({"mergeable": "conflict", "ci": "failure"}, "conflict"),
         ({"ci": "failure"}, "red"),
         ({}, "merge_ready"),
         ({"ci": "pending"}, "waiting"),
-        ({"mergeable": None}, "waiting"),
-        ({"review2": RunState(1, "defects", HEAD, True)}, "waiting"),
+        ({"review2_result": "defects"}, "waiting"),
     ],
 )
 def test_the_first_class_that_applies(change: dict[str, object], expected: str) -> None:
-    assert rules.class_of(replace(READY, **change)) == expected  # type: ignore[arg-type]
+    assert derive.derive(replace(READY, **change), "develop").pull_class == expected  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def published() -> Iterator[MemoryPublisher]:
+    found = MemoryPublisher()
+    previous = set_publisher(found)
+    try:
+        yield found
+    finally:
+        set_publisher(previous)
+
+
+def test_the_frame_pulls_once_per_organization(published: MemoryPublisher) -> None:
+    first, second = UUID(int=2), UUID(int=1)
+    assert frames.send([first, str(second), first]) == [second, first]
+    assert [(item.audience, item.frame, item.data) for item in published.items()] == [
+        (Audience("org", second), "pulls", {"org_id": str(second)}),
+        (Audience("org", first), "pulls", {"org_id": str(first)}),
+    ]
+    assert frames.send([]) == []
