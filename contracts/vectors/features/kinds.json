@@ -5,7 +5,8 @@
     "workflow.profile": "work_management",
     "resolution.profile": "work_management",
     "type.profile": "work_management",
-    "topic.key": "work_management"
+    "topic.key": "work_management",
+    "board.profile": "work_management"
   },
   "resync": {
     "on": [
@@ -43,6 +44,7 @@
       "resolution.profile",
       "topic.key",
       "type.profile",
+      "board.profile",
       "workflow.profile",
       "workvm.state"
     ],

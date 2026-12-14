@@ -263,6 +263,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["day", "chf_per_usd_e8", "source", "kind"],
     },
+    "board.archive": {"properties": {}, "required": []},
+    "board.put": {
+        "properties": {
+            "topic_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "mode": [{"type": "string", "enum": ["scrum", "kanban"]}],
+            "swimlane": [{"type": "string", "enum": ["none", "assignee", "epic", "urgency"]}],
+            "columns": [{"type": "integer", "minimum": 1, "maximum": 10}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["topic_id", "version", "mode", "swimlane", "columns", "created"],
+    },
+    "board.remap": {
+        "properties": {
+            "cause": [{"type": "string", "enum": ["status_archived", "workflow_change"]}],
+            "ended": [{"type": "integer", "minimum": 1, "maximum": 103}],
+            "added": [{"type": "integer", "minimum": 0, "maximum": 103}],
+        },
+        "required": ["cause", "ended", "added"],
+    },
+    "board.unarchive": {"properties": {}, "required": []},
     "central_credential.put": {
         "properties": {
             "kind": [
@@ -2268,6 +2291,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.audit": {"properties": {}, "required": []},
     "read.org.audit.verify": {"properties": {}, "required": []},
     "read.org.billing": {"properties": {}, "required": []},
+    "read.org.board.column.cards": {"properties": {}, "required": []},
+    "read.org.board": {"properties": {}, "required": []},
+    "read.org.board.lanes": {"properties": {}, "required": []},
+    "read.org.board.view": {"properties": {}, "required": []},
     "read.org.catch_up": {"properties": {}, "required": []},
     "read.org.costs": {"properties": {}, "required": []},
     "read.org.costs.person": {"properties": {}, "required": []},
@@ -2287,6 +2314,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
+    "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.key": {"properties": {}, "required": []},
     "read.org.topic.types": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
@@ -3263,6 +3291,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "key_number": [{"type": "integer", "minimum": 1, "maximum": 999999999}, {"type": "null"}],
+            "rank": [{"type": "string", "pattern": "^[0-9a-z]{0,39}[1-9a-z]$", "maxLength": 40}],
         },
         "required": [],
     },
@@ -3384,6 +3413,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["device", "waited_s", "outcome", "need_mib", "to_device"],
+    },
+    "task.rank": {
+        "properties": {
+            "rank": [{"type": "string", "pattern": "^[0-9a-z]{0,39}[1-9a-z]$", "maxLength": 40}],
+            "from_rank": [{"type": "string", "pattern": "^[0-9a-z]{0,39}[1-9a-z]$", "maxLength": 40}],
+            "cause": [{"type": "string", "enum": ["moved", "spread"]}],
+        },
+        "required": ["rank", "from_rank", "cause"],
     },
     "task.unlink": {
         "properties": {

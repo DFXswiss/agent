@@ -44,6 +44,7 @@ from __future__ import annotations
 import re
 import threading
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -91,6 +92,10 @@ section 2: the number of its key, which `task_key_assign` ends or gives when the
 names every stored change the request made."""
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 """A field's name: it is written into the statement as the column of `hub.task`."""
+ACTING: ContextVar[Actor | None] = ContextVar("task_fields_acting", default=None)
+"""Who sends the request `update` applies, for an area's `settle` that judges a value by what the actor may read
+(ADR-906 section 3: the anchor of a move, `agent_hub.boards.task_fields`); `update` sets it while the areas settle the
+request (`TASK_SETTLE`), None outside."""
 
 
 def _invalid(*pointers: str) -> HubError:
@@ -270,17 +275,27 @@ def _after_move(connection: Connection, task: TaskRow, changes: Mapping[str, Any
     return moved
 
 
-def _settled(
-    connection: Connection, task: TaskRow, current: Mapping[str, Any], changes: Mapping[str, Any], workflows: bool
+def _settled(  # noqa: PLR0917 - the parts of one request, as `update` holds them
+    connection: Connection,
+    task: TaskRow,
+    current: Mapping[str, Any],
+    changes: Mapping[str, Any],
+    workflows: bool,
+    actor: Actor,
 ) -> Mapping[str, Any]:
     """The request as it is applied: its status settled in the workflow of the task's topic while the feature is on
-    (`agent_hub.workflows.status.settle`), then each area's check of the whole request (`TASK_SETTLE`)."""
+    (`agent_hub.workflows.status.settle`), then each area's check of the whole request (`TASK_SETTLE`), with `ACTING`
+    naming the actor."""
     if workflows:
         from agent_hub.workflows.status import settle  # noqa: PLC0415 - the workflows area imports this module
 
         changes = settle(connection, task, current, changes)
-    for step in hooks("settle"):
-        changes = step(connection, task, current, changes, workflows)
+    token = ACTING.set(actor)
+    try:
+        for step in hooks("settle"):
+            changes = step(connection, task, current, changes, workflows)
+    finally:
+        ACTING.reset(token)
     return changes
 
 
@@ -307,7 +322,7 @@ def update(
         if check is not None:
             check(connection, task, value, f"/{name}")
     current = stored(connection, task.id)
-    changes = _settled(connection, task, current, changes, workflows)
+    changes = _settled(connection, task, current, changes, workflows, actor)
     if TOPIC in changes and changes[TOPIC] != current[TOPIC]:
         changes = _after_move(connection, task, changes)
     changed = {name: value for name, value in changes.items() if current[name] != value}

@@ -566,6 +566,10 @@
             }
           ],
           "description": "the current key of the task, null in a topic without keys; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "rank": {
+          "$ref": "../common.json#/$defs/task_rank",
+          "description": "the position of the task in the one order of its organization (ADR-906 section 3), computed by the hub; a list ordered by rank compares it byte by byte; only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [

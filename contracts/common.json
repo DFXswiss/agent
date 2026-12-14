@@ -97,6 +97,29 @@
       "maximum": 999999999,
       "description": "the number of a key of a topic (ADR-906 section 2): 1 to 999999999, the same highest number for every writer (agent_hub.workitems.store.KEY_NUMBER_MAX, the CHECK of hub.task_key.number, the trigger task_key_assign and the agent tool); a topic whose numbers reached it numbers no further task (409 conflict, keys_exhausted)"
     },
+    "task_rank": {
+      "type": "string",
+      "pattern": "^[0-9a-z]{0,39}[1-9a-z]$",
+      "maxLength": 40,
+      "description": "the rank of a task (ADR-906 section 3): its position in the one order of its organization, computed by the hub; base-36 digits compared byte by byte, at most 40 characters, never ending in 0 (agent_hub.boards.rank.MAX and FORM, the CHECK task_rank_form of hub.task.rank)"
+    },
+    "board_wip": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9999,
+      "description": "the WIP limit of a column of a board (ADR-906 section 3): 1 to 9999 (agent_hub.boards.store.WIP_MAX, the CHECK of hub.board_column.wip_max); a column over it is marked, never refused"
+    },
+    "board_status_key": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/task_status"
+        },
+        {
+          "$ref": "#/$defs/uuid"
+        }
+      ],
+      "description": "a status as a board's map names it (ADR-906 section 3): the category code (todo, inProgress, completed) for the default status of a category, the status ID (a UUIDv7) for any other status of the topic's workflow"
+    },
     "telegram_counter": {
       "type": "integer",
       "minimum": 0,
@@ -866,6 +889,7 @@
         "resolution.profile",
         "type.profile",
         "topic.key",
+        "board.profile",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -1609,6 +1633,7 @@
             "resolution.profile",
             "type.profile",
             "topic.key",
+            "board.profile",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",

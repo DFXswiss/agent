@@ -80,6 +80,8 @@ export const OTHER_KINDS: readonly string[] = [
   // the name of an own issue type and the key prefix of a topic (ADR-906 section 2): one per change by an admin
   'topic.key',
   'type.profile',
+  // the names and quick filters of a board (ADR-906 section 3): one per change by an admin
+  'board.profile',
   'workflow.profile',
   'workvm.state',
 ];

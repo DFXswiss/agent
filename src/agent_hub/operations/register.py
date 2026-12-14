@@ -675,7 +675,9 @@ def register(
     events = [request.params_event]
     created: dict[str, str] = {}
     if request.type == PERSON_REQUEST and request.person_request is not None and request.local_check == "passed":
-        requests.check_meta(request.person_request, session.wg_id)
+        # with `RANK_LOCK` of the organization, place 2b of `agent_hub.workitems.store.LOCK_ORDER`, before
+        # `append_events` and the audit lock: the trigger `task_rank_assign` ranks the captured task under it
+        requests.check_meta(request.person_request, session.wg_id, connection=connection, org=session.org_id)
         events.append(request.person_request.meta_event)
         created[request.person_request.task_id] = str(session.wg_id)
     stored = append_events(connection, events, str(device), now=now, root_key=root_key, created_tasks=created)[0]

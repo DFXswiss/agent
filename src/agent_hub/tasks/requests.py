@@ -31,6 +31,7 @@ import psycopg
 
 from agent_hub.attention import store as attention_store
 from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.boards.ranks import lock_ranks
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.orgs import rights
@@ -65,9 +66,11 @@ def refusal(connection: Connection, request: PersonRequest | None, task: TaskRow
     return None
 
 
-def check_meta(request: PersonRequest, wg_id: UUID) -> None:
+def check_meta(request: PersonRequest, wg_id: UUID, *, connection: Connection, org: UUID) -> None:
     """The sealed `task.meta` names the new task in the workgroup's scope and no session (`400 request_invalid` with
-    the pointer otherwise); the registration stores it with its `operation.params`, before any lock of a task."""
+    the pointer otherwise); the registration stores it with its `operation.params`, before any lock of a task. Then the
+    organization's lock of its ranks is taken (`RANK_LOCK`, place 2b of `agent_hub.workitems.store.LOCK_ORDER`), before
+    the registration's audit lock: the trigger `task_rank_assign` ranks the captured task under it (`create`)."""
     header = request.meta_event.get("header")
     expected = {"kind": "task.meta", "task": request.task_id, "scope": "wg", "scope_id": str(wg_id), "session": ""}
     if not isinstance(header, dict):
@@ -75,6 +78,7 @@ def check_meta(request: PersonRequest, wg_id: UUID) -> None:
     for name, value in expected.items():
         if header.get(name) != value:
             raise HubError("request_invalid", detail={"pointers": [f"{POINTER}/meta_event/header/{name}"]})
+    lock_ranks(connection, org)
 
 
 def create(
@@ -94,8 +98,9 @@ def create(
     task_id = UUID(request.task_id)
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone() is not None:
         raise HubError("id_conflict")
-    # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert, so it
-    # needs none of `agent_hub.workitems.store.LOCK_ORDER` before its audit row
+    # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert; the trigger
+    # `task_rank_assign` finds `RANK_LOCK` held, which the registration took before its audit lock (place 2b of
+    # `agent_hub.workitems.store.LOCK_ORDER`, `agent_hub.operations.register.register`)
     connection.execute(
         "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
         " urgency, assignee_id, request_operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",

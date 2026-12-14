@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.rank.json",
+  "title": "audit detail task.rank",
+  "description": "detail of audit rows with action task.rank: the rank of a task changed (ADR-906 section 3); the target is the task; rank the new rank, from_rank the rank before; cause moved for a task POST /v1/tasks/rank moved, spread for a neighbour whose rank a spread of the gap of another task's move changed (its order kept), each under the actor of that request. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "rank": {
+      "$ref": "../common.json#/$defs/task_rank"
+    },
+    "from_rank": {
+      "$ref": "../common.json#/$defs/task_rank"
+    },
+    "cause": {
+      "type": "string",
+      "enum": [
+        "moved",
+        "spread"
+      ]
+    }
+  },
+  "required": [
+    "rank",
+    "from_rank",
+    "cause"
+  ],
+  "additionalProperties": false
+}

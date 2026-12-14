@@ -128,6 +128,8 @@ export const KIND_RULES: readonly KindRule[] = [
   // the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
   rule('type.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
   rule('topic.key', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // the names of a board and its columns and its quick filters (ADR-906 section 3)
+  rule('board.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),
   ...['whiteboard.entry', 'whiteboard.edit', 'whiteboard.delete'].flatMap((kind) => [
     rule(kind, 'org', [USER], ORG_ADMIN, ORG_ENTRY, ORG_LEVEL),
     rule(kind, 'wg', [USER], WG_WRITE, WG_ENTRY, WG_LEVEL),

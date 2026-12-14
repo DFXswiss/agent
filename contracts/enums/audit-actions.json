@@ -1688,6 +1688,46 @@
     {
       "action": "read.org.topic.key",
       "group": "read"
+    },
+    {
+      "action": "board.put",
+      "group": "settings"
+    },
+    {
+      "action": "board.archive",
+      "group": "settings"
+    },
+    {
+      "action": "board.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "board.remap",
+      "group": "settings"
+    },
+    {
+      "action": "task.rank",
+      "group": "task"
+    },
+    {
+      "action": "read.org.topic.boards",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.view",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.column.cards",
+      "group": "read"
+    },
+    {
+      "action": "read.org.board.lanes",
+      "group": "read"
     }
   ]
 }
