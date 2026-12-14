@@ -2752,9 +2752,9 @@ def test_signal_during_cleanup_waits_for_the_step_outside_the_handler(
     runtime, artifacts = _runtime(tmp_path)
     ready = tmp_path / "ready"
     fired = _signal_inside_waitpid_lock(monkeypatch, runtime, ready)
-    # The step needs a second after SIGTERM, longer than one poll of run_argv, so run_argv's loop finishes the
-    # termination the handler only started.
-    on_term = "def _term(_s, _f):\n    time.sleep(1)\n    os._exit(143)\nsignal.signal(signal.SIGTERM, _term)"
+    # The step and its grandchild ignore SIGTERM, so only the SIGKILL of run_argv's loop, which finishes the
+    # termination the handler only started, ends them; without it the step would run until the command timeout.
+    on_term = "signal.signal(signal.SIGTERM, signal.SIG_IGN)"
     runtime._cleaning = True
     try:
         completed = runtime.run_argv(
@@ -2766,7 +2766,7 @@ def test_signal_during_cleanup_waits_for_the_step_outside_the_handler(
         assert fired == [True]
         assert runtime.interrupted
         assert runtime.interrupt_status == 143
-        assert completed.returncode == 143
+        assert completed.returncode == 137
         assert not runtime._group_cleanup_uncertain
         assert not _kill_pending(runtime)
         step_pid, child_pid = [int(line) for line in ready.read_text().splitlines()]
@@ -2777,6 +2777,73 @@ def test_signal_during_cleanup_waits_for_the_step_outside_the_handler(
         _kill_fixture_group(ready)
         runtime._cleaning = False
         runtime.cleanup(143)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_second_signal_before_the_termination_wait_still_kills_the_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    ready = tmp_path / "ready"
+    fired = _signal_inside_waitpid_lock(monkeypatch, runtime, ready)
+    finish = runtime._finish_signal_termination
+
+    def second_signal_then_finish() -> None:
+        # The second signal lands after run_argv entered its except JobInterrupted, before the wait starts.
+        runtime._on_signal(143)
+        finish()
+
+    monkeypatch.setattr(runtime, "_finish_signal_termination", second_signal_then_finish)
+    real_killpg = os.killpg
+    sent: list[tuple[int, int]] = []
+
+    def record_killpg(pgid: int, sig: int) -> None:
+        sent.append((pgid, sig))
+        real_killpg(pgid, sig)
+
+    monkeypatch.setattr(os, "killpg", record_killpg)
+    try:
+        with pytest.raises(common.JobInterrupted) as raised:
+            runtime.run_argv(
+                _group_step(ready, on_term="signal.signal(signal.SIGTERM, signal.SIG_IGN)"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout_s=30,
+            )
+        assert raised.value.status == 143
+        assert fired == [True]
+        step_pid, child_pid = [int(line) for line in ready.read_text().splitlines()]
+        # The step ignores SIGTERM: only the wait and SIGKILL of the finished termination end its group.
+        assert (step_pid, signal.SIGKILL) in sent
+        with pytest.raises(ProcessLookupError):
+            real_killpg(step_pid, 0)
+        assert _wait_pid_gone(child_pid)
+        assert not runtime._group_cleanup_uncertain
+        assert not _kill_pending(runtime)
+    finally:
+        monkeypatch.undo()
+        _kill_fixture_group(ready)
+        runtime.cleanup(143)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_a_pending_mark_left_by_an_earlier_child_does_not_end_the_next_command(tmp_path: Path) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    # A signal in run_argv's finally, after the mark was cleared and before the child was, leaves the mark set.
+    runtime._signal_kill_pending = True
+    try:
+        started = time.monotonic()
+        completed = runtime.run_argv(
+            [sys.executable, "-c", "import time; time.sleep(0.3)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout_s=30,
+        )
+        assert completed.returncode == 0
+        assert time.monotonic() - started >= 0.3
+        assert not _kill_pending(runtime)
+    finally:
+        runtime.cleanup(1)
         shutil.rmtree(artifacts, ignore_errors=True)
 
 

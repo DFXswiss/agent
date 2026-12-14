@@ -684,6 +684,7 @@ class JobRuntime:
         self._begin_cleanup_deadline()
         pgid = self._child_pgid
         if pgid is not None:
+            already_pending = self._signal_kill_pending
             self._signal_kill_pending = True
             try:
                 os.killpg(pgid, signal.SIGTERM)
@@ -693,6 +694,12 @@ class JobRuntime:
                 # Signal provenance is authoritative even if a platform-level
                 # ownership operation fails. Cleanup uncertainty remains hard.
                 self._record_group_cleanup_error("signal termination", pgid, exc)
+            if already_pending:
+                # The first signal's termination is under way: its
+                # JobInterrupted is in flight or run_argv's loop picks it up,
+                # and run_argv waits for and kills the group. Raising here
+                # could escape that wait and leave the group only SIGTERMed.
+                return
         if self._cleaning:
             # Cap already started; stop diagnostics by remaining deadline only.
             return
@@ -704,7 +711,8 @@ class JobRuntime:
             try:
                 self._kill_foreground_within_deadline()
             except JobInterrupted:
-                # A further signal while waiting: the deadline stays, so wait again.
+                # A further signal before the group was known (no pgid, so no
+                # pending mark): the deadline stays, so wait again.
                 continue
             self._signal_kill_pending = False
             return
@@ -821,6 +829,9 @@ class JobRuntime:
             popen_kwargs["stderr"] = stderr
         proc = subprocess.Popen(**popen_kwargs)  # noqa: S603
         try:
+            # A mark a signal left after an earlier child's finally never
+            # applies to this child.
+            self._signal_kill_pending = False
             self._child = proc
             self._child_pgid = proc.pid
             command_deadline = (
