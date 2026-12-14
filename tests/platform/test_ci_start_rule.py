@@ -10,7 +10,8 @@ request's (develop -> staging or staging -> main, ADR-957; no review comments by
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
 cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
-is skipped by `if: false`). A heavy suite starts only by hand; the deploy workflows keep their serialization.
+is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end). A heavy
+suite starts only by hand; the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -4852,7 +4853,7 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(4) heavy suites never start automatically, only by hand",
         "(5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per "
         "push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its "
-        "runs the same way;",
+        "runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end;",
         "The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
         "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
         "keep their light checks without a Review 1 comment.",
@@ -4870,6 +4871,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
         "(`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created "
         "before this rule, until `develop` is merged into it once.",
+        "A heavy suite a person started by hand on develop, staging or main runs to its end: a newer commit of that "
+        "branch does not cancel it, and the suite reports on the commit it started on.",
         "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
         "who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, "
         "or by an allowlisted platform App,",
@@ -4879,9 +4882,11 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
         "a newer commit cancels everything of the older one at once without a runner, apart from the four cases of "
         "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
-        "branch created before this rule); the deploy workflows keep their serialization.",
+        "branch created before this rule); a heavy suite a person started by hand on develop, staging or main runs to "
+        "its end; the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
-        "a newer commit cancels everything of the older one at once (apart from the four cases of section 1 point 3);",
+        "a newer commit cancels everything of the older one at once (apart from the four cases of section 1 point 3; a "
+        "heavy suite a person started by hand on develop, staging or main runs to its end);",
         "The only exception to the Review 1 hold: the bot-opened release pull requests",
         CANCEL_EXCEPTIONS_RULE,
     ),
@@ -5204,19 +5209,30 @@ def test_the_docs_forbid_skip_markers(relative: str) -> None:
 GUARD_RELEASE_RULE = "a completed `pull_request` run of a fork or of any other head starts no guard job"
 """Review 1 pass 7 (1): the guard's `pull_request` branch is the release pull requests' only."""
 HEAVY_CANCEL_RULE = (
-    "A push to develop, staging or main cancels nothing: every canceller job, light or heavy, gives it a group of its "
-    "own (`<name>-none-<run id>`), because the push runs of these branches are the light checks themselves and a heavy "
-    "suite a person started there runs to its end and reports on the commit it started on."
+    "On a push to develop, staging or main no canceller job cancels anything: every canceller job, light or heavy, "
+    "gives it a group of its own (`<name>-none-<run id>`), because the push runs of these branches are the light "
+    "checks themselves and a heavy suite a person started there runs to its end and reports on the commit it started "
+    "on."
 )
 """Review 1 pass 7 (2); a heavy suite started by hand on develop, staging or main is no longer cancelled by the next
 push there (ADR-957, addendum)."""
+LIGHT_PUSH_REPLACE_RULE = (
+    "The newer light push run of such a branch still replaces the older one in its own group "
+    "(`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the "
+    "older one on the same branch."
+)
+"""The push of develop, staging or main cancels through no canceller job, but its light workflows' own groups still
+replace the older light push run of that branch."""
 HEAVY_CANCEL_WRONG = (
     "ends with the next commit of that branch",
     "A heavy suite's canceller job also cancels on a push to develop",
     "the heavy suites' jobs cancel there as well",
     "a newer commit of that branch cancels it.",
+    "a newer commit of the branch cancels them",
+    "A push to develop, staging or main cancels nothing",
 )
-"""The superseded rule: a push to develop, staging or main cancelled a heavy suite started there."""
+"""The superseded rule: a push to develop, staging or main cancelled a heavy suite started there; and the false claim
+that such a push cancels nothing at all (its newer light push run replaces the older one)."""
 CONFLICT_CLOSE_RULE = (
     "Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run "
     "for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last "
@@ -5233,6 +5249,7 @@ def test_the_docs_state_that_only_release_pull_request_runs_start_the_guard(rela
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
 def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative: str) -> None:
     assert normal(HEAVY_CANCEL_RULE) in _doc(relative)
+    assert normal(LIGHT_PUSH_REPLACE_RULE) in _doc(relative)
     assert normal(CONFLICT_CLOSE_RULE) in _doc(relative)
 
 
@@ -5242,6 +5259,7 @@ def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative
         "docs/platform/adr/902-no-ci-before-review-1.md",
         f"docs/platform/adr/{ADR_957}",
         "CONTRIBUTING.md",
+        "docs/a38.md",
         f".github/workflows/{CANCEL_FILE}",
         f".github/workflows/{RELEASE_GATE_FILE}",
     ],

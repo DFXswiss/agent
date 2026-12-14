@@ -19,7 +19,7 @@ merge of the release pull request `staging` -> `main`
 - Summary: On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check, no control or signal workflow, no check of the platform CI controller.
   The label `ci` does not lift that gate, and a new commit voids it.
   Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the four cases of section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a branch created before this rule);
-  the deploy workflows keep their serialization.
+  a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches the light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
@@ -50,8 +50,8 @@ The only exception to the Review 1 hold: the bot-opened release pull requests (`
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
-everything of the older one at once (apart from the four cases of section 1 point 3); the deploy workflows keep their
-serialization.
+everything of the older one at once (apart from the four cases of section 1 point 3; a heavy suite a person started by
+hand on develop, staging or main runs to its end); the deploy workflows keep their serialization.
 
 Before this change, a pull request that was no draft started `platform-static` and `platform-pr-check` on every push,
 `a38 pr event` ran on every pull request event of every pull request, and each of its completions started a guard job;
@@ -191,9 +191,12 @@ and the pull request through the API, check out no code of it and build or test 
    `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
    Such
    markers must not be used on a branch of this repository.
-   A push to develop, staging or main cancels nothing: every canceller job, light or heavy, gives it a group of its
-   own (`<name>-none-<run id>`), because the push runs of these branches are the light checks themselves and a heavy
-   suite a person started there runs to its end and reports on the commit it started on.
+   On a push to develop, staging or main no canceller job cancels anything: every canceller job, light or heavy, gives
+   it a group of its own (`<name>-none-<run id>`), because the push runs of these branches are the light checks
+   themselves and a heavy suite a person started there runs to its end and reports on the commit it started on.
+   The newer light push run of such a branch still replaces the older one in its own group
+   (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the
+   older one on the same branch.
    On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
@@ -270,7 +273,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: no pull request event
 - Workflow: `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`
   - Before: by hand
-  - Now: by hand; a newer commit of the branch cancels them
+  - Now: by hand; a newer commit of a feature branch cancels them, a newer commit of develop, staging or main does not
   - Reason: point 3
 - Workflow: `platform-guest-linux.yml`
   - Before: `workflow_call` of `platform-runner`, by hand
