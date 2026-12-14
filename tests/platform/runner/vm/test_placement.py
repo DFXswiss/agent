@@ -437,9 +437,10 @@ def test_after_a_size_change_new_sessions_land_in_a_new_vm_and_the_old_ones_go_o
     assert placements(harness)[-1]["reason"] == "replaced"
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12])
 def test_a_new_vm_has_the_cores_of_its_placement(harness: Harness, cpus: int) -> None:
-    """Every one of the 12 sizes: N cores and `2048 * N` MiB RAM, cloned with exactly these values."""
+    """Every size of the class sold (M6, the device's class without a device state): N cores and `2048 * N` MiB RAM,
+    cloned with exactly these values."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     first = new_session(harness)

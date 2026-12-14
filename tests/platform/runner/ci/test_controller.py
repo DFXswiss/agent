@@ -669,17 +669,9 @@ def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path
     ("check", "pointer", "reason"),
     [
         ({"name": "unit", "command": "pytest"}, "/checks/0/cpus", "cores missing"),
-        # the reason names the class of the controller's device (M6 here) and its sizes
-        (
-            {"name": "unit", "command": "pytest", "cpus": 0},
-            "/checks/0/cpus",
-            "cores not offered on class M6: 0 (offered: 1, 2, 4, 8, 12)",
-        ),
-        (
-            {"name": "unit", "command": "pytest", "cpus": 13},
-            "/checks/0/cpus",
-            "cores not offered on class M6: 13 (offered: 1, 2, 4, 8, 12)",
-        ),
+        # the controller reads the definition for no particular device: a size of any class passes (ADR-1085 D10)
+        ({"name": "unit", "command": "pytest", "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
+        ({"name": "unit", "command": "pytest", "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
         ({"name": "unit", "command": "pytest", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),
         (
             {"name": "unit", "command": "pytest", "cpus": 4, "size": "standard"},
@@ -720,6 +712,21 @@ def test_a_former_size_name_is_handed_to_the_runner_with_a_deprecation_notice(tm
     ) in logs
     assert [body.get("size") for body in link.ops("capacity")] == ["standard"]
     assert [(body["check"].get("size"), "cpus" in body["check"]) for body in link.ops("check")] == [("standard", False)]
+
+
+def test_a_check_of_16_cores_is_handed_to_the_runner(tmp_path: Path) -> None:
+    """Review 2 of 856ae74 (ADR-1085 D10): the controller reads `.agent/ci.json` for no particular device, so a check of
+    16 cores (a size of M5, `platform` of #1173) is no invalid definition; the runner, which knows its device's class,
+    decides whether its table offers it (`ci.area.cpus_in`)."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "platform", "kind": "light", "command": "make test", "cpus": 16}]}
+    ).encode()
+    link.fits[16] = True
+    _tick(control)
+    assert not [line for line in logs if line.startswith("ci.definition_invalid")]
+    assert [body.get("cpus") for body in link.ops("capacity")] == [16]
+    assert [body["check"].get("cpus") for body in link.ops("check")] == [16]
 
 
 def test_without_capacity_a_check_waits(tmp_path: Path) -> None:

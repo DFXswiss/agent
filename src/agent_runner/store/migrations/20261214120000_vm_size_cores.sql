@@ -10,7 +10,8 @@
 -- cores of a package size.
 --
 -- `test_run.size`: NULL for every new run; `test_run.cpus`: the cores of the run's VM (NULL for a run from before,
--- whose name `vm_size.from_old_name` reads: standard 4, large 8, xlarge 12). Every run names one of the two.
+-- whose name `vm_size.history_cpus` reads as the cores its VM really had: standard 4, large 8, xlarge 16). Every run
+-- names one of the two.
 
 ALTER TABLE runner.workvm ALTER COLUMN size DROP NOT NULL;
 ALTER TABLE runner.workvm ADD CONSTRAINT workvm_size_cores CHECK (size IS NOT NULL OR cpus BETWEEN 1 AND 12);

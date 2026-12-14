@@ -10,7 +10,8 @@ light check without a gate like `platform-static`, so it is not delegated and it
 (point 4); amended by [ADR-889](889-one-ci-start-rule.md) (2026-12-10): the checks of `.agent/ci.json` name their
 kind, the controller starts only light ones by itself (`static`; `platform`, `legacy` and `web` are heavy and start on
 a person's command `/agent-ci run <head sha>`), and within a rank the head accepted first takes the room first.
-Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): every check of `.agent/ci.json` names `cpus` instead of a size (`platform` 12, `legacy` 8, `static` 4, `web` 8), so the `platform` check takes 12 cores and 24 GiB instead of 16 and 32; the controller's keys are `cpus` and `build_cpus`.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84, D10): a check of `.agent/ci.json` names `cpus`, a size of the class of the device that runs the CI; during the transition a former size name is read by that class's `legacy_names` with the notice `ci.definition_deprecated`.
+This repository keeps its size names in pull request #1085; its CI device is of class M5, where `xlarge` is 16 cores, so the `platform` check keeps 16 cores (pull request #1173 names `platform` 16, `legacy` 8, `static` 4, `web` 8); the controller's keys are `cpus` and `build_cpus`.
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36), [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

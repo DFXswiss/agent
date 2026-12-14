@@ -176,8 +176,8 @@ def test_a_desired_session_without_vm_cpus_is_refused() -> None:
         desired_module.parse(entry)
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
-def test_every_one_of_the_twelve_sizes_is_a_placement(cpus: int) -> None:
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12, 16])
+def test_every_size_of_every_class_is_a_placement(cpus: int) -> None:
     assert desired_module.parse({**wire(desired()), "vm_cpus": cpus}).vm_cpus == cpus
 
 

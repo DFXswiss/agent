@@ -101,15 +101,16 @@ That is the owner's rule, not overbooking.
 
 ### D4 - Old names only for history and device configuration
 
-The old names map to cores as follows, and only for stored history and for reading old device configuration:
+The old names are read in two ways, never as a request.
 
-- `standard` = 4 cores / 8 GiB / 60 GiB disk
-- `large` = 8 cores / 16 GiB / 120 GiB disk
-- `xlarge` = 12 cores / 24 GiB / 180 GiB disk
+Stored history keeps what a VM of the name really had: `standard` 4 cores / 8 GiB / 50 GiB disk, `large` 8 / 16 / 100, `xlarge` 16 / 32 / 200 (`agent_hub.vm_size.HISTORY_CAPACITY`, `agent_runner.vm_size.history_cpus`).
+An old device setting (`WORKVM_MAX_SIZE`) and, during the transition, a check of `.agent/ci.json` (D10) are translated into a size of today by the `legacy_names` of the device's class:
 
-`xlarge` was 16 cores / 32 GiB, which no package gives; it maps to the largest package.
-The `platform` check of this repository moves to 12 cores / 24 GiB.
-Reason: stored records and device files written before this change must stay readable, and the largest package is the nearest size the rule allows.
+- class M6: `standard` = 4 cores, `large` = 8, `xlarge` = 12 (the largest size of M6; 16 cores give no size there);
+- class M5: `standard` = 4, `large` = 8, `xlarge` = 16.
+
+This repository's checks keep their names in this pull request; its CI device is of class M5, so `xlarge` stays 16 cores (D10).
+Reason: stored records and device files written before this change must stay readable with what they had, and a translated name gives the nearest size its class allows.
 
 ### D5 - The session VM takes the cores of its workgroup
 
@@ -363,7 +364,7 @@ The guest tools change with the runner, because the guest is part of the runner'
 - [ADR-080](080-test-runs-as-operations.md): `test.run` takes `cpus` instead of `size` (D1, D8).
 - [ADR-062](062-prepaid-credit-and-usage-billing.md): runtime is priced per package and hour (D11).
 - [ADR-085](085-browser-as-platform-operation.md): the browser VM is requested with 4 cores (D9).
-- [ADR-817](817-ci-never-queues-for-hours.md): the `platform` check takes 12 cores / 24 GiB, the checks name `cpus` (D10).
+- [ADR-817](817-ci-never-queues-for-hours.md): the checks name `cpus` of the CI device's class, former names are read by its `legacy_names` during the transition (D10; on this repository's M5 device the `platform` check keeps 16 cores).
 - [ADR-1010](1010-cost-monitoring.md): the rate of a VM hour is packages × `per_package_hour` for a price list in the new format (D11).
 - [ADR-059](059-work-vm-on-request.md): the implicit start has no standard size (D8).
 - [ADR-538](538-a-runner-is-only-hardware.md) and [ADR-820](820-a-device-decides-nothing.md): the device cap is `WORKVM_MAX_CPUS` (D7).

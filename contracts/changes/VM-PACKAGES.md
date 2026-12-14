@@ -10,7 +10,7 @@ Not additive for the inputs that named a size; additive everywhere else, and eve
   Class M6 is sold and never handed out twice: 1/2048/15, 2/4096/30, 4/8192/60, 8/16384/120, 12/`device_budget`/180.
   Class M5, the operator's own devices, is never sold and handed out several times over: 1/2048/25, 2/4096/25, 4/8192/50, 8/16384/100, 16/49152/200.
   `error_code` and `message` are the code and the fixed sentence of `vm_size_invalid`.
-- `common.json`: `vm_cpus` (the sizes of every class: 1, 2, 4, 8, 12, 16), `vm_cpus_sold` (the sizes of the class sold: 1, 2, 4, 8, 12, the public offers), `vm_class` (`M6`, `M5`).
+- `common.json`: `vm_cpus` (the sizes of every class: 1, 2, 4, 8, 12, 16), `vm_cpus_sold` (the sizes of the class sold: 1, 2, 4, 8, 12, the public offers), `vm_class` (a class name checked by its form only, `^[A-Z][A-Z0-9]{0,15}$`; which classes exist the catalogue says, today M6 and M5).
 - `api/device-state.response.json`: `vm_class` for the device and next to `vm_cpus` for every session, null for a device of a chip no class names; `api/platform-fleet.response.json` names it per device, null likewise.
 - `api/platform-device-vm-class.request.json` and `.response.json`: `PUT /v1/platform/devices/{device}/vm-class` of a platform operator, the operator's choice that wins over the class of the device's chip, audited as `device.vm_class` (`audit/device.vm_class.json`, `previous` null for a device without a class).
 - `api/public-vm-offers.request.json` and `.response.json`: `GET /v1/public/vm-offers` without sign-in, the five offers of class M6 only (`vm_cpus_sold`), the Mac and the estimate of the calculator; `memory_gib` is 2 GiB per core, 24 for 12 cores, until the 12-core VM gets the device's VM budget.

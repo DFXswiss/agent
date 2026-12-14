@@ -147,13 +147,17 @@ uninstall first, then install.
 
 ### VM sizes of the checks and builds
 
-A VM size is the number of CPU cores; the sizes with their RAM and disk are those of the package catalogue
-`contracts/vm/packages.json` (spec 16 §7.2), which the runner reads through `src/agent_runner/vm_size.py`.
-This repository's `platform` check takes the largest size.
-The configuration names no size for the checks: every check of the repository's `.agent/ci.json` names its own `cpus`,
-and a check without it, or with the former key `size`, fails with `vm_size_invalid` on `agent/ci`.
-Before the controller of this version serves a repository, its `.agent/ci.json` on every base branch names `cpus` for
-every check.
+A VM size is the number of CPU cores, a size of the table of the class of the device that runs the check; the sizes
+with their RAM and disk are those of the package catalogue `contracts/vm/packages.json` (spec 16 §7.2), which the
+runner reads through `src/agent_runner/vm_size.py`.
+The configuration names no size for the checks: every check of the repository's `.agent/ci.json` names its own `cpus`.
+The controller and the merge gate take a size of any class; the runner that starts the check refuses one its device's
+class does not offer.
+During the transition (ADR-1085 D10) a check may still name a former size `size` alone: the runner reads it by the
+`legacy_names` of its device's class (on M5 `xlarge` is 16 cores, on M6 12), and the controller logs
+`ci.definition_deprecated` for it.
+A check without either, with `size` next to `cpus` or with another name fails with `vm_size_invalid` on `agent/ci`.
+This repository's checks keep their names until pull request #1173 names `cpus` (`platform` 16 on its M5 device).
 The former option `size=` of `--repository` is refused with `vm_size_invalid`.
 A configuration written by an earlier install keeps running: the controller ignores an entry's `size` and reads a
 `build_size` as the cores the catalogue gives its old name, and logs `agent-ci: warning: configuration ...` for

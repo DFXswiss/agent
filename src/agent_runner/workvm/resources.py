@@ -72,7 +72,7 @@ import json
 import posixpath
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_runner import vm_size
@@ -183,8 +183,9 @@ class TooLarge(Exception):
 
 @dataclass(frozen=True)
 class Need:
-    """What the declarations of a job ask for; `sources` names each as `path:line`. `memory_mib` is always twice the
-    cores in GiB (`vm_size.memory_mib`)."""
+    """What the declarations of a job ask for; `sources` names each as `path:line`. `memory_mib` is the declared RAM,
+    else the RAM of the cores in the class sold when read (`parse`) and in the device's class once `choose` judged it
+    (`vm_size.memory_mib`)."""
 
     cpus: int
     memory_mib: int
@@ -214,7 +215,8 @@ class Need:
     def text(self) -> str:
         """The declaration as it is read (`cpus=8 memory=16GiB disk=120GiB`)."""
         disk = "" if self.disk_gib is None else f" disk={self.disk_gib}GiB"
-        return f"cpus={self.cpus} memory={self.memory_mib // 1024}GiB{disk}"
+        memory = self.memory_mib if self.declared_memory_mib is None else self.declared_memory_mib
+        return f"cpus={self.cpus} memory={memory // 1024}GiB{disk}"
 
     def body(self) -> dict[str, Any]:
         return {
@@ -981,6 +983,10 @@ def choose(
             vm_size.memory_of(need.cpus, need.declared_memory_mib, f"{need.declared_memory_mib}MiB", vm_class)
         if need.disk_gib is not None:
             vm_size.disk_of(need.cpus, need.disk_gib, f"{need.disk_gib}GiB", vm_class)
+        # the RAM the declaration stands for on this device: the declared one, else its row in the class's table
+        # (an M5 declaration `cpus=16` is 48 GiB, never the 2 GiB per core of the class sold)
+        memory = need.declared_memory_mib or vm_size.memory_mib(need.cpus, vm_class)
+        need = replace(need, memory_mib=memory)
     if cpus > max_cpus:
         asked = f"The resource declaration {', '.join(need.sources)} ({need.text()})" if need is not None else "It"
         raise TooLarge(

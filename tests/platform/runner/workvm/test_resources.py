@@ -51,10 +51,11 @@ def test_parse_reads_every_key_and_unit() -> None:
     assert resources.parse("disk=180GiB cpus=12", "a.sh", 2) == need(12, "a.sh:2", disk=180)
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
-def test_every_one_of_the_twelve_sizes_is_accepted(cpus: int) -> None:
-    assert resources.parse(f"cpus={cpus} memory={2 * cpus}GiB", "a.sh", 1) == need(cpus, "a.sh:1")
-    assert resources.parse(f"cpus={cpus} memory={2048 * cpus}MiB", "a.sh", 1) == need(cpus, "a.sh:1")
+@pytest.mark.parametrize("cpus", vm_size.CLASSES[vm_size.M6].cpus)
+def test_every_size_of_the_class_sold_is_accepted(cpus: int) -> None:
+    declared = Need(cpus, 2048 * cpus, None, ("a.sh:1",), 2048 * cpus)
+    assert resources.parse(f"cpus={cpus} memory={2 * cpus}GiB", "a.sh", 1) == declared
+    assert resources.parse(f"cpus={cpus} memory={2048 * cpus}MiB", "a.sh", 1) == declared
     assert resources.parse(f"cpus={cpus}", "a.sh", 1) == need(cpus, "a.sh:1")
 
 
@@ -665,7 +666,7 @@ def choose(need: Need | None, requested: int | None = None, max_cpus: int = 12) 
     return resources.choose(need, requested, max_cpus=max_cpus)
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
+@pytest.mark.parametrize("cpus", vm_size.CLASSES[vm_size.M6].cpus)
 def test_every_size_is_chosen_with_twice_its_cores_in_ram(cpus: int) -> None:
     declared_only = choose(need(cpus, "a:1"))
     assert declared_only is not None
@@ -739,11 +740,27 @@ def test_more_cores_than_the_device_gives_fail_loud() -> None:
         " VM of the device, 8 CPU / 16 GiB."
     )
     with pytest.raises(TooLarge) as requested:
-        choose(None, 10, max_cpus=8)
+        choose(None, 12, max_cpus=8)
     assert (
-        str(requested.value) == "It needs 10 CPU / 20 GiB, more than the largest work VM of the device, 8 CPU / 16 GiB."
+        str(requested.value) == "It needs 12 CPU / 24 GiB, more than the largest work VM of the device, 8 CPU / 16 GiB."
     )
     assert choose(None, 8, max_cpus=8) is not None
+
+
+def test_a_declaration_on_an_m5_device_is_shown_with_the_ram_of_m5() -> None:
+    """Review 2 of 856ae74: a declaration that names only the cores stands for the RAM of its row in the device's
+    class - `cpus=16` on M5 is 48 GiB, never the 32 GiB of 2 GiB per core; a declared RAM is echoed as it was written."""
+    choice = resources.choose(need(16, "big.sh:2"), None, max_cpus=16, vm_class=vm_size.M5)
+    assert choice is not None
+    assert (choice.cpus, choice.memory_mib) == (16, 49152)
+    assert choice.need is not None
+    assert choice.body()["declared"]["memory_mib"] == 49152
+    assert choice.message() == "Resource declaration big.sh:2: cpus=16 memory=48GiB - 16 CPU / 48 GiB."
+    written = Need(8, 2048 * 8, None, ("ci.sh:2",), 16384)
+    assert written.text() == "cpus=8 memory=16GiB"
+    on_m5 = resources.choose(written, None, max_cpus=16, vm_class=vm_size.M5)
+    assert on_m5 is not None
+    assert on_m5.message() == "Resource declaration ci.sh:2: cpus=8 memory=16GiB - 8 CPU / 16 GiB."
 
 
 def test_a_job_on_a_vm_records_its_cores() -> None:

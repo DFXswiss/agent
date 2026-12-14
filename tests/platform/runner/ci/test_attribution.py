@@ -205,6 +205,18 @@ def test_every_one_of_the_twelve_sizes_is_a_check_s_cpus(cpus: int) -> None:
 A = {"name": "a", "command": "x", "cpus": 4}
 
 
+def test_a_check_of_16_cores_is_read_without_a_class_and_refused_only_by_the_class() -> None:
+    """Review 2 of 856ae74 (ADR-1085 D10): the controller and the merge gate read the definition for no particular
+    device, so a size of any class passes - 16 cores, a size of M5 (#1173 names `platform` 16); a class given (the
+    runner) refuses what its table does not offer."""
+    [check] = parse_checks(_document({**A, "cpus": 16}))
+    assert check.cpus == 16
+    assert parse_checks(_document({**A, "cpus": 16}), vm_size.M5)[0].cpus == 16
+    with pytest.raises(DefinitionError) as refused:
+        parse_checks(_document({**A, "cpus": 16}), vm_size.M6)
+    assert refused.value.message == vm_size.message("cores not offered on class M6: 16 (offered: 1, 2, 4, 8, 12)")
+
+
 @pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
 def test_a_former_size_name_alone_is_read_during_the_transition(name: str, cpus: int) -> None:
     """ADR-1085 D10: a check that names only a former size is read (in the class sold here; the runner reads the name
@@ -222,14 +234,14 @@ def test_a_former_size_name_alone_is_read_during_the_transition(name: str, cpus:
     [
         ({"name": "a", "command": "x"}, "/checks/0/cpus", "cores missing"),  # no default, also not the repository's
         ({**A, "cpus": None}, "/checks/0/cpus", "cores missing"),
-        # the class of the device is known here (M6 without a device state): the reason names it and its sizes
-        ({**A, "cpus": 0}, "/checks/0/cpus", vm_size.not_offered(0, vm_size.M6)),
-        ({**A, "cpus": 13}, "/checks/0/cpus", vm_size.not_offered(13, vm_size.M6)),
-        ({**A, "cpus": -4}, "/checks/0/cpus", vm_size.not_offered(-4, vm_size.M6)),
-        ({**A, "cpus": True}, "/checks/0/cpus", vm_size.not_offered(True, vm_size.M6)),
-        ({**A, "cpus": "4"}, "/checks/0/cpus", vm_size.not_offered("4", vm_size.M6)),
-        ({**A, "cpus": 4.0}, "/checks/0/cpus", vm_size.not_offered(4.0, vm_size.M6)),
-        ({**A, "cpus": 16}, "/checks/0/cpus", "cores not offered on class M6: 16 (offered: 1, 2, 4, 8, 12)"),
+        # the definition is read for no particular device: a size of any class passes, the reason names no class
+        ({**A, "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
+        ({**A, "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
+        ({**A, "cpus": -4}, "/checks/0/cpus", "cores not offered: -4"),
+        ({**A, "cpus": True}, "/checks/0/cpus", "cores not offered: True"),
+        ({**A, "cpus": "4"}, "/checks/0/cpus", "cores not offered: 4"),
+        ({**A, "cpus": 4.0}, "/checks/0/cpus", "cores not offered: 4.0"),
+        ({**A, "cpus": 3}, "/checks/0/cpus", "cores not offered: 3"),
         # a former size name next to `cpus`, or one that never was a size, is refused (ADR-1085 D10)
         ({**A, "size": "large"}, "/checks/0/size", "size names are gone: large"),
         ({"name": "a", "command": "x", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),

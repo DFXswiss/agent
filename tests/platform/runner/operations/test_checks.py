@@ -190,8 +190,8 @@ def test_a_work_vm_request_names_the_command_its_vm_is_for() -> None:
 
 
 @pytest.mark.parametrize("op_type", ["workvm.request", "test.run"])
-@pytest.mark.parametrize("cpus", range(1, 13))
-def test_every_one_of_the_twelve_sizes_passes(op_type: str, cpus: int) -> None:
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12, 16])
+def test_every_size_of_every_class_passes(op_type: str, cpus: int) -> None:
     base = {"kind": "unit", "command": "pytest"} if op_type == "test.run" else {}
     assert checks.check(request(op_type, {**base, "cpus": cpus}))["cpus"] == cpus
 

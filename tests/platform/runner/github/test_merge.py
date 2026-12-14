@@ -999,6 +999,26 @@ def test_the_state_of_checks() -> None:
     assert checks_state([], [{"context": "x", "state": "error"}]) == "failure"
 
 
+def test_the_merge_gate_requires_a_check_of_16_cores(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of 856ae74 (ADR-1085 D10): the merge gate reads `.agent/ci.json` for no particular device, so a check
+    of 16 cores (a size of M5, `platform` of #1173) is required like every other; only a size of no class makes the
+    definition unreadable."""
+    from agent_runner.ci import github as ci_github  # noqa: PLC0415
+    from agent_runner.github.merge import required_checks  # noqa: PLC0415
+
+    document = {"checks": [{"name": "platform", "kind": "light", "command": "make test", "cpus": 16}]}
+
+    async def read(_github: Any, _repo: str, _ref: str) -> bytes:
+        return json.dumps(document).encode()
+
+    monkeypatch.setattr(ci_github, "read_definition", read)
+    no_client: Any = None  # the definition is read by `read` above
+    defined, heavy, _version = asyncio.run(required_checks(no_client, REPO, "develop"))
+    assert (defined, heavy) == (frozenset({"agent/platform"}), frozenset())
+    document["checks"][0]["cpus"] = 13
+    assert asyncio.run(required_checks(no_client, REPO, "develop"))[:2] == (frozenset(), frozenset())
+
+
 # -- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ------------------------------------------
 
 RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")

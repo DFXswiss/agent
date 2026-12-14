@@ -147,8 +147,12 @@ CASES: list[tuple[str, object, bool]] = [
     ("vm_cpus", None, False),
     ("vm_class", "M6", True),
     ("vm_class", "M5", True),
+    ("vm_class", "M3", True),  # the form of a class name only: which classes exist the catalogue says (ADR-1085 D16)
     ("vm_class", "m6", False),
-    ("vm_class", "M4", False),
+    ("vm_class", "Mac mini M6", False),
+    ("vm_class", "", False),
+    ("vm_class", "6M", False),
+    ("vm_class", "M" + "1" * 16, False),
     ("workvm_id", "wvm-0a1b2c3d", True),
     ("workvm_id", "vm-0a1b2c3d", False),
     ("error_code", "not_found", True),
