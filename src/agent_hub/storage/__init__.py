@@ -1,7 +1,9 @@
 """Bounded storage of the hub (HOT-37, ADR-111).
 
 - `contexts`: the retention of the checkpoints of closed tasks (section 1);
-- `cleanup`: the one-time cleanup of the stored screen content, `agent-hub storage-cleanup`;
+- `cleanup`: the cleanup of what is no real data, `agent-hub storage-cleanup` (a dry run unless the owner applies a
+  class by name);
+- `classes`: the named classes of that cleanup with their reasons; `measure`: its read-only figures (`--measure`);
 - `reclaim`: giving the freed space back to the file system, `agent-hub storage-reclaim`;
 - `sizes`: the measured size of the database, its tables and its event kinds;
 - `counts`: what a pass removed;

@@ -563,6 +563,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 - Rule: `agent-hub-database-per-task` (HOT-37, ADR-111 §4)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`)
   - For: 30m
+- Rule: `agent-hub-database-growth` (warning, task 01a2699c)
+  - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
+  - For: 60m
 - Rule: `agent-hub-data-volume-warning` (ADR-111 addendum 2026-12-07)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_used_ratio) > 0.8` - `statvfs` of `AGENT_HUB_DATA_VOLUME_DIR`, in `agent_hub.prom`
   - For: 10m

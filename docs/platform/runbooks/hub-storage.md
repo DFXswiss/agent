@@ -24,7 +24,7 @@ The database therefore grows; section 6 says how to size the disk.
   - What is kept: `context_object_removed`, `context_chunk_removed`
 - Data: Terminal recording (`session.terminal`)
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes
-  - Where: `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal`
+  - Where: `storage-cleanup --apply --class terminal` (section 3), `hub.prune_terminal`
   - What is kept: nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66
 - Data: Tool, file and run events
   - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
@@ -76,48 +76,107 @@ this runbook deletes them.
 The rollout of E-66 (migrations `20261210092540_row_history` and `20261210092541_removed_archives`) has a precondition: before it is
 deployed, measure the growth and the free disk and size the data disk (section 6).
 
-## 3. One-time cleanup of the backlog
+## 3. Cleanup of what is no real data: dry run, owner's decision, apply
+
+Every deletion is the owner's decision (rule [E-66](../KONZEPT.md#e-66); E-67 allows the manual cleanup): the command
+measures by default and removes only the classes the owner approved, by name.
 
 ```sh
-agent-hub storage-cleanup --kinds                  # every default phase (terminal)
-agent-hub storage-cleanup --phase terminal         # one phase (repeatable): terminal, browser
-agent-hub storage-cleanup --phase browser          # never in a default run: the browser's record (done on production 2026-12-12)
+agent-hub storage-cleanup --measure                       # the read-only figures for the decision (writer role)
+agent-hub storage-cleanup --kinds                         # dry run of every class (writer role): removes nothing
+agent-hub storage-cleanup --class nonce-archive           # dry run of one class (repeatable)
+AGENT_HUB_OWNER_DATABASE=… agent-hub storage-cleanup --apply --class nonce-archive --class receipt-archive
 ```
 
-- Since E-66 the phases for checkpoints, receipts and samples and the option for the closed days are gone: the jobs move
-  such rows into their archives, and a move frees no disk.
-  Only `terminal` and `browser` remain, the recorded exception
-  of rule E-46 (ADR-111 §2).
+1. Run `--measure` and the dry run; keep both outputs in the change record.
+2. Give the owner the dry run's line of each class - `{"class", "table", "rows", "bytes", "reason"}` - and ask for a
+   decision per class. `bytes` is the stored size of the rows (`pg_column_size` of each column, TOAST at its stored
+   size), the space a later `storage-reclaim` can give back.
+3. Run `--apply` with exactly the approved classes. Without `--class` it is refused (exit 2): there is no default set.
+4. Run the dry run again: every applied class reports 0 rows (the classes are idempotent).
+5. Give the space back (section 4).
 
-- `--phase browser` removes every stored `browser.action` event - the platform browser's record, with a JPEG of the
-  page per action until 2026-12-12 and text only since (ADR-085 amendment: the hub stores no pictures) - through
-  `hub.prune_browser`, accounted for in `event_pruned` like the terminal events.
-  The hub cannot tell the sealed
-  entries apart, so the phase removes the text record too (rule E-66).
-  Done on production: on 2026-12-12 it removed
-  all 19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded.
-  New actions keep arriving, without pictures.
-  Still stored: the pictures of the checks for humans in the `verify`
-  responses written before 2026-12-12 (sealed rows of `hub.device_response`, not cleaned, E-66) and the pictures
-  inside the session context checkpoints stored before that day (ADR-072 addendum).
+The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 
-- Runs beside the live hub as its writer role; every terminal or browser batch is deleted in its own short
-  transaction, with a pause of `--pause-ms` (default 50) after every batch of `--batch` (default 2000).
-  Stop it at any
-  time (Ctrl-C) and start it again: it finds its remaining work anew.
-- Output, one JSON line each: `{"before": {database, tables, kinds}}`, one `{"phase", "removed", "bytes", "seconds"}`
-  per phase, `{"after": …}`.
+- `checkpoint-superseded` (`context_chunk_removed`): the archived chunks of a complete context checkpoint whose
+  session has a newer complete context checkpoint, live or archived - the transcript is a prefix of its successor.
+  The object's row in `context_object_removed` stays.
+- `checkpoint-duplicate` (`context_chunk_removed`): a second archived copy of a chunk (same object, index and SHA-256);
+  the first copy moved stays.
+- `checkpoint-expired-upload` (`context_chunk_removed`): chunks of an object archived only as `uploading` - never
+  committed, not live any more.
+- `nonce-archive` (`request_nonce_removed`): every archived request nonce; the replay check reads only the live table.
+- `receipt-archive` (`outbox_receipt_removed`): every archived outbox receipt but `dfx_key_state` (that receipt is the
+  second copy of `dfx_issuer.announced_at`).
+- `sample-archive` (`metric_sample_removed`): archived raw samples that the rollup of their 5-minute bucket took in: the
+  rollup exists (live or archived), the sample counts for a rollup (a stopped work VM's does not) and arrived within 6 h
+  of the bucket's start (the rollup is recomputed for 7 h).
+- `history-queue-jitter` (`row_history`): versions of `device_vm_queue` that changed only the entries' `since`, by less
+  than a second (the two clocks of a runner before task 01a2699c).
+- `history-capacity-measured` (`row_history`): versions of `device.capacity` that changed only `vm_memory_used_mib` and
+  `vm_slots_free`.
+- `browser-pictures` (`event`): every stored `browser.action` event through `hub.prune_browser`, accounted for in
+  `event_pruned`. The entries had a JPEG of the page until 2026-12-12 and are text only since (ADR-085 amendment); the
+  hub cannot tell the sealed entries apart, so the class removes the text record too. Done on production as the phase
+  `browser` on 2026-12-12: all 19,155 stored `browser.action` events (1.13 GB); for DEV and STG no run is recorded.
+  Still stored: the pictures of the checks for humans in the `verify` responses written before 2026-12-12 (sealed rows
+  of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before that day
+  (ADR-072 addendum).
+- `terminal` (`event`): every stored `session.terminal` event through `hub.prune_terminal` (rule E-46, ADR-111 §2).
+
+The former `--phase terminal` and `--phase browser` name the classes `terminal` and `browser-pictures`; without
+`--apply` they are a dry run too.
+
+**Which history version stays.** A `row_history` row holds the old values of the columns an update changed; the value
+of a column at a moment is the old value of the next newer row that holds the column. A history class removes a version
+only when it holds that one column alone and differs from the next newer kept version of the same row by the ignored
+fields only; of a run of such versions the newest stays, so every moment keeps a value that differs from the real one by
+the ignored fields alone, and a second run finds nothing.
+
+How it runs:
+
+- The dry run and `--measure` run beside the live hub as its writer role and read only.
+  The dry run counts each class on
+  its own: a row two classes name (a duplicate chunk of a superseded checkpoint) counts in both.
+  `--measure` and the
+  history classes read whole tables (the chunk tables without their TOAST): run them at a quiet time.
+- `--apply` runs as the owner (`AGENT_HUB_OWNER_DATABASE`, like `migrate`), in batches of `--batch` (default 2000; the
+  chunk classes at most 20 rows of up to 2 MB), each its own transaction, with a pause of `--pause-ms` (default 50)
+  after every full batch.
+  Stop it at any time (Ctrl-C) and start it again: it finds its remaining work anew.
+- The archives and `row_history` refuse every change, also for the owner (trigger `<table>_no_change`, ENABLE ALWAYS).
+  A batch on them is one transaction: `ALTER TABLE … DISABLE TRIGGER <table>_no_change`, the delete, `ALTER TABLE …
+  ENABLE ALWAYS TRIGGER <table>_no_change`, commit.
+  A failing batch rolls the whole transaction back, the disabling
+  included; after every batch the command reads the trigger's state and stops with `TriggerNotRestored` (after enabling
+  it always again) if it is anything but enabled always.
+  Check it yourself after a run:
+  `SELECT tgrelid::regclass, tgname, tgenabled FROM pg_trigger WHERE tgname LIKE '%\_no\_change';` - every row `A`.
+- Lock: the `ALTER TABLE` holds a SHARE ROW EXCLUSIVE lock on that table until the batch commits.
+  Meanwhile the hub's
+  own moves into that archive wait (for `context_chunk_removed`: the commit of a new checkpoint, which moves the old
+  one), and for `row_history` every update of a table with a kept history waits.
+  A batch waits for the lock at most
+  `--lock-timeout-ms` (default 2000); a busy table is skipped and reported as `{"class", "table", "skipped":
+  "lock_timeout"}`, the command exits 1 - run it again for that class.
+  The measured batch times are in the pull request
+  of task 01a2699c (production-sized synthetic copy).
+- Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's
+  `{"class", "table", "rows", "bytes", "reason"}` or the apply's `{"class", "table", "removed", "bytes", "seconds"}`,
+  and after an apply `{"after": …}`.
+  The two event classes report in an apply the sealed bytes `event_pruned` counts.
   Keep the lines in the incident or change record: they are the measurement.
-- Exit codes: 0 done, 2 configuration error, 3 database not reachable.
-- After `--phase terminal`, as the owner or writer role: `SELECT count(*) FROM hub.event WHERE kind =
+- Exit codes: 0 done, 1 a class skipped for its lock, 2 configuration error (also `--apply` without `--class`, or with
+  `--measure`), 3 database not reachable.
+- After `--apply --class terminal`, as the owner or writer role: `SELECT count(*) FROM hub.event WHERE kind =
   'session.terminal';` is 0, and every scope still adds up -
   `SELECT h.scope_id FROM hub.scope_head h LEFT JOIN hub.event_pruned p USING (scope_id) WHERE h.seq <> (SELECT
   count(*) FROM hub.event e WHERE e.scope_id = h.scope_id) + COALESCE(p.events, 0);` returns no row.
   A restore check of
   an export (`agent-hub restore` into an empty database) verifies the same with the XOR of the seqs.
-- The deletion cannot be undone: only a backup taken before it still holds the recordings.
-  Remove those backups too
-  when their retention allows, so that no copy of the recordings is kept (rule E-46).
+- The deletion cannot be undone: only a backup taken before it still holds the rows.
+  For the terminal recordings,
+  remove those backups too when their retention allows, so that no copy of the recordings is kept (rule E-46).
 - The database file does not shrink yet: the freed space is reused by new rows (autovacuum).
 
 ## 4. Giving the space back
@@ -131,6 +190,11 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 - Tables, small first after the cleanup: `outbox_receipt`, `metric_sample`, `context_object`, `context_chunk`, `event`.
   Since E-66 a live table gives back only the space of the rows the jobs moved to its archive; the database as a whole
   does not shrink, the archive holds the same rows.
+- After an applied class (section 3) name its table: `--table request_nonce_removed`, `outbox_receipt_removed`,
+  `metric_sample_removed`, `row_history` or `context_chunk_removed` - never part of a default run.
+  `row_history` and
+  `context_chunk_removed` block the hub's writes to them for the copy (the moves of checkpoints, every kept update):
+  with `--plain`, or in a maintenance window with the hub stopped.
 - As the owner role only (like `migrate`), at a quiet time.
   `VACUUM FULL` writes the live rows of a table into a new
   file before it drops the old one: the disk needs free space of the size of the live rows of that table (measure with
@@ -163,7 +227,21 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   a live table that grew has lost its bound (`agent_hub.storage.bounds`).
   Since E-66 the archives
   (`*_removed`) and `row_history` grow by design and raise the figure as well: then size the disk (section 6); never
-  delete from them.
+  delete from them outside a class the owner approved (section 3).
+- Alert `agent-hub-database-growth` (warning, 1 h): `agent_hub_database_bytes` is more than **2 GiB** above its value
+  24 hours earlier (two samples of the same series in Prometheus, no state in the hub).
+  Basis of the figure: the
+  steady growth of section 6 is about 352 MB a day for receipts, raw samples and rollups, plus `row_history` of a few
+  MB per device and busy session and day; the jitter of the VM start queue (up to 115 MB per device and day) ended with
+  the hub of task 01a2699c (`handlers_metrics.steady_entries`), and since E-67 a checkpoint is the conversation, at most
+  32 MiB.
+  2 GiB is about five times the known steady growth, with room for the checkpoint archives, for which there is
+  no measured daily figure since the change.
+  Replace it by the measurement: the line `growth` of `storage-cleanup --measure` gives the rows and bytes each keep
+  table took per day of the last 14 days; set the threshold (`agent-platform.yaml`, refId C) to about twice the
+  measured daily sum.
+- When it fires: run `storage-cleanup --measure`, find the table of the `growth` line that took the day, then the cause
+  (a live table without its bound in `agent_hub_table_bytes`, or a class of section 3 that grows again).
 
 ## 6. Growth under E-66 and sizing the disk
 
@@ -202,6 +280,11 @@ Before deploying E-66:
 
 A restore from several export files keeps only the newest version of each row in its merge; the older versions are in
 the export as `row_history` rows and are restored with it.
+
+The classes of section 3 remove, with the owner's approval, rows of these keep tables that are no real data; they do
+not change the hub's own growth.
+Measure the real daily growth after a cleanup with the `growth` line of
+`storage-cleanup --measure` and keep the threshold of `agent-hub-database-growth` (section 5) in step with it.
 
 ## 7. The data volume
 

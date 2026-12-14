@@ -109,6 +109,13 @@
 # conversation, one small checkpoint, its audit rows - is far below that, so a
 # table without a working bound shows up here before the disk fills.
 #
+# agent-hub-database-growth (warning, 60m). The hub database grew by more than
+# 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
+# hours earlier: two samples, no state in the hub; task 01a2699c). Since rule
+# E-66 the keep tables grow by design; the expected rate and its basis are in
+# the runbook hub-storage.md, section 5 - a day above it is a table that lost
+# its bound or a class of rows that is no real data.
+#
 # agent-hub-data-volume-warning (warning, 10m) and agent-hub-data-volume-critical
 # (critical, 5m). The file system that holds the hub database is more than 80
 # (90) percent used: agent_hub_data_volume_used_ratio of agent_hub.prom, measured
@@ -728,6 +735,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [52428800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-database-growth
+        title: Agent hub database grows faster than expected
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 60m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub database grew by more than 2 GiB within 24 hours
+          description: >-
+            agent_hub_database_bytes is more than 2 GiB above its value of 24
+            hours earlier, for an hour. The expected growth and its basis are in
+            the runbook hub-storage.md, section 5: measure with agent-hub
+            storage-cleanup --measure (growth per archive and day) and look at
+            agent_hub_table_bytes.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2147483648] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
