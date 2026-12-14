@@ -117,7 +117,9 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_tail_and_the_vm_goes(world: Wor
     world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"}))
+        return await runs_for(vms).execute(
+            ctx({"cpus": 4, "kind": "unit", "command": "pytest -q", "cwd": "/workspace/repos/o/r"})
+        )
 
     result = world.run(body)
     assert result["state"] == "failed"
