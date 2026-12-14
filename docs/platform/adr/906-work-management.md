@@ -653,22 +653,34 @@ the contract changes `contracts/changes/WM-05.md`).
   It is unique per organization (the
   deferrable constraint `task_rank_unique`).
   The rank of a new task is a head (`hub.rank_head`): ten base-36 digits and `i`, the value being the moment of its
-  insert in microseconds since 1970, raised to one above its organization's last head where the clock has not passed
-  it.
-  The source is the organization's own row `hub.task_counter.rank_last`, which the trigger `task_rank_assign` reads and
-  writes for every writer and whatever the switch says (invariants 6 and 10) - the row of the task counter every insert
-  of a task locks already (`task_number`), so a create takes no lock it did not take before.
+  insert in microseconds since 1970 plus its organization's offset (`rank_offset`, 0 until the clock first falls
+  behind); where that does not pass the organization's last head (`rank_last`), the value is one above it and the
+  offset rises by the difference, so the heads after it follow the clock again from there.
+  The source is the organization's own row `hub.task_counter`, which the trigger `task_rank_assign` reads and writes
+  for every writer and whatever the switch says (invariants 6 and 10) - the row of the task counter every insert of a
+  task locks already (`task_number`), so a create takes no lock it did not take before.
   So a rank tells nothing a reader could not read (invariant 2, without an exception): not another organization's
   creates, since the source is the organization's own, and not the creates of a workgroup the reader cannot read,
-  since a head is a time and never a count - two tasks of a reader tell when they were created, as their rows do.
+  since the difference of two heads is the time between their inserts and never a count of the creates between them -
+  also when the source stands ahead of the clock (a restore onto a clock that is behind, an explicit head ahead of the
+  clock written from outside, a clock stepped back; no route of the hub reaches that state by itself): only the first
+  create after such a jump takes the value one above the last head, and every later one follows the clock plus the
+  raised offset.
+  A difference of exactly one tells that no create took a head in between - as two creates in the same microsecond
+  do, and far less than `#<number>`, the organization's task number every reader of a task sees, tells already (the
+  numbering of invariant 2's first exception).
   The row is exported and restored with the organization; a head written from outside - a restore, a statement with
   an explicit rank - raises the source to it in the same trigger (`hub.rank_value`), so after a restore the next create
   and a move to the end are answered as before and the new task stands last.
   A create that still meets a stored head (a writer that bypassed the trigger) is `409 conflict` (`rank`) and may be
-  sent again; from the last head on (the year 2085, also for a stored source at the type's maximum) a create is `409
-  conflict` (`rank`), never a failure.
-  The migration gave every existing task the head of its `created_at` the same way and set each organization's source
-  to its highest head.
+  sent again.
+  A rank of another form written from outside above every head (a statement, not a route: a move never takes a rank at
+  or above the next head) stays above every later create, as any order a statement writes stands; the hub's routes
+  never write one.
+  From the last head on (the year 2085 less the offset, also for a stored source at the type's maximum) a create is
+  `409 conflict` (`rank`), never a failure.
+  The migration gave every existing task the head of its `created_at`, raised to one above the previous one of its
+  organization where that is not later, and set each organization's source to its highest head (offset 0).
   The rule of the order beside creates in flight: every head (of any value, whether a task holds it, holds it in a
   transaction not committed yet, or nobody does) is a fixed boundary no move and no spread crosses.
   A moved task takes the midpoint of its gap below the next head above the gap's lower end
@@ -704,7 +716,9 @@ the contract changes `contracts/changes/WM-05.md`).
   A gap whose midpoint would pass 40 characters is widened: up to 1600 neighbours from the next task above the gap
   upwards - where the band up to the next head has no room, from the gap's lower end downwards - are shifted by the one
   distance until the first of them with room behind it, in the same transaction, their order kept, and the moved tasks
-  take their ranks in the widened gap; each neighbour whose rank changes gets an audit row `task.rank` (`cause`
+  take their ranks in the widened gap - the midpoints, or where a midpoint is a prefix of the rank above it and leaves
+  no room for the next, the shortest rank of each of equal parts of the gap (`agent_hub.boards.rank.place`), so a move
+  of several tasks fits whenever the gap holds as many ranks and `409 conflict` (`rank`) means no room; each neighbour whose rank changes gets an audit row `task.rank` (`cause`
   `spread`) and its frame (invariant 5).
   This
   changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the

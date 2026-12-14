@@ -38,10 +38,13 @@ distance between two ranks tells a reader how many tasks they cannot read stand 
 neighbour whose rank changes - also one the caller cannot read or write: an integrity change of the order, like the
 container rule of invariant 1 - gets an audit row `task.rank` with `cause` `spread` under the actor of the request and
 its frame; the answer names none of them (invariant 2). The uniqueness of the ranks is checked at the commit for such a
-transaction (`SET CONSTRAINTS ... DEFERRED`), because the ranks change in more than one statement. A run that finds no
-room within `SPREAD_MAX` neighbours on either side - an organization would need thousands of moves into one gap - is
-`409 conflict` with `detail.reason` `rank`, and nothing is moved; a deadlock with a write that holds a neighbour's row
-and waits for a row this move holds is answered the same way.
+transaction (`SET CONSTRAINTS ... DEFERRED`), because the ranks change in more than one statement. Moves into one
+place need a spread after about 150 of them (the midpoints grow by a digit about every five moves) and then about every
+80 (the shift opens 16 digits); a move of several tasks into a gap that holds as many ranks always fits (`fill`). A
+spread is refused only when `SPREAD_MAX` neighbours on each side of the gap stand packed, each closer than the shift to
+the next - more than 1600 distinct tasks moved into the same place on each side -: then the move is `409 conflict` with
+`detail.reason` `rank`, and nothing is moved; a deadlock with a write that holds a neighbour's row and waits for a row
+this move holds is answered the same way.
 """
 
 from __future__ import annotations
@@ -184,8 +187,14 @@ def gap(
 
 def fill(low: str, high: str, count: int) -> list[str]:
     """`count` ranks in ascending order inside the gap (`high` already limited, `rank.limit`): the even spread of its
-    midpoints (`agent_hub.boards.rank`); none of the form of a new task's rank (`rank.clear`)."""
-    return rank.clear(rank.spread(low, high, count), high)
+    midpoints (`agent_hub.boards.rank`); none of the form of a new task's rank (`rank.clear`). Where a midpoint is a
+    prefix of the rank above it and leaves the next ones no room within `rank.MAX`, the ranks of `rank.place`: then
+    they fit whenever the gap holds `count` ranks at all (`rank.room`), and a plan that does not fit means no room."""
+    found = rank.clear(rank.spread(low, high, count), high)
+    if _fits(found):
+        return found
+    placed = rank.place(low, high, count)
+    return found if placed is None else placed
 
 
 def _taken(

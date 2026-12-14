@@ -369,9 +369,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("rank", T),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
-    # ... and the last head of its tasks, the source of the rank of a new task (ADR-906 section 3, migration
-    # 20261214072649_boards)
-    "task_counter": [("org_id", U), ("last", BI), ("rank_last", BI)],
+    # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
+    # task (ADR-906 section 3, migration 20261214072649_boards)
+    "task_counter": [("org_id", U), ("last", BI), ("rank_last", BI), ("rank_offset", BI)],
     # the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)
     "task_combination": [
         ("task_id", U),

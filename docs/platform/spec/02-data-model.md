@@ -745,8 +745,9 @@ digits, never ending in `0`), the deferrable unique constraint `task_rank_unique
 INITIALLY IMMEDIATE (checked at the end of every statement; a transaction that changes ranks in more than one statement
 defers it to its commit), and the indexes `task_topic_rank` (`topic_id`, `rank`) WHERE `topic_id` IS NOT NULL and
 `task_wg_rank` (`wg_id`, `rank`).
-`task_counter` gains `rank_last` bigint NULL: the last head of the organization's tasks, the one source of the rank of
-its new tasks (exported and restored with the organization).
+`task_counter` gains `rank_last` bigint NULL, the last head of the organization's tasks, and `rank_offset` bigint NOT
+NULL DEFAULT 0, how far its heads run ahead of the clock: together the one source of the rank of its new tasks
+(exported and restored with the organization).
 A head is ten base-36 digits and `i` (`hub.rank_head(n)`); its value is a moment in microseconds since 1970.
 The migration gives every existing task of an organization, by `created_at`, then `id`, the head of its `created_at`,
 raised to one above the previous task's head where that is not later; the column is added NULL, filled, then set NOT
@@ -757,13 +758,16 @@ The functions `hub.rank_head(bigint)` (from 36^10 on it refuses with the constra
 `agent_hub.workflows.store.final_status`, written as a board's map writes it) are EXECUTE for the writer.
 
 The trigger `task_rank_assign` (BEFORE INSERT OR UPDATE OF `rank`) gives every task inserted without a rank the head of
-the database's clock at its insert, raised to one above its organization's `rank_last`, and stores it there - on the
-counter row `task_number` (which fires first) locks for every insert already, so it takes no other lock and reads no
-other task, whoever inserts and whatever the feature switch says; from the last head on, and for a `rank_last` at the
-type's maximum, it refuses with `task_rank_exhausted`.
+the database's clock at its insert plus `rank_offset`; where that does not pass `rank_last`, one above it, raising
+`rank_offset` by the difference; it stores both - on the counter row `task_number` (which fires first) locks for every
+insert already, so it takes no other lock and reads no other task, whoever inserts and whatever the feature switch says;
+from the last head on, and for a `rank_last` at the type's maximum, it refuses with `task_rank_exhausted`.
 A head written explicitly - on insert (a restore) or on update - raises `rank_last` to it, so the next new task stands
 after it.
-No rank depends on another organization, and a head is a time, never a count (ADR-906 §12 invariant 2).
+No rank depends on another organization, and the difference of two heads is the time between their inserts, never a
+count of creates - also while the source stands ahead of the clock, which only an outside writer or a clock behind
+brings about (ADR-906 §3 and §12 invariant 2).
+A rank of another form written by a statement above every head stays above every later create; no route writes one.
 A move never takes a rank at or above the next head above its gap, and a spread never shifts a task across one
 (`agent_hub.boards.rank.limit`, `floor`, `ceiling`); a spread shifts every rank of its run by the one distance
 `agent_hub.boards.rank.SHIFT`, so no distance between two ranks counts the tasks between them.

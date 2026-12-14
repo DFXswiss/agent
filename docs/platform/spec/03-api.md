@@ -2202,8 +2202,11 @@ Reading needs org:member, configuring org:admin
 `task_row.rank` (while the feature is on) is the task's position in the one order of its organization:
 base-36 digits compared byte by byte, at most 40 characters, never ending in `0`.
 Every task has one from its insert
-on (the trigger `task_rank_assign`): a new task's rank is a head, ten base-36 digits and `i`, the moment of its insert in microseconds since 1970, raised to one above its organization's last head where the clock has not passed it (`hub.task_counter.rank_last`, the organization's own source, exported and restored with it); the existing tasks were ranked by their creation the same way.
-A rank tells nothing of another organization and, being a time and never a count, nothing of the creates of a workgroup the reader cannot read (ADR-906 §12, invariant 2).
+on (the trigger `task_rank_assign`): a new task's rank is a head, ten base-36 digits and `i`, the moment of its insert in microseconds since 1970 plus its organization's offset,
+and where that does not pass its organization's last head one above it, the offset rising by the difference (`hub.task_counter.rank_last` and `rank_offset`, the
+organization's own source, exported and restored with it); the existing tasks were ranked by their creation.
+A rank tells nothing of another organization, and the difference of two ranks of new tasks is the time between their inserts and never a count, so nothing of the creates of a workgroup the reader cannot read (ADR-906 §12, invariant 2).
+That holds also when the source stands ahead of the clock, after a restore onto a clock behind or an explicit head written from outside; no route brings that about.
 A head written from outside the hub's moves - a restore, a statement with an explicit rank - raises the organization's source in the same trigger, so after a restore the next create and a move to the end are answered as before and the new task stands last.
 From the last head on (the year 2085, also for a source at the type's maximum), and when a create's head is held already by a task a writer stored bypassing the trigger, `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
 Every head is a fixed boundary: a move takes its rank right after its lower neighbour and below the next head above it, and a spread shifts only moved tasks between two neighbouring heads.
@@ -2217,7 +2220,9 @@ A task already in that place keeps its rank.
 When the
 midpoint of a gap would be longer than 40 characters the hub shifts up to 1600 neighbours above the gap upwards (where
 the band up to the next head has no room, from the gap's lower end downwards) by one fixed distance until the first
-with room behind it, in the same transaction, keeping their order; each neighbour whose rank changes - also one the
+with room behind it, in the same transaction, keeping their order, and the moved tasks take ranks in the widened gap
+(the shortest rank of each of equal parts where the midpoints do not fit), so a move of several tasks fits whenever
+the gap holds as many ranks; each neighbour whose rank changes - also one the
 caller cannot read - gets an audit row `task.rank` (`cause` `spread`) and its frame, and the answer names none.
 A gap
 without room, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names

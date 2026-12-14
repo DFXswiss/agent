@@ -203,6 +203,35 @@ def test_a_create_after_an_explicit_high_head_stands_after_it(desk: Desk, update
     assert rank_of(desk, task) == rank.head(FUTURE + 1) > rank_of(desk, written)
 
 
+def _ahead_of_the_clock_counts_nothing(desk: Desk) -> None:
+    """The source stands ahead of the clock (an explicit head of 2065, as after a restore onto a clock behind or a
+    clock stepped back): the first create takes one above it, and the heads after it follow the clock again - a reader
+    of the first workgroup sees between their two tasks the time between the two inserts, not the six creates (five of
+    them in a workgroup the reader cannot read) that took the heads between."""
+    hidden = second_wg(desk)
+    _explicit(desk, rank.head(FUTURE), update=False)
+    assert rank_of(desk, capture(desk)) == rank.head(FUTURE + 1)
+    first = _timed(desk, lambda: capture(desk))
+    for _ in range(5):
+        capture(desk, actor=desk.scene.admin, wg=hidden)
+    second = _timed(desk, lambda: capture(desk))
+    values = [rank.number(rank_of(desk, task)) for task, _before, _after in (first, second)]
+    assert values[0] is not None
+    assert values[1] is not None
+    distance = values[1] - values[0]
+    assert second[1] - first[2] <= distance <= second[2] - first[1], (distance, first, second)
+    assert values[0] > FUTURE + 1
+
+
+def test_heads_ahead_of_the_clock_follow_the_clock_and_count_nothing(desk: Desk) -> None:
+    _ahead_of_the_clock_counts_nothing(desk)
+
+
+@switched_off
+def test_switched_off_heads_ahead_of_the_clock_follow_the_clock(desk: Desk) -> None:
+    _ahead_of_the_clock_counts_nothing(desk)
+
+
 @switched_off
 def test_switched_off_a_create_after_an_explicit_high_head_stands_after_it(desk: Desk) -> None:
     written = _explicit(desk, rank.head(FUTURE), update=False)

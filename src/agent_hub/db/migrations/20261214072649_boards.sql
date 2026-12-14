@@ -9,11 +9,13 @@
 -- `task.rank` is the position of a task in the one order of its organization (`agent_hub.boards.rank`): unique per
 -- organization, compared byte by byte (collation "C"), at most 40 characters and never ending in `0`, so a rank
 -- between any two always exists. A new task's rank is a head (`hub.rank_head`): the moment of its insert in
--- microseconds since 1970 as ten base-36 digits and `i`, raised to one above its organization's last head where the
--- clock has not passed it. The source is the organization's own row `hub.task_counter.rank_last` - no rank tells of
--- another organization, and a head is a time, never a count of the tasks of other workgroups (ADR-906 section 12,
--- invariant 2). The migration gives every existing task the head of its `created_at` the same way and sets each
--- organization's source to its highest head. From then on the trigger `task_rank_assign` ranks every new task, whoever
+-- microseconds since 1970 plus its organization's offset (`rank_offset`), as ten base-36 digits and `i`; where that
+-- does not pass the organization's last head (`rank_last`), one above it, and the offset rises by the difference, so
+-- the next heads follow the clock again. The source is the organization's own row `hub.task_counter` - no rank tells
+-- of another organization, and the difference of two heads is the time between their inserts (one microsecond at
+-- least), never a count of the tasks of other workgroups (ADR-906 section 12, invariant 2). The migration gives every
+-- existing task the head of its `created_at`, raised to one above the previous one of its organization where that is
+-- not later, and sets each organization's source to its highest head. From then on the trigger `task_rank_assign` ranks every new task, whoever
 -- inserts it - this release, the previous hub code during a rollout and after a rollback - and whatever the feature
 -- switch says (invariants 6 and 10), on the counter row the insert holds already (`task_number`, which fires first); a
 -- head written from outside - a restore, an explicit rank - raises the source to it. A move takes the organization's
@@ -91,6 +93,10 @@ GRANT EXECUTE ON FUNCTION hub.rank_value(text) TO {writer};
 -- the last head of each organization, on the row of its task counter: the one source of the ranks of its new tasks,
 -- exported and restored with the organization (`agent_hub.backup`)
 ALTER TABLE hub.task_counter ADD COLUMN rank_last bigint NULL;
+-- how far the organization's heads run ahead of the clock (microseconds): raised when the clock has not passed the last
+-- head (a restore onto a clock behind, an explicit head ahead of it, a clock stepped back), so the next heads follow the
+-- clock again from there and their differences stay times, never counts of creates
+ALTER TABLE hub.task_counter ADD COLUMN rank_offset bigint NOT NULL DEFAULT 0;
 
 ALTER TABLE hub.task ADD COLUMN rank text COLLATE "C" NULL;
 -- every existing task its head: the moment of its creation in microseconds, raised to one above the previous task of
@@ -117,23 +123,31 @@ CREATE INDEX task_wg_rank ON hub.task (wg_id, rank);
 CREATE FUNCTION hub.task_rank_assign() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   prior bigint;
+  ahead bigint;
+  moment bigint;
   head bigint;
 BEGIN
   IF TG_OP = 'INSERT' AND NEW.rank IS NULL THEN
-    -- the head of the moment of the insert, one above the organization's last where the clock has not passed it, read
-    -- and written on the row of its task counter, which `task_number` (it fires first) holds already for every insert
-    -- of the hub; no other lock, no read of other tasks. A move never takes a head and never a rank at or above the next
+    -- the head of the moment of the insert plus the organization's offset; where that does not pass the organization's
+    -- last head, one above it, and the offset rises so that the next heads follow the clock from there. Read and
+    -- written on the row of its task counter, which `task_number` (it fires first) holds already for every insert of
+    -- the hub; no other lock, no read of other tasks. A move never takes a head and never a rank at or above the next
     -- head above its gap (`agent_hub.boards.rank.limit`), so the new task stands after every task that stood before it
     -- when it took its value.
     -- (a task inserted with its own number has no counter row yet: one is made with that number as the last)
     INSERT INTO hub.task_counter (org_id, last) VALUES (NEW.org_id, greatest(coalesce(NEW.number, 1), 1))
       ON CONFLICT (org_id) DO NOTHING;
-    SELECT rank_last INTO prior FROM hub.task_counter WHERE org_id = NEW.org_id FOR UPDATE;
+    SELECT rank_last, rank_offset INTO prior, ahead FROM hub.task_counter WHERE org_id = NEW.org_id FOR UPDATE;
     IF prior >= 3656158440062975 THEN
       RAISE EXCEPTION 'no rank left for a new task' USING ERRCODE = 'check_violation', CONSTRAINT = 'task_rank_exhausted';
     END IF;
-    head := greatest(coalesce(prior + 1, 0), floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint);
-    UPDATE hub.task_counter SET rank_last = head WHERE org_id = NEW.org_id;
+    moment := floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint;
+    head := moment + ahead;
+    IF head <= prior THEN
+      head := prior + 1;
+      ahead := head - moment;
+    END IF;
+    UPDATE hub.task_counter SET rank_last = head, rank_offset = ahead WHERE org_id = NEW.org_id;
     NEW.rank := hub.rank_head(head);
   ELSE
     -- a head written from outside (a restore, an explicit rank): the organization's last head rises to it, so the next

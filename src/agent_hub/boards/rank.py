@@ -149,6 +149,59 @@ def spread(low: str, high: str | None, count: int) -> list[str]:
     return [*spread(low, middle, left), middle, *spread(middle, high, count - 1 - left)]
 
 
+_HEAD_UNIT = int(BASE ** (MAX - HEAD_DIGITS))
+_HEAD_OFFSET = DIGITS.index(SUFFIX) * int(BASE ** (MAX - HEAD_DIGITS - 1))
+"""A head's `value` is its number times `_HEAD_UNIT` plus `_HEAD_OFFSET` (the digit `i` after the ten digits)."""
+
+
+def _heads_between(above: int, below: int) -> int:
+    """The number of heads whose `value` lies strictly between `above` and `below`."""
+    first = max((above - _HEAD_OFFSET) // _HEAD_UNIT + 1, 0)
+    last = min(-(-(below - _HEAD_OFFSET) // _HEAD_UNIT) - 1, HEADS - 1)
+    return max(last - first + 1, 0)
+
+
+def room(low: str, high: str) -> int:
+    """The number of ranks strictly between `low` and `high` (`low < high`) that are no head: every value of `MAX`
+    digits is exactly one rank (`text`), so it is the values between them less the heads among them."""
+    above, below = value(low), value(high)
+    return max(below - above - 1, 0) - _heads_between(above, below)
+
+
+def place(low: str, high: str, count: int) -> list[str] | None:
+    """`count` ranks strictly between `low` and `high`, ascending, at most `MAX` long and none a head - or None exactly
+    when there are fewer than `count` such ranks (`room`). The gap is cut into `count + 1` equal parts by value; rank
+    `i` is the shortest rank from the start of part `i + 1` up to the start of the next, so the ranks are as short as
+    the gap allows and depend on nothing but `low`, `high` and `count`. Where the midpoints of `spread` take a prefix
+    of `high` that leaves no room above it, this still finds every rank there is; where a part holds only a head, the
+    ranks are the first `count` ranks above `low`."""
+    if room(low, high) < count:
+        return None
+    above, below = value(low), value(high)
+    starts = [above + (index + 1) * (below - above) // (count + 1) for index in range(count)] + [below]
+    found = [_shortest(starts[index], starts[index + 1]) for index in range(count)]
+    if all(found):
+        return [str(rank) for rank in found]
+    first: list[str] = []
+    candidate = above
+    while len(first) < count:
+        candidate += 1
+        if not insert_form(text(candidate)):
+            first.append(text(candidate))
+    return first
+
+
+def _shortest(start: int, end: int) -> str | None:
+    """The shortest rank that is no head with a value from `start` (> 0) up to `end` (excluded), None when the values
+    between are all heads (at most one: heads lie `_HEAD_UNIT` apart)."""
+    for length in range(1, MAX + 1):
+        unit = BASE ** (MAX - length)
+        found = -(-start // unit) * unit
+        if found < end and not insert_form(text(found)):
+            return text(found)
+    return text(start + 1) if start + 1 < end else None
+
+
 def value(rank: str) -> int:
     """`rank` as a number of `MAX` base-36 digits (zeros appended; "" is 0): ranks compare as these numbers do."""
     return int(rank.ljust(MAX, "0"), BASE)
