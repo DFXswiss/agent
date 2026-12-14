@@ -971,6 +971,8 @@ class AppGitHub:
             ]
             if not posted:
                 return False
+            # the newest of them by GitHub's `created_at`: a fact of the record read, no choice (`not-decisions.json`
+            # `format`, as `queries.refetch.latest_name`)
             review_at, comment_id = max(posted, key=lambda pair: pair[0])
             if draft:
                 events = await client.items(f"/repos/{repository.repo}/issues/{number}/events", max_pages=COMMENT_PAGES)

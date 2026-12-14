@@ -146,6 +146,7 @@
       "UNJUDGED_KEEP_S": "transport"
     },
     "agent_runner.ci.github": {
+      "AppGitHub.gate_due.read": "format",
       "GATE_RUN_CREATED_S": "transport"
     },
     "agent_runner.ci.link": {
