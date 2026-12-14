@@ -115,6 +115,12 @@ function Section({ wg, writer }: SectionProps) {
   const current = booking?.holders.find((item) => item.unassignedAt === null) ?? null;
   const held = current === null ? undefined : view?.agents.find((item) => item.sessionId === current.sessionId);
   const takers = view?.agents.filter((item) => item.takesMac) ?? [];
+  const others = takers.filter((item) => item.sessionId !== current?.sessionId);
+  // A choice counts only while its agent is still in the hub's current list: after a refresh dropped it, the form shows
+  // and sends the first agent (booking) or no agent (move), never the session that left the list.
+  const listed = (list: readonly MacAgent[], chosen: string) => list.some((item) => item.sessionId === chosen);
+  const bookAgent = listed(takers, agent) ? agent : (takers[0]?.sessionId ?? '');
+  const moveAgent = listed(others, holder) ? holder : '';
   const wanted = Number(hours === '' ? view?.hours.minimum : hours);
   const hoursValid =
     view !== null && Number.isInteger(wanted) && wanted >= view.hours.minimum && wanted <= view.hours.maximum;
@@ -150,8 +156,7 @@ function Section({ wg, writer }: SectionProps) {
               className="flex flex-col gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
-                const chosen = agent === '' ? takers[0]?.sessionId : agent;
-                if (chosen !== undefined && hoursValid) void act(() => bookMac(app.tasks, wg, chosen, wanted));
+                if (bookAgent !== '' && hoursValid) void act(() => bookMac(app.tasks, wg, bookAgent, wanted));
               }}
             >
               <label htmlFor={`${id}-agent`} className="font-medium">
@@ -160,7 +165,7 @@ function Section({ wg, writer }: SectionProps) {
               <select
                 id={`${id}-agent`}
                 className={FIELD}
-                value={agent === '' ? takers[0]?.sessionId : agent}
+                value={bookAgent}
                 disabled={busy}
                 onChange={(event) => setAgent(event.target.value)}
                 data-testid="wg-settings.mac.book.agent"
@@ -246,19 +251,17 @@ function Section({ wg, writer }: SectionProps) {
               <select
                 id={`${id}-holder`}
                 className={FIELD}
-                value={holder}
+                value={moveAgent}
                 disabled={busy}
                 onChange={(event) => setHolder(event.target.value)}
                 data-testid="wg-settings.mac.assign.agent"
               >
                 <option value="">{t('wg-settings.mac.assign.choose')}</option>
-                {view.agents
-                  .filter((item) => item.takesMac && item.sessionId !== current?.sessionId)
-                  .map((item) => (
-                    <option key={item.sessionId} value={item.sessionId}>
-                      {name(item)}
-                    </option>
-                  ))}
+                {others.map((item) => (
+                  <option key={item.sessionId} value={item.sessionId}>
+                    {name(item)}
+                  </option>
+                ))}
               </select>
               <ActionGroup
                 testId="wg-settings.mac.actions"
@@ -266,11 +269,11 @@ function Section({ wg, writer }: SectionProps) {
                 primary={{
                   id: 'assign',
                   label: t('wg-settings.mac.assign'),
-                  disabled: busy || holder === '',
+                  disabled: busy || moveAgent === '',
                   testId: 'wg-settings.mac.assign',
                   onSelect: () =>
                     void act(async () => {
-                      const found = await assignMac(app.tasks, wg, booking.bookingId, holder);
+                      const found = await assignMac(app.tasks, wg, booking.bookingId, moveAgent);
                       setHolder('');
                       return found;
                     }),

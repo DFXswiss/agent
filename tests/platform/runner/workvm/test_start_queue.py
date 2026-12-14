@@ -106,7 +106,7 @@ def test_a_start_is_not_held_by_blocking_calls_in_the_default_pool(world: World)
         while not started.is_set():  # the only thread of the default pool is taken before the request
             await asyncio.sleep(0.01)
         try:
-            created = await asyncio.wait_for(vms.request(of(TASK), {}), 10)
+            created = await asyncio.wait_for(vms.request(of(TASK), {"cpus": 4}), 10)
         finally:
             release.set()
             await held

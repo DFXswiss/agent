@@ -20,10 +20,11 @@ longer holds.
   of the workgroup (assigned to it directly or through the organization, an active member of the org,
   `device.state = active`, named in no central certificate): else `403 placement_forbidden`. A device a central
   certificate names (`hub.central_certificate`, any row; rule E-62, ADR-538 section 1) is no candidate, as for the
-  scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM. While the switch `vm_classes` is on, a
-  device of class M5 is no candidate of a workgroup of another organization than its own, nor a device whose class does
-  not offer the workgroup's session VM size or that has no class (`load.class_allows`, ADR-1085 D15):
-  `403 placement_forbidden`, whoever chooses it. A device a platform operator closed
+  scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM. A device whose class does not offer
+  the workgroup's session VM size, or that has no class, is never a candidate (`load.SIZE_ALLOWS`, whatever the
+  switch); while the switch `vm_classes` is on, a device of class M5 is moreover no candidate of a workgroup of another
+  organization than its own (`load.class_allows`, ADR-1085 D15): `403 placement_forbidden`, whoever chooses it. A
+  device a platform operator closed
   for new sessions (`device.placement_paused_at`, ADR-075 addendum 11) cannot be chosen: `409 placement_invalid` with
   the pointer of `device_id`. A chosen VM must be a live VM (`hub.vm`, state not `deleted`) of that workgroup on that
   device: else `409 placement_invalid` with the pointer of `vm_id`.
@@ -35,9 +36,10 @@ longer holds.
 - `vm_per_task` (ADR-112): the workgroup is a test workgroup - every task runs in a fresh VM of its own, which the
   device state marks per session (`vm_dedicated`, `sessions.device_state`); set with the same `PUT` (optional
   `vm_per_task`, `hub.wg_vm_policy`), so the workgroup's answer to "where do its tasks run" stays in one place.
-- `session_vm_cpus` (13-work-vm.md section 2): the size of the workgroup's session VM in packages of 1 core and 2 GiB,
-  set with the same `PUT` by an admin of the workgroup's organization (optional `session_vm_cpus`, `hub.wg`,
-  `agent_hub.workgroups.session_vm`) and named in the audit row `wg.placement`.
+- `session_vm_cpus` (13-work-vm.md section 2): the size of the workgroup's session VM in cores, a size of a class table
+  (`agent_hub.vm_size`, ADR-1085) with the RAM and disk of the row of the device's class, set with the same `PUT` by
+  an admin of the workgroup's organization (optional `session_vm_cpus`, `hub.wg`, `agent_hub.workgroups.session_vm`)
+  and named in the audit row `wg.placement`.
 """
 
 from __future__ import annotations

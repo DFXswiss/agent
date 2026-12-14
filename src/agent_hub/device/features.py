@@ -102,6 +102,11 @@ of its profile - `withheld_tools`, `brief` and `children_at_hub` of `contracts/c
 `child_profile` only for such a device (`agent_hub.profiles.device_state.device_json`): the parser of an older runner
 refuses unknown fields of a profile.
 
+`vm.cpus` (ADR-1085): the runner reads `child_vm_cpus` of the registration answer of `subagent.request`, the size of a
+new VM of the child before the next device state lists it, and starts no VM of a size the hub did not name. The hub
+answers the field only to such a device (`agent_hub.operations.register`): the parser of an older runner refuses
+unknown fields of that answer.
+
 `agent.codex-app-server` and `agent.antigravity-cli` (ADR-1027 section 6): the device runs the agent program in its
 guests - announced only with an attested golden that contains the program. The hub places a session of a task pinned
 to such a program only on a device that announced the program's feature, on every path that places one
@@ -164,11 +169,14 @@ MAC_BOOKING = "mac.booking"
 """The runner carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106): the hub answers the order
 only to such a device, whose parser takes the field."""
+VM_CPUS = "vm.cpus"
+"""The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
+field only to such a device, whose parser takes it."""
 MAX_FEATURES = 40
-"""Room for every token a runner announces (at most 38 since `mac.booking`, ADR-1106, `profile.tools`, ADR-1012,
-`agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 28 of
-`agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912, `profile.tools` and
-`mac.booking`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
+"""Room for every token a runner announces (at most 39 since `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
+`profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3:
+the 29 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912, `profile.tools`,
+`mac.booking` and `vm.cpus`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
 `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
 `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces and the two runtime features of an
 attested golden) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a

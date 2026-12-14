@@ -42,6 +42,7 @@ import {
   putMessages,
   type ReaderFigures,
   removeMessage,
+  showLatest,
 } from '../store/slices/community';
 import type { Store } from '../store/store';
 import { selectDirectory } from '../tasks/directory';
@@ -583,10 +584,12 @@ export class Community {
     }
   }
 
+  /**
+   * The rows of a page checked and opened side by side (a page waits for its slowest row, not for the sum of them): an
+   * author's key is pinned on first sight, so two rows of one author pin the same key.
+   */
   async #ingest(page: Page): Promise<CommunityMessage[]> {
-    const out: CommunityMessage[] = [];
-    for (const row of page.rows) out.push(await this.#read(row, page.authors.get(row.author)));
-    return out;
+    return Promise.all(page.rows.map((row) => this.#read(row, page.authors.get(row.author))));
   }
 
   async #openPending(): Promise<void> {
@@ -619,10 +622,35 @@ export class Community {
 
   /** Pulls every message after the newest one known (one pull at a time). */
   pullNew(): Promise<void> {
-    return this.#pulling(() => {
-      const state = this.#state;
-      return Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
-    });
+    return this.#pulling(() => this.#newest());
+  }
+
+  /**
+   * The read of a visit of the screen (06-web.md section 12.2a): the newest page again, as the start reads it, with the
+   * removals, actions and figures the hub holds now. The shown window becomes that page and what is newer than it; the
+   * older pages loaded before are dropped ("Load older messages" reads them again), so a visit reads one page however
+   * far the reader went back. One read at a time, like the pulls.
+   */
+  readLatest(): Promise<void> {
+    this.#pull = this.#pull.catch(() => undefined).then(() => this.#readLatest());
+    return this.#pull;
+  }
+
+  async #readLatest(): Promise<void> {
+    const page = parsePage(await this.#call('GET', `/v1/community/messages?limit=${PAGE}`));
+    const messages = await this.#ingest(page);
+    if (!this.#current) return;
+    // rows of the dropped pages that wait for the key are dropped with them (`#openPending` would show them again)
+    const oldest = Math.min(...page.rows.map((row) => row.seq));
+    for (const seq of [...this.#pending.keys()]) if (seq < oldest) this.#pending.delete(seq);
+    showLatest(this.#store, messages, { loaded: true, older: page.nextBefore !== null });
+    this.#figures(page.figures);
+  }
+
+  /** The `seq` after which new messages start: the newest one known, before the first page the hub's head. */
+  #newest(): number {
+    const state = this.#state;
+    return Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
   }
 
   /**

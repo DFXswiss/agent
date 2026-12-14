@@ -266,7 +266,7 @@ def test_a_dedicated_mac_costs_its_minimum_hours_once(bill: Bill, assigned_ago: 
     session = _scene(bill, document)
     now = bill.hub.clock()
     request = _mac_request(bill, session, now - assigned_ago)
-    mac = {"vm_kind": "mac", "vm_id": "mac-0a1b2c3d", "size": "mac"}
+    mac: dict[str, Any] = {"vm_kind": "mac", "vm_id": "mac-0a1b2c3d", "size": "mac"}
     assert bill.runtime(session, HOUR_MS, **mac) == ("ok", None)
     assert bill.runtime(session, 1000, **mac) == ("ok", None)  # a later item never books the minimum again
     charges = bill.charges()

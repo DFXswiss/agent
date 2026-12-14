@@ -10,7 +10,9 @@ Migrations `0100_github_webhooks` and `0102_github_delivery_sealed`.
 - `record`: stores a verified delivery once (`seq` one above the highest under `LOCK`, so commit order is `seq` order);
   a known delivery ID is a replay (`False`). Its routed fields are kept only sealed for the platform key
   (`sealed_fields`); the hub stores no repository, commit or pull request in the clear (04-crypto.md section 7).
-- `count`: counts a received delivery per UTC day and event, a refused one per UTC day and reason.
+- `count`: counts a received delivery per UTC day and event, a refused one per UTC day and reason, and a stored one
+  whose hand-off to the pull reader failed (`HANDOFF_FAILED`, `agent_hub.pulls.handoff`) per UTC day and event
+  (migration `20261214184152_handoff_failed_count`).
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
 - `hooks`: the list for an operator (never the secret).
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
@@ -42,6 +44,8 @@ MAX_LISTED = 100
 LAG_WINDOW_S = 3600
 """The deliveries whose lag the textfile measures: those received in the last hour."""
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.github_delivery'))"
+HANDOFF_FAILED = "handoff_failed"
+"""The outcome of a stored delivery whose hand-off to the pull reader failed; its reason is the event."""
 
 
 @dataclass(frozen=True)
@@ -133,7 +137,8 @@ def record(connection: Any, delivery_id: str, hook: UUID, found: Delivery, now: 
 
 
 def count(connection: Any, outcome: str, reason: str, now: datetime) -> None:
-    """Count one delivery for the UTC day of `now`: `received` by its event, `refused` by the reason."""
+    """Count one delivery for the UTC day of `now`: `received` by its event, `refused` by the reason, `HANDOFF_FAILED`
+    by its event."""
     connection.execute(
         "INSERT INTO hub.github_delivery_count (day, outcome, reason, count) VALUES (%s, %s, %s, 1)"
         " ON CONFLICT (day, outcome, reason) DO UPDATE SET count = hub.github_delivery_count.count + 1",
@@ -219,15 +224,16 @@ def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:
 
 @dataclass(frozen=True)
 class Measure:
-    """The textfile's figures (`agent_hub.storage.textfile`): deliveries by event, refusals by reason (all time), and
-    the lag of the last `LAG_WINDOW_S` (seconds from the time the payload names to the receipt; the largest and the
-    sum and count, so a rate gives the mean)."""
+    """The textfile's figures (`agent_hub.storage.textfile`): deliveries by event, refusals by reason (all time), the
+    lag of the last `LAG_WINDOW_S` (seconds from the time the payload names to the receipt; the largest and the sum and
+    count, so a rate gives the mean) and the failed hand-offs to the pull reader by event (all time)."""
 
     received: tuple[tuple[str, int], ...]
     refused: tuple[tuple[str, int], ...]
     lag_max: float
     lag_sum: float
     lag_count: int
+    handoff_failed: tuple[tuple[str, int], ...] = ()
 
 
 def measure(connection: Any, now: datetime) -> Measure:
@@ -237,6 +243,7 @@ def measure(connection: Any, now: datetime) -> Measure:
     ).fetchall()
     received = [(reason, total) for outcome, reason, total in counted if outcome == "received"]
     refusals = [(reason, total) for outcome, reason, total in counted if outcome == "refused"]
+    failed = [(reason, total) for outcome, reason, total in counted if outcome == HANDOFF_FAILED]
     lag = connection.execute(
         "SELECT COALESCE(max(x), 0), COALESCE(sum(x), 0), count(x) FROM (SELECT GREATEST(EXTRACT(EPOCH FROM"
         " (received_at - sent_at)), 0) AS x FROM hub.github_delivery WHERE sent_at IS NOT NULL AND received_at > %s) l",
@@ -248,4 +255,5 @@ def measure(connection: Any, now: datetime) -> Measure:
         float(lag[0]),
         float(lag[1]),
         int(lag[2]),
+        tuple((str(event), int(count)) for event, count in failed),
     )
