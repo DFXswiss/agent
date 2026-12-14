@@ -5,11 +5,13 @@ On 2026-12-14 the statement of `main_sessions` read every audit row of every mai
 `audit_session`, then the table) to find the few refusals, and every transition of each session from the table: with
 millions of audit rows a request of a device's state took seconds and eight of them held the hub's whole pool. The
 checks around the routing had the same shape: whether a person stopped or interrupted a session (`session.control`),
-whether a move was audited (`task.moved`), whether the queue rule asked for a release (`task.queue_wait`), whether a
-pull request outcome was recorded (`pr.outcome`). These tests hold, on tables with many audit rows and many turns per
-session spread over the table as in production, that every such read is an index probe - asserted on the plan and its
-buffers, not on a clock -, that without the indexes the same statements read the sessions' rows, and that the migration
-builds the indexes concurrently, valid, harmless to run again and rebuilt after an interrupted build.
+whether a move was audited (`task.moved`), whether the queue rule asked for a release or flagged a turn
+(`task.queue_wait`), whether a pull request outcome was recorded (`pr.outcome`), who stored the device of a task
+(`task.placement`), and the interrupts the device state names (`session.control`). These tests hold, on tables with
+many audit rows and many turns per session spread over the table as in production, that every such read is an index
+probe - asserted on the plan and its buffers, not on a clock -, that without the indexes the same statements read the
+sessions' rows, and that the migration builds the indexes concurrently, valid, harmless to run again and rebuilt after
+an interrupted build.
 """
 
 from __future__ import annotations
@@ -26,9 +28,10 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from agent_hub.capacity import marks
+from agent_hub.capacity import marks, stuck
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.scheduler import load
 from agent_hub.sessions import controls, failover, prompts
 from agent_hub.tasks import completion
 from tests.platform.hub.conftest import HubDatabase
@@ -40,6 +43,8 @@ DEFINITIONS = {
     " 'task.queue_wait'::text]))",
     "audit_pr_outcome": "CREATE INDEX audit_pr_outcome ON hub.audit USING btree (task_id, target_id)"
     " WHERE (action = 'pr.outcome'::text)",
+    "audit_task_placement": "CREATE INDEX audit_task_placement ON hub.audit USING btree (task_id, seq)"
+    " WHERE (action = 'task.placement'::text)",
     "session_transition_working": "CREATE INDEX session_transition_working ON hub.session_transition USING btree"
     " (session_id, received_at) INCLUDE (reason) WHERE (state = 'working'::text)",
     "session_transition_first": "CREATE INDEX session_transition_first ON hub.session_transition USING btree"
@@ -183,10 +188,18 @@ def volume(migrated_db: HubDatabase) -> HubDatabase:
             " CASE WHEN p.id IS NOT NULL AND g %% %s = 1 THEN 'session.prompt_refused' ELSE 'session.usage' END,"
             " 'ok', %s, p.task_id, p.id, jsonb_build_object('pad', repeat(md5(g::text), 6)),"
             " CASE WHEN g > 1 THEN md5((g - 1)::text) || md5((-(g - 1))::text) END, md5(g::text) || md5((-g)::text)"
-            " FROM generate_series(%s::bigint + 1, %s::bigint + %s) g"
+            " FROM generate_series(%s::bigint + 2, %s::bigint + 1 + %s) g"
             " CROSS JOIN LATERAL (SELECT CASE WHEN g %% 4 <> 0 THEN floor(random() * %s)::bigint END AS no) r"
             " LEFT JOIN pick p ON p.no = r.no",
             (REFUSAL_EVERY, ORG, last[0], last[0], ROWS, TASKS * MAINS),
+        )
+        # the probed task's placement, older than every other audit row of the task
+        admin.execute(
+            "INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, task_id, detail, prev_hash,"
+            " hash) VALUES (%s, date_trunc('milliseconds', now() - interval '3 days'), %s, 'user', 'task.placement',"
+            " 'ok', %s, %s, '{}', CASE WHEN %s > 1 THEN md5((%s - 1)::text) || md5((-(%s - 1))::text) END,"
+            " md5(%s::text) || md5((-%s)::text))",
+            (last[0] + 1, OWNER, ORG, task_id(1), *[last[0] + 1] * 5),
         )
         probed, task = session_id(1, 1), task_id(1)
         marks_rows = [
@@ -197,7 +210,7 @@ def volume(migrated_db: HubDatabase) -> HubDatabase:
             ("pr.outcome", None, task, '{"epoch": 1, "outcome": "merged"}', "pr-1"),
         ]
         for offset, (action, session, owner_task, detail, target) in enumerate(marks_rows, start=1):
-            seq = last[0] + ROWS + offset
+            seq = last[0] + 1 + ROWS + offset
             admin.execute(
                 "INSERT INTO hub.audit (seq, at, actor_kind, action, result, task_id, session_id, target_kind,"
                 " target_id, detail, prev_hash, hash)"
@@ -273,17 +286,20 @@ WRAP = "SELECT {} FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s
 """The SQL fragments of `agent_hub.capacity.marks` over one session and its task."""
 
 
-def _checks() -> dict[str, tuple[str, tuple[Any, ...], bool]]:
-    """The checks around the routing over the probed session: statement, parameters, whether the session's newest
-    `working` transition is read as well."""
+def _checks() -> dict[str, tuple[str, tuple[Any, ...], bool, str]]:
+    """The checks around the routing over the probed session and its task: statement, parameters, whether the
+    session's newest `working` transition is read as well, the index of its audit read."""
     probed, task = session_id(1, 1), task_id(1)
+    action = "audit_session_action"
     return {
-        "stopped": (prompts.STOPPED_BY_PERSON_SQL, (probed,), False),
-        "moved": (prompts.MOVED_ROW_SQL, (probed, task, DEVICE), False),
-        "held": (failover.HELD_SQL, (probed, probed, probed), True),
-        "person_stop": (WRAP.format(marks.PERSON_STOP_SQL), (probed,), False),
-        "queue_mark": (WRAP.format(marks.QUEUE_MARK_SQL), (probed,), False),
-        "queue_flag": (WRAP.format(marks.QUEUE_FLAG_SQL), (probed,), False),
+        "stopped": (prompts.STOPPED_BY_PERSON_SQL, (probed,), False, action),
+        "moved": (prompts.MOVED_ROW_SQL, (probed, task, DEVICE), False, action),
+        "held": (failover.HELD_SQL, (probed, probed, probed), True, action),
+        "person_stop": (WRAP.format(marks.PERSON_STOP_SQL), (probed,), False, action),
+        "queue_mark": (WRAP.format(marks.QUEUE_MARK_SQL), (probed,), False, action),
+        "queue_flag": (WRAP.format(marks.QUEUE_FLAG_SQL), (probed,), False, action),
+        "flagged_held": (stuck.FLAGGED_HELD_SQL, (task, probed, stuck.HELD), False, action),
+        "task_pin": (load.TASK_PIN_SQL, (task,), False, "audit_task_placement"),
     }
 
 
@@ -315,11 +331,11 @@ def test_the_routing_reads_through_its_indexes_for_one_task_and_a_batch(volume: 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("name", list(_checks()))
 def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabase, name: str, mode: str) -> None:
-    statement, params, transitions = _checks()[name]
+    statement, params, transitions, index = _checks()[name]
     with volume.connect(volume.writer_role) as writer:
         plan = _plan(writer, statement, params, mode)
         audit, removed, buffers = _reads(plan, "audit")
-        assert {index for _kind, index in audit} == {"audit_session_action"}, plan
+        assert {found for _kind, found in audit} == {index}, plan
         assert removed <= 2, plan
         assert buffers <= 2 * BUFFERS_PER_SESSION, (buffers, plan)
         if transitions:
@@ -328,14 +344,17 @@ def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabas
             assert buffers <= BUFFERS_PER_SESSION, plan
         answer = writer.execute(statement, params).fetchone()
     # what each check answers for the probed session: no stop, an interrupt after its newest turn, a move audited to
-    # another device only, a queue wait before the release request, no `held` row at the flag's time
-    expected: dict[str, tuple[Any, ...]] = {
+    # another device only, a queue wait before the release request, no `held` row at the flag's time; its task's
+    # placement by the owner, without a stored device
+    expected: dict[str, tuple[Any, ...] | None] = {
         "stopped": (False,),
         "moved": (False,),
         "held": (False, True),
         "person_stop": (False,),
         "queue_mark": (False,),
         "queue_flag": (False,),
+        "flagged_held": None,
+        "task_pin": (None, None, UUID(OWNER)),
     }
     assert answer == expected[name]
 
@@ -519,6 +538,6 @@ def test_without_the_indexes_the_statements_read_every_row_of_the_sessions(volum
         assert buffers > 50 * BUFFERS_PER_SESSION * MAINS * TASKS
         _kinds, removed, _buffers = _reads(plan, "session_transition")
         assert removed > TURNS * MAINS * TASKS
-        for name, (statement, params, _transitions) in _checks().items():
+        for name, (statement, params, _transitions, _index) in _checks().items():
             _audit, _removed, buffers = _reads(_plan(writer, statement, params), "audit")
             assert buffers > 50 * BUFFERS_PER_SESSION, (name, buffers)

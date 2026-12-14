@@ -83,6 +83,14 @@ OUTCOMES = (MOVING, NO_ROOM, MOVED_LATELY, HELD)
 """The outcomes of the audit row `task.queue_wait` (`contracts/audit/task.queue_wait.json`)."""
 WAITING = ("idle", "suspended", "working")
 """States of a main session the rule may ask to release (between turns, or a turn that waits for the start)."""
+FLAGGED_HELD_SQL = (
+    "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
+    f" WHERE a.task_id = %s AND a.session_id = %s AND a.action = '{marks.QUEUE_WAIT}' AND a.detail->>'outcome' = %s"
+    " AND a.at = date_trunc('milliseconds', t.move_after_turn) ORDER BY a.seq DESC LIMIT 1"
+)
+"""The `held` row that marks the flag of a turn (`after_turn_moving`): the session's `task.queue_wait` rows at the
+flag's time through `audit_session_action` (migration `20261214164819_routing_indexes`). The action is a literal: as a
+parameter a generic plan cannot choose the partial index and read every audit row of the session."""
 
 
 @dataclass(frozen=True)
@@ -232,12 +240,7 @@ def after_turn_moving(
     of the flagged turn only - the `held` row that marks the flag (this session, at the flag's time,
     `marks.QUEUE_FLAG_SQL`) plus the time from it to the end of that turn (the flag is honoured only in its own turn,
     `marks.QUEUE_FLAG_CURRENT_SQL`)."""
-    row = connection.execute(
-        "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
-        " WHERE a.task_id = %s AND a.session_id = %s AND a.action = %s AND a.detail->>'outcome' = %s"
-        " AND a.at = date_trunc('milliseconds', t.move_after_turn) ORDER BY a.seq DESC LIMIT 1",
-        (task.id, session.id, marks.QUEUE_WAIT, HELD),
-    ).fetchone()
+    row = connection.execute(FLAGGED_HELD_SQL, (task.id, session.id, HELD)).fetchone()
     held = cast(tuple[int, datetime], row)
     record(
         connection,

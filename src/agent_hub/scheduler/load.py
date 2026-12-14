@@ -504,6 +504,17 @@ def without_device(connection: Connection, wg_id: UUID | str) -> NoPlacement:
     return NoPlacement(NO_DEVICE)
 
 
+TASK_PIN_SQL = (
+    "SELECT t.placement_device_id, t.placement_vm_id, (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
+    " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1) FROM hub.task t"
+    " WHERE t.id = %s"
+)
+"""The statement of `task_pin`: the task's stored device and VM and who stored them. The newest `task.placement` row
+is read through `audit_task_placement` (migration `20261214164819_routing_indexes`), with the action a literal so a
+generic plan chooses it too; through `audit_task` the read walked every audit row of the task newer than that row, or
+all of them when there is none (the device state reads it for each main session with a stored VM)."""
+
+
 def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     """The chosen device and VM of a task while a platform operator made the choice (rule E-78 point 6): the newest
     `task.placement` audit row of the task (written by `PUT /v1/tasks/{task}/placement` and, since rule E-78, by a
@@ -515,12 +526,7 @@ def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     from agent_hub.platform.fleet import is_admin  # noqa: PLC0415 - fleet imports this module
     from agent_hub.platform.pause import OPERATOR_ROLES  # noqa: PLC0415 - pause imports fleet
 
-    row = connection.execute(
-        "SELECT t.placement_device_id, t.placement_vm_id, (SELECT a.actor_id FROM hub.audit a WHERE a.task_id = t.id"
-        " AND a.action = 'task.placement' AND a.result = 'ok' ORDER BY a.seq DESC LIMIT 1) FROM hub.task t"
-        " WHERE t.id = %s",
-        (task_id,),
-    ).fetchone()
+    row = connection.execute(TASK_PIN_SQL, (task_id,)).fetchone()
     if row is None or row[0] is None or row[2] is None or not is_admin(connection, row[2], OPERATOR_ROLES):
         return None
     return Pin(str(row[0]), None if row[1] is None else str(row[1]))

@@ -294,7 +294,7 @@ def test_the_statements_of_a_migration_outside_a_transaction(mf: ModuleType) -> 
     assert mf.split_statements("-- only a comment\n\n") == []
     # the migration of this pull request passes as it is
     parts = mf.split_statements(ROUTING_INDEXES.read_text(encoding="utf-8"))
-    assert [part.split()[0] for part in parts] == ["DROP", "CREATE"] * 4
+    assert [part.split()[0] for part in parts] == ["DROP", "CREATE"] * 5
 
 
 @pytest.mark.parametrize(
