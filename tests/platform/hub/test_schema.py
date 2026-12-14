@@ -2969,12 +2969,14 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "telegram.link",  # migration 0099_telegram_bot (ADR-706)
                 "model.check",  # 20261212104023_central_credential (ADR-1027): central executors only
                 "model.login",
+                "program.login",  # 20261214065326_second_program_credentials: the second program's login
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
         # the change notices know every credential kind, the personal rules (ADR-344, migration 0055), the KAS
         # login (migration `0061_kas_credential`), the Cloudflare Pages token (ADR-524, migration
-        # `0090_cloudflare_pages_credential`) and the Telegram bot (migration `0099_telegram_bot`, ADR-706) too
+        # `0090_cloudflare_pages_credential`), the Telegram bot (migration `0099_telegram_bot`, ADR-706) and the second
+        # agent program's API key and subscription (migration `20261214065326_second_program_credentials`) too
         (
             "credential_notice",
             "kind",
@@ -2988,8 +2990,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "kas",
                 "cloudflare_pages",
                 "telegram_bot",
+                "openai_api_key",
+                "openai_subscription",
             ],
         ),
+        # rows of the family `openai` written before 20261214065326_second_program_credentials stay valid (E-66)
         (
             "central_credential",
             "kind",

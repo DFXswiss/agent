@@ -1451,14 +1451,16 @@ scores.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
-agent-platform credentials provider list                            # OpenAI and Gemini access: version, usable (ADR-1027)
-printf '%s' "$KEY" | agent-platform credentials provider set --kind openai_api_key  # sealed to the central executors only
-agent-platform credentials provider check --kind openai_api_key     # the central executor tests it; --request <id>
-agent-platform credentials provider remove --kind openai_api_key
+agent-platform credentials provider list                            # Gemini access: version, usable (ADR-1027)
+printf '%s' "$KEY" | agent-platform credentials provider set --kind google_api_key  # sealed to the central executors only
+agent-platform credentials provider check --kind google_api_key     # the central executor tests it; --request <id>
+agent-platform credentials provider remove --kind google_api_key    # also a kept row of openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync

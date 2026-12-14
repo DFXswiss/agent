@@ -9,6 +9,7 @@ Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): sect
 the request's, else the task owner's setting for subagents, else the task's, else the owner's default.
 Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §2 - the
 access order of the provider families `openai` and `google` is the route `relay` only.
+Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)"): §2 - the relay-only order holds for `google` alone; a session of `openai` walks the one own step of its pinned kind over the owner's record under `CK`, like the first program's own step.
 Amended by the guest change OWN-REFUSAL (`contracts/changes/OWN-REFUSAL.md`, 2026-12-14): §6, §10, decision h of §13 and step 5 of §14 - a `usage` record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`) is no answer of the provider, so it becomes no `access_observation` and brings no quota read forward.
 
 - [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
@@ -116,6 +117,14 @@ No organization subscription, no operator pool, no platform access, no other kin
 preference and the crossing rules do not apply.
 While the relay is not deployed, or the record is missing, the hub
 fails the start with `combination_unavailable` (detail `relay` or `credential`) instead of ordering anything else.*
+
+*Amended 2026-12-14 for `openai` (owner decision 14.12.2026, ADR-1027 section "Amendment (2026-12-14, pull request
+#1069)"): the relay-only order above holds for `google` alone.
+A session of `openai` walks the one own step of its pinned kind, the owner's `openai_api_key` or `openai_subscription`
+record under `CK`, exactly like the first program's own step (`agent_hub.models.access.program_step`): a missing record
+fails with `combination_unavailable` detail `credential`, a record the device cannot open is tried again later, and
+once the task has read production logs the step is left out.
+The relay is no condition of it.*
 
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.

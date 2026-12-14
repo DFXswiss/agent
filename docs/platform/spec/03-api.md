@@ -461,8 +461,9 @@ New audit actions: `auth.method_add`,
     →
     `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
-    the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the relayed families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
-    `max_output` and `price_per_mtok` null and as their only access the caller's own `api_key` record of that family, ADR-1027 §4; with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
+    the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the further programs' families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
+    `max_output` and `price_per_mtok` null; as its accesses a model of the second program's family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14), a model of the relayed family `google` only the caller's own `api_key` record of that family, ADR-1027 §4;
+    with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
     the organization's pool - the DFX subscriptions it is granted and the subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for it (ADR-788: shared with it by an owner who is an active member of it or, while it is granted, with the operator's pool by an owner with the platform role `operator`;
     ADR-090 §3) -, the caller's own API key, DFX access over OpenRouter), whether it offers the model now – `not_offered` (the catalog does not allow it on that access), `no_access` (no such access), `quota_used_up` until the earliest known release of a window that counts for the model (the 5 hours, the week and the week of the model's family, for Fable the week of Fable;
     `quotas.subscription_state` with the family) or `not_preferred` (the access would offer it, but the caller's access preference does not use it:
@@ -1895,8 +1896,8 @@ names its own in `combination_detail` (below).
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of
-  `openai` or `google`, ADR-1027 §12 b and c): `409 combination_unavailable` with `detail.reason`
-  `owner_decision_open`.
+  `google`, ADR-1027 §12 b and c; the owner decision of 2026-12-14 lifted it for `openai`): `409
+  combination_unavailable` with `detail.reason` `owner_decision_open`.
   A captured task and an analysis run `claude-code` and `codex-app-server` (the owner's
   decision of 2026-12-14, ADR-1027): `antigravity-cli` is `400 request_invalid` at `/agent_program`, and its default
   does not apply to them.
@@ -1940,13 +1941,28 @@ names its own in `combination_detail` (below).
   (`models_allowed`, the relay form's list the guest gateway enforces) and the tool lists (`permitted_kinds`,
   `disabled_tools`, the guest start's `tools`; without them the guest refuses with `409 decision_missing`).
 - **Access** (ADR-818 §2).
-  For `openai` and `google` the only route is `relay` with the pinned access kind and the
-  owner's credential of kind `openai_api_key` or `google_api_key` (§4.8; sealed only to the central executor; check
-  and renewal are device requests offered only to a central executor, §4.10).
-  The kinds `openai_subscription` and
-  `google_subscription` wait for the owner (ADR-1027 §12 b and c): `PUT /v1/me/model-credentials/{kind}` of them and
-  a `model.login` request are `409 combination_unavailable` with `detail.reason` `owner_decision_open`, as is a task
-  pin or a workgroup default with access kind `subscription` of these families.
+  For `openai` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) the access is the owner's own record of
+  the pinned kind, `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like
+  `anthropic_api_key` and `claude_subscription` (§4.8, `PUT /v1/me/credentials/{kind}`): the order walks its own step
+  from it (`own`); a missing record is `combination_unavailable` with `combination_detail` `credential`, a record the
+  device cannot open is tried again later, and once the session's task has read production logs the family is left
+  out before any record is read.
+  Its subscription login is the device request `program.login`, routed like `claude.login` (§4.10), and only the
+  device that measures the owner renews it without a request (`renewal: true` of `PUT
+  /v1/device/credentials/{owner}/openai_subscription`, §6.1, `subscriptions.api` 7).
+  `PUT /v1/me/model-credentials/{kind}` of the family's kinds is `404 not_found`; rows stored there before are
+  listed, removable and count for no access.
+  All of it belongs to the feature `multi_agent`: while it is off the hub answers the two kinds like an unknown kind
+  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`) and
+  `program.login` like an unknown request kind (`400 header_invalid`), elects no measuring device for an owner of
+  that login alone and announces `subscriptions.api` 6.
+  For `google` the only route is `relay` with the pinned access kind and the owner's credential of kind
+  `google_api_key` (§4.8; sealed only to the central executor; check and renewal are device requests offered only to
+  a central executor, §4.10).
+  The kind `google_subscription` waits for the owner (ADR-1027 §12 b and c): `PUT
+  /v1/me/model-credentials/google_subscription` and a `model.login` request are `409 combination_unavailable` with
+  `detail.reason` `owner_decision_open`, as is a task pin or a workgroup default with access kind `subscription` of
+  this family.
 - **Failure.**
   A combination that cannot run fails the session visibly with the reason `combination_unavailable` and
   `combination_detail` `relay` (no central model relay of ADR-538 §3 serves the session), `credential` (no record of
@@ -2584,6 +2600,19 @@ failure codes has no closer one); any other follow-up body is ignored.
 The hub stores the request only for a device
 whose runner announced the feature `telegram` (`Agent-Features`, §6.2); for any other it answers `409 peer_outdated`
 with `detail.devices` naming that device (an older runner answers the kind `failed` `upstream_error` at once).
+
+A `program.login {kind: "openai_subscription"}` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) is the
+subscription login of the second agent program, routed like `claude.login`: to the device the client chose for the
+purpose `subscription_login` (the central executor where one exists, else a runner device).
+The device answers `authorize {url, user_code?}` and, once it stored the owner's `openai_subscription` record under
+`CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the `request_id`), `done` with `final`; no response
+carries a token.
+It is a request kind of its own so that the hub sees in the signed header which login it routes.
+A `model.check {kind}` and a `model.login {kind}` (ADR-1027 §3) go to a valid central executor only (`403
+device_not_assigned` for any other device, `409 conflict` `central_unavailable` without one); a `model.login` is the
+login of the held family and is refused at its creation with `409 combination_unavailable` and `detail.reason`
+`owner_decision_open` until the owner decides (ADR-1027 §12 b and c), whatever kind its sealed body names - nothing is
+stored.
 
 If `GET /v1/me/devices` is empty (fresh private org), the web client first runs the device auto-assign batch of
 §4.6.1 step 1 for the user's default workgroup, then sends the request.
@@ -3498,8 +3527,10 @@ receive → browser frame: p95 < 300 ms on LAN.
     when `from_session` is the session it continues, no wait for its final checkpoint and the failover notice); such a session's `context` is the checkpoint pinned at the move while it is complete.
     GitHub identities (KOR-47, ADR-078 §3): `github_identity` = the session's own, `task_github_identity` = the task's, `github_defaults` = the defaults of the organizations and workgroups the device is assigned to; `github_enablement` = the workgroups among them each company record is enabled for (ADR-113; a runner keeps the rule of ADR-078 while a hub never sent it);
     `credentials_changed` also names organizations whose company records changed.
-    `subscriptions:{api:6,shared:[{subscription_id,owner_id,orgs}]}` (KOR-69, ADR-090): the hub accepts `quota.subscription_id` and the subscription endpoints of this section (api 1), `usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, SUB-NEED, 05-runner.md §10.6a: what a subscription needs, `{cause,blocker}`, on either form of `quota`;
-    a report without it clears the stored need), every row of `shared` carries `orgs` (5, ADR-788), and the hub decides the model access of every session (6, ADR-818 §5: `sessions[].access`, `child_access` of a registration answer; it accepts the outbox items `access_observation` and `access_refused` and `child_model` of a registration);
+    `subscriptions:{api:7,shared:[{subscription_id,owner_id,orgs}]}` (KOR-69, ADR-090): the hub accepts `quota.subscription_id` and the subscription endpoints of this section (api 1), `usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, SUB-NEED, 05-runner.md §10.6a: what a subscription needs, `{cause,blocker}`, on either form of `quota`;
+    a report without it clears the stored need), every row of `shared` carries `orgs` (5, ADR-788), and the hub decides the model access of every session (6, ADR-818 §5: `sessions[].access`, `child_access` of a registration answer; it accepts the outbox items `access_observation` and `access_refused` and `child_model` of a registration),
+    and it accepts the renewal of the second agent program's subscription login without a request (7, the owner decision of 2026-12-14: `renewal: true` of `PUT /v1/device/credentials/{owner}/openai_subscription` below), so a runner renews such a login only towards a hub of level 7;
+    level 7 belongs to the feature `multi_agent`: while it is off the hub announces `api` 6 (`agent_hub.subscriptions.device_state.api_of`) and everything of the levels 1 to 6 stays;
     `shared` names the further subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for an organization the device is assigned in (ADR-788, `shared.released_in`:
     their mirrored use names such an organization their owner is an active member of, or - for a platform device - the operator's pool while their owner holds the platform role `operator` and the verified platform log grants it to such an organization) and whose owner's `CK` the device holds, each with `orgs`, those organizations,
     sorted (the runner uses it only for a session of one of them whose organization the sealed use allows as well); `api` 3 and `duplicates:[owner_id]` (HOT-39, ADR-081 §8):
@@ -3584,8 +3615,13 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device eligible for owner's CK
   - Request → Response: → record
 - Endpoint: `PUT /v1/device/credentials/{owner}/{kind}`
-  - Right: same, only while answering a device request of `owner`
-  - Request → Response: `{record,expected_version,request_id,bot_id?}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
+  - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of the second agent program's subscription login (`renewal: true`) only the device the hub elects to measure the owner (`quota_poll_owners`, with the central executors that take the measurement; `agent_hub.credentials.renewal.measures_owner`)
+  - Request → Response: `{record,expected_version,request_id,bot_id?}` or `{record,expected_version,renewal:true}` → `{version}`; `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
+  - Renewal (the owner decision of 2026-12-14, `subscriptions.api` 7): exactly one of `request_id` and `renewal`, else `400 request_invalid` with the pointer `/renewal`;
+    `renewal: true` only for `openai_subscription` and only from the elected measuring device, any other kind or device `403 forbidden`; the measuring device without a stored record `404 not_found` (a new login comes with its request `program.login`).
+    The rules 1 and 4 of the first program's further subscriptions (`PUT /v1/device/subscriptions/{id}` below: a re-seal under an older epoch, the author of the stored version) do not hold here: the owner's rotation of `CK` re-seals the record.
+    The record is checked as every device write (form, author = the device, header owner and kind, the current epoch, `409 version_conflict` against `expected_version`).
+    The second program's kinds and their renewal belong to the feature `multi_agent`: while it is off the hub answers every device write of them `403 forbidden` and announces `subscriptions.api` 6.
 - Endpoint: `PUT /v1/device/telegram/{owner}` **(ADR-706)**
   - Right: device: only the device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), for that session (`403 device_not_assigned` for any other device or session, and for every device while the user has no such session on a device, also for an unknown or malformed owner:
     the route tells no device whether a user has a hosted orchestrator; the code `telegram.link` gives a device that does not serve)

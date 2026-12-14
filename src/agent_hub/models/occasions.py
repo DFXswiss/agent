@@ -72,7 +72,10 @@ Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
 
 SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
-KINDS = frozenset({SUBSCRIPTION, API_KEY})
+PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
+"""The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
+the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
+KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
 
