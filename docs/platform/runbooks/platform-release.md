@@ -74,7 +74,8 @@ production the operator decides the next attempt, and every attempt needs the tw
     Then, after its commit, each pending file whose header holds `-- transaction: none` outside a transaction, statement by statement (an index built concurrently, which blocks no writer of its table; under the advisory lock `OUTSIDE_LOCK`, `objid = 742180105`, each statement with the 60 s lock timeout).
     Migration `20261214164819_routing_indexes` builds five indexes this way, three of hub.audit and two of hub.session_transition.
     In the measurement of its pull request (12 million audit rows, 10 GB; 5.4 million transitions, 402 MB; cold) the first four took 6.4 s, 6.4 s, 1.7 s and 0.8 s, and the file with them 10.5 s; each build of hub.audit reads the table about twice.
-    The fifth, `audit_task_placement`, was added later and measured on a smaller copy only (2 million audit rows, 919 MB; cold): 0.9 s, as long as `audit_session_action` there (1.0 s), so expect about as long as each other build of hub.audit.
+    The fifth, `audit_task_action`, was added later and measured on another copy (12 million audit rows in 5.5 GB; cold): 3.4 s, where `audit_session_action` took 2.8 s, so expect about as long as each other build of hub.audit.
+    Migration `20261214231626_insert_vacuum_routing_tables` runs in the transaction of the other files: it sets storage parameters of hub.audit and hub.session_transition under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, without a rewrite.
   - Red means: `failed <step>`; the commit is marked.
     Step 2 had nothing pending: the schema is the old one (at most the one-time widening of `hub.schema_version.version`, which the previous image accepts), start the previous image, no restore.
     Step 2 had a pending migration: start no image yet.
