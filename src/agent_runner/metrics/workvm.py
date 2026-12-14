@@ -50,7 +50,7 @@ from agent_runner.metrics import cpu, vm
 from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged, VmMemory, Watch, parse_proc
 from agent_runner.metrics.probes import Tools
-from agent_runner.vm.lima import Instance, LimaError
+from agent_runner.vm.lima import Instance, LimaError, blocking
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import Shell
 from agent_runner.workvm.manager import SlotState, StartTimes
@@ -167,7 +167,7 @@ async def entries(
         """One slot's instances; a failing or hanging `limactl list` (bounded by `LIST_TIMEOUT_S`, all slots at
         once, so a round never takes longer) leaves that slot's host values empty."""
         try:
-            return await asyncio.wait_for(asyncio.to_thread(workvms.deps.lima_for(slot).list), LIST_TIMEOUT_S)
+            return await asyncio.wait_for(blocking(workvms.deps.lima_for(slot).list), LIST_TIMEOUT_S)
         except LimaError as exc:
             line(f"workvm_list_failed slot={slot} code={exc.code}")
         except TimeoutError:  # the thread ends by itself

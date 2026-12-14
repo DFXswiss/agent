@@ -1,0 +1,140 @@
+"""What the hub computes at write time for a core pull request (ADR-1137 sections 4 and 5). Pure functions, no database.
+
+**The CI rollup** (`rollup`): over the check runs and commit statuses of one head (`hub.core_check` of kinds
+`check_run` and `status`; a check suite is kept but is no check of its own, as GitHub's `statusCheckRollup` counts
+only runs and statuses). A row's result is its conclusion, `pending` while it has none:
+
+- `failure`: at least one result of `FAILURE` (`failure`, `timed_out`, `cancelled`, `action_required`,
+  `startup_failure`, and a commit status `error`);
+- else `pending`: at least one result that is neither a failure nor in `SUCCESS` (no conclusion yet, `stale`);
+- else `success`: every result in `SUCCESS` (`success`, `neutral`, `skipped`);
+- `none` without any row.
+
+The counts (`ci_counts`) are the rows per result, for example `{"success": 4, "pending": 1}`.
+
+**The derived fields** (`derive`), in the order of ADR-1035 section 6 as ADR-1137 section 5 amends it:
+
+- `release`: the head branch is `develop` or `staging`;
+- `counted`: no release pull request, and its base is the repository's counting base (`develop` where the repository
+  lists it, else its default branch);
+- `merge_ready`: open, no draft, `mergeable` `clean` and current, CI `success`, and a Review 1 and a Review 2 that
+  name the current head without defects - or only the Review 1 where the one-review waiver applies (`one_review`);
+- the class: the first of `release`, `superseded` (a label or the title contains "supersed", any case), `draft`,
+  `conflict` (`mergeable` `conflict`), `red` (CI `failure`), `merge_ready` and `waiting`.
+
+`on_head` of a review is true exactly when the head it names is the current head.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+FAILURE = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"})
+SUCCESS = frozenset({"success", "neutral", "skipped"})
+RELEASE_HEADS = frozenset({"develop", "staging"})
+ROLLUP_KINDS = ("check_run", "status")
+PENDING = "pending"
+
+
+def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:
+    """The CI state and the counts per result of the checks of one head (module docstring); `results` holds the
+    conclusion of each check run and commit status, None while it has none."""
+    counts: dict[str, int] = {}
+    for result in results:
+        key = result or PENDING
+        counts[key] = counts.get(key, 0) + 1
+    if not counts:
+        return "none", counts
+    if any(key in FAILURE for key in counts):
+        return "failure", counts
+    if all(key in SUCCESS for key in counts):
+        return "success", counts
+    return PENDING, counts
+
+
+@dataclass(frozen=True)
+class Facts:
+    """The fields of a core pull request the derived fields depend on."""
+
+    state: str
+    draft: bool
+    title: str
+    labels: Sequence[str]
+    base: str
+    head: str
+    head_sha: str
+    mergeable: str | None = None
+    mergeable_current: bool = False
+    ci: str = "none"
+    review1_result: str | None = None
+    review1_head_sha: str | None = None
+    review2_result: str | None = None
+    review2_head_sha: str | None = None
+
+
+@dataclass(frozen=True)
+class Derived:
+    """The fields the hub writes from `Facts` (module docstring)."""
+
+    pull_class: str
+    counted: bool
+    merge_ready: bool
+    release: bool
+    review1_on_head: bool
+    review2_on_head: bool
+
+    def columns(self) -> Mapping[str, object]:
+        """The columns of `hub.core_pull` these values are written to."""
+        return {
+            "class": self.pull_class,
+            "counted": self.counted,
+            "merge_ready": self.merge_ready,
+            "release": self.release,
+            "review1_on_head": self.review1_on_head,
+            "review2_on_head": self.review2_on_head,
+        }
+
+
+def superseded(title: str, labels: Iterable[str]) -> bool:
+    return any("supersed" in text.lower() for text in (title, *labels))
+
+
+def derive(facts: Facts, counting_base: str | None, *, one_review: bool = False) -> Derived:
+    """The derived fields of `facts` (module docstring); `counting_base` is the repository's counting base (None while
+    the hub knows none: nothing is counted)."""
+    release = facts.head in RELEASE_HEADS
+    on1 = facts.review1_head_sha == facts.head_sha
+    on2 = facts.review2_head_sha == facts.head_sha
+    reviewed = (
+        facts.review1_result == "no_defect" and on1 and (one_review or (facts.review2_result == "no_defect" and on2))
+    )
+    merge_ready = (
+        facts.state == "open"
+        and not facts.draft
+        and facts.mergeable == "clean"
+        and facts.mergeable_current
+        and facts.ci == "success"
+        and reviewed
+    )
+    if release:
+        pull_class = "release"
+    elif superseded(facts.title, facts.labels):
+        pull_class = "superseded"
+    elif facts.draft:
+        pull_class = "draft"
+    elif facts.mergeable == "conflict":
+        pull_class = "conflict"
+    elif facts.ci == "failure":
+        pull_class = "red"
+    elif merge_ready:
+        pull_class = "merge_ready"
+    else:
+        pull_class = "waiting"
+    counted = not release and counting_base is not None and facts.base == counting_base
+    return Derived(pull_class, counted, merge_ready, release, on1, on2)
+
+
+def counting_base(branches: Iterable[str], default_branch: str | None) -> str | None:
+    """`develop` where the repository lists it, else its default branch (ADR-1035 section 6, the counting rule)."""
+    return "develop" if "develop" in set(branches) else default_branch

@@ -2,6 +2,9 @@
 
 `POST /v1/orgs`, `GET /v1/orgs/{org}`, `GET /v1/orgs/{org}/log` and `POST /v1/orgs/{org}/log`.
 
+A request that creates a workgroup - the genesis of `POST /v1/orgs`, a `wg_create` of `POST /v1/orgs/{org}/log` - names
+the size of its session VM (`session_vm_cpus`, `agent_hub.workgroups.session_vm`), stored in the same transaction.
+
 After a committed change the route publishes, through `agent_hub.stream.publish` only (ADR-027): the `log` frame
 `{org_id, head}` to the org's browsers and the `log` hint `{org_id, seq}` to every active device of the org, the
 `wraps` frame/hint `{}` to every recipient of a new wrap, and the announcement of every stored event
@@ -31,6 +34,7 @@ from agent_hub.orgs import logs, rights
 from agent_hub.orgs.append import Appender, AppendResult, append_batch, browser_refuses, require_alongside
 from agent_hub.orgs.genesis import Created, create_org
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
+from agent_hub.workgroups import session_vm
 
 router = HubRouter()
 LOG_PAGE_DEFAULT = 200
@@ -38,23 +42,27 @@ LOG_PAGE_MAX = 1000
 
 
 class CreateOrgRequest(BaseModel):
-    """Body of `POST /v1/orgs`; entries, wraps and events are checked by the crypto layer."""
+    """Body of `POST /v1/orgs`; entries, wraps and events are checked by the crypto layer, `session_vm_cpus` (the size
+    of the default workgroup's session VM) by `agent_hub.workgroups.session_vm.requested`."""
 
     model_config = ConfigDict(extra="forbid")
     genesis: dict[str, Any]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     events: list[dict[str, Any]] = Field(min_length=3, max_length=100)
     platform_invite_id: str | None = None
+    session_vm_cpus: Any = None
 
 
 class AppendRequest(BaseModel):
-    """Body of `POST /v1/orgs/{org}/log`."""
+    """Body of `POST /v1/orgs/{org}/log`; `session_vm_cpus` only with a `wg_create`
+    (`agent_hub.workgroups.session_vm.for_batch`)."""
 
     model_config = ConfigDict(extra="forbid")
     expected_seq: StrictInt = Field(ge=0)
     entries: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     wraps: list[dict[str, Any]] = Field(max_length=10000)
     events: list[dict[str, Any]] = Field(max_length=100)
+    session_vm_cpus: Any = None
 
 
 def parse_id(text: str) -> UUID | None:
@@ -120,8 +128,9 @@ def _publish_after_rows(result: AppendResult) -> None:
 
 def _create(context: HubContext, appender: Appender, body: CreateOrgRequest) -> Created:
     require_alongside([body.genesis])  # ADR-432: an agent member never supersedes the user's other agents
+    cpus = session_vm.requested(body.session_vm_cpus)  # before anything is stored
     with context.pool.connection() as connection, connection.transaction():
-        return create_org(
+        created = create_org(
             connection,
             appender=appender,
             genesis=body.genesis,
@@ -131,6 +140,9 @@ def _create(context: HubContext, appender: Appender, body: CreateOrgRequest) -> 
             now=context.clock(),
             root_key=context.config.platform_root_key,
         )
+        if not created.replayed:
+            session_vm.store(connection, [created.default_wg], cpus)
+        return created
 
 
 @router.post("/v1/orgs", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
@@ -249,8 +261,9 @@ async def get_log(
 
 def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendRequest) -> AppendResult:
     require_alongside(body.entries)  # ADR-432
+    cpus = session_vm.for_batch(body.entries, body.session_vm_cpus, "session_vm_cpus" in body.model_fields_set)
     with context.pool.connection() as connection, connection.transaction():
-        return append_batch(
+        result = append_batch(
             connection,
             org_id=org_id,
             appender=appender,
@@ -261,6 +274,9 @@ def _append(context: HubContext, org_id: UUID, appender: Appender, body: AppendR
             now=context.clock(),
             root_key=context.config.platform_root_key,
         )
+        if cpus is not None:
+            session_vm.store(connection, session_vm.created(body.entries), cpus)
+        return result
 
 
 @router.post("/v1/orgs/{org}/log", auth="browser", right="per_entry_type", max_body=EVENT_BATCH_BYTES)

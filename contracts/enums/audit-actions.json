@@ -342,6 +342,10 @@
       "group": "device"
     },
     {
+      "action": "device.vm_class",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
@@ -1203,6 +1207,22 @@
     },
     {
       "action": "read.workgroup.auto_merge",
+      "group": "read"
+    },
+    {
+      "action": "mac_booking.book",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.assign",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.end",
+      "group": "settings"
+    },
+    {
+      "action": "read.workgroup.mac_booking",
       "group": "read"
     },
     {

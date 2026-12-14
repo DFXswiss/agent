@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,7 +17,7 @@ import pytest
 from agent_runner.github import app
 from tests.platform.contracts.app_form import INVALID as BUILT
 from tests.platform.contracts.app_form import REQUIRED, REQUIRED_APP, VALID, every_invalid
-from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
+from tests.platform.contracts.harness import CONTRACTS, NPM_HINT, Contracts, load_json
 
 SCHEMA = "credentials/github.json"
 INVALID = every_invalid()
@@ -49,7 +51,7 @@ def test_the_ajv_harness_agrees() -> None:
     if node is None:
         pytest.fail("node is required for the contract harness (07-testing.md section 7 prerequisites)")
     if not (CONTRACTS / "node_modules" / "ajv").is_dir():
-        pytest.fail("run `npm ci` in contracts/ first (tools/wp/start.sh does it)")
+        pytest.fail(NPM_HINT)
     script = AJV % (json.dumps((CONTRACTS / "tools" / "validate.mjs").as_uri()), json.dumps(SCHEMA))
     cases = {**{f"valid:{k}": v for k, v in VALID.items()}, **{f"invalid:{k}": v for k, v in INVALID.items()}}
     done = subprocess.run(
@@ -63,6 +65,15 @@ def test_the_ajv_harness_agrees() -> None:
     assert done.returncode == 0, done.stderr
     fits = json.loads(done.stdout)
     assert fits == {name: name.startswith("valid:") for name in cases}
+
+
+def test_without_the_npm_packages_the_ajv_check_names_the_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "CONTRACTS", tmp_path)
+    with pytest.raises(pytest.fail.Exception) as failed:
+        test_the_ajv_harness_agrees()
+    assert str(failed.value) == NPM_HINT
 
 
 def test_the_required_fields_are_the_schemas() -> None:

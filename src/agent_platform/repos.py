@@ -30,7 +30,8 @@ route of the overview is asked (as `deviceretire` and `work`).
 
 A row whose key the user does not hold is `locked` (its repository and pull requests are not named); a row whose name
 does not open is `unverified` (named by nobody, its pull requests left out); a body that does not open is left out
-and counted per repository (`unopened`).
+and counted per repository (`unopened`). A pull request's task carries the link of its page `url`
+(`agent_platform.weblinks`); the pull request's own `url` is its address at GitHub.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.attention import _org as member_org
 from agent_platform.commands import Context, Tree
@@ -148,6 +150,14 @@ def pull_of(body: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def task_of(account: Account, org: str, task: object) -> object:
+    """The pull request's task as the hub names it (`{id, number, state, living}`) with the link of its page `url`
+    (`agent_platform.weblinks`; the pull request's own `url` is its address at GitHub); anything else as it came."""
+    if not isinstance(task, dict) or not isinstance(task.get("id"), str):
+        return task
+    return {**task, "url": weblinks.task_url(account, org, task["id"])}
+
+
 def _fields(text: str | None) -> tuple[str, ...]:
     if text is None:
         return PULL_FIELDS
@@ -226,7 +236,7 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
                 if body is None:
                     unopened += 1 if keys is not None else 0
                     continue
-                pulled = pull_of(body, item)
+                pulled = {**pull_of(body, item), "task": task_of(account, org, item.get("task"))}
                 if _keep(pulled, args):
                     pulls.append({name: pulled[name] for name in fields})
             line["pulls"], line["unopened"] = pulls, unopened

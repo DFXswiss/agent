@@ -321,8 +321,9 @@ describe('frames', () => {
 
   it('applies a frame with the discovered handlers by default', () => {
     const store = createStore();
-    expect(applyFrame(store, 'task', taskRow(T), 0)).toBe(1);
-    expect(applyFrame(store, 'task', taskRow(T), 0)).toBe(1);
+    // two slices take a task frame: `tasks` (the row) and `readers` (its per-reader object goes stale, WM-06)
+    expect(applyFrame(store, 'task', taskRow(T), 0)).toBe(2);
+    expect(applyFrame(store, 'task', taskRow(T), 0)).toBe(2);
     expect(store.getState().tasks.tasks[taskRow(T).task_id as string]).toBeDefined();
   });
 });

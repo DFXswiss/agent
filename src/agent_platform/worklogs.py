@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import work
+from agent_platform import weblinks, work
 from agent_platform.account import Account, unverified
 from agent_platform.agentnames import handle
 from agent_platform.commands import Context, Tree
@@ -150,11 +150,12 @@ def _task(account: Account, task: str) -> dict[str, Any]:
 
 
 def _named(keys: Keys, row: dict[str, Any]) -> dict[str, Any]:
-    """How every task object of these commands names its task: its ID, its number with the handle `#<number>` and its
-    key beside it (`agent_platform.taskkeys.Keys`)."""
+    """How every task object of these commands names its task: its ID with its link (`agent_platform.weblinks`), its
+    number with the handle `#<number>` and its key beside it (`agent_platform.taskkeys.Keys`)."""
     number = row.get("number")
     return {
         "task_id": row.get("task_id"),
+        **weblinks.linked(keys.account, row.get("org_id"), row),
         "number": number if handle(number) is not None else None,
         "handle": handle(number),
         **keys.of(row.get("org_id"), row),

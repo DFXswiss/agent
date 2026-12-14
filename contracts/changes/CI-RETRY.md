@@ -17,40 +17,55 @@ device's desired state").
   values of 0-3600; the last value for every later run) and `reasons` (the closed codes after which a check that ended
   `error` runs again, 1-32 codes `^[a-z][a-z0-9_]{0,39}$`).
 - The hub sends it to every device (`agent_hub.capacity.ci_retry.policy`, provided by `agent_hub.capacity`): 3 runs,
-  60 s and then 300 s, the reasons listed above. The end of a check's own command - `failed` (its exit code) or
-  `timed_out` (its own time limit) - is no `error` and never runs again by itself; nor does `passed` or `cancelled`.
+  60 s and then 300 s, the reasons listed above.
+  The end of a check's own command - `failed` (its exit code) or `timed_out` (its own time limit) - is no `error` and
+  never runs again by itself; nor does `passed` or `cancelled`.
 - An older hub sends no `ci_retry`: the device repeats nothing, as before (no default of the device).
 
 ## The runner's CI area (local socket, not a contract of the hub)
 
 - Op `retry`: answers `{"retry": {attempts, backoff_s, reasons}}` from the latest device state once its shape fits the
   contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses `not_ready`
-  (not known yet). The controller audits and counts an `error` end at once, but the retry decision of a light check
-  waits until the answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule",
-  at most 300 s (`UNJUDGED_KEEP_S`), then it is judged as without a schedule. A person's new command that names such
-  a check runs it again under its next key; a newer head, a closed pull request or a pause on a draft drops the
-  waiting decision and cancels nothing. The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock
-  time of the end), so a restarted controller judges it for the rest of its 300 s instead of starting the check
-  afresh. An older runner answers `unknown_op`; the controller then repeats nothing.
+  (not known yet).
+  The controller audits and counts an `error` end at once, but the retry decision of a light check waits until the
+  answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule", at most 300 s
+  (`UNJUDGED_KEEP_S`), then it is judged as without a schedule.
+  A person's new command that names such a check runs it again under its next key.
+  A newer head or a closed pull request drops the waiting decision and cancels nothing; a newer head posts `error`
+  "superseded by a newer head" on the old head's statuses.
+  A draft without the label `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts
+  nothing.
+  The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock time of the end), so a restarted
+  controller judges it for the rest of its 300 s instead of starting the check afresh.
+  It follows the pull request for that also when it is a draft without the label `ci` now, but only for a decision of
+  the base's current definition, the only one it can restore; when the pull request has a newer head now, the old
+  head gets `error` "superseded by a newer head", and a closed one gets no further status.
+  A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
+  definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now
+  with `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
+  An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
-  status; after the last run its `error` names the attempts ("... after M attempts"). The ledger keeps the count of
-  each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the contract's 3600 s from a
-  restart on) and the reason with the schedule's `attempts` (`again`), all absent in a ledger of an older start, so a
-  restart of the controller keeps the bound, the wait and the status. Of a run that ended under a later key than its
-  first, or ended `error`, the ledger keeps the key and the end (`ended`, absent in a ledger of an older start), with
-  the schedule's count (`tries`) and whether the `error` was judged for good (`final`: the bound reached, a reason
-  not listed, no schedule, a heavy check), and the description of its status (`status`); it keeps every ended run of
-  a heavy or ordered check as well. A restarted controller never gives a check a fresh budget of runs and never joins
-  an old key: without a new command nothing runs again - a check that ended for good (`success`, `failure`, a final
-  `error`; a success after a retry stays a success) is restored as ended with its status and starts nothing, also
-  when the runner no longer keeps the key. A new command runs a light check again only after an `error`; after a
-  restart it runs a heavy check again whatever its end, under its next key (the escape hatch of ADR-889).
+  status; after the last run its `error` names the attempts ("... after M attempts").
+  The ledger keeps the count of each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the
+  contract's 3600 s from a restart on) and the reason with the schedule's `attempts` (`again`), all absent in a ledger
+  of an older start, so a restart of the controller keeps the bound, the wait and the status.
+  Of a run that ended under a later key than its first, or ended `error`, the ledger keeps the key and the end
+  (`ended`, absent in a ledger of an older start), with the schedule's count (`tries`) and whether the `error` was
+  judged for good (`final`: the bound reached, a reason not listed, no schedule, a heavy check), and the description
+  of its status (`status`); it keeps every ended run of a heavy or ordered check as well.
+  A restarted controller never gives a check a fresh budget of runs and never joins an old key: without a new command
+  nothing runs again - a check that ended for good (`success`, `failure`, a final `error`; a success after a retry
+  stays a success) is restored as ended with its status and starts nothing, also when the runner no longer keeps the
+  key.
+  A new command runs a light check again only after an `error`; after a restart it runs a heavy check again whatever
+  its end, under its next key (the escape hatch of ADR-889).
 
 ## A person's new command after an `error`
 
 Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR-889) now also runs a check again
 whose run on that head ended `error` when a new comment names it - never a light check that ended `failure` or
 `success`, also after a restart of the controller, whether the command is read before or after the head is followed
-again. Within one run of the controller that holds for a heavy check as well; after a restart a new command runs a
-heavy check again whatever its end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge). A
-handled comment is never applied again, and nothing runs again by itself except a light check by the retry schedule.
+again.
+Within one run of the controller that holds for a heavy check as well; after a restart a new command runs a heavy
+check again whatever its end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge).
+A handled comment is never applied again, and nothing runs again by itself except a light check by the retry schedule.

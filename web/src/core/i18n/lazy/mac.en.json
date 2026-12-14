@@ -14,6 +14,7 @@
   "reason.credit_exhausted": "credit used up",
   "reason.failed": "failed",
   "reason.timeout": "no Mac became free in time",
+  "reason.moved": "moved to another agent of the workgroup",
   "box": "{box}: {model}, {chip}",
   "until": "Reserved until",
   "runtime": "Runtime {runtime}",

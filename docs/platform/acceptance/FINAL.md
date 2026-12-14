@@ -656,7 +656,7 @@ independent reviewer checked a sample of 24 against the code (section "Independe
   - Result: proven
 - ID: R-6.4
   - Requirement: Covered: token usage, costs, context-window utilisation.
-  - Implementation: agent:src/agent_guest/gateway.py:181 UsageMeter; agent:src/agent_runner/model/usage.py:103 usage_item; agent-core:src/agent_hub/usage/outbox.py:80 handle_usage; agent-core:web/src/ui/task-tabs/chat/usage-strip.tsx:14 UsageStrip
+  - Implementation: agent:src/agent_guest/gateway.py:280 UsageMeter; agent:src/agent_runner/model/usage.py:154 usage_item; agent-core:src/agent_hub/usage/outbox.py:80 handle_usage; agent-core:web/src/ui/task-tabs/chat/usage-strip.tsx:14 UsageStrip
   - Proving tests (final evidence): E2E-16 (final matrix)
   - Result: proven
 - ID: R-6.5
@@ -1036,7 +1036,7 @@ independent reviewer checked a sample of 24 against the code (section "Independe
   - Result: proven
 - ID: R-14.4
   - Requirement: Claude Code + OpenRouter + DeepSeek compatible; costs from the stream; quotas via usage endpoint.
-  - Implementation: agent:src/agent_guest/gateway.py:181 (UsageMeter: costs from the stream); agent:src/agent_runner/quota/subscription.py:86 (SubscriptionPoller usage endpoint); agent:src/agent_runner/quota/openrouter.py:34 (SpendPoller)
+  - Implementation: agent:src/agent_guest/gateway.py:280 (UsageMeter: costs from the stream); agent:src/agent_runner/quota/subscription.py:86 (SubscriptionPoller usage endpoint); agent:src/agent_runner/quota/openrouter.py:34 (SpendPoller)
   - Proving tests (final evidence): LIVE-01 (LVT-01), LIVE-03 (LVT-01), E2E-16 (final matrix)
   - Result: proven
 - ID: R-14.5
@@ -1133,7 +1133,7 @@ independent reviewer checked a sample of 24 against the code (section "Independe
   - Result: proven
 - ID: R-P.13
   - Requirement: Platform model budget per org and day (`PLATFORM_BUDGET_USD_PER_ORG_DAY`, `budget_exceeded`).
-  - Implementation: agent-core:src/agent_hub/usage/budget.py:62 (check, PLATFORM_BUDGET_USD_PER_ORG_DAY); agent:src/agent_guest/gateway.py:393 (429 budget_exceeded); agent:src/agent_runner/subagents/op_prechecks.py:31 (budget_exceeded)
+  - Implementation: agent-core:src/agent_hub/usage/budget.py:62 (check, PLATFORM_BUDGET_USD_PER_ORG_DAY); agent:src/agent_guest/gateway.py:785 (429 budget_exceeded); agent:src/agent_runner/subagents/op_prechecks.py:31 (budget_exceeded)
   - Proving tests (final evidence): E2E-27 (final matrix)
   - Result: proven
 

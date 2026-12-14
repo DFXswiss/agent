@@ -1193,5 +1193,9 @@
         "verdict": "verified"
       }
     ]
+  },
+  "owner_requests": {
+    "count": 0,
+    "subscriptions": []
   }
 }

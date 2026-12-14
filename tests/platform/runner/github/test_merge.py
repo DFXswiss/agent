@@ -161,8 +161,8 @@ def test_without_criteria_github_decides(store_dsn: str, start_github: Any, tmp_
 BASE_CHECKS = json.dumps(
     {
         "checks": [
-            {"name": "unit", "kind": "light", "command": "pytest"},
-            {"name": "lint", "kind": "light", "command": "ruff"},
+            {"name": "unit", "kind": "light", "command": "pytest", "cpus": 4},
+            {"name": "lint", "kind": "light", "command": "ruff", "cpus": 4},
         ]
     }
 )
@@ -170,8 +170,8 @@ BASE_CHECKS = json.dumps(
 MIXED_CHECKS = json.dumps(
     {
         "checks": [
-            {"name": "lint", "kind": "light", "command": "ruff"},
-            {"name": "suite", "kind": "heavy", "command": "pytest"},
+            {"name": "lint", "kind": "light", "command": "ruff", "cpus": 4},
+            {"name": "suite", "kind": "heavy", "command": "pytest", "cpus": 4},
         ]
     }
 )
@@ -185,7 +185,8 @@ def with_base_checks(definition: str | None) -> dict[str, Any]:
     branches = world["repositories"][0]["branches"]
     if definition is not None:
         branches[0]["commits"].append({"message": "Checks.", "files": {".agent/ci.json": definition}})
-    branches[1]["commits"][0]["files"][".agent/ci.json"] = json.dumps({"checks": [{"name": "noop", "command": "true"}]})
+    noop = {"name": "noop", "command": "true", "cpus": 4}
+    branches[1]["commits"][0]["files"][".agent/ci.json"] = json.dumps({"checks": [noop]})
     return world
 
 
@@ -472,7 +473,7 @@ def test_a_changed_definition_does_not_hide_a_failed_heavy_check(
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
     version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     statuses = repo(github).statuses
 
     def post(context: str, state: str, digest: str) -> None:
@@ -510,7 +511,7 @@ def test_a_cancel_of_an_earlier_definition_blocks_nothing_also_behind_a_foreign_
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
     version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     statuses = repo(github).statuses
     statuses.append(CommitStatus(900, head, "agent/suite", "error", BOT, stamped(before, "cancelled (superseded)")))
     statuses.append(CommitStatus(901, head, "agent/lint", "success", BOT, stamped(version, "passed")))
@@ -548,7 +549,7 @@ def test_a_failure_of_an_earlier_definition_keeps_blocking_behind_a_later_cancel
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
     version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     statuses, runs = repo(github).statuses, repo(github).check_runs
 
     def post(context: str, state: str, digest: str, description: str = "x") -> None:
@@ -653,7 +654,7 @@ def test_a_cancelled_check_run_of_an_earlier_definition_is_no_failure(
     (no result) and does not block; one that failed or timed out does."""
     from agent_runner.github.merge import app_runs_of, failed_earlier  # noqa: PLC0415
 
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     run = {"name": "agent/suite", "status": "completed", "conclusion": conclusion, "app": {"slug": APP}}
     found = asyncio.run(app_runs_of(_Runs([{**run, "external_id": before}]), REPO, "a" * 40))  # type: ignore[arg-type]
     assert [status.state for status in found] == [state]
@@ -681,7 +682,7 @@ def test_statuses_and_check_runs_count_an_earlier_result_alike(state: str, text:
     from agent_runner.ci.github import run_phase  # noqa: PLC0415
     from agent_runner.github.merge import Status, app_runs_of, failed_earlier  # noqa: PLC0415
 
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     description = stamped(before, text)
     status = Status("agent/suite", state, description, BOT)
     phase, conclusion = run_phase(state, description)
@@ -704,7 +705,7 @@ def test_the_apps_check_runs_count_newest_first_whatever_githubs_order() -> None
     so a failure of an earlier definition that passed again under the current one is cleared, in any listed order."""
     from agent_runner.github.merge import app_runs_of, failed_earlier, green_of  # noqa: PLC0415
 
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     base = {"name": "agent/suite", "status": "completed", "app": {"slug": APP}}
     failed = {**base, "id": 1, "conclusion": "failure", "external_id": before}
     passed = {**base, "id": 2, "conclusion": "success", "external_id": VERSION}
@@ -720,7 +721,7 @@ def test_a_later_pending_or_error_of_an_earlier_definition_does_not_hide_its_fai
     the same earlier digest is no result. A later success under the current digest clears it."""
     from agent_runner.github.merge import Status, failed_earlier  # noqa: PLC0415
 
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     failed = Status("agent/suite", "failure", stamped(before, "failed"), BOT)
     for later in ("pending", "error"):
         newer = Status("agent/suite", later, stamped(before, later), BOT)
@@ -737,7 +738,7 @@ def test_a_failed_heavy_check_of_an_earlier_definition_passes_once_it_runs_again
     github = start_github(world=with_base_checks(MIXED_CHECKS))
     head = feature(github)
     version = version_of(MIXED_CHECKS.encode())
-    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x"}]}')
+    before = version_of(b'{"checks": [{"name": "suite", "command": "pytest -x", "cpus": 4}]}')
     statuses = repo(github).statuses
     for state, digest in (("failure", before), ("success", version)):
         statuses.append(CommitStatus(900 + len(statuses), head, "agent/suite", state, BOT, stamped(digest, "x")))
@@ -756,7 +757,7 @@ def test_the_merge_gate_without_a_light_check_and_without_a_run_merges(
 ) -> None:
     """ADR-889: a base whose checks are all heavy (a definition without `kind`) requires nothing while none ran - the
     head carries no check at all; one that ran is required."""
-    definition = json.dumps({"checks": [{"name": "suite", "command": "pytest"}]})
+    definition = json.dumps({"checks": [{"name": "suite", "command": "pytest", "cpus": 4}]})
     github = start_github(world=with_base_checks(definition))
     head = feature(github)
 
@@ -998,10 +999,38 @@ def test_the_state_of_checks() -> None:
     assert checks_state([], [{"context": "x", "state": "error"}]) == "failure"
 
 
+def test_the_merge_gate_requires_a_check_of_16_cores(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of 856ae74 (ADR-1085 D10): the merge gate reads `.agent/ci.json` for no particular device, so a check
+    of 16 cores (a size of M5, `platform` of #1173) is required like every other; only a size of no class makes the
+    definition unreadable."""
+    from agent_runner.ci import github as ci_github  # noqa: PLC0415
+    from agent_runner.github.merge import required_checks  # noqa: PLC0415
+
+    document = {"checks": [{"name": "platform", "kind": "light", "command": "make test", "cpus": 16}]}
+
+    async def read(_github: Any, _repo: str, _ref: str) -> bytes:
+        return json.dumps(document).encode()
+
+    monkeypatch.setattr(ci_github, "read_definition", read)
+    no_client: Any = None  # the definition is read by `read` above
+    defined, heavy, _version = asyncio.run(required_checks(no_client, REPO, "develop"))
+    assert (defined, heavy) == (frozenset({"agent/platform"}), frozenset())
+    document["checks"][0]["cpus"] = 13
+    assert asyncio.run(required_checks(no_client, REPO, "develop"))[:2] == (frozenset(), frozenset())
+
+
 # -- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ------------------------------------------
 
 RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
-KEPT_BODY = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+KEPT_BODY = (
+    "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
+    "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
+    "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody - no manual step.\n\n"
+    "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
+    "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
+)
+PROSE_BODY = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+"""#1184's form: both headings, prose instead of the lines of the template (ADR-702 second amendment)."""
 
 
 def with_rules() -> dict[str, Any]:
@@ -1033,6 +1062,12 @@ def test_a_pull_request_text_that_breaks_the_rule_blocks_the_merge(
         again = await r.run(sid, "github.merge", merge(head), key="again")
         assert refused(again) == "rights_denied"
         assert message(again).startswith("comment_rules=section_missing: ")
+        # both headings with prose: every line of the template is missing (#1184)
+        pull.body = PROSE_BODY
+        prose = await r.run(sid, "github.merge", merge(head), key="prose")
+        assert refused(prose) == "rights_denied"
+        assert message(prose).startswith("comment_rules=section_line_missing: The title or text of the pull request")
+        assert "Depends on / Merge order" in message(prose)
         pull.body = KEPT_BODY
         done = await r.run(sid, "github.merge", merge(head), key="kept")
         assert done.state == "succeeded", done.answer

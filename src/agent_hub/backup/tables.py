@@ -34,7 +34,6 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, is_b64u
-from agent_hub.storage.history import DELETED
 
 FORMAT = "agent-hub-export-v1"
 SCHEMA = "hub"
@@ -52,6 +51,9 @@ OPERATION_ROWS = "operation_id IN (SELECT id FROM hub.operation WHERE org_id = %
 CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object WHERE org_id = %(org)s)"
 ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"
 GITHUB_APP_ROWS = "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"
+# Rule E-66: an archived chunk belongs to an archived object of the org (the hub removes chunks only with their object)
+REMOVED_CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object_removed WHERE org_id = %(org)s)"
+REMOVED_ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object_removed WHERE org_id = %(org)s)"
 MILESTONE_ROWS = "milestone_id IN (SELECT id FROM hub.milestone WHERE org_id = %(org)s)"
 """The recorded states of the org's milestones (ADR-1049 section 4), selected by their milestone."""
 OWNED_DEVICE_ROWS = "device_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s)"
@@ -67,6 +69,8 @@ OWN_ORG_ROWS = frozenset(
         CONTEXT_CHUNK_ROWS,
         ATTACHMENT_CHUNK_ROWS,
         GITHUB_APP_ROWS,
+        REMOVED_CONTEXT_CHUNK_ROWS,
+        REMOVED_ATTACHMENT_CHUNK_ROWS,
         OWNED_DEVICE_ROWS,
         MILESTONE_ROWS,
     }
@@ -188,9 +192,10 @@ RULES: tuple[TableRule, ...] = (
     # access, and a restored hub has no working agent (the user pairs again).
     TableRule("agent", USER_ROWS, columns=AGENT_EXPORT),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
-    # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), as long
-    # as they are in the replay window
+    # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
+    # those the replay window moved out (rule E-66)
     TableRule("request_nonce", NONCE_ROWS),
+    TableRule("request_nonce_removed", NONCE_ROWS, append_only=True),
     # the passkey ceremonies of the org's users, invitations and pairings without their secrets (rule E-66): the
     # challenge as zeros (the column needs 32 bytes), a hub value as zeros where one was set (the recovery readers tell
     # the two kinds of `recovery` ceremony apart by it), expired at the export at the latest: none completes
@@ -230,6 +235,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_presence", DEVICE_ROWS, columns=PRESENCE_EXPORT),
     TableRule("device_vm_queue", OWNED_DEVICE_ROWS, columns=QUEUE_ENTRIES),
     TableRule("outbox_receipt", DEVICE_ROWS),
+    TableRule("outbox_receipt_removed", DEVICE_ROWS, append_only=True),
     # the workflows of the org with their statuses and transitions, its resolutions and the workflow of each topic
     # (ADR-906 section 1): before the task rows, whose own status and resolution refer to them
     TableRule("workflow", ORG_ROWS),
@@ -305,6 +311,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
     # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
     TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
+    # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
+    # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
+    # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
+    TableRule("mac_booking", ORG_ROWS),
+    TableRule("mac_booking_holder", TASK_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -365,6 +376,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
+    TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
+    TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
     # the memory timelines of the org's sessions' jobs (JOB-TIMELINE): inserted once and kept (E-66), so the writer may
     # not lock or change them and the rebuild leaves them out
@@ -382,6 +395,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
     TableRule("cost_hour", SESSION_ROWS),
+    # the computed consumption of the org's VMs no session held per UTC hour (ADR-1085 D15): the rows of its
+    # workgroups; a pool VM or a Mac between tasks names no organization and is no org's row
+    TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
@@ -461,9 +477,10 @@ RULES: tuple[TableRule, ...] = (
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
-    # the metadata of the objects the retention removed (rule E-66, migration 20261210092541_removed_archives), scoped
-    # alike; their chunks are deleted (owner's decision of 2026-12-14, `DROPPED`)
+    # what the retention moved out of the live tables (rule E-66, migration 20261210092541_removed_archives), scoped
+    # alike
     TableRule("context_object_removed", ORG_ROWS, append_only=True),
+    TableRule("context_chunk_removed", REMOVED_CONTEXT_CHUNK_ROWS, append_only=True),
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
@@ -479,6 +496,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("attachment_object", ORG_ROWS),
     TableRule("attachment_chunk", ATTACHMENT_CHUNK_ROWS),
     TableRule("attachment_object_removed", ORG_ROWS, append_only=True),
+    TableRule("attachment_chunk_removed", REMOVED_ATTACHMENT_CHUNK_ROWS, append_only=True),
     # withdrawals of waiting prompts reference their task (KOR-46, ADR-083 section 3)
     TableRule("prompt_withdrawal", TASK_ROWS),
     # the anonymous daily counters of the web clients (ADR-086 section 5), hub-wide and kept (rule E-66)
@@ -522,11 +540,6 @@ EXCLUDED: Mapping[str, str] = {
         " export, and a past window counts for nothing"
     ),
 }
-
-DROPPED: frozenset[str] = frozenset(f"{table}_removed" for table in DELETED)
-"""The archives migration `agent_hub.storage.history.DROPPED_BY` dropped (owner's decision of 2026-12-14, KONZEPT E-66
-amendment). An export file of the schema right before it may still hold their rows: the restore skips and counts them
-(`agent_hub.backup.restore`), since the target has no such table and nothing reads those rows."""
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's

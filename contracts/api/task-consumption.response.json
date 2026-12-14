@@ -366,7 +366,7 @@
     },
     "sizes": {
       "type": "object",
-      "description": "the capacity each work VM size reserves (13-work-vm.md section 2): cores, MiB of memory and GiB of disk",
+      "description": "the capacity each old work VM size name reserved before the VM packages (history, 13-work-vm.md section 2): cores, MiB of memory and GiB of disk, for the records that name only a size",
       "propertyNames": {
         "enum": [
           "standard",

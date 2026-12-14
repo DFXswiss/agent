@@ -1,0 +1,10 @@
+{
+  "bearer_kind": "mac",
+  "mac_id": "mac-0a1b2c3d",
+  "vm_id": "mac-0a1b2c3d",
+  "vm_kind": "mac",
+  "size": "mac",
+  "from": "2026-11-24T10:00:00.000Z",
+  "to": "2026-11-24T10:05:00.000Z",
+  "runtime_ms": 300000
+}

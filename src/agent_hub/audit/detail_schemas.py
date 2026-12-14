@@ -221,6 +221,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "combination_fixed",
                         "combination_unavailable",
+                        "vm_size_invalid",
                     ],
                 }
             ],
@@ -327,8 +328,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
             "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
+            "cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
         },
-        "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
+        "required": ["stage", "event", "basis", "reason", "result", "duration_ms", "workvm_id"],
     },
     "cloudflare.pages": {
         "properties": {
@@ -525,6 +527,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "dfx_keys": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
         },
         "required": ["kind", "state_before", "vms", "requests", "dfx_keys"],
+    },
+    "device.vm_class": {
+        "properties": {
+            "vm_class": [{"type": "string", "pattern": "^[A-Z][A-Z0-9]{0,15}$"}],
+            "previous": [{"type": "string", "pattern": "^[A-Z][A-Z0-9]{0,15}$"}, {"type": "null"}],
+        },
+        "required": ["vm_class", "previous"],
     },
     "device_request.answered": {
         "properties": {
@@ -1067,6 +1076,46 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id", "owner_id", "attempt", "outcome"],
     },
+    "mac_booking.assign": {
+        "properties": {
+            "booking_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["booking_id", "session_id"],
+    },
+    "mac_booking.book": {
+        "properties": {
+            "booking_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "hours": [{"type": "integer", "minimum": 24, "maximum": 168}],
+        },
+        "required": ["booking_id", "session_id", "hours"],
+    },
+    "mac_booking.end": {
+        "properties": {
+            "booking_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "minimum_until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["booking_id", "minimum_until"],
+    },
     "mail.confirm": {
         "properties": {
             "operation_id": [
@@ -1548,6 +1597,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1614,6 +1664,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1680,6 +1731,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1746,6 +1798,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1812,6 +1865,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1878,6 +1932,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1944,6 +1999,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -2010,6 +2066,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -2076,6 +2133,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -2238,6 +2296,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "combination_fixed",
                         "combination_unavailable",
+                        "vm_size_invalid",
                     ],
                 }
             ],
@@ -2867,6 +2926,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
+    "read.workgroup.mac_booking": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
@@ -4103,6 +4163,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
             "vm_per_task": [{"type": "boolean"}],
+            "session_vm_cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
         },
         "required": ["device_id", "vm_id"],
     },

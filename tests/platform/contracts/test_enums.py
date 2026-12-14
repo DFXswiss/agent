@@ -34,7 +34,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-082 (KOR-57)
     " log_agent"
     # 11-agent-access.md section 4 (KOR-42, ADR-067)
-    " handover_required handover_unexpected",
+    " handover_required handover_unexpected"
+    # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md): a size that is no number of packages 1 to 12
+    " vm_size_invalid",
     401: "signature_missing key_unknown key_revoked time_skew signature_invalid nonce_replayed session_expired"
     " unauthorized"
     # 11-agent-access.md section 4 (KOR-24)
@@ -100,6 +102,7 @@ SPEC_OPERATION_ERRORS = (
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
     " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
     " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
+    " vm_size_invalid"  # 13-work-vm.md section 2 (contracts/changes/VM-PACKAGES.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -542,6 +545,9 @@ def test_outbox_audit_actions() -> None:
 
 
 DEVICE_RETIRE_AUDIT = "device.retire"
+DEVICE_CLASS_AUDIT = "device.vm_class"
+"""The device classes of the owner decision of 2026-12-14 (contracts/changes/VM-PACKAGES.md): a platform operator
+set the class of a device."""
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 DIRECT_MESSAGES_AUDIT = "direct_message.send"
 """ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): a direct message between two members was stored."""
@@ -565,6 +571,9 @@ REPO_IGNORE_AUDIT = "repo_ignore.add repo_ignore.remove"
 longer does."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
+ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
+"""A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
+(ADR-1106)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
