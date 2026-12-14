@@ -94,8 +94,8 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
 
 ## The switch `multi_agent`
 
-Everything of this change belongs to the feature `multi_agent` (condition 3 of the owner decision; off in staging and
-production).
+Everything of this change belongs to the feature `multi_agent` (condition 3 of the owner decision); its state per
+environment is in `src/agent_hub/features.json`.
 While it is off in the hub's environment, the hub answers the two kinds like an unknown kind (`/v1/me/credentials`
 reads and writes and the device read `404 not_found`, the device write and the renewal `403 forbidden`) and
 `program.login` like an unknown request kind (`400 header_invalid`).

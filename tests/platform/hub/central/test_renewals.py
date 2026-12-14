@@ -298,6 +298,41 @@ def test_without_a_central_executor_the_lower_online_device_renews_the_second_pr
     assert program_renewal(desk, lower, writer, stored, 2).json() == {"version": 2}
 
 
+def test_the_measuring_device_renews_no_second_programs_login_the_owner_does_not_hold(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """The owner holds only the first program's subscription: the real election names the central executor for the
+    owner, but there is no stored login of the second program to renew - `404 not_found`, nothing is stored (a new
+    login comes with its request)."""
+    _runner, executor = pair
+    writer = desk.scene.writer
+    further(desk, writer)
+    name(desk, executor)
+    assert polls(desk, executor) == [writer.id]
+    absent = desk.record(writer, PROGRAM_KIND, body=PROGRAM_LOGIN)
+    for version in (1, 2):
+        answer = program_renewal(desk, executor, writer, absent, version)
+        assert (answer.status_code, answer.json()) == (404, {"error": "not_found"}), answer.text
+    assert desk.client(executor).get(f"/v1/device/credentials/{writer.id}/{PROGRAM_KIND}").status_code == 404
+
+
+def test_a_device_that_wrote_the_stored_login_but_no_longer_measures_is_refused(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    """Unlike the first program's further subscriptions, the second program's renewal without a request has no
+    exception for the author of the stored version: once the measurement moved to the central executor, the device
+    that renewed the login before is refused, and the executor the real election names renews it."""
+    lower, executor = pair  # sorted by ID, both online: the lower one measures until the executor is named
+    writer = desk.scene.writer
+    stored = program_login(desk, writer)
+    assert program_renewal(desk, lower, writer, stored, 2).json() == {"version": 2}  # `lower` authored version 2
+    name(desk, executor)
+    assert (polls(desk, executor), polls(desk, lower)) == ([writer.id], [])
+    answer = program_renewal(desk, lower, writer, stored, 3)
+    assert (answer.status_code, answer.json()) == (403, {"error": "forbidden"}), answer.text
+    assert program_renewal(desk, executor, writer, stored, 3).json() == {"version": 3}
+
+
 def test_a_second_central_executor_writes_the_renewal_handed_to_it(desk: Desk, pair: tuple[Actor, Actor]) -> None:
     """Two central executors: the one that does not measure the owner took a hand-over and writes it; a runner device
     of the platform does not, and neither does an executor that does not take the measurement."""
