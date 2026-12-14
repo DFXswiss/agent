@@ -14,8 +14,9 @@
 - `RateGuard`: below `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below
   `PAUSE_BELOW` (200) no query is sent until `resetAt`; a primary limit spent or a secondary rate limit
   (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED` error) holds every query until the time
-  GitHub names (60 seconds when it names none). While paused or held every query is refused `throttled` before any
-  request (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
+  GitHub names (60 seconds when it names none, one day when it names a later time). While paused or held every query
+  and every token exchange is refused `throttled` before any request, also a call that waited for another one's
+  exchange (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
   `reset_at`.
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
@@ -61,6 +62,9 @@ RECONCILE_SECONDS = 60
 SLOW_RECONCILE_SECONDS = 300
 HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
+MAX_WAIT_SECONDS = 24 * 3600
+"""The latest a hold or a reset GitHub names may lie ahead: a later (or absurd) time is taken as this one, so every
+time the guard keeps can be written as a date (`iso`). GitHub's hourly window never names more than an hour."""
 
 ReaderState = Literal["ok", "slow", "throttled"]
 
@@ -240,8 +244,17 @@ class RateGuard:
         return self.paused_until(now) is None
 
 
+def _bounded(at: float, now: float) -> float:
+    return min(at, now + MAX_WAIT_SECONDS)
+
+
 def _hold_until(status: int, headers: httpx.Headers, body: bytes, now: float) -> float | None:
-    """The time a rate limit answer names, or None when the answer is no rate limit."""
+    """The time a rate limit answer names (at most `MAX_WAIT_SECONDS` ahead), or None when it is no rate limit."""
+    until = _named_hold(status, headers, body, now)
+    return None if until is None else _bounded(until, now)
+
+
+def _named_hold(status: int, headers: httpx.Headers, body: bytes, now: float) -> float | None:
     retry_after = _int(headers.get("retry-after"))
     if retry_after is not None:
         return now + retry_after
@@ -375,16 +388,28 @@ class GitHubApp:
         found = _json(body)
         token = found.get("token") if isinstance(found, dict) else None
         expires_at = _instant(found.get("expires_at")) if isinstance(found, dict) else None
-        if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None or expires_at is None:
+        renew_at = (
+            None if expires_at is None else min(now + TOKEN_RENEW_SECONDS, expires_at - TOKEN_EXPIRY_MARGIN_SECONDS)
+        )
+        if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None or renew_at is None or renew_at <= now:
+            # a token that expires within the margin would be exchanged again on every call
             raise GitHubAppError("invalid_answer", status)
-        return _Token(token, min(now + TOKEN_RENEW_SECONDS, expires_at - TOKEN_EXPIRY_MARGIN_SECONDS))
+        return _Token(token, renew_at)
 
     async def token(self) -> str:
-        """The installation token, taken or renewed when due; one exchange at a time."""
+        """The installation token, taken or renewed when due; one exchange at a time. A call that waited for the lock
+        while another one's exchange was refused with a rate limit sends nothing: it is refused `throttled`."""
         async with self._lock:
             if self._token is None or self._clock() >= self._token.renew_at:
+                self._admitted()
                 self._token = await self._exchange()
             return self._token.value
+
+    def _admitted(self) -> None:
+        """Refuse `throttled` while the guard holds every query (the last check before a request is sent)."""
+        now = self._clock()
+        if not self.guard.admits(now):
+            raise GitHubAppError("throttled", reset_at=self.guard.paused_until(now))
 
     async def _drop(self, failed: str) -> None:
         """Forget the token GitHub refused, under the lock and only if no other call has renewed it meanwhile."""
@@ -395,20 +420,20 @@ class GitHubApp:
     def _observe(self, headers: httpx.Headers) -> None:
         remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
         if remaining is not None and reset is not None:
-            self.guard.observe(remaining, float(reset))
+            self.guard.observe(remaining, _bounded(float(reset), self._clock()))
 
     def _answer(self, status: int, body: bytes) -> GraphQLAnswer:
         found = _json(body)
         if not isinstance(found, dict):
             raise GitHubAppError("invalid_answer", status)
+        now = self._clock()
         data, issues = found.get("data"), _issues(found.get("errors"))
         if isinstance(data, dict):
             rate = _rate(data)
             if rate is not None:
-                self.guard.observe(*rate)
+                self.guard.observe(rate[0], _bounded(rate[1], now))
         types = tuple(issue.type for issue in issues)
         if "RATE_LIMITED" in types:
-            now = self._clock()
             reset_at = self.guard.reset_at
             until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
             self.guard.hold(until)
@@ -424,10 +449,9 @@ class GitHubApp:
         the budget is paused or held (module docstring)."""
         if "rateLimit" not in query:
             raise ValueError("a query of the reader asks rateLimit { remaining resetAt } (ADR-1137 section 3)")
-        now = self._clock()
-        if not self.guard.admits(now):
-            raise GitHubAppError("throttled", reset_at=self.guard.paused_until(now))
+        self._admitted()
         token = await self.token()
+        self._admitted()  # another call may have been refused with a rate limit while this one waited
         payload = {"query": query, "variables": dict(variables or {})}
         status, headers, body = await self._send("/graphql", f"Bearer {token}", payload)
         self._observe(headers)

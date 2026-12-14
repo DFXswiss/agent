@@ -367,6 +367,80 @@ def test_a_rate_limited_token_exchange_holds_the_reader(app: GitHubApp, github: 
     assert app.status() == {"reader": "throttled", "reset_at": iso(NOW + 30)}
 
 
+def test_concurrent_calls_behind_a_rate_limited_exchange_send_nothing(app: GitHubApp, github: GitHub) -> None:
+    # three calls at once: the first one's exchange is refused 429; the two that waited for it send no request
+    github.queue(TOKEN_PATH, httpx.Response(429, headers={"retry-after": "30"}))
+
+    async def three() -> list[Any]:
+        return await asyncio.gather(*(app.graphql(QUERY) for _ in range(3)), return_exceptions=True)
+
+    found = asyncio.run(three())
+    assert [(error.code, error.reset_at) for error in found] == [
+        ("rate_limited", NOW + 30),
+        ("throttled", NOW + 30),
+        ("throttled", NOW + 30),
+    ]
+    assert github.paths() == [TOKEN_PATH]
+
+
+def test_a_hold_set_during_the_exchange_stops_the_query(app: GitHubApp, github: GitHub) -> None:
+    # while this call's exchange runs, another call's query is refused with a rate limit (here: set by the double):
+    # the token is kept, but the query is not sent
+    async def exchange_meanwhile_held(_: httpx.Request) -> httpx.Response:
+        app.guard.hold(NOW + 45)
+        return httpx.Response(201, json={"token": TOKEN, "expires_at": "2027-01-15T09:00:00Z"})
+
+    github.queue(TOKEN_PATH, exchange_meanwhile_held)
+    error = failure(app)
+    assert (error.code, error.status, error.reset_at) == ("throttled", None, NOW + 45)
+    assert github.paths() == [TOKEN_PATH]
+    assert asyncio.run(app.token()) == TOKEN
+
+
+def test_a_token_that_expires_within_the_margin_is_refused(app: GitHubApp, github: GitHub) -> None:
+    # renewed 5 minutes before expiry, it would be exchanged again on every call
+    github.token(expires_at=iso(NOW + 300))
+    error = failure(app)
+    assert (error.code, error.status) == ("invalid_answer", 201)
+    assert github.paths() == [TOKEN_PATH]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(429, headers={"retry-after": "999999999999999"}),
+        httpx.Response(403, headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "999999999999999"}),
+    ],
+)
+def test_an_absurd_time_of_a_rate_limit_holds_one_day(app: GitHubApp, github: GitHub, answer: httpx.Response) -> None:
+    github.token()
+    github.queue("/graphql", answer)
+    error = failure(app)
+    assert (error.code, error.reset_at) == ("rate_limited", NOW + 86400)
+    assert app.status() == {"reader": "throttled", "reset_at": iso(NOW + 86400)}
+    assert failure(app).code == "throttled"
+    assert github.paths() == [TOKEN_PATH, "/graphql"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "body"),
+    [
+        ({"x-ratelimit-remaining": "5", "x-ratelimit-reset": "999999999999999"}, {"data": {}}),
+        ({}, {"data": rate(5, "9999-12-31T23:59:59Z")}),
+    ],
+)
+def test_an_absurd_reset_of_a_reading_counts_as_one_day(
+    app: GitHubApp, github: GitHub, headers: dict[str, str], body: Any
+) -> None:
+    github.token()
+    github.queue("/graphql", httpx.Response(200, headers=headers, json=body))
+    query(app)
+    assert app.guard.reset_at == NOW + 86400
+    assert app.status() == {"reader": "throttled", "reset_at": iso(NOW + 86400)}
+    error = failure(app)
+    assert (error.code, error.reset_at) == ("throttled", NOW + 86400)
+
+
 # --- GraphQL answers ----------------------------------------------------------------------------------------------
 
 
