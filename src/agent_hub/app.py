@@ -35,7 +35,7 @@ from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import open_pool
 from agent_hub.events import store as event_store
-from agent_hub.http import handlers
+from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
 from agent_hub.http.limits import RateLimiter
@@ -129,6 +129,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # the statements of the start and the shutdown count under `task lifespan` (agent_hub.http.timing); the tasks
+        # started here name their own owner
+        with timing.attributed("lifespan", "task"):
+            async with serving(app):
+                yield
+
+    @asynccontextmanager
+    async def serving(app: FastAPI) -> AsyncIterator[None]:
         own_pool = pool is None
         if pool is None:
             active = await asyncio.to_thread(open_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)

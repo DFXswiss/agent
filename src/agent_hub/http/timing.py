@@ -9,24 +9,33 @@ request pipeline names the route as the router matched it (`route_found`): the r
 method outside `METHODS` is `OTHER`. Every request then writes one line `hub.request` on the logger `LOGGER` (INFO,
 enabled by the hub's log configuration, `agent_hub.cli.log_config`) and adds to the figures of its route in `TIMINGS`.
 
-**Statements.** Every statement the hub runs through its pool goes through `TimedCursor` (installed by
-`agent_hub.db.pool.configure`): its time from the call to the end of `execute` (results transferred) is added to the
-figures of its statement shape and of its owner - the request whose clock runs in the context (`CURRENT`; worker
-threads of `asyncio.to_thread` and of the routes carry it) or the background job (`attributed`, set by
-`agent_hub.jobs.runner.JobRunner.run_once`); anything else is `UNATTRIBUTED`. A statement over `BUDGET_SECONDS` writes
+**Statements.** The statements the hub process runs through its pool (`agent_hub.db.pool.open_pool`) go through
+`TimedCursor` (installed by `agent_hub.db.pool.configure`): `execute` and `executemany` of a client-side cursor, timed
+from the call until the results are transferred, are added to the figures of their statement shape and of their owner
+(`CURRENT`). The owner is the request whose clock runs in the context (the worker threads of `asyncio.to_thread` and of
+the routes and the tasks a request starts carry it; after its line is written it is named `(open)` or `(late)`,
+`Owner.name`), or other work of the process named where it leaves the context (`attributed`, `owned`, `owned_context`):
+`job <name>` (`agent_hub.jobs.runner.JobRunner.run_once`), `signal <area>` (the one worker thread of each signal
+area), `thread live_bus.listen` and `thread live_bus.send` (`agent_hub.stream.bus`), `thread pool` (the settings and
+resets the pool runs in its own threads, `agent_hub.db.pool`), `task lifespan` (`agent_hub.app`), `task read_log`
+(`agent_hub.http.readlog`) and `task live.leases` (`agent_hub.stream.service`). `UNATTRIBUTED` is a statement none of
+them claims: the running hub has none. Not timed: server-side cursors
+and `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects outside the pool, and
+the listening connection of the live bus. A command of the command line that opens a pool times its statements in its
+own process. A statement over `BUDGET_SECONDS` writes
 one line `hub.statement` (WARNING). The shape is the SQL text with every quoted string and every number replaced by
 `?` and the whitespace folded, so it names placeholders as the code wrote them and never a value; a composed query
 (`psycopg.sql`) keeps its SQL parts and identifiers, its literals become `?` (`shape_of`).
 
 **Figures.** `Timings` keeps, per route (method, template, kind), the count, the count over the budget, the sum, the
-largest duration since the last snapshot and a histogram with the fixed bounds `BUCKETS` (100 ms is one of them);
-per statement shape and owner the count, the count over the budget, the sum and the largest since the last snapshot.
+largest duration since the textfile was last written (`Timings.written`) and a histogram with the fixed bounds
+`BUCKETS` (100 ms is one of them); per statement shape and owner the count, the count over the budget, the sum and the
+largest since the textfile was last written.
 They are figures of this process since its start: the hub runs as one process per database (hub-operation.md
 section 1), and a counter that starts again at 0 after a restart is what Prometheus' `rate` and `increase` expect.
 The job `storage.textfile` writes them into `agent_hub.prom` (`prom_lines`), read by the host's node_exporter.
 They are measurement, never an answer of the API: no route reads them, and nothing of them is written to the
-database on the request path. `Snapshot` is an immutable copy, so a later stored form (rows per interval) can be
-written from it by a job.
+database. `Snapshot` is an immutable copy of them.
 
 **Rules of the measurement.** No body, header, parameter value, path ID, query string, token or client address
 reaches a line or a figure. No lock is held during I/O: the one lock of `Timings` guards only the counters, and each
@@ -37,13 +46,15 @@ it is counted (`Timings.failures`, `agent_hub_timing_failures_total`) and logged
 from __future__ import annotations
 
 import contextlib
+import contextvars
+import functools
 import hashlib
 import json
 import logging
 import re
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any, Self
@@ -89,22 +100,37 @@ class Shape:
 OVERFLOW = Shape("overflow", "(more statement shapes than the hub keeps)")
 
 
+OWNER_KINDS = ("job", "signal", "thread", "task")
+"""The kinds of an owner that is no request (`attributed`, `owned`): a periodic job (`agent_hub.jobs`), the worker of a
+signal area, a thread of the process (the live bus, the pool's own work), and a task of the process (lifespan, read-log
+writer, the live service's leases)."""
+
+
 @dataclass
 class Owner:
-    """What runs statements: a request (its method and route template) or a background job (`method` empty, `route`
-    its name); its statements so far."""
+    """What runs statements: a request (its method and route template) or other work of the process (`method` empty,
+    `kind` one of `OWNER_KINDS`, `route` its name); its statements so far. `answered` is set once the request's line is
+    written: what still runs in its context afterwards (an open stream or WebSocket, a task it started) is named
+    apart."""
 
     method: str
     route: str
     kind: str = "plain"
     statements: int = 0
     statement_seconds: float = 0.0
+    answered: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @property
     def name(self) -> str:
-        """`GET /v1/tasks/{task}` for a request, `job monitoring.rollup` for a background job."""
-        return f"{self.method} {self.route}" if self.method else f"job {self.route}"
+        """`GET /v1/tasks/{task}` for a request until its line is written, then `GET /v1/x (open)` for a stream, long
+        poll or WebSocket and `GET /v1/x (late)` for a plain route; `job monitoring.rollup`, `signal scheduler`,
+        `thread live_bus.listen`, `task read_log` for other work."""
+        if not self.method:
+            return f"{self.kind} {self.route}"
+        if not self.answered:
+            return f"{self.method} {self.route}"
+        return f"{self.method} {self.route} ({'late' if self.kind == 'plain' else 'open'})"
 
     def add(self, seconds: float) -> None:
         """Count one statement of this owner (several worker threads of one request may run statements)."""
@@ -212,9 +238,22 @@ class Timings:
         if first:
             LOG.error("hub.timing failed; the request or statement went on unmeasured", exc_info=True)
 
-    def snapshot(self, *, restart_window: bool = False) -> Snapshot:
-        """A copy of the figures; `restart_window` starts the largest durations again from 0 (the textfile job takes
-        one per write, so each written maximum is that of the interval since the write before)."""
+    def written(self, taken: Snapshot) -> None:
+        """The figures of `taken` were written: their largest durations start again from 0, so each written maximum is
+        that of the interval since the write before. A maximum that grew after `taken` was copied is kept for the next
+        write, and nothing is reset while no write succeeded (the textfile job calls this only after its write)."""
+        with self._lock:
+            for item in taken.routes:
+                found = self._routes.get((item.method, item.route, item.kind))
+                if found is not None and found.largest <= item.largest:
+                    found.largest = 0.0
+            for each in taken.statements:
+                kept = self._statements.get((each.owner, each.shape))
+                if kept is not None and kept.largest <= each.largest:
+                    kept.largest = 0.0
+
+    def snapshot(self) -> Snapshot:
+        """An immutable copy of the figures."""
         with self._lock:
             routes = tuple(
                 RouteFigures(
@@ -233,11 +272,6 @@ class Timings:
                 StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest)
                 for (owner, shape), found in sorted(self._statements.items(), key=_statement_order)
             )
-            if restart_window:
-                for item in self._routes.values():
-                    item.largest = 0.0
-                for each in self._statements.values():
-                    each.largest = 0.0
             return Snapshot(routes, statements, self.failures)
 
 
@@ -332,6 +366,8 @@ class RequestClock:
             owner.statements,
             owner.statement_seconds * 1000,
         )
+        # what still runs in this context - an open stream or WebSocket, a task the request started - is named apart
+        owner.answered = True
 
 
 class _Unmeasured(RequestClock):
@@ -369,15 +405,54 @@ def route_found(route: str | None, kind: str) -> None:
 
 
 @contextlib.contextmanager
-def attributed(job: str) -> Iterator[Owner]:
-    """Make the background job `job` the owner of the statements that run in this context (and the worker threads it
-    starts)."""
-    owner = Owner("", job, "job")
-    token = CURRENT.set(owner)
+def attributed(name: str, kind: str = "job") -> Iterator[Owner]:
+    """Make the work `name` of `kind` (`OWNER_KINDS`) the owner of the statements that run in this context (and in the
+    worker threads of `asyncio.to_thread` and the tasks it starts, which copy the context)."""
+    if kind not in OWNER_KINDS:
+        raise ValueError(f"an owner kind is one of {OWNER_KINDS}")
+    owner = Owner("", name, kind)
+    token: Token[Owner | None] | None = None
+    try:
+        token = CURRENT.set(owner)
+    except Exception:
+        TIMINGS.failed()  # the work goes on unattributed
     try:
         yield owner
     finally:
-        CURRENT.reset(token)
+        if token is not None:
+            try:
+                CURRENT.reset(token)
+            except Exception:
+                TIMINGS.failed()
+
+
+def owned[**P, R](kind: str, name: str, function: Callable[P, R]) -> Callable[P, R]:
+    """`function` run as the owner `<kind> <name>`: for work handed to a thread that does not carry the context
+    (`ThreadPoolExecutor.submit`, `threading.Thread`), so its statements are not left `UNATTRIBUTED`."""
+    if kind not in OWNER_KINDS:
+        raise ValueError(f"an owner kind is one of {OWNER_KINDS}")
+
+    @functools.wraps(function)
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        with attributed(name, kind):
+            return function(*args, **kwargs)
+
+    return run
+
+
+def owned_context(kind: str, name: str) -> contextvars.Context:
+    """A copy of the current context whose owner is `<kind> <name>`: the `context` of `asyncio.create_task` for a task
+    of the process that would otherwise count under whatever context created it (the lifespan, or a request that has
+    answered long ago). The task's coroutine runs unchanged (no wrapper that a cancellation before its start could
+    leave unawaited); when the owner cannot be set, the copy carries none and the failure is counted."""
+    if kind not in OWNER_KINDS:
+        raise ValueError(f"an owner kind is one of {OWNER_KINDS}")
+    context = contextvars.copy_context()
+    try:
+        context.run(CURRENT.set, Owner("", name, kind))
+    except Exception:
+        TIMINGS.failed()  # the task runs unattributed
+    return context
 
 
 # --- statements ------------------------------------------------------------------------------------------------------

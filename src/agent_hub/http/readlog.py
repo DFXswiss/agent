@@ -52,6 +52,7 @@ from agent_hub.audit.placement import named_ids, place, target
 from agent_hub.auth.keys import Principal
 from agent_hub.clock import Clock, system_clock
 from agent_hub.db.pool import transaction
+from agent_hub.http import timing
 
 LOG = logging.getLogger("agent_hub.readlog")
 READ_WINDOW_SECONDS = 300.0
@@ -343,7 +344,10 @@ class ReadLog:
 
     async def start(self) -> None:
         """Start the sweeper on the running loop."""
-        self._task = asyncio.create_task(self._run(), name="agent-hub-read-log")
+        # the sweeper's writes count under `task read_log` (agent_hub.http.timing), not under the lifespan
+        self._task = asyncio.create_task(
+            self._run(), name="agent-hub-read-log", context=timing.owned_context("task", "read_log")
+        )
 
     async def stop(self) -> None:
         """Stop the sweeper and write the repeats of every window."""
@@ -353,6 +357,7 @@ class ReadLog:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         try:
-            await asyncio.to_thread(self.flush)
+            with timing.attributed("read_log", "task"):
+                await asyncio.to_thread(self.flush)
         except Exception:
             LOG.error("read log: final write failed; the repeats of %d windows are lost", self.pending())

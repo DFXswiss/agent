@@ -36,6 +36,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended, parse
+from agent_hub.http import timing
 from agent_hub.stream.publish import Audience, Published, check
 
 LOG = logging.getLogger("agent_hub.stream")
@@ -136,9 +137,14 @@ class Bus:
 
     def start(self) -> None:
         """Start the listener and the sender."""
+        # a new thread carries no context: the statements of each count under its own owner (agent_hub.http.timing)
         self._threads = [
-            threading.Thread(target=self._listen, name="agent-hub-bus-listen", daemon=True),
-            threading.Thread(target=self._send_loop, name="agent-hub-bus-send", daemon=True),
+            threading.Thread(
+                target=timing.owned("thread", "live_bus.listen", self._listen), name="agent-hub-bus-listen", daemon=True
+            ),
+            threading.Thread(
+                target=timing.owned("thread", "live_bus.send", self._send_loop), name="agent-hub-bus-send", daemon=True
+            ),
         ]
         for thread in self._threads:
             thread.start()

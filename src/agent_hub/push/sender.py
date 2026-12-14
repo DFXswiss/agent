@@ -33,6 +33,7 @@ import httpx
 
 from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION
 from agent_hub.db.pool import transaction
+from agent_hub.http import timing
 from agent_hub.push import store, webpush
 
 LOG = logging.getLogger("agent_hub.push")
@@ -180,7 +181,8 @@ def deliver(rows: Iterable[Any]) -> None:
     if not pushed or _context.get("hub") is None:
         return
     _pending[:] = [future for future in _pending if not future.done()]
-    _pending.append(_worker.submit(_run, pushed))
+    # the worker thread carries no context: its statements count under `signal push` (agent_hub.http.timing)
+    _pending.append(_worker.submit(timing.owned("signal", "push", _run), pushed))
 
 
 def wait() -> None:

@@ -45,6 +45,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
 from agent_hub.features import REPO_OVERVIEW
+from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
 from agent_hub.models.dfx import platform_device
@@ -70,6 +71,9 @@ from agent_hub.stream.sse import (
 from agent_hub.stream.ws import HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
 
 LOG = logging.getLogger("agent_hub.stream")
+LEASES_OWNER = "live.leases"
+"""The owner of the statements of the watch leases (`task live.leases`, `agent_hub.http.timing`): their renewal and the
+writes a closed stream starts, which outlive the stream's request."""
 FLUSH_SECONDS = 5.0
 EVENT_FRAMES = frozenset({watched_kinds.EVENT_FRAME, *watched_kinds.FRAMES})
 """Frames announced for events: every process learns of them through `hub_events`, never through `hub_stream`."""
@@ -129,7 +133,7 @@ class StreamService:
         if not await asyncio.to_thread(self.bus.wait_ready):
             LOG.error("live bus: not listening yet; frames of other hub processes arrive once it is")
         LIVE.attach(self)
-        self._renewer = asyncio.create_task(self._renew_loop())
+        self._renewer = asyncio.create_task(self._renew_loop(), context=timing.owned_context("task", LEASES_OWNER))
 
     async def stop(self) -> None:
         """Close every stream and socket, end the renewals, delete the leases, detach and stop the bus."""
@@ -322,7 +326,8 @@ class StreamService:
             self._spawn(self._sync(ended))
 
     def _spawn(self, work: Any) -> None:
-        task = asyncio.get_running_loop().create_task(work)
+        # the lease work outlives the stream or request that started it: its statements count under `task live.leases`
+        task = asyncio.get_running_loop().create_task(work, context=timing.owned_context("task", LEASES_OWNER))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 

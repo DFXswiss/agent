@@ -294,9 +294,12 @@ def write_atomic(directory: Path, text: str) -> Path:
 
 
 def write(connection: psycopg.Connection[Any], directory: Path, wall: float, data_dir: Path | None = None) -> Path:
-    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`."""
+    """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`. The longest
+    durations of requests and statements start a new interval only once the file was written: a failed write keeps
+    them for the next one (`agent_hub.http.timing.Timings.written`)."""
     now = datetime.fromtimestamp(wall, UTC)
-    return write_atomic(
+    taken = timing.TIMINGS.snapshot()
+    target = write_atomic(
         directory,
         render(
             measure(connection),
@@ -308,6 +311,8 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             budgets=budget_store.views(connection, now),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
-            timings=timing.TIMINGS.snapshot(restart_window=True),
+            timings=taken,
         ),
     )
+    timing.TIMINGS.written(taken)
+    return target

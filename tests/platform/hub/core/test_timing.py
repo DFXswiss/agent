@@ -1,14 +1,17 @@
 """The duration of every hub request and statement (`agent_hub.http.timing`, owner rule of 2026-12-14: every API
 call answers within 100 ms; 08-monitoring.md section 3.1): the clock of a plain route, an error answer, an unmatched
-path, a stream, a long poll and a WebSocket; statements attributed to their route or job; the slow-statement line;
-the histogram and the textfile; that no value, path ID or secret reaches a line or a figure; and that a failure of
-the measurement never breaks a request or a statement."""
+path, a stream, a long poll and a WebSocket; statements attributed to their route, job, signal worker, thread or task,
+and named apart after the answer; what remains unattributed; the slow-statement line; the histogram, the textfile and
+its interval maximum; that no value, path ID or secret reaches a line or a figure; and that a failure of the
+measurement never breaks a request or a statement. No assertion depends on the speed of the machine."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,26 +25,36 @@ from psycopg import sql
 from psycopg_pool import ConnectionPool
 from starlette.websockets import WebSocketDisconnect
 
+from agent_core.record.connection import parse_connection_string
 from agent_hub import cli
 from agent_hub.audit import recorder
 from agent_hub.config import HubConfig
-from agent_hub.db.pool import configure
+from agent_hub.db.pool import POOL_OWNER, SESSION, configure
+from agent_hub.device import signals as device_signals
 from agent_hub.errors import HubError
 from agent_hub.hostbridge import routes as hostbridge_routes
 from agent_hub.http import timing
 from agent_hub.http.context import Context
 from agent_hub.http.pipeline import route_kind
+from agent_hub.http.readlog import ReadLog
 from agent_hub.http.routing import HubRouter, make_spec, route_spec
+from agent_hub.invites import signals as invite_signals
 from agent_hub.jobs import Job, JobRunner
+from agent_hub.modes import signals as modes_signals
+from agent_hub.notifications import signals as notification_signals
+from agent_hub.push import sender as push_sender
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
-from tests.platform.hub.conftest import FixedClock, HubHarness, start_hub
+from agent_hub.stream.bus import Bus, encode
+from agent_hub.stream.publish import Audience, Published
+from agent_hub.stream.service import StreamService
+from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 
 SECRET = "sk-live-7f3a9c2e5b1d4a8f"
 """A value that looks like a secret: it must never reach a line or a figure."""
 PATH_ID = "0192f3a0-0000-7000-8000-0000000000aa"
 TEMPLATE = "/v1/test/timing/item/{item}"
-STREAM_PAUSE = 0.3
 
 router = HubRouter()
 
@@ -70,14 +83,54 @@ async def broken() -> JSONResponse:
     raise RuntimeError("route bug")
 
 
+STREAM_SEEN: list[bool] = []
+"""Whether the stream's request was recorded when its body began (the clock stops at the response start)."""
+
+
 @router.get("/v1/test/timing/stream", auth="anon", right="anon", streaming=True)
 async def stream() -> StreamingResponse:
     async def parts() -> AsyncIterator[bytes]:
+        STREAM_SEEN.append(any(item.route == "/v1/test/timing/stream" for item in timing.TIMINGS.snapshot().routes))
         yield b"first"
-        await asyncio.sleep(STREAM_PAUSE)
         yield b"last"
 
     return StreamingResponse(parts(), media_type="text/plain")
+
+
+def _write(context: Any, label: str) -> None:
+    with context.pool.connection() as connection:
+        connection.execute("SELECT %s::text AS after", (label,))
+
+
+LATE: list[asyncio.Task[None]] = []
+
+
+@router.get("/v1/test/timing/late", auth="anon", right="anon")
+async def late(context: Context) -> JSONResponse:
+    """A route that starts a task which runs a statement once the request's line is written."""
+
+    async def after() -> None:
+        owner = timing.CURRENT.get()  # the request's owner: the task copied its context
+        while owner is not None and not owner.answered:
+            await asyncio.sleep(0.001)
+        await asyncio.to_thread(_write, context, "late")
+
+    LATE.append(asyncio.create_task(after()))
+    return JSONResponse({"ok": True})
+
+
+async def finished(tasks: list[asyncio.Task[None]]) -> None:
+    await asyncio.gather(*tasks)
+
+
+@router.hub_websocket("/v1/test/timing/ws-db", auth="anon", right="anon")
+async def socket_with_statements(websocket: WebSocket, context: Context) -> None:
+    """A WebSocket that runs statements while it is open, also in a task it starts."""
+    await websocket.accept()
+    await asyncio.to_thread(_write, context, "open")
+    await asyncio.create_task(asyncio.to_thread(_write, context, "watcher"))
+    await websocket.send_json({"ok": True})
+    await websocket.close()
 
 
 @router.post("/v1/test/timing/poll", auth="anon", right="anon", long_poll=True)
@@ -194,12 +247,32 @@ def test_an_unmatched_path_and_an_unknown_method_have_one_fixed_name(
 
 
 def test_a_stream_is_timed_to_its_start(timed: HubHarness, lines: pytest.LogCaptureFixture) -> None:
+    """Independent of the clock: the request is recorded before its body is produced."""
+    STREAM_SEEN.clear()
     response = timed.anon.get("/v1/test/timing/stream")
     assert response.content == b"firstlast"
+    assert STREAM_SEEN == [True]
     [line] = request_lines(lines)
     found = fields(line)
     assert (found["kind"], found["status"]) == ("stream", "200")
-    assert float(found["ms"]) < STREAM_PAUSE * 1000
+
+
+def test_work_after_the_answer_is_named_apart(
+    timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture
+) -> None:
+    """A task a plain route started counts as `(late)` once the request's line is written; the statements of an open
+    WebSocket and of a task it started count as `(open)` once it was accepted - never under the answered request."""
+    assert timed.anon.get("/v1/test/timing/late").json() == {"ok": True}
+    portal = timed.base.portal
+    assert portal is not None
+    portal.call(finished, list(LATE))
+    LATE.clear()
+    with timed.base.websocket_connect("/v1/test/timing/ws-db") as connected:
+        assert connected.receive_json() == {"ok": True}
+    wait_for(lines, 2)
+    owners = {item.owner: item.count for item in figures.snapshot().statements if item.shape.text.endswith("AS after")}
+    assert owners == {"GET /v1/test/timing/late (late)": 1, "GET /v1/test/timing/ws-db (open)": 2}
+    assert fields(request_lines(lines)[0])["statements"] == "0"
 
 
 def test_a_long_poll_is_timed_with_its_kind(
@@ -347,9 +420,13 @@ def test_statements_of_a_job_are_attributed_to_it(hub_pool: ConnectionPool[Any],
 def test_a_slow_statement_writes_one_line(
     hub_pool: ConnectionPool[Any], figures: timing.Timings, lines: pytest.LogCaptureFixture
 ) -> None:
-    with timing.attributed("test.slow"), hub_pool.connection() as connection:
-        connection.execute("SELECT pg_sleep(0.12), %s::text", (SECRET,))
-        connection.execute("SELECT 1")
+    """The slow statement sleeps longer than the budget on the server, so it is over the budget on any runner; the
+    statements at and under the budget are given their duration, independent of the clock."""
+    with timing.attributed("test.slow"):
+        with hub_pool.connection() as connection:
+            connection.execute("SELECT pg_sleep(0.12), %s::text", (SECRET,))
+        timing.statement_done("SELECT 1", timing.BUDGET_SECONDS)
+        timing.statement_done("SELECT 2", 0.0)
     slow = [record for record in lines.records if record.getMessage().startswith("hub.statement ")]
     assert len(slow) == 1
     assert slow[0].levelno == logging.WARNING
@@ -359,6 +436,226 @@ def test_a_slow_statement_writes_one_line(
     [found] = [item for item in figures.snapshot().statements if item.shape.text.startswith("SELECT pg_sleep")]
     assert (found.count, found.over) == (1, 1)
     assert found.largest >= 0.12
+
+
+# --- work handed to another thread or task ----------------------------------------------------------------------------
+
+SIGNAL_SHAPE = "SELECT %s::text AS signal"
+
+
+@pytest.mark.parametrize(
+    ("area", "owner"),
+    [
+        ("scheduler", "signal scheduler"),
+        ("scheduler.retired", "signal scheduler"),
+        ("notifications", "signal notifications"),
+        ("device", "signal device"),
+        ("modes", "signal modes"),
+        ("invites", "signal invites"),
+        ("push", "signal push"),
+    ],
+)
+def test_the_work_of_each_signal_worker_has_its_owner(
+    area: str, owner: str, hub_pool: ConnectionPool[Any], figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one worker thread of each signal area carries no context (`ThreadPoolExecutor.submit`): what it runs counts
+    under `signal <area>`, not `(unattributed)` and not the request that emitted the signal."""
+    context = SimpleNamespace(pool=hub_pool)
+    ids = {"device_id": uuid.uuid4(), "org_id": uuid.uuid4(), "seq": 1}
+
+    def work(*_args: Any) -> None:
+        with hub_pool.connection() as connection:
+            connection.execute(SIGNAL_SHAPE, (area,))
+
+    with timing.attributed("emitter", "task"):  # the emitter's own owner must not reach the worker
+        if area.startswith("scheduler"):
+            monkeypatch.setitem(scheduler_signals._context, "hub", context)
+            monkeypatch.setattr(scheduler_signals, "retired" if area == "scheduler.retired" else "run", work)
+            (scheduler_signals.on_retired if area == "scheduler.retired" else scheduler_signals.on_device)("x", ids)
+            scheduler_signals.wait()
+        elif area == "notifications":
+            monkeypatch.setitem(notification_signals._context, "hub", context)
+            notification_signals.queue(work)
+            notification_signals.wait()
+        elif area in ("device", "modes"):
+            monkeypatch.setitem(device_signals._context, "hub", context)
+            module: Any = device_signals if area == "device" else modes_signals
+            monkeypatch.setattr(module, "reconcile" if area == "device" else "run", work)
+            module.on_log_appended("log.appended", ids)
+            module.wait()
+        elif area == "invites":
+            monkeypatch.setitem(invite_signals._context, "hub", context)
+            monkeypatch.setattr(invite_signals, "announce", work)
+            invite_signals.on_log_appended("log.appended", ids)
+            invite_signals.wait()
+        else:
+            monkeypatch.setitem(push_sender._context, "hub", context)
+            monkeypatch.setattr(push_sender, "_run", work)
+            push_sender.deliver([SimpleNamespace(kind="task.idle", ref=None)])
+            push_sender.wait()
+    owners = {item.owner for item in figures.snapshot().statements if item.shape.text == SIGNAL_SHAPE}
+    assert owners == {owner}
+
+
+def test_a_retired_device_without_a_bound_context_queues_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scheduler_signals, "_context", {})
+    monkeypatch.setattr(scheduler_signals, "_pending", [])
+    scheduler_signals.on_retired("device.retired", {"device_id": uuid.uuid4()})
+    assert scheduler_signals._pending == []
+
+
+def test_the_live_bus_threads_have_their_owners(
+    migrated_db: HubDatabase, hub_pool: ConnectionPool[Any], figures: timing.Timings
+) -> None:
+    """The sender's `pg_notify` counts under `thread live_bus.send`, what the listener's callbacks read under
+    `thread live_bus.listen`."""
+    received = threading.Event()
+
+    def on_message(_message: Any) -> None:
+        with hub_pool.connection() as connection:
+            connection.execute("SELECT %s::text AS bus", ("listen",))
+        received.set()
+
+    kwargs = parse_connection_string(migrated_db.writer_url).connect_kwargs()
+    bus = Bus(kwargs, hub_pool, "receiver", on_event=print, on_message=on_message, on_gap=print)
+    bus.start()
+    try:
+        assert bus.wait_ready()
+        bus.send(encode("sender", Published(Audience("device", uuid.uuid4()), "reconcile", {})))
+        assert received.wait(10)
+    finally:
+        bus.stop()
+    owners = {item.shape.text: item.owner for item in figures.snapshot().statements}
+    assert owners["SELECT %s::text AS bus"] == "thread live_bus.listen"
+    assert owners["SELECT pg_notify(%s, %s)"] == "thread live_bus.send"
+
+
+def test_the_read_log_writer_has_its_owner(
+    hub_pool: ConnectionPool[Any], figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweeper task and the final write of `stop` count under `task read_log`."""
+    read_log = ReadLog(hub_pool, sweep=0.001)
+    swept = threading.Event()
+
+    def flush(*, all_windows: bool = True) -> int:
+        with hub_pool.connection() as connection:
+            connection.execute("SELECT %s::text AS read_log", (str(all_windows),))
+        if not all_windows:
+            swept.set()
+        return 0
+
+    monkeypatch.setattr(read_log, "flush", flush)
+
+    async def run() -> None:
+        await read_log.start()
+        while not swept.is_set():
+            await asyncio.sleep(0.001)
+        await read_log.stop()
+
+    asyncio.run(run())
+    found = {item.owner: item.count for item in figures.snapshot().statements if item.shape.text.endswith("read_log")}
+    assert set(found) == {"task read_log"}
+    assert found["task read_log"] >= 2  # at least one sweep and the final write
+
+
+def test_the_lease_work_of_the_live_service_has_its_owner(timed: HubHarness, figures: timing.Timings) -> None:
+    """A lease write a stream's close starts (`_spawn`) outlives the stream's request: it counts under
+    `task live.leases`, and so does the renewal task."""
+    service: StreamService = timed.app.state.stream
+    portal = timed.base.portal
+    assert portal is not None
+
+    async def spawned() -> None:
+        service._spawn(service._sync(set(), sweep=True))
+        await asyncio.gather(*service._tasks)
+
+    portal.call(spawned)
+    assert "task live.leases" in {item.owner for item in figures.snapshot().statements}
+
+
+def test_the_lease_renewal_has_its_owner_also_without_a_listening_bus(
+    timed: HubHarness, figures: timing.Timings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A second live service with a bus that never listens: its start logs that and still renews the leases, under
+    `task live.leases` and not under the lifespan that started it."""
+    service = StreamService(timed.app.state.hub, renew_seconds=0.001)
+    service.bus = SimpleNamespace(start=lambda: None, wait_ready=lambda: False, stop=lambda: None)  # type: ignore[assignment]
+    portal = timed.base.portal
+    assert portal is not None
+
+    async def run() -> None:
+        with timing.attributed("lifespan", "task"):
+            await service.start()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not any(
+                item.owner == "task live.leases" for item in figures.snapshot().statements
+            ):
+                await asyncio.sleep(0.001)
+            await service.stop()
+
+    portal.call(run)
+    assert "live bus: not listening yet" in caplog.text
+    assert "task live.leases" in {item.owner for item in figures.snapshot().statements}
+
+
+def test_no_statement_of_a_running_hub_is_unattributed(
+    hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock, figures: timing.Timings
+) -> None:
+    """A hub from its start to its stop, with a request: the start and the shutdown count under `task lifespan`, the
+    pool's own work - the settings of the connections it opens and the reset after every borrower, both in its own
+    threads - under `thread pool`, and no statement is left without an owner."""
+    for hub in start_hub(hub_config, hub_pool, clock, routers=[("test", router)]):
+        assert hub.anon.get(f"/v1/test/timing/item/{PATH_ID}").status_code == 200
+        with timing.attributed("probe", "task"), hub_pool.connection(), hub_pool.connection(), hub_pool.connection():
+            pass  # the pool opens further connections in its own threads
+    expected = {timing.shape_of(SESSION).text, timing.shape_of("RESET ALL; " + SESSION).text}
+    deadline = time.monotonic() + 10  # the returned connections are reset in the pool's threads, after the return
+    while time.monotonic() < deadline:
+        found = figures.snapshot().statements
+        pool = {item.shape.text for item in found if item.owner == f"thread {POOL_OWNER}"}
+        if pool == expected:
+            break
+        time.sleep(0.01)
+    assert pool == expected
+    assert "task lifespan" in {item.owner for item in found}
+    assert [item.shape.text for item in found if item.owner == timing.UNATTRIBUTED] == []
+
+
+def test_owners_of_other_work() -> None:
+    def add(first: int, second: int) -> tuple[int, str]:
+        owner = timing.CURRENT.get()
+        assert owner is not None
+        return first + second, owner.name
+
+    assert timing.owned("signal", "x", add)(1, 2) == (3, "signal x")
+    assert timing.CURRENT.get() is None
+
+    async def named() -> str:
+        owner = timing.CURRENT.get()
+        assert owner is not None
+        return owner.name
+
+    async def in_task() -> str:
+        return await asyncio.create_task(named(), context=timing.owned_context("task", "y"))
+
+    assert asyncio.run(in_task()) == "task y"
+    assert timing.CURRENT.get() is None
+    with pytest.raises(ValueError, match="owner kind"):
+        timing.owned_context("request", "y")
+    with pytest.raises(ValueError, match="owner kind"):
+        timing.owned("request", "x", add)
+    with pytest.raises(ValueError, match="owner kind"), timing.attributed("x", "request"):
+        pass
+    answered = timing.Owner("GET", "/v1/x", "stream", answered=True)
+    assert (answered.name, timing.Owner("GET", "/v1/x", answered=True).name) == ("GET /v1/x (open)", "GET /v1/x (late)")
+
+
+def test_a_failing_owner_never_stops_the_work(figures: timing.Timings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Work handed to a thread or task runs even when the measurement cannot name its owner."""
+    monkeypatch.setattr(timing, "CURRENT", Broken())
+    assert timing.owned("signal", "x", lambda: 5)() == 5
+    assert timing.owned_context("task", "y").run(lambda: 6) == 6
+    assert figures.failures == 2
 
 
 def test_shapes_carry_no_values() -> None:
@@ -413,11 +710,55 @@ def test_the_histogram_buckets_and_the_budget() -> None:
     found = timing.Timings()
     for seconds in (0.004, 0.1, 0.1001, 20.0):
         found.request("GET", "/v1/x", "plain", seconds)
-    [route] = found.snapshot(restart_window=True).routes
+    taken = found.snapshot()
+    [route] = taken.routes
     assert route.buckets == (1, 1, 1, 1, 1, 2, 3, 3, 3, 3, 3, 3, 4)
     assert (route.count, route.over, route.largest) == (4, 2, 20.0)
     assert route.seconds == pytest.approx(20.2041)
-    assert found.snapshot().routes[0].largest == 0.0  # a new window
+    assert found.snapshot().routes[0].largest == 20.0  # a copy starts no new interval
+    found.written(taken)
+    assert found.snapshot().routes[0].largest == 0.0  # a new interval
+
+
+def test_a_maximum_survives_until_a_write_succeeds() -> None:
+    """`Timings.written` resets only what the written copy held: a maximum that grew after the copy stays, and a
+    figure that appeared after it is untouched."""
+    found = timing.Timings()
+    shape, other = timing.Shape("aaaaaaaaaaaa", "SELECT a"), timing.Shape("bbbbbbbbbbbb", "SELECT b")
+    found.request("GET", "/v1/x", "plain", 0.2)
+    found.statement("job x", shape, 0.3)
+    found.statement("job x", other, 0.3)
+    taken = found.snapshot()
+    found.request("GET", "/v1/x", "plain", 0.5)  # grew after the copy
+    found.request("GET", "/v1/y", "plain", 0.4)  # new after the copy
+    found.statement("job x", other, 0.6)  # grew after the copy
+    found.written(taken)
+    routes = {item.route: item.largest for item in found.snapshot().routes}
+    assert routes == {"/v1/x": 0.5, "/v1/y": 0.4}
+    assert {item.shape: item.largest for item in found.snapshot().statements} == {shape: 0.0, other: 0.6}
+    found.written(timing.Snapshot((), (), 0))  # nothing written: nothing reset
+    assert {item.route: item.largest for item in found.snapshot().routes} == routes
+    gone = timing.Snapshot(
+        (timing.RouteFigures("GET", "/v1/z", "plain", (), 0, 0, 0.0, 1.0),),
+        (timing.StatementFigures("job z", shape, 0, 0, 0.0, 1.0),),
+        0,
+    )
+    found.written(gone)  # figures the copy named but the process does not hold change nothing
+    assert {item.route: item.largest for item in found.snapshot().routes} == routes
+
+
+def test_a_failed_textfile_write_keeps_the_interval_maximum(
+    tmp_path: Path, figures: timing.Timings, writer: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    figures.request("GET", "/v1/a", "plain", 0.25)
+    with monkeypatch.context() as patched:
+        patched.setattr(textfile, "write_atomic", _raise)
+        with pytest.raises(RuntimeError):
+            textfile.write(writer, tmp_path, 1.0)
+    assert figures.snapshot().routes[0].largest == 0.25
+    text = textfile.write(writer, tmp_path, 2.0).read_text(encoding="utf-8")
+    assert 'agent_hub_request_duration_seconds_max{method="GET",route="/v1/a",kind="plain"} 0.250000\n' in text
+    assert figures.snapshot().routes[0].largest == 0.0
 
 
 def test_the_figures_in_the_textfile(tmp_path: Path, figures: timing.Timings, writer: psycopg.Connection[Any]) -> None:
