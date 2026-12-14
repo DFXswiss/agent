@@ -335,24 +335,37 @@ function deviceLabel(state: StoreState, org: string, device: string): string | n
   return label;
 }
 
-type ByRow = WeakMap<NotificationRow, Names>;
-const named = new WeakMap<object, WeakMap<object, WeakMap<object, WeakMap<object, ByRow>>>>();
+/** Nested caches, one level per slice the names depend on, then the row. */
+type Level = WeakMap<object, Level | Names>;
+const named: Level = new WeakMap();
+/** The key of a slice that is null (the hub's configuration before it is read). */
+const NONE = {};
 
 /**
  * The decrypted names a notification refers to (null where not read yet or not readable); the same object while the
- * `events`, `agents` and `support` slices, the task rows (the key of a task, work management) and the row are unchanged
- * (a stable selector for `useStore`).
+ * `events`, `agents` and `support` slices, the task rows, the hub's configuration (the switch of work management), the
+ * organizations' logs (who can open the sealed names) and the row are unchanged (a stable selector for `useStore`).
  */
 export function notificationNames(state: StoreState, row: NotificationRow): Names {
-  const byAgents = named.get(state.events) ?? new WeakMap<object, WeakMap<object, WeakMap<object, ByRow>>>();
-  named.set(state.events, byAgents);
-  const bySupport = byAgents.get(state.agents) ?? new WeakMap<object, WeakMap<object, ByRow>>();
-  byAgents.set(state.agents, bySupport);
-  const byTasks = bySupport.get(state.support) ?? new WeakMap<object, ByRow>();
-  bySupport.set(state.support, byTasks);
-  const byRow = byTasks.get(state.tasks.tasks) ?? new WeakMap<NotificationRow, Names>();
-  byTasks.set(state.tasks.tasks, byRow);
-  const known = byRow.get(row);
+  const path: object[] = [
+    state.events,
+    state.agents,
+    state.support,
+    state.tasks.tasks,
+    state.config ?? NONE,
+    state.orgs,
+  ];
+  let level = named;
+  for (const key of path) {
+    let next = level.get(key) as Level | undefined;
+    if (next === undefined) {
+      next = new WeakMap();
+      level.set(key, next);
+    }
+    level = next;
+  }
+  const byRow = level;
+  const known = byRow.get(row) as Names | undefined;
   if (known !== undefined) return known;
   const names = readNames(state, row);
   byRow.set(row, names);

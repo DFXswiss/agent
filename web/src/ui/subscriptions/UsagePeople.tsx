@@ -34,6 +34,7 @@ import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { useAppEnv } from '../shell/context';
+import { useWorkNamesOf } from '../work/hooks';
 import { useTexts } from './texts';
 import { BAR_TONE } from './UsageParts';
 import '../../core/i18n/lazy/subusage';
@@ -293,6 +294,8 @@ function PersonSessions({ person }: { readonly person: PersonUsage }) {
   useEffect(() => {
     if (targets.length > 0) void titlesOfTasks(app.tasks, targets);
   }, [app, targets]);
+  // a session's task is named by its key while work management is on (ADR-906 section 2; WM-06)
+  useWorkNamesOf(targets.map((target) => target.org_id));
   const items = useMemo(
     () => person.bySession.map((use): SessionItem => ({ use, task: taskText(t, use, titles), user: person.userId })),
     [person, titles, t],

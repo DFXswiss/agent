@@ -17,6 +17,9 @@ import { orgWorld, type OrgWorld } from '../core/org/world';
 import { idOf } from '../core/log/world';
 import { auditRow, iso, T0 } from '../core/monitoring/fixtures';
 import { mount, names } from './org-world';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { taskRow } from '../core/tasks/world';
+import { names as workNames, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
 
 const TASK = '01930000-0000-7000-8000-00000000c001';
 const TASK2 = '01930000-0000-7000-8000-00000000c002';
@@ -519,6 +522,32 @@ describe('audit task tab', () => {
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('?tab=audit');
     await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain(`task=${TASK}`));
+  });
+});
+
+// WM-06 (ADR-906 section 2): a row names its task by its key while work management is on; the page pulls the sealed
+// names itself (no name is in the store before it asks) and follows a switch that arrives late.
+describe('audit view with work management', () => {
+  it('names a task by its key on a cold start, after a late switch', async () => {
+    const { w, wg } = await world();
+    setSwitch(w.store, false);
+    putTasks(w.store, [
+      taskRow(
+        { org: w.org, wg, me: w.me },
+        { task_id: TASK, number: 7, key: { topic_id: WORK_TOPIC, number: 12 } },
+      ) as TaskRow,
+    ]);
+    w.client.on(`GET /v1/scopes/${w.org}/events`, (_body, target) => {
+      if (decodeURIComponent(target).includes('topic.key')) putSealed(w.store, w.org, workNames(w.org));
+      return { events: [], next_before: null, head: 0 };
+    });
+    w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    mountScreen(w);
+    await waitFor(() => expect(within(row(9)).getByTestId('audit.row.task')).toHaveTextContent('Fix the build'));
+    expect(within(row(9)).getByTestId('audit.row.task')).not.toHaveTextContent('SEC-12');
+    act(() => setSwitch(w.store, true));
+    await waitFor(() => expect(within(row(9)).getByTestId('audit.row.task')).toHaveTextContent('SEC-12 Fix the build'));
   });
 });
 

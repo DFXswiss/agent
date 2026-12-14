@@ -28,6 +28,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { useWorkNamesOf } from '../../work/hooks';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from './rows';
 import { nextStaleAt, rowKey, sameRow, type TreeInput, type TreeRow, unassignedRows } from './tree';
@@ -45,13 +46,17 @@ export const TREE_MAX_ROWS = 200;
 export function selectTitles(sessions: readonly MonitoredSession[]): Selector<ReadonlyMap<string, string>> {
   let events: StoreState['events'] | null = null;
   let rows: StoreState['tasks']['tasks'] | null = null;
-  let config: StoreState['config'] | null = null;
+  let config: StoreState['config'] | undefined;
+  let orgs: StoreState['orgs'] | null = null;
   let last: ReadonlyMap<string, string> = new Map();
   return (state) => {
-    if (state.events === events && state.tasks.tasks === rows && state.config === config) return last;
+    // the keys depend on the switch and on the organizations' logs (who can open the sealed names) as well
+    if (state.events === events && state.tasks.tasks === rows && state.config === config && state.orgs === orgs)
+      return last;
     events = state.events;
     rows = state.tasks.tasks;
     config = state.config;
+    orgs = state.orgs;
     const next = new Map<string, string>();
     for (const item of sessions) {
       const title = selectTitle(item.wg_id, item.task_id, null)(state);
@@ -141,6 +146,8 @@ export function useMonitoringData(): MonitoringData {
   const sessions = overview?.sessions ?? NO_SESSIONS;
   const selectSessionTitles = useMemo(() => selectTitles(sessions), [sessions]);
   const titles = useStore(selectSessionTitles, app.store);
+  // the sessions' tasks are named by their keys while work management is on (ADR-906 section 2; WM-06)
+  useWorkNamesOf([org]);
   const now = useStaleNow(overview);
   useEffect(() => {
     if (overview === null || !ready) return;

@@ -37,6 +37,9 @@ import { orgWorld, type OrgWorld } from '../core/org/world';
 import { CAPACITY, FIGURES, iso, sample, usage } from '../core/monitoring/fixtures';
 import { labelDevice } from './device-labels';
 import { mount, names } from './org-world';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { taskRow } from '../core/tasks/world';
+import { names as workNames, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
 
 /** The org devices dev1 and dev2 of the world (their IDs come with the world, `setup`). */
 let DEV = '';
@@ -481,6 +484,43 @@ describe('monitoring screen', () => {
     // a device label renames the card
     act(() => labelDevice(t.w.store, t.w.org, DEV, 'Rack 1'));
     expect(within(device(DEV)).getByTestId('devices.item.name')).toHaveTextContent('Rack 1');
+  });
+
+  it('names a session by the key of its task on a cold start, after a late switch (WM-06)', async () => {
+    const t = await setup({ path: devicesPath });
+    const wg = t.w.world.defaultWg;
+    setSwitch(t.w.store, false);
+    putTasks(t.w.store, [
+      taskRow(
+        { org: t.w.org, wg, me: t.w.me },
+        { task_id: TASK, number: 7, key: { topic_id: WORK_TOPIC, number: 12 } },
+      ) as TaskRow,
+    ]);
+    // the names are not in the store: the page pulls them (the hub's answer stands for the opened names)
+    t.w.client.on(`GET /v1/scopes/${t.w.org}/events`, (_body, target) => {
+      if (decodeURIComponent(target).includes('topic.key')) putSealed(t.w.store, t.w.org, workNames(t.w.org));
+      return { events: [], next_after: null, head: 0 };
+    });
+    putEvents(t.w.store, wg, [
+      {
+        org: t.w.org,
+        scopeId: wg,
+        scopeSeq: 1,
+        receivedAt: null,
+        event: {},
+        status: 'verified',
+        code: null,
+        header: { kind: 'task.meta', id: 'title-1', task: TASK },
+        body: { title: 'Build it' },
+      },
+    ]);
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
+    const task = () => within(session(S1)).getByTestId('monitoring.session.task');
+    expect(task()).toHaveTextContent(/^Build it$/);
+    act(() => setSwitch(t.w.store, true));
+    await waitFor(() => expect(task()).toHaveTextContent(/^SEC-12 Build it$/));
   });
 
   it('reads the overview again for unknown entities and on the poll', async () => {
