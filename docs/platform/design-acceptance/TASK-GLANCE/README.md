@@ -7,6 +7,11 @@ A record of its time: the pictures show the web client as pull request #1175 bui
 afterwards.
 They were made again after the fixes of its Review 2: a pull request's identity is the line of its row on the tab
 "Pull requests" (`owner/name#n` and the title), and a stage not reached says when the hub last checked it.
+The "after" pictures were made once more with pull request #1245 (the Review 2 findings of the merged #1175).
+The figures show no model any more, since its one place is the head of the conversation.
+A card shows no state, conflict state or author of its pull request, since the tab "Pull requests" is their one place.
+More than ten pull requests lead to their full list through "Show all {n}" (pictures 08 and 09).
+The "before" pictures are unchanged.
 
 **How they were made.**
 With Playwright (Chromium) in a work VM, against the hub test server of the web client's end-to-end suite (a real hub
@@ -37,10 +42,10 @@ the bottom), on the tab "Details" that the plain link of a task opens.
     none yet"
 - Pictures: `02-one-open-pull-before`, `02-one-open-pull-after`
   - Screen: a task with one open pull request
-  - What it shows: Review 1 passed on its head, Review 2 not yet, CI running, a conflict
+  - What it shows: Review 1 passed on its head, Review 2 not yet, CI running (the conflict is the tab's)
 - Pictures: `03-several-pulls-before`, `03-several-pulls-after`
   - Screen: a task with three pull requests
-  - What it shows: a draft, one ready to merge (CI passed, both reviews, no conflict) and a closed one
+  - What it shows: a draft, one ready to merge (CI passed, both reviews) and a closed one
 - Pictures: `04-merged-on-develop-before`, `04-merged-on-develop-after`
   - Screen: a merged pull request contained in `develop` only
   - What it shows: the stepper `develop` contained, `staging` not yet with the open release pull request, `main` not
@@ -55,6 +60,12 @@ the bottom), on the tab "Details" that the plain link of a task opens.
   - Screen: a task whose agent asks its owner a question
   - What it shows: the question as the most prominent part, right below the title, with the answer field; the state
     "Waiting"
+- Pictures: `08-many-pulls-after`
+  - Screen: a task with twelve open pull requests
+  - What it shows: the newest ten and the link "Show all 12"
+- Pictures: `09-all-pulls-after`
+  - Screen: the full list `/o/:org/t/:task/pulls` of the same task
+  - What it shows: the way back, the search, the order and all twelve cards
 
 The badge "1" at "Home" in every picture is the waiting question of picture 07, a task of the same person.
 
