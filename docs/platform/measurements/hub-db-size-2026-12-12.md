@@ -12,7 +12,7 @@ The archives are dropped on develop since #1133 (merged 2026-12-14); in producti
 Merged since: #1128 (decision d), #1144 (follow-up of #1135), #1046 (no workspace or log objects at the hub) and #1133; #1129 (decision a) is closed as superseded.
 **Superseded on 2026-12-14 (later the same day):** the owner chose decision B, a narrower cleanup instead of the full drop of #1133 („der hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“).
 The drop is not retired: migration `20261214104832_drop_unneeded_archives` stays as merged and drops the archives wherever it runs, and `20261214151831_restore_archives` creates them again, empty, wherever they are missing ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
-Production keeps its archive rows only through the manual operator step before the release that carries #1133 ([runbook hub storage](../runbooks/hub-storage.md) §8), or not at all; the owner decides.
+The owner decided that production never runs the full drop: the release that carries #1133 to production must not run without the required operator step ([runbook hub storage](../runbooks/hub-storage.md) §8); without it the full drop would run and about 49 GB of archive rows would be lost.
 The narrower cleanup follows in its own pull request.
 Dates in the notes are those of a decision or a merge, not of the effect in production.
 Sections 2.1, 2.4, 3, 4 and 6 carry notes "Update of 2026-12-14"; sections 1.1, 2.3, 4a and 5 were updated in place.

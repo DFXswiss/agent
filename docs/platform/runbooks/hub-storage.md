@@ -240,15 +240,16 @@ the export as `row_history` rows and are restored with it.
 
 ## 8. Operator step of 2026-12-14: before the release that carries #1133 to production
 
-Only if the owner decides so (R2, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+**Required** for the production release that carries #1133: the owner decided that production never runs the full drop (R2, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+That release must not run without this step.
 Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged: it drops six archives with all their rows wherever `agent-hub migrate` runs it.
 DEV and STG ran it.
-Without this step the production release that carries #1133 runs it too, and `20261214151831_restore_archives` then creates the six archives again empty: their rows of before the release are lost.
+Without this step the production release would run the full drop as well: about 49 GB of archive rows lost, and `20261214151831_restore_archives` would only create the six archives again empty.
 This step marks the drop as applied on production without running it, so `agent-hub migrate` skips it and `20261214151831_restore_archives` changes nothing there: every archive row stays.
 
-When: during that release, after the previous hub is stopped and the release took its restore point, right before `agent-hub migrate` of the new release.
+When: during that release ([platform-release.md](platform-release.md) §0), after step 3 (the restore point) and step 4 (the previous hub stopped), right before step 5 (`agent-hub migrate` of the new image).
 Not earlier: the previous release knows no file of this version, so its `agent-hub migrate` (and `--plan`) would refuse the database (`failed checksum`) while the row exists.
-A rollback to the restore point takes the row back as well.
+A way back through the restore point (step 6, or step 5 after an applied migration) takes the row back as well: do this step again before the next attempt, after that attempt's restore point and stop, before its `agent-hub migrate`.
 
 As the owner role (`AGENT_HUB_OWNER_DATABASE`), in one transaction:
 
@@ -262,5 +263,7 @@ COMMIT;
 
 - `742180100` is the advisory lock of `agent-hub migrate` (`agent_hub.db.migrate.MIGRATE_LOCK`): no run migrates meanwhile.
 - `version` is the ID of the file name, `name` the part after it (as `agent-hub migrate` stores it), `checksum` the hex SHA-256 of the file's bytes on develop (`agent_hub.db.migration_files.read_file`; `sha256sum src/agent_hub/db/migrations/20261214104832_drop_unneeded_archives.sql`).
-- Check before the migration: `agent-hub migrate --plan --list` no longer lists `20261214104832` and lists `20261214151831` as pending.
+- Check before the migration: `agent-hub migrate --plan --list` of the new image no longer lists `20261214104832` and lists `20261214151831` as pending.
+- This plan, taken after the INSERT, replaces the pending set of step 2 of [platform-release.md](platform-release.md) §0 for the comparison of a red step 5: compare the second plan of step 5 with it, not with the plan of step 2, which still listed `20261214104832`.
+- It lists `20261214072516`, `20261214090514` and `20261214104512` with ` late`, since they are older than the inserted row: that is expected, and `agent-hub migrate` applies them like any other pending migration (ADR-504 section 3).
 - Check after it: `SELECT count(*) FROM hub.context_chunk_removed;` (and the other five archives) shows the rows of before; `tests/platform/hub/storage/test_restored_archives.py` runs the same path.

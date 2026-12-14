@@ -3,11 +3,12 @@
 
 - `20261214104832_drop_unneeded_archives` stays as merged and drops the six archives wherever it runs;
   `ARCHIVES_RESTORED_BY` creates them again exactly as `20261210092541_removed_archives` did, wherever they are missing;
-- the plain path (DEV, STG, and production without the operator step): the drop runs, then the restore - the archives
-  exist empty and fill again;
-- the operator step (production, if the owner decides so): on a database of the schema before #1133 with rows in every
-  archive, the row of the drop is inserted by hand with the runbook's exact SQL, so `agent-hub migrate` skips the drop -
-  every archive row stays, no archive is rewritten, and a new delete is copied;
+- the plain path (DEV and STG): the drop runs, then the restore - the archives exist empty and fill again; production
+  must never take it (the owner's decision R2: without the operator step the full drop would run, about 49 GB of
+  archive rows lost);
+- the operator step, required for the production release that carries #1133: on a database of the schema before #1133
+  with rows in every archive, the row of the drop is inserted by hand with the runbook's exact SQL, so
+  `agent-hub migrate` skips the drop - every archive row stays, no archive is rewritten, and a new delete is copied;
 - the restore migration runs twice without a change.
 """
 
