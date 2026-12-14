@@ -11,7 +11,7 @@ import pytest
 
 from agent_hub.backup.tables import schema_tables
 from agent_hub.storage import bounds, jobs, textfile
-from agent_hub.storage.history import ARCHIVED, KEEP_TABLES
+from agent_hub.storage.history import ARCHIVED, DELETED, KEEP_TABLES
 from agent_hub.storage.sizes import Sizes
 from tests.platform.hub.storage.support import Store
 
@@ -31,10 +31,14 @@ def test_what_grows_with_time_has_a_retention() -> None:
 
 
 def test_the_keep_tables_are_records() -> None:
-    """Rule E-66: the row history and the archives are never deleted; every archived table names its archive."""
+    """Rule E-66: the row history and the archives are never deleted; every archived table names its archive, and
+    every table whose archive the owner's decision of 2026-12-14 dropped says that it deletes, with no archive left."""
     assert {table: bounds.BOUNDS[table][0] for table in KEEP_TABLES} == dict.fromkeys(KEEP_TABLES, "record")
     for table in ARCHIVED:
         assert f"live rows move to {table}_removed" in bounds.BOUNDS[table][1]
+    for table in DELETED:
+        assert "deleted without a copy (owner's decision of 2026-12-14)" in bounds.BOUNDS[table][1], table
+        assert f"{table}_removed" not in bounds.BOUNDS, table
     assert bounds.BOUNDS["ui_health_daily"][0] == bounds.BOUNDS["session_ping"][0] == "record"
 
 

@@ -42,6 +42,7 @@ the registry refuses a key defined by two areas, so it cannot express "a second 
    the device's acknowledged position, every 10 minutes; since [E-66](../KONZEPT.md#e-66) (ADR-111 §7) the job moves
    the receipts into the archive `hub.outbox_receipt_removed` (migration `20261210092541_removed_archives`) instead of deleting
    them.
+   Since 2026-12-14 the job deletes them without a copy again ([ADR-111](111-bounded-hub-storage.md) addendum 2026-12-14).
    The check of a resend reads only the live table, so its answer does not change.
 3. **`quota_snapshot.resets_at` becomes nullable** in the same migration: the outbox contract allows `resets_at: null`
    for windows without a known reset time (contract `outbox/objects.json` `body_quota`), the column was `NOT NULL`.

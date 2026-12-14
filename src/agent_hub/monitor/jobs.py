@@ -5,8 +5,8 @@
 locked first (`store.sweep`): the daily cost cap, a run that was not reported in time, a monitor none of whose runs was
 reported for too long (the monitor of the monitors) and the next run that is due, and - in the same transaction - the
 placement of the task's main session for a due run while it has no live one (`agent_hub.monitorops.placement`, P2).
-The notices go to the owners after each commit; a device that got a run or a wake is told (`reconcile {}`), a device a
-session was placed on gets its start hint.
+The notices go to the owners after each commit, the `task` frame of a changed monitor state to the browsers of the
+org; a device that got a run or a wake is told (`reconcile {}`), a device a session was placed on gets its start hint.
 """
 
 from __future__ import annotations
@@ -36,6 +36,8 @@ def sweep(context: Any) -> int:
         with transaction(context.pool) as connection:
             swept = store.sweep(connection, task_id, now)
             placement.place(connection, task_id, now, online_seconds=online, effects=effects)
+        if swept.frame is not None:
+            effects.org_frame(swept.frame["org_id"], "task", swept.frame)
         for device in swept.devices:
             effects.hint(device, "reconcile", {})
         effects.flush()

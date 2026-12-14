@@ -19,6 +19,7 @@ from agent_core.signing import b64url_decode
 from agent_hub.backup import export, tables
 from agent_hub.backup.export import HEADER_ORDER, OrgUnknown, line, signed_text, write_export
 from agent_hub.backup.tables import (
+    DROPPED,
     EXCLUDED,
     RULES,
     Column,
@@ -402,17 +403,21 @@ def test_pairings_and_their_ceremonies_go_to_their_owner_only(estate: Estate) ->
 
 def test_a_request_nonce_goes_with_the_owner_of_its_key(estate: Estate) -> None:
     """R1: the nonces of the org's device, users and agents go to the org's export, those of another org's to that
-    org's, the platform root's to every export - live and moved alike."""
+    org's, the platform root's to every export; a nonce that left the replay window is deleted and in no export (owner's
+    decision of 2026-12-14), and no export names a dropped archive."""
 
     def keys(data: bytes) -> set[str]:
-        return {row["key_id"] for table in ("request_nonce", "request_nonce_removed") for row in rows_of(data, table)}
+        return {row["key_id"] for row in rows_of(data, "request_nonce")}
 
-    own, other = keys(estate.export()), keys(estate.export(estate.other_org))
+    own_data, other_data = estate.export(), estate.export(estate.other_org)
+    own, other = keys(own_data), keys(other_data)
     assert set(NONCE_KEYS["own"]) <= own
     assert own.isdisjoint(NONCE_KEYS["foreign"])
-    assert set(NONCE_KEYS["foreign"][:2]) <= other  # the stranger's session and agent
+    assert NONCE_KEYS["foreign"][1] in other  # the stranger's agent
+    assert NONCE_KEYS["foreign"][0] not in own | other  # the stranger's session nonce, deleted after the window
     assert "platform-root" in other
-    assert {row["owner_kind"] for row in rows_of(estate.export(), "request_nonce_removed")} == {"hub"}
+    for data in (own_data, other_data):
+        assert {line["table"] for line in lines(data)[1:-1]}.isdisjoint(DROPPED)
 
 
 def test_an_unknown_org_is_refused(hub: HubHarness) -> None:
