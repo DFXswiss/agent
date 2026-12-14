@@ -32,7 +32,13 @@ import {
 import { CACHE_ASSETS, CACHE_INDEX, SECURITY_HEADERS } from '../../e2e/fixtures/headers.ts';
 import { spawn } from 'node:child_process';
 import { handler, startHub, testConfig, waitForHealth } from '../../e2e/fixtures/server.ts';
+import {
+  START_NET_FREE as SUITE_SWITCH,
+  startNetFreeSwitch,
+  switchedBrowser,
+} from '../../e2e/fixtures/switch.ts';
 import { laneReady } from '../../e2e/fixtures/test.ts';
+import { START_NET_FREE } from '../../src/core/work/features';
 import { laneError } from '../../e2e/volume/completeness.ts';
 import { WEB_DIR } from '../helpers';
 
@@ -234,6 +240,150 @@ describe('e2e environment', () => {
       { url: `${ORIGIN}/assets/b.js` },
       { url: `${ORIGIN}/probe/p.js` },
     ]);
+  });
+});
+
+/** A route of `/v1/config` as Playwright hands it to `startNetFreeSwitch`, answered by `answer`. */
+function configRoute(answer: { ok: boolean; json: () => Promise<unknown> }) {
+  const fulfilled: Record<string, unknown>[] = [];
+  const response = { ok: () => answer.ok, json: answer.json };
+  return {
+    fulfilled,
+    response,
+    route: { fetch: async () => response, fulfill: async (options: Record<string, unknown>) => fulfilled.push(options) },
+  };
+}
+
+/** A context that keeps its routes, newest first as Playwright runs them. */
+function fakeContext() {
+  const routes: { pattern: string; handler: (route: unknown) => Promise<unknown> }[] = [];
+  const closed: boolean[] = [];
+  const pageListeners: Record<string, () => void> = {};
+  const page = { once: (event: string, listener: () => void) => (pageListeners[event] = listener) };
+  return {
+    routes,
+    closed,
+    pageListeners,
+    context: {
+      route: async (pattern: string, handler: (route: unknown) => Promise<unknown>) => {
+        routes.unshift({ pattern, handler });
+      },
+      newPage: async () => page,
+      close: async () => void closed.push(true),
+    },
+  };
+}
+
+/** What the newest route of `context` answers for a hub configuration with every feature on. */
+async function configOf(routes: ReturnType<typeof fakeContext>['routes']) {
+  const config = configRoute({ ok: true, json: async () => ({ rp_id: 'x', features: { [START_NET_FREE]: true, a: true } }) });
+  await routes[0]!.handler(config.route);
+  return (config.fulfilled[0]!.json as { features: Record<string, boolean> }).features;
+}
+
+describe('the switch of the start page of net free in the Playwright suites', () => {
+  it('names the switch of the client', () => {
+    expect(SUITE_SWITCH).toBe(START_NET_FREE);
+  });
+
+  it('answers the configuration with the hub answer and the switch as `on()` says at each read', async () => {
+    const { context, routes } = fakeContext();
+    let on = false;
+    await startNetFreeSwitch(context as never, () => on);
+    expect(routes.map((route) => route.pattern)).toEqual(['**/v1/config']);
+    expect(await configOf(routes)).toEqual({ [START_NET_FREE]: false, a: true });
+    on = true;
+    expect(await configOf(routes)).toEqual({ [START_NET_FREE]: true, a: true });
+    // an answer that is no configuration passes as it is
+    for (const answer of [
+      { ok: false, json: async () => ({ error: 'unavailable' }) },
+      { ok: true, json: async () => Promise.reject(new Error('no JSON')) },
+      { ok: true, json: async () => null },
+      { ok: true, json: async () => 'text' },
+    ]) {
+      const refused = configRoute(answer);
+      await routes[0]!.handler(refused.route);
+      expect(refused.fulfilled).toEqual([{ response: refused.response }]);
+    }
+    // a configuration without features gets the switch alone
+    const bare = configRoute({ ok: true, json: async () => ({ rp_id: 'x' }) });
+    await routes[0]!.handler(bare.route);
+    expect(bare.fulfilled[0]!.json).toEqual({ rp_id: 'x', features: { [START_NET_FREE]: true } });
+  });
+
+  it('gives every context and page of a switched browser the switch, and keeps the rest of the browser', async () => {
+    const made: ReturnType<typeof fakeContext>[] = [];
+    const options: unknown[] = [];
+    const browser = {
+      name: 'chromium',
+      newContext: async (given?: unknown) => {
+        options.push(given);
+        const fake = fakeContext();
+        made.push(fake);
+        return fake.context;
+      },
+      version() {
+        return `${this.name} 1`;
+      },
+    };
+    let on = false;
+    const switched = switchedBrowser(browser as never, () => on);
+    await switched.newContext({ locale: 'de-CH' });
+    expect(options).toEqual([{ locale: 'de-CH' }]);
+    expect(await configOf(made[0]!.routes)).toMatchObject({ [START_NET_FREE]: false });
+    on = true;
+    expect(await configOf(made[0]!.routes)).toMatchObject({ [START_NET_FREE]: true });
+    // a page of its own context, which closes with the page
+    await switched.newPage();
+    expect(made).toHaveLength(2);
+    expect(await configOf(made[1]!.routes)).toMatchObject({ [START_NET_FREE]: true });
+    expect(made[1]!.closed).toEqual([]);
+    made[1]!.pageListeners.close!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(made[1]!.closed).toEqual([true]);
+    // everything else is the browser's own, bound to it
+    expect(switched.version()).toBe('chromium 1');
+    expect((switched as unknown as { name: string }).name).toBe('chromium');
+  });
+
+  it('reads the switch off unless a spec sets it, in every browser of both suites', () => {
+    const fixtures = readFileSync(join(WEB_DIR, 'e2e', 'fixtures', 'test.ts'), 'utf8');
+    // the option's default and the worker's browser, which reads the running test's value
+    expect(fixtures).toContain("startNetFree: [false, { option: true }],");
+    expect(fixtures).toContain('use(switchedBrowser(browser, () => startNetFreeNow.on))');
+    expect(fixtures).toMatch(/startNetFreeNow\.on = startNetFree;\n\s+await use\(\);\n\s+startNetFreeNow\.on = false;/);
+    // a file that takes a browser or a `test` from Playwright itself (not from the suites' fixtures, whose browser is
+    // switched) sets the switch itself; the time to interactive reads its own server's configuration, which has no
+    // features (`testConfig`)
+    expect(testConfig(ORIGIN, 'K')).not.toHaveProperty('features');
+    const own = /import \{[^}]*\b(test|chromium|firefox|webkit)\b[^}]*\} from '@playwright\/test'/;
+    const roots = [join(WEB_DIR, 'e2e'), join(WEB_DIR, '..', 'e2e', 'platform')];
+    const files = roots.flatMap((root) =>
+      readdirSync(root, { recursive: true, encoding: 'utf8' })
+        .filter((name) => name.endsWith('.ts') && !name.includes('node_modules'))
+        .map((name) => join(root, name)),
+    );
+    // ... and opens a browser or a context with it (`test.fail` or `test.info` alone opens none)
+    const opens = /\b(browser|chromium|firefox|webkit)\.\w+\(/;
+    const direct = files.filter((file) => {
+      const source = readFileSync(file, 'utf8');
+      return own.test(source) && opens.test(source);
+    });
+    expect(direct.map((file) => file.slice(join(WEB_DIR, '..').length + 1)).sort()).toEqual([
+      'web/e2e/fixtures/test.ts',
+      'web/e2e/helpers/community.ts',
+      'web/e2e/performance.spec.ts',
+      'web/e2e/stay-signed-in.spec.ts',
+      'web/e2e/volume/fixtures.ts',
+    ]);
+    for (const file of direct.filter((name) => !name.endsWith('performance.spec.ts')))
+      expect(readFileSync(file, 'utf8'), file).toMatch(/\b(startNetFreeSwitch|switchedBrowser)\(/);
+    // the platform suite takes its `test` from its fixtures, which extend the web fixtures
+    expect(readFileSync(join(roots[1]!, 'fixtures', 'test.ts'), 'utf8')).toContain(
+      "import { test as web, expect } from '../../../web/e2e/fixtures/test.ts';",
+    );
+    for (const file of files.filter((name) => name.startsWith(roots[1]!) && name.endsWith('.spec.ts')))
+      expect(readFileSync(file, 'utf8'), file).toMatch(/import \{[^}]*\btest\b[^}]*\} from '\.\.\/fixtures\/test\.ts'/);
   });
 });
 

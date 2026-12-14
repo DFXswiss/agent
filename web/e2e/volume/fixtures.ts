@@ -12,7 +12,14 @@ import { unwrapKey } from '../../src/core/crypto/wrap';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { bodyJson } from '../../src/core/encoding/json';
 import { formatTime } from '../../src/core/encoding/time';
-import { CSP_BINDING, type CspViolation, enterLane, startNetFreeSwitch, stayOff } from '../fixtures/test.ts';
+import {
+  CSP_BINDING,
+  type CspViolation,
+  enterLane,
+  startNetFreeSwitch,
+  stayOff,
+  switchedBrowser,
+} from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
@@ -164,6 +171,9 @@ async function ownVaultItems(user: PageUser, data: VolumeData): Promise<void> {
 }
 
 export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUser: VolumeUser }>({
+  // every context of the worker's browser reads the start page of net free off (ADR-1189), also one a spec opens itself
+  // (`anonymous.spec.ts`); the volume user's context sets it per view (`startNetFree` below)
+  browser: [async ({ browser }, use) => use(switchedBrowser(browser, () => false)), { scope: 'worker' }],
   // every test of a volume project waits for its lane, also one without a signed-in user (`anonymous.spec.ts`)
   lane: [
     async ({ browserName: _browserName }, use, info) => {
@@ -178,6 +188,7 @@ export const test = base.extend<{ volume: VolumeUser }, { lane: string; volumeUs
       const context: BrowserContext = await browser.newContext(contextOptions(use_));
       // the measured sign-in flows of the volume gate are those of a browser that does not stay signed in (rule E-40)
       await stayOff(context);
+      // the switch as the spec sets it for the next page load (it wins over the browser's: the newer route)
       let startNetFree = false;
       await startNetFreeSwitch(context, () => startNetFree);
       const violations: CspViolation[] = [];
