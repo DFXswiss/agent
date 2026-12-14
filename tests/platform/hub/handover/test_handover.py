@@ -904,8 +904,8 @@ def test_the_room_hint_takes_the_inputs_of_the_handover(scene: Scene) -> None:
     task, session = scene.session()
     assert scene.check(session, scene.copy(task, session))[1]["target"] is None  # nor would the handover take it
     scene.desk.online(scene.room, {**ROOM, "memory_free_mib": 16384})
-    assert "handover_room" not in scene.state(scene.short)  # no room for the largest CI size
-    scene.desk.online(scene.room, ROOM)
+    assert "handover_room" not in scene.state(scene.short)  # no room for the largest VM (12 packages, 24576 MiB)
+    scene.desk.online(scene.room, {**ROOM, "memory_free_mib": 30000})
     assert scene.state(scene.short)["handover_room"] is True
     scene.desk.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", scene.room.id)
     assert "handover_room" not in scene.state(scene.short)  # S is an organization's own: only its devices count
@@ -913,7 +913,7 @@ def test_the_room_hint_takes_the_inputs_of_the_handover(scene: Scene) -> None:
         "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", scene.desk.org, scene.room.id
     )
     assert scene.state(scene.short)["handover_room"] is True
-    assert scene.check(session, scene.copy(task, session))[1]["target"] == scene.room.id  # 8192 of 40000 booked
+    assert scene.check(session, scene.copy(task, session))[1]["target"] == scene.room.id  # 8192 of 30000 booked
     assert "handover_room" not in scene.state(scene.short)  # the booking leaves less than the largest size
     scene.desk.execute("UPDATE hub.ci_handover SET state = 'running'")  # it started: the booking ends
     assert scene.state(scene.short)["handover_room"] is True

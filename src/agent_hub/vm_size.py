@@ -11,9 +11,9 @@ else follows from it (ADR-1085 D3):
   `SENTENCE`.
 
 `check_cpus` takes a requested size and answers `N` or raises `VmSizeInvalid`, whose message starts with the fixed
-sentence `SENTENCE` and ends with one short reason (missing, out of range, a size name; the hub takes no RAM as an
-input); `invalid` turns it into the API refusal `400 vm_size_invalid` with the pointer of the field and the reason code
-(`detail.reason`).
+sentence `SENTENCE` and ends with one short reason (missing, out of range - any other value, also a text that is no
+former size name -, or a size name; the hub takes no RAM as an input); `invalid` turns it into the API refusal
+`400 vm_size_invalid` with the pointer of the field and the reason code (`detail.reason`).
 
 `OLD_NAMES` maps the size names of the time before the packages (`standard`, `large`, `xlarge`) to their number of
 cores for history and device configuration only (ADR-1085 D4); no request takes a size name. `HISTORY_CAPACITY` is
@@ -42,6 +42,8 @@ SENTENCE = (
 """The fixed first sentence of every refusal `vm_size_invalid` (hub, runner, guest, CLI and web; ADR-1085 D2)."""
 OLD_NAMES: Mapping[str, int] = {"standard": 4, "large": 8, "xlarge": 12}
 """The cores of the size names before the packages: history and device configuration only, never a request."""
+SESSION_NAME = "session"
+"""The former size name of a session VM in the price lists of the size form; refused as a size like the others."""
 HISTORY_CAPACITY: Mapping[str, tuple[int, int, int]] = {
     "standard": (4, 8192, 50),
     "large": (8, 16384, 100),
@@ -85,8 +87,8 @@ def check_cpus(value: object) -> int:
     """The number of cores of a requested size, or `VmSizeInvalid` (module docstring): no rounding, no default."""
     if value is None:
         raise VmSizeInvalid("cores_missing", "cores missing")
-    if isinstance(value, str):
-        raise VmSizeInvalid("size_name", f"size names are gone: {value[:32]}")
+    if isinstance(value, str) and (value in OLD_NAMES or value == SESSION_NAME):
+        raise VmSizeInvalid("size_name", f"size names are gone: {value}")
     if isinstance(value, bool) or not isinstance(value, int) or not MIN_CPUS <= value <= MAX_CPUS:
         raise VmSizeInvalid("cores_out_of_range", f"cores out of range: {str(value)[:32]}")
     return value

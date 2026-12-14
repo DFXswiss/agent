@@ -3997,12 +3997,22 @@
     },
     "customer_prices": {
       "type": "object",
-      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour (a list of the package form: only the dedicated Mac); a list of the package form also USD per package (1 CPU core, 2 GiB RAM) and hour",
+      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour (hourly, empty under a list of the package form, which names per_package_hour, mac_usd_per_hour and mac_packages instead)",
       "properties": {
-        "usd_per_package_hour": {
+        "per_package_hour": {
           "type": "number",
           "minimum": 0,
-          "description": "USD per package (1 CPU core, 2 GiB RAM) and hour; absent under a list of the size form"
+          "description": "USD per package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (price list key runtime.per_package_hour); absent under a list of the size form"
+        },
+        "mac_usd_per_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per hour of a dedicated Mac under a list of the package form; absent under a list of the size form, whose hourly rows name it"
+        },
+        "mac_packages": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the package hours one Mac hour costs (mac_usd_per_hour / per_package_hour) when that is a whole number; absent otherwise"
         },
         "tokens": {
           "type": "array",

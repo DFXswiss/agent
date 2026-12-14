@@ -32,6 +32,9 @@ longer holds.
 - `vm_per_task` (ADR-112): the workgroup is a test workgroup - every task runs in a fresh VM of its own, which the
   device state marks per session (`vm_dedicated`, `sessions.device_state`); set with the same `PUT` (optional
   `vm_per_task`, `hub.wg_vm_policy`), so the workgroup's answer to "where do its tasks run" stays in one place.
+- `session_vm_cpus` (13-work-vm.md section 2): the size of the workgroup's session VM in packages of 1 core and 2 GiB,
+  set with the same `PUT` by an admin of the workgroup's organization (optional `session_vm_cpus`, `hub.wg`,
+  `agent_hub.workgroups.session_vm`) and named in the audit row `wg.placement`.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ from agent_hub.errors import HubError
 from agent_hub.platform.fleet import is_admin
 from agent_hub.platform.pause import OPERATOR_ROLES
 from agent_hub.scheduler.load import Pin
-from agent_hub.workgroups import read
+from agent_hub.workgroups import read, session_vm
 
 Connection = psycopg.Connection[Any]
 AUTOMATIC: Literal["automatic"] = "automatic"
@@ -176,10 +179,14 @@ def set_default(
     vm: str | None,
     now: datetime,
     per_task: bool | None = None,
+    cpus: int | None = None,
 ) -> Pin | None:
-    """Clear the workgroup default (only None is accepted as `device`, module docstring) and, unless `per_task` is
-    None, store whether the workgroup is a test workgroup (ADR-112); audit both (`vm_per_task` the value after the
-    change)."""
+    """Clear the workgroup default (only None is accepted as `device`, module docstring), unless `per_task` is None
+    store whether the workgroup is a test workgroup (ADR-112) and unless `cpus` is None the size of its session VM
+    (checked by the caller, `agent_hub.workgroups.session_vm`); audit all (`vm_per_task` and `session_vm_cpus` the
+    values after the change)."""
+    if cpus is not None:
+        session_vm.store(connection, [wg_id], cpus)
     if per_task is not None:
         connection.execute(
             "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, %s, %s, %s)"
@@ -202,7 +209,7 @@ def set_default(
         org_id=org_of(connection, wg_id),
         wg_id=wg_id,
         pin=pin,
-        extra={"vm_per_task": vm_per_task(connection, wg_id)},
+        extra={"vm_per_task": vm_per_task(connection, wg_id), "session_vm_cpus": session_vm.read(connection, wg_id)},
     )
     return pin
 

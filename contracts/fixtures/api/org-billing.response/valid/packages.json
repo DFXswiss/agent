@@ -62,7 +62,7 @@
         "per_hour": {
           "mac": 1.44
         },
-        "per_package_hour": 0.065
+        "per_package_hour": 0.072
       },
       "currency": "USD",
       "valid_from": "2026-11-21T00:00:00Z"
@@ -100,13 +100,10 @@
           "output_usd_per_million": 1.272
         }
       ],
-      "hourly": [
-        {
-          "size": "mac",
-          "usd_per_hour": 1.44
-        }
-      ],
-      "usd_per_package_hour": 0.065
+      "hourly": [],
+      "per_package_hour": 0.072,
+      "mac_usd_per_hour": 1.44,
+      "mac_packages": 20
     }
   },
   "credits": [],

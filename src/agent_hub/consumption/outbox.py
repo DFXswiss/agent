@@ -26,18 +26,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 
+from agent_hub import vm_size
 from agent_hub.consumption import prices
 from agent_hub.costs import record
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import RuntimeBody
 
-SIZE_CAPACITY: Mapping[str, tuple[int, int, int]] = {
-    "standard": (4, 8192, 50),
-    "large": (8, 16384, 100),
-    "xlarge": (16, 32768, 200),
-}
-"""Cores, MiB and disk GiB of each work VM size (`workvm_size`, 13-work-vm.md section 2), for an item without them."""
+SIZE_CAPACITY: Mapping[str, tuple[int, int, int]] = vm_size.HISTORY_CAPACITY
+"""Cores, MiB and disk GiB of each old work VM size (`workvm_size`, history), for an item of an older runner that
+names only its size; a runner of the VM packages names the capacity of every item."""
 UPSERT = (
     "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, vm_id, resource, price_id)"
@@ -52,7 +50,7 @@ def capacity(body: RuntimeBody) -> dict[str, int]:
     if body.cpus is not None and body.memory_mib is not None:
         found = {"vcpu": body.cpus, "memory": body.memory_mib}
         return found | ({} if body.disk_gib is None else {"disk": body.disk_gib})
-    size = SIZE_CAPACITY.get(body.size)
+    size = SIZE_CAPACITY.get(body.size or "")
     if size is None or body.vm_kind == "session":
         return {}
     return {"vcpu": size[0], "memory": size[1], "disk": size[2]}

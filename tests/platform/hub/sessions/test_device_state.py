@@ -59,6 +59,8 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "task_github_identity": None,
             "fallback": {"own_to_dfx": False, "operator_to_platform": True},
             "model_consent": False,
+            # the size of the workgroup's session VM in packages (13-work-vm.md section 2)
+            "vm_cpus": 4,
             # the program the task is pinned to (ADR-1027 owner decision 6): the runner names it to the guest
             "agent_program": "claude-code",
             # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access -

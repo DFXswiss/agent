@@ -43,6 +43,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import vm_size
 from agent_hub.capacity import room as capacity_room
 from agent_hub.device.access import DeviceView
 from agent_hub.device.features import CI_CHECKS
@@ -55,8 +56,8 @@ WORK_KINDS = capacity_room.WORK_KINDS
 """The VM starts a test run waits behind: work starts only."""
 CI_KINDS = frozenset({capacity_room.WORK, "ci"})
 """The VM starts a CI check waits behind (VM-QUEUE kinds; a test run waits behind `work` only)."""
-HINT_MIB = 32768
-"""The RAM of the largest CI size (`xlarge`, `agent_runner.workvm.manager.SIZES`): a device with room for the hint
+HINT_MIB = vm_size.memory_mib(vm_size.MAX_CPUS)
+"""The RAM of the largest VM (12 packages, 24 GiB, `agent_hub.vm_size`): a device with room for the hint
 `handover_room` takes a check of every size."""
 SAMPLE = timedelta(seconds=15)
 """The heartbeat interval of a runner, which carries its capacity sample (03-api.md section 6.2): a handed run or
@@ -133,7 +134,7 @@ def _hint_inputs(
 def room_hint(connection: Connection, view: DeviceView, now: datetime, online_seconds: int) -> bool:
     """`handover_room` of the device state, from the inputs of `checks.hand`: the device is short for a CI check
     (`CI_KINDS`), and for one of the workgroups it is assigned to (`view`, in order) a candidate of `_hint_inputs`
-    that announced a CI area (`CI_CHECKS`) still has room for the largest CI size (`HINT_MIB`) with the bookings read
+    that announced a CI area (`CI_CHECKS`) still has room for the largest VM size (`HINT_MIB`) with the bookings read
     now (`pick`).
 
     It differs from the decision of `checks.hand` only where a single task decides: a task an operator placed on a

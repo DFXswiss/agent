@@ -70,8 +70,10 @@
   (a chosen VM would be shared);
 - per session, always: `github_identity` / `task_github_identity`, the GitHub identities chosen for the session and its
   task (ADR-078 section 3, null without a choice); `fallback`, the owner's crossing rules of model access
-  (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), and `model_consent`, the task's
-  consent to DFX access (ADR-081 sections 1 and 5, KOR-50);
+  (`{own_to_dfx, operator_to_platform}`, defaults false/true without settings), `model_consent`, the task's
+  consent to DFX access (ADR-081 sections 1 and 5, KOR-50), and `vm_cpus`, the size of the session VM of the session's
+  workgroup in packages of 1 core and 2 GiB (`hub.wg.session_vm_cpus`, 13-work-vm.md section 2): a new workgroup VM
+  gets exactly that size, a running one keeps its size and its sessions until it is replaced;
 - per session, only when the hub decided it: `access`, the access order of the session (KONZEPT E-73, ADR-818 section
   5; `agent_hub.models.access.orders`): the model access the hub chose for it - `{seq, kind, source, subscription_id |
   file, wait, cause}` -, which a runner that announced `model.access_order` carries out; an older runner reads past it.
@@ -236,6 +238,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         "task_github_identity": None if row[12] is None else str(row[12]),
         "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
         "model_consent": row[16],
+        "vm_cpus": row[26],  # the workgroup's session VM in packages (13-work-vm.md section 2)
     }
     if row[19]:
         # the requested or the task's model (ADR-641 section 2, ADR-818 section 5); a role model or an executor model
@@ -289,7 +292,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
         " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
-        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id"
+        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id,"
+        " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

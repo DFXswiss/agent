@@ -227,9 +227,13 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     version = prices.in_force(item.connection, at)
     if version is None:
         return
-    size = "session" if body.vm_kind == "session" else body.size
-    amount = prices.runtime_charge(version.prices, size, body.runtime_ms)
-    quantity = {"runtime_ms": body.runtime_ms, "vm_kind": body.vm_kind, "size": size, "vm_id": body.vm_id}
+    held = prices.Held(vm_kind=body.vm_kind, size=body.size, cpus=body.cpus, memory_mib=body.memory_mib)
+    amount = prices.runtime_charge(version.prices, held, body.runtime_ms)
+    quantity: dict[str, Any] = {"runtime_ms": body.runtime_ms, "vm_kind": body.vm_kind, "vm_id": body.vm_id}
+    if version.prices.per_package_hour is None:
+        quantity["size"] = prices.size_of(held)  # the size form: the price key, as before
+    elif body.vm_kind != prices.MAC:
+        quantity["packages"] = prices.held_packages(held)
     book(
         item,
         ids,
