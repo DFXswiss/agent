@@ -47,6 +47,8 @@ Connection = psycopg.Connection[Any]
 
 PAGE = 50
 """The most limits of one answer; `next_cursor` asks for the older ones."""
+CURSOR_MAX = 256
+"""The longest cursor (`maxLength` of `next_cursor` and of the request's `cursor` in the contract)."""
 UNTIL, VERSION, READING, OTHER_VERSION = "until", "version", "reading", "other_version"
 """The causes of an end (`end_of`) besides those `hub.access_limit.ended_by` names (`reading`, `success`, `version`);
 `other_version`: the limit was made for a version the record does not hold, so it does not hold."""
@@ -80,15 +82,18 @@ def cursor_text(at: datetime, limit_id: UUID) -> str:
 
 
 def checked(cursor: str | None) -> Cursor | None:
-    """The cursor of a request (`cursor_text`); anything else is `400 request_invalid` at `/cursor`."""
+    """The cursor of a request (`cursor_text`); anything else is `400 request_invalid` at `/cursor`: longer than the
+    contract's `CURSOR_MAX` before anything is decoded, and also JSON nested too deep to read."""
     if cursor is None:
         return None
     try:
+        if len(cursor) > CURSOR_MAX:
+            raise ValueError("cursor too long")
         data = json.loads(b64u_decode(cursor))
         found = Cursor(_EPOCH + timedelta(microseconds=data["at"]), UUID(data["id"]))
         if cursor_text(found.at, found.id) == cursor:
             return found
-    except (CryptoError, ValueError, TypeError, KeyError, OverflowError, AttributeError):
+    except (CryptoError, ValueError, TypeError, KeyError, OverflowError, AttributeError, RecursionError):
         pass
     raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
 

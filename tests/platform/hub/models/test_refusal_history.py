@@ -26,6 +26,7 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _session
 from tests.platform.hub.models.test_limits import _now, _placed, _wait
+from tests.platform.hub.tasks.support import audit_rows
 
 NOON = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
 
@@ -557,7 +558,11 @@ def test_pages_of_fifty_newest_first(keys: Keys) -> None:
     assert listed == sorted(listed, reverse=True)
     assert len({item[1] for item in listed}) == refusals.PAGE + 5
     assert {item["status"] for item in first["limits"]} == {None}  # no observation made them
-    for cursor in ("not-a-cursor", "e30", refusals.cursor_text(at, _id()) + "A"):
+    # the longest cursor the request contract lets the test client send: refused as one the hub did not make (a longer
+    # one the client refuses to send; `test_a_cursor_longer_than_the_contract_or_nested_too_deep_is_refused`)
+    longest = b64u_encode(b"[" * 192)
+    assert len(longest) == refusals.CURSOR_MAX
+    for cursor in ("not-a-cursor", "e30", refusals.cursor_text(at, _id()) + "A", longest):
         response = keys.bill.scene.writer.browser.get(_path(record), params={"cursor": cursor})
         assert response.status_code == 400, cursor
         assert response.json()["detail"]["pointers"] == ["/cursor"], response.text
@@ -572,6 +577,9 @@ def test_only_the_owner_reads_the_history(keys: Keys) -> None:
     _wait(keys, 120)
     assert _observe(keys, session, record, "401") == ["blocked"]
     assert len(_history(keys, record)["limits"]) == 1
+    # the owner's read is logged as `read.subscription.limits` (its detail checked against the contract)
+    logged = audit_rows(keys.bill.meter.desk, "read.subscription.limits")
+    assert [(kind, str(actor)) for kind, actor, _target, _detail in logged] == [("user", scene.writer.id)]
     for actor in (scene.reader, scene.admin):
         assert actor.browser.get(_path(record)).status_code == 404
     assert scene.writer.browser.get(_path(str(uuid7()))).status_code == 404
@@ -638,3 +646,27 @@ def test_a_malformed_cursor_is_refused_before_any_read() -> None:
     loose = b64u_encode(json.dumps({"at": 1, "id": str(uuid7())}).encode())
     with pytest.raises(HubError):
         refusals.checked(loose)
+
+
+def test_a_cursor_longer_than_the_contract_or_nested_too_deep_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cursor longer than the contract's 256 characters is refused before it is decoded; JSON nested deeper than
+    the parser reads (a `RecursionError`, reached here only without the length bound) is refused as well, never a
+    failure of the hub."""
+    deep = b64u_encode(b"[" * 12000)
+    assert len(deep) > refusals.CURSOR_MAX
+    for cursor in (deep, "A" * (refusals.CURSOR_MAX + 1)):
+        with pytest.raises(HubError) as refused:
+            refusals.checked(cursor)
+        assert refused.value.detail == {"pointers": ["/cursor"]}
+
+    # a cursor over the bound is never decoded
+    def undecodable(_text: str) -> bytes:
+        raise AssertionError("decoded")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(refusals, "b64u_decode", undecodable)
+        with pytest.raises(HubError):
+            refusals.checked("A" * (refusals.CURSOR_MAX + 1))
+    monkeypatch.setattr(refusals, "CURSOR_MAX", len(deep))
+    with pytest.raises(HubError):
+        refusals.checked(deep)
