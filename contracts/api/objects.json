@@ -585,6 +585,10 @@
         "rank": {
           "$ref": "../common.json#/$defs/task_rank",
           "description": "the position of the task in the one order of its organization (ADR-906 section 3), computed by the hub; a list ordered by rank compares it byte by byte; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "time": {
+          "$ref": "objects.json#/$defs/task_time",
+          "description": "the two time estimates and the time spent (ADR-906 section 9); only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [
@@ -787,7 +791,7 @@
     },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03)",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b), time_children and time_total (WM-16b)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -799,6 +803,14 @@
         "children": {
           "$ref": "objects.json#/$defs/task_children",
           "description": "the progress of the task's children (ADR-906 section 2); every task of an answer has it while the hub serves work management"
+        },
+        "time_children": {
+          "$ref": "objects.json#/$defs/task_time_sums",
+          "description": "the time sums over the task's children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
+        },
+        "time_total": {
+          "$ref": "objects.json#/$defs/task_time_sums",
+          "description": "the task's own time plus that of its children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
         }
       },
       "required": [
@@ -8857,6 +8869,150 @@
       ],
       "additionalProperties": false,
       "description": "the number of the board's cards and of its cards per category, under the request's filters (ADR-906 section 3)"
+    },
+    "task_time": {
+      "type": "object",
+      "description": "the time of a task (ADR-906 section 9; contracts/changes/WM-16b.md), in seconds: original and remaining the two estimates (null without one), spent the sum of the task's live work logs - voided and replaced logs count nowhere",
+      "properties": {
+        "original": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/estimate_seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remaining": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/estimate_seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1209600000
+        }
+      },
+      "required": [
+        "original",
+        "remaining",
+        "spent"
+      ],
+      "additionalProperties": false
+    },
+    "task_time_sums": {
+      "type": "object",
+      "description": "time sums of the per-reader object (ADR-906 section 9; contracts/changes/WM-16b.md), in seconds: the original and the remaining estimates summed over the tasks that hold one (null when none does), the time spent over their live work logs",
+      "properties": {
+        "original": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remaining": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "original",
+        "remaining",
+        "spent"
+      ],
+      "additionalProperties": false
+    },
+    "work_log": {
+      "type": "object",
+      "description": "one work log of a task (ADR-906 section 9; contracts/changes/WM-16b.md): who worked, from when, how long, written by whom and when; voided_at and voided_by once it was voided or replaced, replaces_id the log it replaced. The note is the sealed event task.worklog whose ref is worklog_id",
+      "properties": {
+        "worklog_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "seconds": {
+          "$ref": "../common.json#/$defs/work_seconds"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "voided_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voided_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replaces_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "worklog_id",
+        "user_id",
+        "started_at",
+        "seconds",
+        "created_at",
+        "created_by",
+        "voided_at",
+        "voided_by",
+        "replaces_id"
+      ],
+      "additionalProperties": false
     },
     "milestone_target": {
       "type": "object",

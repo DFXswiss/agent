@@ -78,6 +78,4 @@ def test_an_empty_database_starts_at_the_first_head(hub_db: HubDatabase) -> None
     assert run_migrate(hub_db.migrate_env())[1] == 0
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         first = _task(writer, FIRST_ORG, 0)
-        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (first,)).fetchone() == (
-            rank.head(rank.STEP),
-        )
+        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (first,)).fetchone() == (rank.head(rank.STEP),)

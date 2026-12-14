@@ -355,9 +355,7 @@ def test_switched_off_a_registration_takes_no_lock_of_the_ranks(ops: Ops, bound:
     _registration_takes_no_lock_of_the_ranks(ops)
 
 
-def test_a_registration_with_no_rank_left_is_a_conflict(
-    ops: Ops, bound: None, owner: psycopg.Connection[Any]
-) -> None:
+def test_a_registration_with_no_rank_left_is_a_conflict(ops: Ops, bound: None, owner: psycopg.Connection[Any]) -> None:
     """The sequence of new ranks has none left: the registration is `409 conflict` (`rank`) and captures no task."""
     _asking, session = ops.session()
     owner.execute("SELECT setval('hub.task_rank_seq', %s, false)", (rank.INSERTS,))

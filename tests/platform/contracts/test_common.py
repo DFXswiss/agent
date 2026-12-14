@@ -179,6 +179,17 @@ CASES: list[tuple[str, object, bool]] = [
     ("board_ref", "default-01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
     ("board_ref", "default-", False),
     ("board_ref", "default-todo", False),
+    # ADR-906 section 9: an estimate in seconds (the one bound of every writer) and the length of a work log
+    ("estimate_seconds", 0, True),
+    ("estimate_seconds", 999999999, True),
+    ("estimate_seconds", -1, False),
+    ("estimate_seconds", 1000000000, False),
+    ("estimate_seconds", 3600.5, False),
+    ("work_seconds", 60, True),
+    ("work_seconds", 604800, True),
+    ("work_seconds", 59, False),
+    ("work_seconds", 604801, False),
+    ("work_seconds", 0, False),
     # ADR-706: a counter of a Telegram bot (refused updates, blocked messages), the bound of its tables
     ("telegram_counter", 0, True),
     ("telegram_counter", 2147483647, True),

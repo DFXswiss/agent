@@ -5204,6 +5204,20 @@
           "user"
         ],
         "header": {
+          "ref": "set",
+          "session": "empty",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "task.worklog",
+        "right": "wg_write",
+        "scope": "wg"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
           "ref": "empty",
           "session": "empty",
           "task": "set",

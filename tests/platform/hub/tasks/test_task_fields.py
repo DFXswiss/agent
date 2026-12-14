@@ -28,6 +28,7 @@ DISCOVERED = [
     "rank",
     *("status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"),
     *("issue_type", "type_id", "parent_id", "color"),
+    *("estimate_seconds", "remaining_seconds"),  # ADR-906 section 9, WM-16b (tests/platform/hub/worklogs)
 ]
 """The discovered fields in their order (areas sorted): the rank of the boards area (ADR-906 section 3,
 `agent_hub.boards.task_fields`), the four ticket fields of the tasks area, then the two of the workflows area (ADR-906

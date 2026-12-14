@@ -219,17 +219,18 @@ def decode_order_rank_cursor(text: str) -> str:
 def _by_rank(
     connection: Connection, clauses: list[str], params: list[Any], *, before: str | None, limit: int
 ) -> dict[str, Any]:
-    """`order=rank`: ascending by rank; the cursor names the rank of the page's last row."""
+    """`order=rank`: ascending by rank; the cursor names the rank of the page's last row (selected once more after
+    `rows.TASK_COLUMNS`, so the cursor never depends on the position of `rank` among the task columns)."""
     if before is not None:
         clauses.append("t.rank > %s")
         params.append(decode_order_rank_cursor(before))
     found = connection.execute(
-        f"SELECT {rows.TASK_COLUMNS} FROM hub.task t WHERE {' AND '.join(clauses)} ORDER BY t.rank LIMIT %s",
+        f"SELECT {rows.TASK_COLUMNS}, t.rank FROM hub.task t WHERE {' AND '.join(clauses)} ORDER BY t.rank LIMIT %s",
         (*params, limit + 1),
     ).fetchall()
     page = found[:limit]
     return {
-        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
+        "tasks": with_attention(connection, [rows.task_row_json(row[:-1]) for row in page]),
         "next_before": encode_order_rank_cursor(page[-1][-1]) if len(found) > limit else None,
     }
 

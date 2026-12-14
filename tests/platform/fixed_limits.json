@@ -2089,6 +2089,12 @@
   "src/agent_runner/crypto/central_credential.py": {
    "MAX_CT_BYTES": "size",
    "MAX_RECIPIENTS": "answer"
+  },
+  "src/agent_hub/worklogs/store.py": {
+   "ESTIMATE_MAX": "integer",
+   "LIST_MAX": "page",
+   "LIVE_MAX": "open",
+   "LOG_MAX": "time"
   }
  },
  "slices": {
@@ -2715,7 +2721,11 @@
    "/$defs/board_view_column/properties/cards/maxItems": "page",
    "/$defs/board_view_column/properties/count/maximum": "integer",
    "/$defs/board_view_column/properties/wip_count/maximum": "integer",
-   "/$defs/board_view_column/properties/statuses/maxItems": "answer"
+   "/$defs/board_view_column/properties/statuses/maxItems": "answer",
+   "/$defs/task_time/properties/spent/maximum": "integer",
+   "/$defs/task_time_sums/properties/original/anyOf/0/maximum": "integer",
+   "/$defs/task_time_sums/properties/remaining/anyOf/0/maximum": "integer",
+   "/$defs/task_time_sums/properties/spent/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -3164,7 +3174,9 @@
    "/$defs/vault_vm_items/maxItems": "answer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer",
-   "/$defs/board_wip/maximum": "integer"
+   "/$defs/board_wip/maximum": "integer",
+   "/$defs/estimate_seconds/maximum": "integer",
+   "/$defs/work_seconds/maximum": "time"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -4046,6 +4058,9 @@
   "contracts/audit/board.remap.json": {
    "/properties/added/maximum": "answer",
    "/properties/ended/maximum": "answer"
+  },
+  "contracts/api/task-worklogs.response.json": {
+   "/properties/worklogs/maxItems": "page"
   }
  }
 }

@@ -318,6 +318,18 @@
       "device_pull": true
     },
     {
+      "kind": "task.worklog",
+      "body": "events/task.worklog.json",
+      "scopes": [
+        "wg"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "prompt",
       "body": "events/prompt.json",
       "scopes": [

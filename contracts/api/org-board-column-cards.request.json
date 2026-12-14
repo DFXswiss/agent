@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-board-column-cards.request.json",
   "title": "GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards request",
-  "description": "Query of GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards (03-api.md section 4.6.10, ADR-906 section 3): the filters of the view, cursor and limit. {column} is a live column's ID, on the computed default board its status key.",
+  "description": "Query of GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards (03-api.md section 4.6.11, ADR-906 section 3): the filters of the view, cursor and limit. {column} is a live column's ID, on the computed default board its status key.",
   "type": "object",
   "properties": {
     "lane": {

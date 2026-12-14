@@ -104,6 +104,28 @@
       "additionalProperties": false,
       "minProperties": 1,
       "maxProperties": 1
+    },
+    "estimate_seconds": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the original time estimate in seconds, null for none (ADR-906 section 9)"
+    },
+    "remaining_seconds": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the remaining time estimate in seconds, null for none (ADR-906 section 9)"
     }
   },
   "minProperties": 1,

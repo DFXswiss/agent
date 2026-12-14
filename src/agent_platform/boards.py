@@ -361,7 +361,10 @@ def board_view(
     names = {entry["column_id"]: entry.get("name") for entry in shown["columns"]}
     columns = [
         {
-            **{name: entry.get(name) for name in ("column_id", "statuses", "wip_max", "count", "wip_count", "over_limit")},
+            **{
+                name: entry.get(name)
+                for name in ("column_id", "statuses", "wip_max", "count", "wip_count", "over_limit")
+            },
             "name": names.get(entry.get("column_id")),
             "cards": [_card(keys, org, card) for card in entry.get("cards") or []],
         }

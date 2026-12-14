@@ -176,6 +176,8 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('task.fields', 'wg', [USER], WG_WRITE, WG_TASK),
   // the name a person gives the main agent of a task (ADR-095 section 2)
   rule('task.agent_name', 'wg', [USER], WG_WRITE, WG_TASK),
+  // the note of a work log (ADR-906 section 9): `ref` = the log's ID
+  rule('task.worklog', 'wg', [USER], WG_WRITE, { wg: 'scope_id', task: 'set', session: 'empty', ref: 'set' }),
   rule('prompt', 'wg', [USER], WG_WRITE, WG_TASK),
   // a text message of the starter of a local session (ADR-308 section 6)
   rule('session.input', 'wg', [USER], WG_WRITE, { wg: 'scope_id', task: 'set', session: 'set', ref: 'empty' }),

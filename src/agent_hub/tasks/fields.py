@@ -372,11 +372,10 @@ def put_fields(
     context: HubContext, user: UUID, task_id: UUID, changes: Mapping[str, Any]
 ) -> tuple[dict[str, Any], Effects]:
     """The route's transaction: the answer `{task}` and the effects to send after the commit."""
+    from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.tasks.service import task_for_write, writable  # noqa: PLC0415 - the service imports this module
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
-
-    from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
 
     now = context.clock()
     effects = Effects()

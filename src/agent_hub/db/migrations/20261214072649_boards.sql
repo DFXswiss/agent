@@ -3,7 +3,7 @@
 -- requires: 20261212172315_issue_types
 --
 -- Every column holds an ID, a code of a closed list, a number, a time or the rank, a text of the digits `0-9a-z` the
--- hub computes (02-data-model.md section 2.4.8); the names of a board and its columns and its quick filters are the
+-- hub computes (02-data-model.md section 2.4.9); the names of a board and its columns and its quick filters are the
 -- sealed event `board.profile` of the organization.
 --
 -- `task.rank` is the position of a task in the one order of its organization (`agent_hub.boards.rank`): unique per

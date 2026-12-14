@@ -31,6 +31,15 @@ const DEFAULT = '';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 
+/** The models the preference offers, as the options of both model rows (main agent and subagents, ADR-1032). */
+function ModelOptions({ choices }: { readonly choices: readonly string[] }) {
+  return choices.map((id) => (
+    <option key={id} value={id}>
+      {id}
+    </option>
+  ));
+}
+
 export function ModelSection() {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -106,11 +115,7 @@ export function ModelSection() {
               ? t('model.model.default-named', { model: fallback })
               : t('model.model.default')}
           </option>
-          {choices.map((id) => (
-            <option key={id} value={id}>
-              {id}
-            </option>
-          ))}
+          <ModelOptions choices={choices} />
         </select>
         {choices.length === 0 && (
           <p className="text-sm text-gray-600" data-testid="model.model.none">
@@ -131,11 +136,7 @@ export function ModelSection() {
           <option value={DEFAULT}>{t('model.model.subagents.like-main')}</option>
           {/* a stored model the preference does not offer is shown as it is: the hub holds and runs it */}
           {subagents !== null && !choices.includes(subagents) && <option value={subagents}>{subagents}</option>}
-          {choices.map((id) => (
-            <option key={id} value={id}>
-              {id}
-            </option>
-          ))}
+          <ModelOptions choices={choices} />
         </select>
         <p id="model-subagents-hint" className="text-sm text-gray-600" data-testid="model.subagents.hint">
           {t('model.model.subagents.hint')}

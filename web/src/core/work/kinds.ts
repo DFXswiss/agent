@@ -35,6 +35,8 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // the title and goal of a milestone and its checklist texts (ADR-1049 section 2)
   [MILESTONE_PROFILE]: MILESTONES,
   [MILESTONE_ITEM]: MILESTONES,
+  // the note of a work log (ADR-906 section 9)
+  'task.worklog': WORK_MANAGEMENT,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

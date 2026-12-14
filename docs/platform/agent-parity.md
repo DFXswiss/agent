@@ -1147,6 +1147,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a)
   - Command: `notifications settings --set`
   - State: done
+- Action: task-time
+  - Screen: – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b)
+  - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
+  - State: done
 - Action: task-import
   - Screen: – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7)
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
@@ -1430,6 +1434,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
+- Route: `GET /v1/tasks/{task}/worklogs`
+  - Actions: task-time
+- Route: `POST /v1/tasks/{task}/worklogs`
+  - Actions: task-time
+- Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
+  - Actions: task-time
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`

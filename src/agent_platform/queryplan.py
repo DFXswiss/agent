@@ -142,6 +142,13 @@ HUB_FIELDS: Mapping[str, Field] = {
     "parent": Field(ID, nullable=True, row="parent_id", group=True, names="tasks"),
     "epic": Field(ID, nullable=True, row="epic_id", names="tasks"),
     "key": Field(NUMBER, nullable=True, row="key.number"),
+    # the two estimates and the time spent of a task, in seconds (ADR-906 section 9, WM-16b): the time spent is the
+    # sum of the live work logs, derived when it is asked, so the hub orders by the estimates only
+    "original_estimate": Field(NUMBER, nullable=True, row="time.original", order=True, aliases=("originalestimate",)),
+    "remaining_estimate": Field(
+        NUMBER, nullable=True, row="time.remaining", order=True, aliases=("remainingestimate",)
+    ),
+    "time_spent": Field(NUMBER, row="time.spent", aliases=("timespent",)),
 }
 CLIENT_FIELDS: Mapping[str, Field] = {
     "title": Field(TEXT, CLIENT, nullable=True, row="title", aliases=("summary",), sort=True),

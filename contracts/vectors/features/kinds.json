@@ -8,7 +8,8 @@
     "topic.key": "work_management",
     "board.profile": "work_management",
     "milestone.profile": "milestones",
-    "milestone.item": "milestones"
+    "milestone.item": "milestones",
+    "task.worklog": "work_management"
   },
   "resync": {
     "on": [
@@ -50,6 +51,7 @@
       "type.profile",
       "board.profile",
       "workflow.profile",
+      "task.worklog",
       "workvm.state"
     ],
     "off": [
