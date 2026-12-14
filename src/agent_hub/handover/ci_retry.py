@@ -1,4 +1,5 @@
-"""The retry schedule of the CI controller's checks (`ci_retry` of `GET /v1/device/state`, contracts/changes/CI-RETRY.md).
+"""The retry schedule of the CI controller's checks (`ci_retry` of `GET /v1/device/state`, contracts/changes/
+CI-RETRY.md).
 
 The hub decides it and sends it; the controller on a pool device only carries it out (KONZEPT E-76, ADR-820 section 4:
 "the retry schedule of an operation as a field", "the thresholds as fields of the device's desired state"). A check

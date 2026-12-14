@@ -1,6 +1,6 @@
-"""The hub's retry schedule of the CI controller's checks (`agent_hub.handover.ci_retry`, contracts/changes/CI-RETRY.md):
-the hub decides it and sends it in every device state; it fits the contract and never repeats the end of a check's own
-command."""
+"""The hub's retry schedule of the CI controller's checks (`agent_hub.handover.ci_retry`, contracts/changes/
+CI-RETRY.md): the hub decides it and sends it in every device state; it fits the contract and never repeats the end of
+a check's own command."""
 
 from __future__ import annotations
 

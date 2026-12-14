@@ -257,7 +257,11 @@ def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> No
 def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) -> None:
     assert schedule_of({**HUB_SCHEDULE, **change}) is None
     assert schedule_of([HUB_SCHEDULE]) is None
-    assert schedule_of(HUB_SCHEDULE) == {"attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]}
+    assert schedule_of(HUB_SCHEDULE) == {
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": ["vm_lost", "workvm_unavailable"],
+    }
 
 
 def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_over(world: World) -> None:

@@ -5,6 +5,7 @@ in-memory doubles of `test_controller.py`."""
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ from agent_runner.ci.repos import Repository
 from .kit import REPO, SHA
 from .test_controller import HEAVY_DEFINITION, VERSION, FakeGitHub, FakeLink, _controller, _statuses, _tick
 
+HEAVY_VERSION = hashlib.sha256(HEAVY_DEFINITION).hexdigest()[:12]
+"""The digest of the heavy definition in the keys of its checks (`definition.version_of`)."""
 SCHEDULE = {"attempts": 3, "backoff_s": [60, 300], "reasons": ["workvm_unavailable", "vm_lost", "upstream_error"]}
 """A schedule as the runner hands it on (`area.schedule_of`)."""
 
@@ -38,7 +41,9 @@ class ScheduleLink(FakeLink):
         return await super().call(op, **body)
 
 
-def _scene(tmp_path: Path, schedule: dict[str, Any] | None = SCHEDULE) -> tuple[Controller, ScheduleLink, FakeGitHub, list[float], list[str]]:
+def _scene(
+    tmp_path: Path, schedule: dict[str, Any] | None = SCHEDULE
+) -> tuple[Controller, ScheduleLink, FakeGitHub, list[float], list[str]]:
     control, _link, github, clock, logs = _controller(tmp_path)
     link = ScheduleLink(schedule)
     control.link = link
@@ -171,7 +176,8 @@ def test_the_retries_of_a_check_survive_a_restart_of_the_controller(tmp_path: Pa
 def test_a_check_the_restarted_runner_no_longer_knows_runs_again_by_the_hubs_own_schedule(tmp_path: Path) -> None:
     """The runner restarted under a running check (`result` answers `not_found`): the controller ends it `error`
     `runner_restarted`, and the schedule the hub really sends (`agent_hub.handover.ci_retry`, through the area's
-    `schedule_of`) runs it again - as the release head fa98772b of 2026-12-14 needed (agent/checks `runner_restarted`)."""
+    `schedule_of`) runs it again - as the release head fa98772b of 2026-12-14 needed (agent/checks
+    `runner_restarted`)."""
     schedule = schedule_of(ci_retry.policy())
     assert schedule is not None
     control, link, github, clock, _logs = _scene(tmp_path, schedule)
@@ -227,7 +233,7 @@ def test_a_new_command_runs_a_check_that_ended_in_an_error_again(tmp_path: Path)
     assert _statuses(github, "agent/unit")[-1] == ("error", "error (vm_lost)")
     orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
     _tick(control)  # the new command replaces the ended run; the tick starts it under a new key
-    assert _keys(link)[-1] == f"{REPO}#7@{SHA}/{VERSION}/unit#1"
+    assert _keys(link)[-1] == f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"
     assert len(link.ops("check")) == 3
     assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
     assert [state for state, _description in _statuses(github, "agent/lint")][-1] == "success"  # lint stays
