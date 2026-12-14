@@ -244,12 +244,13 @@ def test_an_operation_accepted_too_long_ago_is_expired_and_not_executed(rig: Rig
     run(rig, body)
 
 
+@pytest.mark.parametrize("state", ["accepted", "executing"])
 @pytest.mark.parametrize("mark", ["handed_to", "handed_in"])
-def test_a_run_handed_over_before_the_withdrawal_ends_visibly_and_never_runs(rig: Rig, mark: str) -> None:
+def test_a_run_handed_over_before_the_withdrawal_ends_visibly_and_never_runs(rig: Rig, mark: str, state: str) -> None:
     """ADR-631, addendum of 2026-12-12: an accepted operation an older runner marked as handed to another device
-    (`handed_to`) or taken from one (`handed_in`) is never run or waited for; it ends `failed` (`upstream_error`,
-    retryable) with the reason. One this device handed away tells the hub (event and transition); one it took writes
-    nothing for the hub and answers no session here."""
+    (`handed_to`) or taken from one (`handed_in`), also one found `executing` after the update, is never run or waited
+    for; it ends `failed` (`upstream_error`, retryable) with the reason. One this device handed away tells the hub
+    (event and transition); one it took writes nothing for the hub and answers no session here."""
 
     async def body(env: Any) -> None:
         kit_, runs = await counting(env)
@@ -262,7 +263,7 @@ def test_a_run_handed_over_before_the_withdrawal_ends_visibly_and_never_runs(rig
         assert prepared is not None
         async with env.pool.connection() as conn:
             marked = {**(prepared.checked or {}), mark: {"object_id": uuid7()} if mark == "handed_in" else uuid7()}
-            await records.update(conn, op_id, state="accepted", checked=marked)
+            await records.update(conn, op_id, state=state, checked=marked)
         await kit_.pipeline.process(op_id)
         op = await kit_.op(op_id)
         assert runs == []

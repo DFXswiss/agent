@@ -1,4 +1,4 @@
--- 20261214143218_core_repo_one_review: the one-review waiver list of a core repository's .github/pr-guard.json (ADR-1137 sections 4 and 5)
+-- 20261214152049_core_repo_one_review: the one-review waiver list of a core repository's .github/pr-guard.json (ADR-1137 sections 4 and 5)
 -- requires: 20261214113029_pr_watch_text
 --
 -- `merge_ready` of a core pull request needs a Review 2, or only the Review 1 where `one_review_authors` of the

@@ -493,7 +493,9 @@ main session failed and no retry is pending; `closed` only by user action.
   - Columns: `session_id` uuid PK, `browser_id` text, `seq` bigint, `frame` jsonb (sealed frame, `04-crypto.md` §4.13), `received_at`
   - Notes: the latest live frame of a watched session only (overwritten per frame, deleted with the last valid lease); ciphertext only; frequent updates of rows up to 512 KiB rely on autovacuum (unlogged, never in a backup)
 - Table: `pr_link`
-  - Columns: (`wg_id`,`epoch`,`tag`) PK, `task_id` → `task` on delete cascade, `session_id` NULL, `created_at`, `sealed` text NULL (KOR-48), `linked_by` uuid NULL (KOR-48); CHECK exactly one of `session_id`, `linked_by`; index `pr_link_list` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC);
+  - Columns: (`wg_id`,`epoch`,`tag`) PK, `task_id` → `task` on delete cascade, `session_id` NULL, `created_at`, `sealed` text NULL (KOR-48), `linked_by` uuid NULL (KOR-48), `assignee_id` uuid NULL (see below);
+    CHECK exactly one of `session_id`, `linked_by`; index `pr_link_list` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC);
+    `assignee_id` is the responsible person a member set for the link by hand, null: the responsible person of its task (the same concept and form as `task.assignee_id`, no FK, E-66; `20261214115742_pr_link_assignee`, contracts/changes/PR-AGE-RESPONSIBLE.md);
     index `pr_link_session` (`session_id`) (hub migration `0079_pr_link_session`: whether a session registered a link, asked on every log chunk and work VM metric sample, 16 §18.6);
     partial index `pr_link_open` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `outcome` IS NULL (hub migration `20261212090638_pr_link_open`: the open list of a workgroup, `GET /v1/workgroups/{wg}/pr-links?state=open`, 03-api.md §4)
   - Notes: opaque HMAC tag of a pull request (repository and number never reach the hub); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1).
@@ -849,7 +851,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Columns: `id` PK, `org_id`, `full_name` NULL (lower case, `owner/name`), `alias` NULL (at least one of both), `github_id` NULL, `private` NULL, `default_branch` NULL, `listed_at`, `unlisted_at` NULL, `read_at` NULL,
     `read_error` NULL (`alias_unmapped` exactly while `full_name` is NULL, `not_installed`, `forbidden`), `open_issues` NULL, `reader` (`ok`, `throttled`, `not_configured`; default `not_configured`),
     `reader_reset_at` NULL (set exactly while `throttled`), `reconcile_seconds` NULL (60 or 300, set exactly while `ok`),
-    `one_review_authors` text[] NULL (the logins of `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch, written by the reader; NULL while it has not read them; hub migration `20261214143218_core_repo_one_review`)
+    `one_review_authors` text[] NULL (the logins of `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch, written by the reader; NULL while it has not read them; hub migration `20261214152049_core_repo_one_review`)
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
@@ -1223,7 +1225,8 @@ transition clears), `session_access` (every replaced access order of a session, 
 `cap_since`, `cost_day`,
 `cost_base_micro_usd`; `20261211141501_monitor`; `asked_at` since `20261211195311_monitor_notice`, `asked_event`, `asked_session`, `asked_ended_at` and `asked_end_reason` since `20261212065926_monitor_turn_end`), `monitor_hit` (w `fingerprint`, `severity`, `acked`, `muted_until`, `told_at`, `told_wake`),
 `task_link`, `hosted_orchestrator`,
-`hosted_orchestrator_task`, `prompt_withdrawal`, `pr_link` (also its `linked_by`), `pr_link_watch` (w `state`,
+`hosted_orchestrator_task`, `prompt_withdrawal`, `pr_link` (also its `linked_by`; w `assignee_id`,
+`20261214115742_pr_link_assignee`), `pr_link_watch` (w `state`,
 `conflict_key`, `conflict_since`, `told_key`, `told_at`, `told_session_id`), `pr_link_notice`, `pr_involvement`,
 `auto_merge_release`, `pr_link_auto_merge`, `auto_merge_state` (ADR-695: each overwritten by its next change,
 `20261211124936_auto_merge`), `host_bridge` (w `enabled`, `switched_at`: the bridge's last poll, `seen_at` and the

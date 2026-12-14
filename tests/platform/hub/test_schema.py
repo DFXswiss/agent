@@ -674,6 +674,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
+        # PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand
+        ("assignee_id", U),
     ],
     # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [
@@ -1157,7 +1159,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reader_reset_at", TS),
         ("reconcile_seconds", INT),
         # the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration
-        # 20261214143218_core_repo_one_review)
+        # 20261214152049_core_repo_one_review)
         ("one_review_authors", A),
     ],
     "core_branch": [
@@ -2361,7 +2363,7 @@ PLAINTEXT_ALLOWED = {
     # most) and the newest comment's ID, author and time - never a comment's text
     ("core_repo", "default_branch"),
     # the GitHub logins of `one_review_authors` of the repository's `.github/pr-guard.json` (ADR-1137 sections 4, 5
-    # and 8, migration 20261214143218_core_repo_one_review)
+    # and 8, migration 20261214152049_core_repo_one_review)
     ("core_repo", "one_review_authors"),
     ("core_branch", "repo_id"),
     ("core_pull", "repo_id"),
