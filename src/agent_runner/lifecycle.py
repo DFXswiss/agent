@@ -1,10 +1,14 @@
 """Daemon start and runner removal (docs/platform/spec/05-runner.md sections 1.1, 1.2, 1.4).
 
 `run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
-per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store
-migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run
-the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
-close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
+per start) and each former size setting that was translated (`runner.config_translated name=VM_CPUS
+to=VM_POOL_CPUS cpus=4`, a warning once per start, `config.TRANSLATED_NAMES`, `_announce`) or replaced because it was
+no size of any class table (`runner.config_size_replaced name=VM_CPUS to=VM_POOL_CPUS cpus=4`, a warning once per
+start, ADR-1085 D6: the daemon starts all the same), prepare the home (0700;
+`log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store migrations, open the pools
+(`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run the supervisor with the
+discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor, close the pool and
+stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
 runs (`ExitWatchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
 `logstamp.Stamped`, HOT-42); while the event loop runs, the lines are written in a thread of their own
 (`logstamp.Background`), so a slow log never holds the loop.
@@ -29,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from agent_runner import files, registry, service, taskkeys
+from agent_runner import files, registry, service, taskkeys, vm_size
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
@@ -102,6 +106,25 @@ def _remove(path: Path) -> None:
         shutil.rmtree(path)
 
 
+def _announce(config: Config, announce: Callable[[str, dict[str, str | int]], None]) -> None:
+    """The settings of an older device configuration, once per start: a retired one is not read, the fixed value
+    applies (ADR-009 addendum); a former size setting is translated into the sizes in cores
+    (`config.TRANSLATED_NAMES`) - a warning at every start until the device configuration names the new setting."""
+    for name in config.ignored:
+        if name == "POOL_SIZE":
+            announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
+        else:  # VM_DISK_GIB: the disk follows the cores (ADR-1085 D3)
+            announce("config_ignored", {"name": name, "disk_gib_per_core": vm_size.GIB_PER_CPU})
+    for name in config.translated:
+        target = "WORKVM_MAX_CPUS" if name == "WORKVM_MAX_SIZE" else "VM_POOL_CPUS"
+        value = config.workvm_max_cpus if name == "WORKVM_MAX_SIZE" else config.vm_pool_cpus
+        announce("config_translated", {"name": name, "to": target, "cpus": value})
+    for name in config.size_replaced:
+        # ADR-1085 D6: a former size that is no size of any class table never stops the start; the pool takes the
+        # fallback size until the device configuration names `VM_POOL_CPUS`
+        announce("config_size_replaced", {"name": name, "to": "VM_POOL_CPUS", "cpus": config.vm_pool_cpus})
+
+
 def run_daemon(
     config: Config,
     identity: Identity | None,
@@ -116,9 +139,7 @@ def run_daemon(
     """
     if host.geteuid() == 0:
         raise RunnerError("run_as_root")
-    for name in config.ignored:
-        # A retired setting from an old runner.env or plist: not read, the fixed value applies (ADR-009 addendum).
-        announce("config_ignored", {"name": name, "pool_size": POOL_SIZE})
+    _announce(config, announce)
     prepare_home(config)
     specs = registry.tasks(host.package)
     connections = store_size(config.store_connections, len(specs))

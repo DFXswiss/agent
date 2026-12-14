@@ -99,5 +99,6 @@
       "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
     }
   ],
-  "platform_invite_id": "R0dHR0dHR0dHR0dHR0dHRw"
+  "platform_invite_id": "R0dHR0dHR0dHR0dHR0dHRw",
+  "session_vm_cpus": 4
 }

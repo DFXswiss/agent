@@ -238,7 +238,8 @@ def test_a_price_change_inside_a_millisecond_never_stops_the_outbox(costs: Costs
     start = base + timedelta(minutes=10)
     costs.runtime(session, start, start + timedelta(milliseconds=1), cpus=2, memory_mib=1024)
     # 250 us of the old price, 750 us of the new: the one millisecond goes to the larger part, the old price gets none
-    assert _balanced(costs, session) == {"held:0": 1, f"vcpu:{new}": 2, "memory:0": 1024}
+    # the disk the item leaves out follows from its cores on an M6 device (15 GiB per core), unpriced here
+    assert _balanced(costs, session) == {"held:0": 1, f"vcpu:{new}": 2, "memory:0": 1024, "disk:0": 30}
     assert old not in {row[3] for row in costs.cost_rows(session)}
     assert {row[0] for row in costs.cost_rows(session)} == {base}
 
@@ -255,7 +256,7 @@ def test_sub_millisecond_parts_across_a_whole_hour_and_two_price_changes(costs: 
     # [whole - 1 ms, whole + 2 ms): 300 us, 1 500 us (700 + 800 across the hour) and 1 200 us
     costs.runtime(session, whole - timedelta(milliseconds=1), whole + timedelta(milliseconds=2), cpus=1, memory_mib=1)
     totals = _balanced(costs, session)
-    assert totals == {"held:0": 3, f"vcpu:{second}": 2, f"vcpu:{third}": 1, "memory:0": 3}
+    assert totals == {"held:0": 3, f"vcpu:{second}": 2, f"vcpu:{third}": 1, "memory:0": 3, "disk:0": 45}
     assert first not in {row[3] for row in costs.cost_rows(session)}
     hours = {(row[0], row[1], row[3]): row[4] for row in costs.cost_rows(session)}
     # the second price's two vCPU-ms: 700 us before the hour and 800 us after it -> one each
@@ -264,7 +265,7 @@ def test_sub_millisecond_parts_across_a_whole_hour_and_two_price_changes(costs: 
     # [whole - 1 ms, whole + 1 ms): 300 us, 1 500 us and 200 us - the middle period takes both milliseconds
     _task, other = costs.session()
     costs.runtime(other, whole - timedelta(milliseconds=1), whole + timedelta(milliseconds=1), cpus=4, memory_mib=1)
-    assert _balanced(costs, other) == {"held:0": 2, f"vcpu:{second}": 8, "memory:0": 2}
+    assert _balanced(costs, other) == {"held:0": 2, f"vcpu:{second}": 8, "memory:0": 2, "disk:0": 120}
     assert {(row[0], row[4]) for row in costs.cost_rows(other) if row[1] == "vcpu"} == {
         (whole - timedelta(hours=1), 4),
         (whole, 4),
@@ -281,7 +282,12 @@ def test_price_changes_at_the_edges_of_an_item_and_at_a_whole_hour(costs: Costs)
     at_end = costs.price("vcpu", "0.044", base + timedelta(minutes=40))
     _task, session = costs.session()
     costs.runtime(session, base + timedelta(minutes=30), base + timedelta(minutes=40), cpus=1, memory_mib=1)
-    assert _balanced(costs, session) == {"held:0": 600_000, f"vcpu:{at_start}": 600_000, "memory:0": 600_000}
+    assert _balanced(costs, session) == {
+        "held:0": 600_000,
+        f"vcpu:{at_start}": 600_000,
+        "memory:0": 600_000,
+        "disk:0": 15 * 600_000,
+    }
     # a price at the whole hour: the item's part before it and after it, each in its own hour
     hourly = costs.price("vcpu", "0.050", base + timedelta(hours=1))
     _task, crossing = costs.session()
@@ -291,6 +297,7 @@ def test_price_changes_at_the_edges_of_an_item_and_at_a_whole_hour(costs: Costs)
         f"vcpu:{at_end}": 600_000,
         f"vcpu:{hourly}": 600_000,
         "memory:0": 1_200_000,
+        "disk:0": 15 * 1_200_000,
     }
     assert {(row[0], row[3]) for row in costs.cost_rows(crossing) if row[1] == "vcpu"} == {
         (base, at_end),
@@ -304,7 +311,8 @@ def test_price_changes_at_the_edges_of_an_item_and_at_a_whole_hour(costs: Costs)
     costs.runtime(hour_long, start, start + timedelta(hours=1), ms=1_800_001, cpus=3, memory_mib=1)
     totals = _balanced(costs, hour_long)
     assert totals["held:0"] == totals["memory:0"] == 1_800_001
-    assert set(totals) == {"held:0", "memory:0", f"vcpu:{hourly}", f"vcpu:{one}", f"vcpu:{two}"}
+    assert totals["disk:0"] == 45 * 1_800_001
+    assert set(totals) == {"held:0", "memory:0", "disk:0", f"vcpu:{hourly}", f"vcpu:{one}", f"vcpu:{two}"}
     assert totals[f"vcpu:{hourly}"] + totals[f"vcpu:{one}"] + totals[f"vcpu:{two}"] == 3 * 1_800_001
     # the middle price lies on both sides of 10:00
     assert {row[0] for row in costs.cost_rows(hour_long) if row[3] == one} == {

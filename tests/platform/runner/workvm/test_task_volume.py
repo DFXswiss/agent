@@ -38,9 +38,9 @@ def test_the_task_volume_opens_with_a_key_of_the_task_and_the_vm_before_every_wr
     world.scripts["make test"] = (b"done\n", "exited", 0)
 
     async def body(vms: WorkVms) -> str:
-        made = await vms.request(session(), {})
+        made = await vms.request(session(), {"cpus": 4})
         assert len(world.volumes) == 1  # opened when the VM was obtained, before the first mirror
-        await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
         assert len(world.volumes) == 2  # again before the call that writes (idempotent in the VM)
         await vms.call(None, session(), "workvm_status", {})
         assert len(world.volumes) == 2  # a call that writes nothing opens nothing
@@ -50,7 +50,7 @@ def test_the_task_volume_opens_with_a_key_of_the_task_and_the_vm_before_every_wr
     task_key = taskkeys.current().key(TASK, create=False)
     assert task_key is not None
     assert {opened for opened, _size, _key in world.volumes} == {vm_id}
-    assert {size for _vm, size, _key in world.volumes} == {50}  # the VM's disk
+    assert {size for _vm, size, _key in world.volumes} == {60}  # the VM's disk: 15 GiB per core
     assert {key for _vm, _size, key in world.volumes} == {folders.volume_key(task_key, vm_id)}
     assert folders.volume_key(task_key, vm_id) != folders.volume_key(task_key, vm_id + "x")
 
@@ -60,8 +60,8 @@ def test_a_vm_of_an_older_image_is_used_as_before_and_logged_once(world: World) 
     world.scripts["make test"] = (b"done\n", "exited", 0)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        await vms.request(session(), {})
-        return await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        await vms.request(session(), {"cpus": 4})
+        return await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
 
     assert world.run(body)["exit_code"] == 0
     assert sum("volume_unsupported" in line for line in world.logs) == 1
@@ -72,10 +72,10 @@ def test_a_refused_opening_writes_nothing(world: World) -> None:
     world.workspace = {"a.txt": b"one"}
 
     async def body(vms: WorkVms) -> None:
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
         with pytest.raises(CallFailed) as refused:
-            await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
         assert (refused.value.error, refused.value.message) == ("unavailable", VOLUME_FAILED)
 
     world.run(body)
@@ -88,7 +88,7 @@ def test_a_volume_that_does_not_open_when_the_vm_is_obtained_tears_the_vm_down(w
 
     async def body(vms: WorkVms) -> list[str]:
         with pytest.raises(OperationFailed) as refused:
-            await vms.request(session(), {})
+            await vms.request(session(), {"cpus": 4})
         assert (refused.value.code, refused.value.message) == ("workvm_unavailable", VOLUME_FAILED)
         async with vms.deps.db.connection() as conn:
             rows = await (await conn.execute("SELECT state, delete_reason FROM runner.workvm")).fetchall()
@@ -105,7 +105,7 @@ def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: Wor
     world.scripts["make test"] = (b"done\n", "exited", 0)
 
     async def body(vms: WorkVms) -> None:
-        started = await vms.call(None, session(), "workvm_exec", {"command": "make test"})
+        started = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
         [row] = await records.live(vms.deps.db)
         assert await vms.stop(row, reason="session_paused")
         opened = len(world.volumes)
@@ -136,13 +136,13 @@ def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: Wor
 
 def test_a_deleted_vm_leaves_what_the_process_knew_of_its_volume(world: World) -> None:
     async def body(vms: WorkVms) -> None:
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         [opened] = await records.live(vms.deps.db)
         assert opened.id in vms.volumes.opened
         assert await vms.delete(opened, reason="released")
         assert opened.id not in vms.volumes.opened
         world.helper_fail["crypt"] = ShellResult(jobs.UNKNOWN_COMMAND, b"", False)  # an older image
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         [plain] = await records.live(vms.deps.db)
         assert plain.id in vms.volumes.plain
         assert await vms.delete(plain, reason="released")
@@ -153,7 +153,7 @@ def test_a_deleted_vm_leaves_what_the_process_knew_of_its_volume(world: World) -
 
 def test_a_vm_of_no_task_opens_no_volume(world: World) -> None:
     async def body(vms: WorkVms) -> None:
-        made = await vms.request(session(), {})
+        made = await vms.request(session(), {"cpus": 4})
         vm = await records.get(vms.deps.db, str(made["workvm_id"]))
         assert vm is not None
         world.volumes.clear()

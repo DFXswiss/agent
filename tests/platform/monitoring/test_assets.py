@@ -175,6 +175,7 @@ SPEC_RULES = {
     "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
+    "agent-hub-database-growth": "60m",  # task 01a2699c: a day's growth above the runbook's expected rate
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
     "agent-runner-reads-slow": "0m",  # HOT-46
@@ -354,7 +355,7 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [100]}
     assert expr("agent-runner-self-check-failed") == (
         "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
-        " + sum by (server) (increase(agent_runner_device_self_restarts_total[15m]))"
+        ' + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m]))'
     )
     assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"

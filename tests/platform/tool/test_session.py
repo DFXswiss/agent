@@ -493,8 +493,8 @@ def test_the_mcp_run_tool_refuses_pairing_in_a_session(orch: Tool) -> None:
 
 ACROSS_ORGS = [["org", "list"], ["wg", "list", "--org", "o"], ["task", "list", "--org", "o"]]
 STILL_REFUSED = [
-    ["org", "create", "--name", "x"],
-    ["wg", "create", "--org", "o", "--name", "x"],
+    ["org", "create", "--session-vm-cpus", "4", "--name", "x"],
+    ["wg", "create", "--session-vm-cpus", "4", "--org", "o", "--name", "x"],
     ["member", "list", "--org", "o"],
     ["api", "GET", "/v1/me"],
 ]

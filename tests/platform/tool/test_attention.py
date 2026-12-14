@@ -318,7 +318,7 @@ def _answer(answer: dict[str, Any], body: Any, request: Request) -> tuple[int, A
 def test_status_overview_prints_the_shared_fixture(world: World, hub: HubFake, tool: Tool) -> None:
     """The committed answer behind the web client's Vitest test and the hub's test (HOME-TOTALS): the tool prints the
     hub's sums and each org's numbers as they are, one value for the same data everywhere."""
-    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    second = str(tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["org_id"])
     shared = json.loads((CONTRACTS / "fixtures/api/me-attention-summary.response/valid/two-orgs.json").read_text())
     ids = [second, world.org]
     for entry, found in zip(shared["orgs"], ids, strict=True):

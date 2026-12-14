@@ -28,6 +28,8 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
+      "vm_cpus": 4,
+      "vm_class": "M6",
       "access": {
         "seq": 3,
         "kind": "subscription",
@@ -56,6 +58,8 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "platform",
       "model_id_pref": "deepseek/deepseek-v4.1-flash-1017",
+      "vm_cpus": 4,
+      "vm_class": "M6",
       "resume_from": "01930027-0000-7000-8000-000000000027",
       "access": {
         "seq": 1,
@@ -81,6 +85,8 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
+      "vm_cpus": 4,
+      "vm_class": "M6",
       "model_required": true,
       "access": {
         "seq": 1,
@@ -108,6 +114,8 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
+      "vm_cpus": 4,
+      "vm_class": "M6",
       "model_required": true,
       "access": {
         "seq": 2,
@@ -135,6 +143,8 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
+      "vm_cpus": 4,
+      "vm_class": "M6",
       "model_required": true,
       "access": {
         "seq": 1,
@@ -211,5 +221,6 @@
       }
     ],
     "duplicates": []
-  }
+  },
+  "vm_class": "M6"
 }
