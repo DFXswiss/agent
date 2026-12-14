@@ -352,7 +352,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/model/index.tsx': {
     count: 3,
-    reason: 'the fixed access kinds, the models of the catalog for one access kind and the fixed fields of a key',
+    reason:
+      'the fixed access kinds, the models of the catalog for one access kind (one ModelOptions for both model rows, ' +
+      'main agent and subagents, ADR-1032) and the two fallback settings (ADR-081 section 1)',
   },
   'src/ui/charts/DataTable.tsx': {
     count: 3,

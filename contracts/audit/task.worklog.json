@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.worklog.json",
+  "title": "audit detail task.worklog",
+  "description": "detail of audit rows with action task.worklog: work was logged on the task (task_id of the row; ADR-906 section 9): worklog_id the new log, user_id whose work, started_at, seconds; replaces_id and replaced_seconds for an edit, whose replaced log the same request voided; remaining_before and remaining_after the task's remaining estimate before and after (null: none). A repetition of a stored log writes no row. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "worklog_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "started_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "seconds": {
+      "$ref": "../common.json#/$defs/work_seconds"
+    },
+    "replaces_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "replaced_seconds": {
+      "$ref": "../common.json#/$defs/work_seconds"
+    },
+    "remaining_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "remaining_after": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "worklog_id",
+    "user_id",
+    "started_at",
+    "seconds",
+    "remaining_before",
+    "remaining_after"
+  ],
+  "additionalProperties": false
+}
