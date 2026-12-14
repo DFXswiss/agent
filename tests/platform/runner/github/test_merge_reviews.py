@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from agent_doubles.github.repos import CheckRun, WorkflowRun
 from agent_runner.github import approval_policy
 
 from .comment_texts import FIRST_RUN, SECOND_RUN, example
@@ -211,6 +212,127 @@ def test_a_base_without_a38_reviews_and_a_repository_the_policy_does_not_serve_k
     policy(tmp_path, monkeypatch, model=None, reviews="none")
     github = start_github()
     head = head_of(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        done = await r.run(sid, "github.merge", merge(head))
+        assert done.state == "succeeded", done.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+PR_CHECK = ".github/workflows/platform-pr-check.yml"
+STATIC = ".github/workflows/platform-static.yml"
+LIGHT = {
+    **TRUSTED,
+    "workflow_approval": {"enabled": True, "workflows": [PR_CHECK, STATIC]},
+    "lifecycle": {
+        "enabled": True,
+        "auto_ready": True,
+        "required_workflows": [PR_CHECK],
+        "ignored_workflows": [],
+        "required_checks": {PR_CHECK: ["check"]},
+    },
+}
+"""This repository's light checks as its trusted `.github/pr-guard.json` names them: `check` of `platform-pr-check`
+required, `static` of `platform-static` judged when it ran."""
+
+
+def light(github: Any) -> None:
+    """The trusted file with the light checks on the default branch."""
+    github.double.world.add_commit(
+        {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": json.dumps(LIGHT)}}}
+    )
+
+
+def ran(
+    github: Any, head: str, path: str, job: str, conclusion: str | None, *, at: int, event: str = "workflow_dispatch"
+) -> None:
+    """A workflow run of `path` on `head` with its check run `job` (`conclusion` None: still running)."""
+    world = github.double.world
+    status = "completed" if conclusion is not None else "in_progress"
+    name = path.rsplit("/", 1)[1].removesuffix(".yml")
+    run = WorkflowRun(
+        world.new_id(), name, head, "feature", event=event, status=status, conclusion=conclusion, created=at, path=path
+    )
+    repo(github).workflow_runs.append(run)
+    repo(github).check_runs.append(CheckRun(world.new_id(), job, head, status, conclusion))
+
+
+def light_code(op: Any) -> str:
+    """The code of the light-check rule the refusal names (`checks_rule=<code>: ...`)."""
+    text = message(op)
+    assert refused(op) == "rights_denied", op.answer
+    assert text.startswith("checks_rule="), text
+    return text.split(":", 1)[0].removeprefix("checks_rule=")
+
+
+def test_a_merge_needs_the_light_checks_of_the_head_with_the_default_criteria(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1203 merged at a head whose light check had failed: the workgroup asked for no green checks. Whatever its
+    criteria say, a required light check without a run, a light check whose newest run failed or that still runs
+    refuses (ADR-1153 decision 10)."""
+    policy(tmp_path, monkeypatch, model=None, reviews="none")
+    github = start_github()
+    light(github)
+    head = head_of(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        op = await r.run(sid, "github.merge", merge(head))
+        assert light_code(op) == "light_missing"
+        assert PR_CHECK in message(op) and "check" in message(op)
+        ran(github, head, PR_CHECK, "check", "success", at=1)
+        ran(github, head, STATIC, "static", "failure", at=2)
+        op = await r.run(sid, "github.merge", merge(head), key="failed")
+        assert light_code(op) == "light_failed"
+        assert STATIC in message(op)
+        ran(github, head, STATIC, "static", None, at=3)
+        assert light_code(await r.run(sid, "github.merge", merge(head), key="running")) == "light_pending"
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_cancelled_run_a_newer_run_replaced_does_not_count(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1203's superseded runs: an older run cancelled by the newer run of the same workflow on the same head is no
+    result, the newest run decides; a newest run that was cancelled is no success."""
+    policy(tmp_path, monkeypatch, model=None, reviews="none")
+    github = start_github()
+    light(github)
+    head = head_of(github)
+    ran(github, head, PR_CHECK, "check", "cancelled", at=1)
+    ran(github, head, STATIC, "static", "cancelled", at=2)
+    ran(github, head, PR_CHECK, "check", "cancelled", at=3)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        assert light_code(await r.run(sid, "github.merge", merge(head))) == "light_failed"
+        ran(github, head, PR_CHECK, "check", "success", at=4)
+        ran(github, head, STATIC, "static", "success", at=5)
+        done = await r.run(sid, "github.merge", merge(head), key="newest")
+        assert done.state == "succeeded", done.answer
+        assert repo(github).pulls[1].state == "closed"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_head_whose_path_starts_no_static_run_and_a_release_head_with_push_runs_merge(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`static` runs only for the paths it checks (ADR-863 point 3): a head without its run but with a green `check`
+    merges. A release pull request's light checks are the push runs of its head commit (ADR-957): they count."""
+    policy(tmp_path, monkeypatch, model=None, reviews="none")
+    github = start_github()
+    light(github)
+    head = head_of(github)
+    ran(github, head, PR_CHECK, "check", "success", at=1, event="push")
 
     async def body(r: R10) -> None:
         await r.ok.settings([REPO], protected=[])

@@ -5221,6 +5221,8 @@ covers that.
   - Items: GA-09, GA-10
 - Module: `src/agent_runner/github/checkout.py`
   - Items: GA-09, GA-10, GA-11
+- Module: `src/agent_runner/github/checks_rule.py`
+  - Items: none - reads the light checks the repository's trusted `.github/pr-guard.json` names and the newest run of each on one head (measurements, ADR-1153 decision 10); its refusal is the own check of `github.merge` and of the auto-merge attempt the hub ordered, like `text_refusal` of the same operation, and decides no work
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`

@@ -9,6 +9,7 @@ Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 - Summary: Every merge needs Review 1 and Review 2 of exactly the merged head, and Review 2 without any defect, for every opener (`one_review_authors` waives nothing for a merge).
   Where the approval policy names a model for Review 2 of a base, a Review 2 of another model does not count.
   `github.merge` and auto-merge refuse every other head with a code that names what is missing.
+  They also refuse a head whose light checks, as the repository's trusted `.github/pr-guard.json` names them, did not pass in their newest run on exactly that head.
   A merge outside the platform leaves an obligation on the task that opened the pull request, which the platform instructs and which keeps the task open until the reviews are posted and every fix is merged.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -83,6 +84,20 @@ Why they passed:
    `GET /v1/workgroups/{wg}/pr-links` shows each link's obligation (state, opening time, fix pull request), and `?state=obligation` lists the open ones.
 9. **No feature switch.**
    This is a fix of the enforcement of an existing rule.
+10. **The light checks of every merge** (`agent_runner.github.checks_rule`, follow-up of 2026-12-14).
+    `github.merge` read the checks of the head only when the workgroup's criterion `checks_green` was on or agent CI's gate named the repository.
+    So #1203 merged at head `0da6a4fa` while `github.get_checks` answered `failure`.
+    `merge.checks_state` also counts a cancelled run that a newer run of the same name on the same head replaced as a failure, so that answer does not tell a failed light check from a replaced one.
+    Now `github.merge` (its pre-check and its executor right before the merge call) and auto-merge (its `checks` fact and its attempt right before the merge call) judge the light checks of exactly the merged head, whatever the workgroup's criteria say.
+    The light checks are the ones the repository's trusted `.github/pr-guard.json` on the default branch's tip names, the file auto-merge already reads; the device keeps no list of its own and no new key is added.
+    The workflows and checks its `lifecycle` requires (`required_workflows`, the selected `conditional_workflows` and their `required_checks`) need a run on the head.
+    The other workflows of `workflow_approval.workflows` count once they ran on the head: the gate of ADR-902 starts `platform-static` only for its paths (ADR-863 point 3), so a head without its run is no missing check, while a run that did not pass blocks.
+    For this repository that is `check` of `platform-pr-check`, required, and `static` of `platform-static`, judged when it ran.
+    The workflow runs and check runs of the head commit count whatever their event, so a release pull request's light checks, the push runs of its head commit (ADR-957), count as such; no release pull request is exempt.
+    Per workflow (`created_at`, then ID) and per check name (ID) only the newest run decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled, skipped, neutral or failed is.
+    A head that does not pass is refused with `rights_denied` and `checks_rule=<code>`, the first that holds: `light_unreadable` (the trusted file is out of form), `light_failed`, `light_pending`, `light_missing`; the sentence names the checks.
+    A repository whose trusted file names no light check, or that has none, has no light checks here.
+    The check is the operation's own check like `text_refusal` (E-76), and `docs/platform/runner-logic-inventory.md` records the module.
 
 ## Consequences
 

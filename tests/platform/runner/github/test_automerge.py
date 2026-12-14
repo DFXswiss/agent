@@ -27,7 +27,16 @@ from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, approval_policy, automerge, merge, migration_numbers, ops, review_rule
+from agent_runner.github import (
+    app,
+    approval_policy,
+    automerge,
+    checks_rule,
+    merge,
+    migration_numbers,
+    ops,
+    review_rule,
+)
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -57,6 +66,8 @@ ANSWERS = object()
 SENTINEL: Any = object()
 GUARD_SYNC = automerge.guard_sync
 """The guard's readers themselves (the facts' tests replace them, `_guard_read`)."""
+REAL_LIGHT = checks_rule.refusal
+"""The light-check rule of every merge itself (`_guard_read` replaces it; its tests put it back)."""
 
 
 def key_of(byte: int) -> str:
@@ -240,6 +251,7 @@ def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
         return None
 
     monkeypatch.setattr(review_rule, "refusal", reviewed)
+    monkeypatch.setattr(checks_rule, "refusal", reviewed)  # proved below (`REAL_LIGHT`) and in `test_checks_rule.py`
 
     async def declared(client: Any, repo: str, ref: str) -> tuple[Any, ...]:
         return ("runner",)
@@ -2665,6 +2677,88 @@ def test_the_review_rule_refuses_the_attempt_before_the_merge_call(
         assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
         assert merger.puts() == []
         assert asked == [(REPO, 5, HEAD, "develop")]
+
+    with_env(store_dsn, body)
+
+
+STATIC_WF = ".github/workflows/static.yml"
+LIGHT_CONFIG = {**REQUIRING, "workflow_approval": {"enabled": True, "workflows": [CI, STATIC_WF]}}
+"""Light checks: the required workflow `CI` with its check `Test`, and `static`, judged when it ran."""
+
+
+def crun(name: str, conclusion: str | None, ident: int) -> dict[str, Any]:
+    """A check run of `GET …/check-runs?filter=all` with its ID."""
+    return {"id": ident, **run(name, conclusion, "completed" if conclusion else "in_progress")}
+
+
+def light_routes(workflows: list[dict[str, Any]], check_runs: list[dict[str, Any]]) -> dict[tuple[str, str], Any]:
+    """The trusted file with the light checks and the head's workflow runs and check runs (`filter=all`)."""
+    return {
+        ("GET", f"/repos/{REPO}/contents/.github/pr-guard.json"): contents(LIGHT_CONFIG),
+        ("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): workflows,
+        ("ITEMS", f"/repos/{REPO}/commits/{HEAD}/check-runs?filter=all"): check_runs,
+    }
+
+
+GREEN_TEST = [crun("Test", "success", 5)]
+SUPERSEDED = (
+    [wf(conclusion="cancelled"), wf(at="2026-12-11T11:00:00Z", ident=2), wf(STATIC_WF, ident=3)],
+    [crun("Test", "cancelled", 4), crun("Test", "success", 5), crun("static", "success", 6)],
+)
+
+
+@pytest.mark.parametrize(
+    ("workflows", "check_runs", "expected"),
+    [
+        ([wf(), wf(STATIC_WF, ident=2)], GREEN_TEST, "success"),
+        ([wf(), wf(STATIC_WF, "failure", ident=2)], GREEN_TEST, "failure"),  # a light check that ran and failed
+        ([wf()], GREEN_TEST, "success"),  # `static` did not run for the head's paths
+        ([wf()], [], "failure"),  # the required check has no run on the head
+        ([wf()], [crun("Test", "success", 4), crun("Test", "cancelled", 5)], "failure"),  # the newest run decides
+        (*SUPERSEDED, "success"),  # a cancelled run a newer run replaced is no result
+    ],
+)
+def test_the_light_checks_of_the_head_hold_the_facts(
+    monkeypatch: pytest.MonkeyPatch, workflows: list[dict[str, Any]], check_runs: list[dict[str, Any]], expected: str
+) -> None:
+    """ADR-1153 decision 10: the light-check rule of every merge (`checks_rule`) holds the `checks` fact as
+    `github.merge` would refuse the head, so the hub never orders such a merge."""
+    monkeypatch.setattr(checks_rule, "refusal", REAL_LIGHT)
+    client = requiring(config=LIGHT_CONFIG, workflows=workflows)
+    client.routes.update(light_routes(workflows, check_runs))
+    assert facts_read(client).facts["checks"] == expected
+
+
+@pytest.mark.parametrize(
+    ("workflows", "check_runs", "outcome"),
+    [
+        ([wf(), wf(STATIC_WF, "failure", ident=2)], GREEN_TEST, automerge.REFUSED),
+        ([wf(STATIC_WF)], GREEN_TEST, automerge.REFUSED),  # the required workflow never ran
+        (*SUPERSEDED, automerge.MERGED),
+    ],
+)
+def test_the_light_rule_judges_the_attempt_before_the_merge_call(
+    store_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    workflows: list[dict[str, Any]],
+    check_runs: list[dict[str, Any]],
+    outcome: str,
+) -> None:
+    """`github.merge`'s light-check rule (`checks_rule.refusal`) right before the call: a light check whose newest run
+    failed, or a required one without a run, refuses the attempt; a cancelled run that a newer green run replaced does
+    not."""
+    monkeypatch.setattr(checks_rule, "refusal", REAL_LIGHT)
+    merger = Merger()
+    merger.client.routes.update(light_routes(workflows, check_runs))
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == outcome
+        if outcome == automerge.REFUSED:
+            assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+            assert merger.puts() == []
+        else:
+            assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
 
     with_env(store_dsn, body)
 
