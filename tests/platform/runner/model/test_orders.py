@@ -20,6 +20,7 @@ from agent_runner.model import access, fallback, gateways, limits, operator, ord
 from agent_runner.model.operator import Entry, Use
 from agent_runner.model.orders import Order
 from agent_runner.prompts.resume import desired_of
+from agent_runner.quota import after_limit
 from agent_runner.reconcile import wire as reconcile_wire
 from agent_runner.sessions import desired as desired_module
 from agent_runner.sessions.records import time_text
@@ -317,6 +318,15 @@ def test_refusals_and_observations_go_only_to_a_hub_that_decides() -> None:
     assert orders.observation("s1", 1, refused, at) == {**body, "status": "model_not_in_plan", "model": OPUS}
     for nothing in ({"status": 200}, {"status": True}, {"status": "429"}, {}, {"refusal": "model_not_in_plan"}):
         assert orders.observation("s1", 1, nothing, at) is None
+    # the gateway's own answer (its turn gate, its budget, ...) is no fact about the provider's access
+    for status in (401, 403, 429, 402):
+        own = {"status": status, "retry_after": 60, orders.GATEWAY_REFUSAL: True}
+        assert orders.observation("s1", 1, own, at, wait=True) is None
+    assert orders.observation("s1", 1, {**refused, orders.GATEWAY_REFUSAL: True}, at) is None
+    # only the mark `true` counts: anything else is the provider's answer as before
+    for other in (False, None, 1, "true"):
+        marked = {"status": 403, orders.GATEWAY_REFUSAL: other}
+        assert orders.observation("s1", 1, marked, at) == {**body, "status": "403"}
 
 
 @pytest.mark.parametrize(
@@ -1431,6 +1441,29 @@ def test_the_runner_reports_what_the_gateway_observed_and_marks_nothing(store_ds
         await found.consume()
         last = (await found.kit.of_kind("access_observation"))[-1]
         assert (last["session_id"], last["status"], last["model"]) == (own, "model_not_in_plan", OPUS)
+        assert await found.limits() == 0
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_gateways_own_refusal_is_no_observation(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gateway's turn gate refuses a request outside a confirmed turn with its own `403` before it chooses a
+    credential, and its budget with its own `429`: neither is an answer of the provider, so neither goes to the hub
+    (which would block or defer the subscription for the whole organization) nor brings a quota read forward."""
+    reads: list[object] = []
+    monkeypatch.setattr(after_limit, "observe", lambda env, status, key: reads.append(status))
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, on_file("a"))
+        found.emit(403, own=True)
+        found.emit(429, own=True)
+        found.emit(403)  # the provider's own 403 is reported as before
+        await found.consume()
+        sent = await found.kit.of_kind("access_observation")
+        assert [(item["session_id"], item["seq"], item["status"]) for item in sent] == [(sid, 1, "403")]
+        assert reads == [403]
         assert await found.limits() == 0
 
     case(store_dsn, tmp_path, body)

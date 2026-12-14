@@ -33,6 +33,8 @@ from tests.platform.hub.conftest import HubHarness, SignedClient, root_private_k
 
 Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
+SESSION_VM_CPUS = 4
+"""The size of the session VM every workgroup a test creates names (`agent_hub.workgroups.session_vm`)."""
 
 
 def new_id() -> str:
@@ -103,8 +105,9 @@ def insert_device(
         )
         connection.execute(
             "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
-            " arch, capacity, updated_at, features)"
-            " VALUES (%s, %s, %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s, %s, %s)",
+            " arch, capacity, updated_at, features, name_hint, vm_class)"
+            # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15)
+            " VALUES (%s, %s, %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6')",
             (
                 device_id,
                 kind,
@@ -380,6 +383,7 @@ class OrgDraft:
                 self.wrap(self.founder, "wg", self.default_wg, 1, self.founder),
             ],
             "events": self.profiles(),
+            "session_vm_cpus": SESSION_VM_CPUS,
         }
         if platform_invite_id is not None:
             body["platform_invite_id"] = platform_invite_id
@@ -400,13 +404,17 @@ class OrgDraft:
         expected_seq: int | None = None,
         client: SignedClient | None = None,
     ) -> httpx.Response:
-        """Submit the pending entries through `POST /v1/orgs/{org}/log`."""
-        body = {
+        """Submit the pending entries through `POST /v1/orgs/{org}/log` (a batch that creates a workgroup names the size
+        of its session VM, `SESSION_VM_CPUS`)."""
+        entries = self.pending()
+        body: Json = {
             "expected_seq": self.submitted if expected_seq is None else expected_seq,
-            "entries": self.pending(),
+            "entries": entries,
             "wraps": list(wraps),
             "events": list(events),
         }
+        if any(entry["body"]["type"] == "wg_create" for entry in entries):
+            body["session_vm_cpus"] = SESSION_VM_CPUS
         response = (client or by.browser).post(f"/v1/orgs/{self.id}/log", json=body)
         if response.status_code == 200:
             self.submitted = len(self.entries)

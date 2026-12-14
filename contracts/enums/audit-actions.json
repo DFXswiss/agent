@@ -342,6 +342,10 @@
       "group": "device"
     },
     {
+      "action": "device.vm_class",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },

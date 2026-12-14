@@ -131,6 +131,12 @@ NEXT: dict[str, str] = {
         'connect` (token on stdin) or in the web (settings "Telegram").'
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
+    # VM packages (owner rule of 2026-12-14, `agent_platform.vmsize`): `message` is the fixed sentence of the package
+    # catalogue (`contracts/vm/packages.json`) with the reason, `reason` names why
+    "vm_size_invalid": (
+        "The VM size was refused: `message` lists the sizes on offer and `reason` says why. Give one of the listed "
+        "numbers of CPU cores."
+    ),
     "sign_in_failed": (
         "The sign-in at the mailbox's provider did not finish (`reason`); nothing was stored. Run `agent-platform "
         "mailbox signin` again."

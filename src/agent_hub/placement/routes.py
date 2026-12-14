@@ -1,7 +1,8 @@
 """Routes of the placement area (03-api.md sections 4.5, 4.6; ADR-075 section 6): `GET`/`PUT
 /v1/workgroups/{wg}/placement` (`wg:read` / `wg:write`; the stored default with `effective_placement` and
-`default_stale`, `service.view`; with `vm_per_task`, the test workgroup of ADR-112) and `PUT
-/v1/tasks/{task}/placement` (`task:write`).
+`default_stale`, `service.view`; with `vm_per_task`, the test workgroup of ADR-112, and `session_vm_cpus`, the size of
+the workgroup's session VM, which only an admin of its organization changes, `agent_hub.workgroups.session_vm`) and
+`PUT /v1/tasks/{task}/placement` (`task:write`).
 
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
 it at once ("Choose automatically" of a task that still waits with a reason given before rule E-78), and sends the
@@ -30,6 +31,7 @@ from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.routes import VM_ID, body_id
 from agent_hub.tasks.service import task_for_write
+from agent_hub.workgroups import session_vm
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -44,10 +46,14 @@ class PlacementRequest(BaseModel):
 
 
 class WorkgroupPlacementRequest(PlacementRequest):
-    """Body of `PUT /v1/workgroups/{wg}/placement`: also whether the workgroup is a test workgroup (ADR-112)."""
+    """Body of `PUT /v1/workgroups/{wg}/placement`: also whether the workgroup is a test workgroup (ADR-112) and the
+    size of its session VM (`agent_hub.workgroups.session_vm`)."""
 
     vm_per_task: bool | None = None
     """None (absent): unchanged."""
+    session_vm_cpus: Any = None
+    """Absent: unchanged; present: an admin of the workgroup's organization sets it (checked by
+    `session_vm.requested`, null included)."""
 
 
 def parsed(body: PlacementRequest) -> tuple[UUID | None, str | None]:
@@ -58,19 +64,39 @@ def parsed(body: PlacementRequest) -> tuple[UUID | None, str | None]:
     return device, body.vm_id
 
 
+def _answer(connection: Any, wg: UUID) -> dict[str, Any]:
+    return {
+        **service.view(connection, wg),
+        "vm_per_task": service.vm_per_task(connection, wg),
+        "session_vm_cpus": session_vm.read(connection, wg),
+    }
+
+
 def _get(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return {**service.view(connection, wg), "vm_per_task": service.vm_per_task(connection, wg)}
+        return _answer(connection, wg)
 
 
 def _put(
-    context: HubContext, user: UUID, wg: UUID, device: UUID | None, vm: str | None, *, per_task: bool | None
+    context: HubContext,
+    user: UUID,
+    wg: UUID,
+    device: UUID | None,
+    vm: str | None,
+    *,
+    per_task: bool | None,
+    cpus: int | None = None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        service.set_default(connection, user, wg, device=device, vm=vm, now=context.clock(), per_task=per_task)
-        return {**service.view(connection, wg), "vm_per_task": service.vm_per_task(connection, wg)}
+        if cpus is not None:
+            # the size of the session VM is the organization admins' (13-work-vm.md section 2)
+            rights.require(connection, user, rights.ORG_ADMIN, org_id=service.org_of(connection, wg), write=True)
+        service.set_default(
+            connection, user, wg, device=device, vm=vm, now=context.clock(), per_task=per_task, cpus=cpus
+        )
+        return _answer(connection, wg)
 
 
 def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | None, vm: str | None) -> dict[str, Any]:
@@ -102,7 +128,8 @@ async def put_placement(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     device, vm = parsed(body)
-    put = functools.partial(_put, per_task=body.vm_per_task)
+    cpus = session_vm.requested(body.session_vm_cpus) if "session_vm_cpus" in body.model_fields_set else None
+    put = functools.partial(_put, per_task=body.vm_per_task, cpus=cpus)
     return await asyncio.to_thread(put, context, user, path_id(wg), device, vm)
 
 

@@ -40,7 +40,7 @@ def triggered(world: World) -> list[str | None]:
 
 def test_a_cold_request_keeps_the_acting_user(world: World) -> None:
     async def body(vms: WorkVms) -> records.WorkVm | None:
-        await vms.request(session(), {}, triggered_by=ACTOR)
+        await vms.request(session(), {"cpus": 4}, triggered_by=ACTOR)
         return await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
 
     found = world.run(body)
@@ -54,7 +54,7 @@ def test_a_pooled_request_keeps_the_acting_user(world: World) -> None:
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.pool_pass()
-        return await vms.request(session(), {}, triggered_by=ACTOR)
+        return await vms.request(session(), {"cpus": 4}, triggered_by=ACTOR)
 
     assert world.run(body)["created"] is True
     assert any("pooled=1" in line for line in world.logs)
@@ -68,6 +68,8 @@ def test_an_implicit_vm_keeps_the_sessions_acting_user(world: World) -> None:
             " 'working', %s)",
             (SESSION, TASK, ORG, WG, ACTOR),
         )
-    result = world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"}))
+    result = world.run(
+        lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
+    )
     assert result["state"] == "running"
     assert triggered(world) == [ACTOR]
