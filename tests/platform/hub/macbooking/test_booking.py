@@ -19,8 +19,9 @@ from agent_hub.device.access import DeviceView
 from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.features import MAC_BOOKING, Switches
 from agent_hub.macbooking import device_state, registration, store
+from agent_hub.operations import jobs
 from agent_hub.scheduler import load
-from tests.platform.hub.billing.support import Bill, package_list, price_list
+from tests.platform.hub.billing.support import Bill, price_list
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -192,7 +193,7 @@ def test_a_booked_mac_is_never_charged_a_second_minimum_by_the_package_list(bill
     (`agent_hub.billing.outbox.mac_minimum`) is asked, so the Mac's hours are never charged twice."""
     scene(bill, prices=False)
     runtime = {"per_package_hour": {"M6": 0.072}, "mac_packages": 12, "mac_minimum_hours": 24}
-    bill.add_prices(package_list(runtime=runtime))
+    bill.add_prices(price_list(runtime=runtime))
     _task, session = bill.meter.session()
     operation, _answer = ask(ops, session, 1800)
     ops.finish(operation)
@@ -478,6 +479,127 @@ def test_the_device_state_lists_the_live_bookings_of_its_stock(bill: Bill, ops: 
         assert device_state.provide(request) == {"mac_bookings": OMIT}
 
 
+def test_the_device_state_leaves_out_a_booking_pending_on_its_request(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, answer = ask(ops, session)
+    # its own request books the box in the runner's queue; the device books none for it beside the queue
+    assert bill.meter.state(bill.device)["mac_bookings"] == []
+    ops.finish(operation)
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert listed["booking_id"] == answer["mac_booking"]["booking_id"]
+
+
+def test_the_requested_duration_counts_from_the_start(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, answer = ask(ops, session, 1800)
+    bill.hub.clock.advance(2 * 3600)  # the request waited two hours for a box
+    ops.finish(operation)
+    [(started, minimum_until, ends)] = bill.rows("SELECT started_at, minimum_until, ends_at FROM hub.mac_booking")
+    assert (minimum_until - started, ends - started) == (timedelta(hours=24), timedelta(minutes=1800))
+    assert format_time(ends) > answer["mac_booking"]["ends_at"]
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert listed["ends_at"] == format_time(ends)
+
+
+def test_the_hubs_expiry_of_the_creating_request_voids_the_booking(
+    bill: Bill, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene(bill)
+    _task, first = bill.meter.session()
+    _task_b, second = bill.meter.session()
+    operation, _answer = ask(ops, first)
+    assert refused(ops, second)["error_code"] == registration.PENDING
+    bill.hub.clock.advance(30 * 60)  # accepted, never executing: the hub expires it
+    real_void = store.void
+
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("the void fails once")
+
+    # the void fails in this pass: the expiry is committed, the booking stays pending
+    monkeypatch.setattr(store, "void", broken)
+    with pytest.raises(RuntimeError):
+        jobs.expire(ops.hub.app.state.hub)
+    assert ops.operation(operation)[0] == "expired"
+    assert bookings(bill) == [("pending", 24, False, False, None)]
+    # the next pass finds it by the operation's state and voids it, once
+    monkeypatch.setattr(store, "void", real_void)
+    assert jobs.expire(ops.hub.app.state.hub) == 0
+    assert jobs.void_bookings(ops.hub.app.state.hub) == 0
+    assert bookings(bill) == [("void", 24, False, False, None)]
+    assert holders(bill) == [(1, first, False, "ended")]
+    # the workgroup books anew at once instead of waiting for the end of the void booking
+    _again, anew = ask(ops, second)
+    assert anew["state"] == "accepted"
+    assert [row[0] for row in bookings(bill)] == ["void", "pending"]
+
+
+def test_the_expiry_voids_every_pending_booking_also_past_a_full_batch(
+    bill: Bill, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene(bill)
+    _task, first = bill.meter.session()
+    ask(ops, first)  # the booking of this workgroup, pending on its mac.request
+    # a pending booking of another workgroup, created by another operation that expires with it
+    other, _answer = ops.decide(first)
+    foreign = store.Session(
+        id=UUID(new_id()),
+        task_id=UUID(new_id()),
+        wg_id=UUID(new_id()),
+        org_id=UUID(new_id()),
+        device_id=UUID(bill.device.id),
+    )
+    with bill.hub.pool.connection() as connection, connection.transaction():
+        store.book(connection, foreign, duration=timedelta(hours=1), now=bill.hub.clock(), operation=UUID(other))
+    assert [row[0] for row in bookings(bill)] == ["pending", "pending"]
+    bill.hub.clock.advance(30 * 60)
+    monkeypatch.setattr(jobs, "BATCH", 1)
+    assert jobs.expire(ops.hub.app.state.hub) >= 2
+    # one booking per pass of the sweep: the full batch repeats it until both are void
+    assert [row[0] for row in bookings(bill)] == ["void", "void"]
+    assert jobs.void_bookings(ops.hub.app.state.hub) == 0
+
+
+def test_a_request_that_takes_a_members_pending_booking_counts_its_duration_from_the_start(
+    bill: Bill, ops: Ops
+) -> None:
+    path, session, _task = member_scene(bill)
+    _task_b, second = bill.meter.session()
+    assert bill.scene.writer.browser.post(path, json={"session_id": session, "hours": 24}).status_code == 200
+    # ten hours later, still pending, an agent takes it for 30 hours
+    bill.hub.clock.advance(10 * 3600)
+    _taken, answer = ask(ops, second, 1800)
+    assert answer["state"] == "accepted"
+    [(duration,)] = bill.rows("SELECT duration_minutes FROM hub.mac_booking")
+    assert duration == 1800
+    # the box starts an hour later: 30 hours from the start, not the whole wait added to the end
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, second, 60_000) == ("ok", None)
+    [(state, started, minimum_until, ends)] = bill.rows(
+        "SELECT state, started_at, minimum_until, ends_at FROM hub.mac_booking"
+    )
+    assert state == "active"
+    assert (minimum_until - started, ends - started) == (timedelta(hours=24), timedelta(minutes=1800))
+
+
+def test_a_shorter_request_never_lowers_a_members_duration(bill: Bill, ops: Ops) -> None:
+    path, session, _task = member_scene(bill)
+    _task_b, second = bill.meter.session()
+    assert bill.scene.writer.browser.post(path, json={"session_id": session, "hours": 168}).status_code == 200
+    # ten hours later, still pending, an agent takes it for its default of 240 minutes
+    bill.hub.clock.advance(10 * 3600)
+    _taken, answer = ask(ops, second, 240)
+    assert answer["state"] == "accepted"
+    [(duration,)] = bill.rows("SELECT duration_minutes FROM hub.mac_booking")
+    assert duration == 10080
+    # the start counts the member's week from the start
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, second, 60_000) == ("ok", None)
+    [(state, started, ends)] = bill.rows("SELECT state, started_at, ends_at FROM hub.mac_booking")
+    assert (state, ends - started) == ("active", timedelta(hours=168))
+
+
 def test_the_view_of_a_booking(bill: Bill, ops: Ops) -> None:
     scene(bill)
     _task, session = bill.meter.session()
@@ -495,6 +617,116 @@ def test_the_view_of_a_booking(bill: Bill, ops: Ops) -> None:
     )
     assert [holder["session_id"] for holder in found["holders"]] == [session]
     assert found["holders"][0]["unassigned_at"] is None
+    assert found["holders_truncated"] is False
+
+
+def test_the_view_lists_the_newest_holders_up_to_the_cap(bill: Bill, ops: Ops) -> None:
+    """ADR-086 section 2: the view lists the newest `HOLDERS_MAX` holders, oldest first, with the current one among
+    them; `holders_truncated` says that older ones exist."""
+    scene(bill)
+    task, session = bill.meter.session()
+    operation, _answer = ask(ops, session)
+    ops.finish(operation)
+    wg = UUID(bill.meter.desk.wg)
+    (booking_id,) = bill.rows("SELECT id FROM hub.mac_booking")[0]
+    # an earlier, ended booking of the workgroup with holders of its own: the view lists only its booking's holders
+    earlier = new_id()
+    bill.execute(
+        "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, booked_by, state, minimum_hours, created_at,"
+        " started_at, minimum_until, ends_at, ended_at) SELECT %s, org_id, wg_id, device_id, %s, 'ended',"
+        " minimum_hours, created_at, created_at, minimum_until, ends_at, ends_at FROM hub.mac_booking WHERE id = %s",
+        earlier,
+        bill.scene.writer.id,
+        booking_id,
+    )
+    for seq in (1, 2, 3):
+        bill.execute(
+            "INSERT INTO hub.mac_booking_holder (id, booking_id, seq, session_id, task_id, assigned_by, assigned_at,"
+            " unassigned_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'ended')",
+            new_id(),
+            earlier,
+            seq,
+            session,
+            task,
+            bill.scene.writer.id,
+            bill.hub.clock() - timedelta(days=2, seconds=-seq),
+            bill.hub.clock() - timedelta(days=1),
+        )
+
+    def add_holders(up_to: int) -> None:
+        """Moves of the Mac by a member up to `up_to` holders: every row ends `moved`, the newest stays open."""
+        (last,) = bill.rows("SELECT max(seq) FROM hub.mac_booking_holder WHERE booking_id = %s", booking_id)[0]
+        now = bill.hub.clock()
+        bill.execute(
+            "UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = 'moved' WHERE booking_id = %s"
+            " AND unassigned_at IS NULL",
+            now,
+            booking_id,
+        )
+        for seq in range(last + 1, up_to + 1):
+            bill.execute(
+                "INSERT INTO hub.mac_booking_holder (id, booking_id, seq, session_id, task_id, assigned_by,"
+                " assigned_at, unassigned_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                new_id(),
+                booking_id,
+                seq,
+                session,
+                task,
+                bill.scene.writer.id,
+                now + timedelta(seconds=seq),
+                None if seq == up_to else now + timedelta(seconds=seq + 1),
+                None if seq == up_to else "moved",
+            )
+
+    def shown() -> tuple[list[str], bool]:
+        with bill.hub.pool.connection() as connection:
+            live = store.live(connection, wg, bill.hub.clock())
+            assert live is not None
+            found = store.view(connection, live)
+        return [holder["assigned_at"] for holder in found["holders"]], found["holders_truncated"]
+
+    def assigned(first: int, last: int) -> list[str]:
+        rows = bill.rows(
+            "SELECT assigned_at FROM hub.mac_booking_holder WHERE booking_id = %s AND seq BETWEEN %s AND %s"
+            " ORDER BY seq",
+            booking_id,
+            first,
+            last,
+        )
+        return [format_time(row[0]) for row in rows]
+
+    assert shown() == (assigned(1, 1), False)
+    add_holders(store.HOLDERS_MAX)
+    assert shown() == (assigned(1, store.HOLDERS_MAX), False)
+    add_holders(store.HOLDERS_MAX + 5)
+    listed, truncated = shown()
+    assert (listed, truncated) == (assigned(6, store.HOLDERS_MAX + 5), True)
+    # the current holder is the newest and listed last
+    open_rows = bill.rows("SELECT assigned_at FROM hub.mac_booking_holder WHERE unassigned_at IS NULL")
+    assert listed[-1] == format_time(open_rows[0][0])
+    # the members' read carries the same cap and flag
+    answer = bill.scene.writer.browser.get(f"/v1/workgroups/{wg}/mac-booking").json()["booking"]
+    assert (len(answer["holders"]), answer["holders_truncated"]) == (store.HOLDERS_MAX, True)
+    # the database hands over one row more than the cap, never every holder
+    with bill.hub.pool.connection() as connection:
+        fetched = Fetched(connection)
+        store.holders(cast(store.Connection, fetched), booking_id)
+    assert fetched.rows == store.HOLDERS_MAX + 1
+
+
+class Fetched:
+    """A connection that counts the rows its statement handed over."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection, self.rows, self.found = connection, 0, list[Any]()
+
+    def execute(self, query: str, params: Any) -> Fetched:
+        self.found = self.connection.execute(query, params).fetchall()
+        self.rows = len(self.found)
+        return self
+
+    def fetchall(self) -> list[Any]:
+        return list(self.found)
 
 
 def test_members_read_the_booking_and_end_it_only_after_the_minimum(bill: Bill, ops: Ops) -> None:

@@ -398,11 +398,19 @@ def _credential(connection: Connection, owner: UUID, kind: str, owner_kind: str)
     return record
 
 
-def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_text(writer: Connection) -> None:
+SECRET_KINDS = ("anthropic_api_key", "claude_subscription", "openai_api_key", "openai_subscription")
+"""The model-access records of both agent programs: the second program's are kept like the first program's (the owner
+decision of 2026-12-14) - the history never holds their ciphertext."""
+
+
+@pytest.mark.parametrize("secret_kind", SECRET_KINDS)
+def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_text(
+    writer: Connection, secret_kind: str
+) -> None:
     org = _org(writer)
     user = _principal(writer)
     company = _credential(writer, org, "github", "org")
-    secret = _credential(writer, user, "anthropic_api_key", "user")
+    secret = _credential(writer, user, secret_kind, "user")
     rules = _credential(writer, user, "personal_rules", "user")
     writer.execute("UPDATE hub.credential SET ct = %s, version = 2 WHERE id = %s", (b"new", secret))
     writer.execute("DELETE FROM hub.credential")
@@ -457,6 +465,26 @@ def test_an_update_is_kept_in_the_scope_the_row_had(writer: Connection) -> None:
     writer.execute("UPDATE hub.subscription_usage SET owner_id = %s", (second,))
     [(op, _key, old, kind, sel)] = _history(writer, "subscription_usage")
     assert (op, old, kind, sel) == ("update", {"owner_id": str(first)}, "user", first)
+
+
+def test_a_mac_booking_keeps_its_earlier_duration(writer: Connection) -> None:
+    """A request that takes a pending booking raises its duration (`macbooking/store.py:take`); the history keeps the
+    value before (20261214170512_mac_booking_duration)."""
+    booking, wg = uuid7(), uuid7()
+    until = FIXED_NOW + timedelta(hours=24)
+    writer.execute(
+        "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, operation_id, state, minimum_hours, created_at,"
+        " minimum_until, ends_at, duration_minutes) VALUES (%s, %s, %s, %s, %s, 'pending', 24, %s, %s, %s, 60)",
+        (booking, uuid7(), wg, uuid7(), uuid7(), FIXED_NOW, until, until),
+    )
+    writer.execute("UPDATE hub.mac_booking SET minimum_charged = true")  # not watched
+    assert _history(writer, "mac_booking") == []
+    writer.execute("UPDATE hub.mac_booking SET duration_minutes = 1800")
+    writer.execute("UPDATE hub.mac_booking SET duration_minutes = 2400")
+    assert _history(writer, "mac_booking") == [
+        ("update", {"id": str(booking)}, {"duration_minutes": 60}, "wg", wg),
+        ("update", {"id": str(booking)}, {"duration_minutes": 1800}, "wg", wg),
+    ]
 
 
 def test_a_notification_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
@@ -521,10 +549,11 @@ def test_a_github_app_of_a_users_record_is_the_users(writer: Connection) -> None
     assert [(row[3], row[4]) for row in _history(writer, "github_app")] == [("user", user)]
 
 
-def test_a_change_of_a_secret_alone_applies_and_keeps_nothing(writer: Connection) -> None:
+@pytest.mark.parametrize("secret_kind", SECRET_KINDS)
+def test_a_change_of_a_secret_alone_applies_and_keeps_nothing(writer: Connection, secret_kind: str) -> None:
     """R4: the BEFORE trigger of a credential returns the row when only its secret changed: the update applies."""
     user = _principal(writer)
-    record = _credential(writer, user, "anthropic_api_key", "user")
+    record = _credential(writer, user, secret_kind, "user")
     assert writer.execute("UPDATE hub.credential SET ct = %s WHERE id = %s", (b"rotated", record)).rowcount == 1
     assert writer.execute("SELECT ct FROM hub.credential WHERE id = %s", (record,)).fetchone() == (b"rotated",)
     assert _history(writer, "credential") == []
@@ -776,6 +805,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_pull",
         "core_check",
         "core_review",
+        # TASK-GLANCE: a re-check that changes only its time and the branch head it saw
+        # (20261214173809_core_pull_stages)
+        "core_pull_stage",
     }
 
 

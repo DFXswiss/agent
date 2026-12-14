@@ -295,6 +295,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
+    TableRule("core_pull_stage", ORG_ROWS),
+    TableRule("core_pull_revert", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -530,7 +533,10 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
-    "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
+    "github_delivery_count": (
+        "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
+        " failed by event (handoff_failed): no org's data"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"

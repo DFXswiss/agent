@@ -134,6 +134,7 @@ import json
 import math
 import re
 import secrets
+import socket
 import tempfile
 import time
 import unicodedata
@@ -426,11 +427,12 @@ class Settings:
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
     vm_class: str = vm_size.DEFAULT_CLASS
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
-    every pool entry gets the RAM and disk per core of it (`sizes`)."""
+    every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:
-        """The 12 sizes of a VM of this device: cores -> `(cores, memory_mib, disk_gib)` of its class."""
+        """The sizes of a VM of this device, the table of its class (M6: 1, 2, 4, 8, 12 cores; M5: 1, 2, 4, 8, 16):
+        cores -> `(cores, memory_mib, disk_gib)` (`contracts/vm/packages.json`)."""
         return vm_size.catalogue(self.vm_class)
 
 
@@ -654,6 +656,8 @@ class Deps:
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
     """Writes one runner audit row through the outbox (`vault.ssh`); None: none."""
+    port_free: Callable[[int], bool] = field(default_factory=lambda: _port_free_always)
+    """Nobody holds the local port now (`port_free` in production, `service.py`); default: always free."""
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -844,6 +848,22 @@ def _never_away() -> float:
     return -math.inf
 
 
+def _port_free_always(_port: int) -> bool:
+    return True
+
+
+def port_free(port: int) -> bool:
+    """Nobody listens on `127.0.0.1:port` now: a probe binds it as Lima's host agent will (`SO_REUSEADDR`, as Go's
+    listeners set it, so a connection in `TIME_WAIT` does not count) and closes it at once."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
 def _always() -> bool:
     return True
 
@@ -908,7 +928,7 @@ class WorkVms:
     reconcile_held = False
     """The start reconciliation is held for the same reason (`reconcile`, logged once)."""
 
-    def __init__(self, deps: Deps) -> None:
+    def __init__(self, deps: Deps) -> None:  # noqa: PLR0915 - one statement per piece of the manager's state
         self.deps = deps
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
@@ -966,6 +986,8 @@ class WorkVms:
         """The test runs of the old daemon were ended (`tasks.run_workvm`, once per daemon)."""
         self.reconciled = False
         """The start reconciliation ran to its end in this daemon (`reconcile`; the daemon task does not repeat it)."""
+        self.busy_port_slots: set[int] = set()
+        """The slots whose SSH port was found taken (`_slot_port_free`): logged once each until the port is free."""
         self._count_in_admission()
 
     def _count_in_admission(self) -> None:
@@ -1267,7 +1289,8 @@ class WorkVms:
             got = await self.ensure_running(existing)
         if got is not None:
             self.start_failed.pop(key, None)  # the scope that got the VM: its kept failure is stale
-            return self._result(got, created=False, started=started, choice=self._ran(need, got, None, command))
+            # the declaration as `size_for` judged it on this device's class (its RAM that of the class's row)
+            return self._result(got, created=False, started=started, choice=self._ran(choice.need, got, None, command))
         # a start in flight of the scope's VM until this request answers (`_held_by`): also a pool VM handed over
         # without a waiter, and after the start left the queue (`_leave`); the VM has no ID before its row: the scope
         with self._requesting(key):
@@ -1275,7 +1298,8 @@ class WorkVms:
             self.start_failed.pop(key, None)
             if previous is not None:  # it replaced a smaller VM: its first job records `enlarged`, gets the workspace
                 self.enlarged[vm.id] = previous
-            return self._result(vm, created=True, started=started, choice=self._ran(need, vm, previous, command))
+            chosen = self._ran(choice.need, vm, previous, command)
+            return self._result(vm, created=True, started=started, choice=chosen)
 
     def size_for(self, need: Need | None, requested: int | None = None) -> Choice | None:
         """The cores for `need` and the `requested` cores (the larger of both) on this device, None when neither names
@@ -1305,7 +1329,7 @@ class WorkVms:
         deletion Lima did not finish leaves the row `deleting` for the sweep and still holds the scope: `CallFailed`
         `unavailable`, try again once the sweep removed it."""
         self.deps.log(f"runner.workvm resizing workvm_id={vm.id} cpus={vm.cpus} needed={choice.cpus}")
-        has, gets = vm_size.label(vm.cpus, vm.memory_mib), vm_size.label(choice.cpus)
+        has, gets = vm_size.label(vm.cpus, vm.memory_mib), vm_size.label(choice.cpus, choice.memory_mib)
         try:
             if not await self.delete(vm, reason="resized", unless_busy=True):
                 row = await records.get(self.deps.db, vm.id)
@@ -1962,11 +1986,32 @@ class WorkVms:
         return verdict.admitted, room
 
     async def _free_slot(self) -> int | None:
-        """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can)."""
+        """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can), among the
+        slots whose local SSH port (`ssh_port_base + slot`, the instance's `.ssh.localPort`) nobody holds now
+        (`Deps.port_free`).
+
+        Each slot has one fixed port, and the lowest free slot is taken first, so a slot is given again seconds after
+        its VM went. On 2026-12-14 from about 11 UTC half of the starts on the platform device failed: the host agent of
+        the new instance found its port still bound (`listen tcp 127.0.0.1:47237: bind: address already in use`, Lima
+        then reports the start `Exiting:true`) - by the previous instance of the slot that was still exiting or by an
+        instance the runner no longer tracks. A slot whose port is taken is skipped (`runner.workvm slot_port_busy`,
+        once per slot until its port is free again); it is free again as soon as the port is."""
         used = await records.used_slots(self.deps.db)
         parked = await records.parked(self.deps.db)
-        free = [slot for slot in range(self.deps.settings.slots) if slot not in used]
+        free = [slot for slot in range(self.deps.settings.slots) if slot not in used and self._slot_port_free(slot)]
         return min(free, key=lambda slot: (parked.get(slot, 0), slot)) if free else None
+
+    def _slot_port_free(self, slot: int) -> bool:
+        """Nobody holds the slot's SSH port now (`Deps.port_free`); a taken one is logged once until it is free again
+        (`runner.workvm slot_port_busy`). Also the resume of a stopped VM in its own slot asks it (`_resume_queued`)."""
+        port = self.deps.settings.ssh_port_base + slot
+        if not self.deps.port_free(port):
+            if slot not in self.busy_port_slots:
+                self.busy_port_slots.add(slot)
+                self.deps.log(f"runner.workvm slot_port_busy slot={slot} port={port}")
+            return False
+        self.busy_port_slots.discard(slot)
+        return True
 
     async def slot_state(self) -> SlotState:
         """The slots now: held (a VM that is not stopped, a pool entry), free, the stopped VMs and the waiting
@@ -2853,7 +2898,13 @@ class WorkVms:
             while True:
                 async with self.slot_lock:
                     enough, free = await self._fits(vm.memory_mib, waiter.admit)
-                    fits = enough and vm.slot not in await records.used_slots(self.deps.db)
+                    # its own slot, and that slot's SSH port free: right after `_drop_pooled_in` or `_free_a_slot` the
+                    # instance that went may still hold it (`_free_slot`, #1220)
+                    fits = (
+                        enough
+                        and vm.slot not in await records.used_slots(self.deps.db)
+                        and self._slot_port_free(vm.slot)
+                    )
                     # one conditional update: `starting` when it fits, else unchanged; no row: it is not stopped now
                     current = await records.update(
                         self.deps.db, vm.id, expect=("stopped",), state="starting" if fits else "stopped"
@@ -3790,7 +3841,9 @@ class WorkVms:
             marked = self._claim(vm.id) if tool == "workvm_exec" else None
             # a job records `enlarged` only through the mark it claimed - also the job of the call that replaced the
             # smaller VM (`_implicit` and `request` put the mark on its replacement): a concurrent job may take it first
-            ran = self._ran(need, vm, marked if tool == "workvm_exec" else previous)
+            # the declaration as `size_for` judged it on this device's class (its RAM that of the class's row)
+            judged = need if choice is None else choice.need
+            ran = self._ran(judged, vm, marked if tool == "workvm_exec" else previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:

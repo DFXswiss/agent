@@ -670,6 +670,46 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
+  # Reads of the core pull requests (ADR-1137 section 7): every summary read of slow-hub takes 0.1 to 0.25 s (p95
+  # about 0.24 s), so the rate is defined from minute 1 and the rule fires at minute 11; fast-hub answers within 5 ms
+  # and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.005"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.01"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.025"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.05"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.1"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.25"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.5"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="1.0"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="2.5"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="+Inf"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="fast-hub", route="summary", le="0.005"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="fast-hub", route="summary", le="0.1"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="fast-hub", route="summary", le="+Inf"}'
+        values: '0+10x160'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: agent-hub-pulls-read-slow
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: agent-hub-pulls-read-slow
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: slow-hub, route: summary }
+
   # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
   # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
   - interval: 15s
@@ -1008,3 +1048,23 @@ tests:
         alertname: agent-hub-github-hook-silent
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host, owner: dfxswiss }
+
+  # A failed hand-off to the pull reader (ADR-1137): the push counter rises at minute 2 and fires at once, clearing once
+  # the increase left the 15-minute window; the check_run counter stays and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_handoff_failures_total{server="hub-host", event="push"}'
+        values: '0x8 1x100'
+      - series: 'agent_hub_github_handoff_failures_total{server="hub-host", event="check_run"}'
+        values: '2x108'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-github-handoff-failed
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-hub-github-handoff-failed
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, event: push }
+      - eval_time: 25m
+        alertname: agent-hub-github-handoff-failed
+        exp_alerts: []

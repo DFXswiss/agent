@@ -557,6 +557,15 @@ class Estate:
                 (new_id(), mac_booking, self.session, self.task, writer.id, now),
             ),
             (
+                # the vCPU time of the workgroup's VM while no session held it, per UTC hour (ADR-1085 D15, migration
+                # 20261214122510_unheld_cost_hour)
+                "INSERT INTO hub.unheld_cost_hour (hour, device_id, bearer_kind, bearer_id, org_id, wg_id, vm_id,"
+                " vm_kind, vm_class, resource, price_id, quantity)"
+                " VALUES (to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 3600) * 3600), %s, 'workgroup', %s,"
+                " %s, %s, 'vm-0000000a', 'session', 'M6', 'vcpu', 1, 60000)",
+                (now, device.id, str(wg), org, wg),
+            ),
+            (
                 # a CI check the device handed away that ended, kept with its outcome (ADR-631 section 8, E-66)
                 "INSERT INTO hub.ci_handover (id, org_id, wg_id, task_id, session_id, source_id, target_id,"
                 " object_id, memory_mib, state, outcome, created_at, updated_at)"

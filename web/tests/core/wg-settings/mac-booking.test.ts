@@ -35,6 +35,7 @@ const BOOKING = {
   ended_by: null,
   minimum_charged: true,
   holders: [HOLDER],
+  holders_truncated: false,
 };
 const AGENT = { session_id: 's', task_id: 't', task_number: null, subagent: true, device_id: 'd', takes_mac: true };
 const VIEW = {
@@ -63,7 +64,15 @@ function context(answer: unknown) {
 describe('mac booking answers', () => {
   it('reads a complete answer with every optional field set', () => {
     const holder = { ...HOLDER, assigned_by: 'u', unassigned_at: 'x', reason: 'moved' };
-    const booking = { ...BOOKING, booked_by: 'u', started_at: 's', ended_at: 'x', ended_by: 'u', holders: [holder] };
+    const booking = {
+      ...BOOKING,
+      booked_by: 'u',
+      started_at: 's',
+      ended_at: 'x',
+      ended_by: 'u',
+      holders: [holder],
+      holders_truncated: true,
+    };
     const agent = { ...AGENT, task_number: 7, subagent: false, takes_mac: false };
     const prices = { mac_hour_micro_usd: 2, minimum_charge_micro_usd: null };
     expect(parseView({ ...VIEW, booking, agents: [agent], ...prices })).toEqual({
@@ -83,6 +92,7 @@ describe('mac booking answers', () => {
         holders: [
           { sessionId: 's', taskId: 't', assignedBy: 'u', assignedAt: 'a', unassignedAt: 'x', reason: 'moved' },
         ],
+        holdersTruncated: true,
       },
       canEnd: true,
       agents: [{ sessionId: 's', taskId: 't', taskNumber: 7, subagent: false, deviceId: 'd', takesMac: false }],
@@ -120,8 +130,13 @@ describe('mac booking answers', () => {
       { ended_by: 1 },
       { minimum_charged: 'yes' },
       { holders: {} },
+      { holders_truncated: 'no' },
+      { holders_truncated: undefined },
     ];
     refused({ ...VIEW, booking: 'b' });
+    // the form before MAC-BOOKING-HOLDERS-CAP, without the flag
+    const { holders_truncated: _flag, ...before } = BOOKING;
+    refused({ ...VIEW, booking: before });
     for (const field of bad) refused({ ...VIEW, booking: { ...BOOKING, ...field } });
   });
 

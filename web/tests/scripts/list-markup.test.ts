@@ -689,6 +689,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the live sessions of the workgroup that can take the Mac, to book it and to give it to ' +
       'another one (the hub lists at most 200, workgroup-mac-booking.response, ADR-1106)',
   },
+  'src/ui/vm/VmCpusSelect.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
+      'contracts/vm/packages.json: a closed set, ADR-1085)',
+  },
   'src/ui/screens/repos/ManageScreen.tsx': {
     count: 1,
     reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',

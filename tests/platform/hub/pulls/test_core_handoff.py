@@ -20,6 +20,7 @@ from agent_hub.pulls import handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.webhooks import store
 from tests.platform.hub.conftest import FIXED_NOW
 
 ORG = "01a274bd-0000-7000-8000-0000000000aa"
@@ -407,6 +408,68 @@ def test_a_run_the_reader_named_a_workflow_for_keeps_its_row(writer: Connection)
     assert checks(writer) == [(HEAD, "check_run", "CI", "test", "completed", "success", 1)]
 
 
+def stored_check(writer: Connection, repo: UUID, check: tuple[str, str, str, int], kind: str = "check_run") -> None:
+    """A row `(workflow, name, conclusion, github_id)` of `hub.core_check` of HEAD as the reader writes it."""
+    workflow, name, conclusion, github_id = check
+    writer.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'completed', %s, %s, %s)",
+        (sync.new_id(FIXED_NOW), ORG, repo, HEAD, kind, workflow, name, conclusion, github_id, FIXED_NOW),
+    )
+
+
+def test_the_rollup_counts_only_the_newest_run_of_a_name(writer: Connection) -> None:
+    """Review 2 of #1168: the reader's row of a failed run and the hand-off's row of its re-run (workflow unknown)."""
+    repo = listed(writer)
+    stored_check(writer, repo, ("CI", "test", "failure", 1))
+    stored_check(writer, repo, ("", "test", "success", 9))
+    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+    # a newer run of unknown workflow supersedes the older runs of its name in every workflow, and a newer named run an
+    # older one of unknown workflow
+    stored_check(writer, repo, ("Nightly", "test", "failure", 3))
+    stored_check(writer, repo, ("", "lint", "failure", 4))
+    stored_check(writer, repo, ("CI", "lint", "success", 5))
+    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 2})
+    # runs of one name in two named workflows both count
+    stored_check(writer, repo, ("Nightly", "build", "failure", 6))
+    stored_check(writer, repo, ("CI", "build", "success", 7))
+    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
+
+
+def test_a_rerun_of_a_run_the_reader_named_a_workflow_for_turns_the_ci_green(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    failed = CheckRun(1, "test", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), failed, "completed", 1100), 2)
+    writer.execute("UPDATE hub.core_check SET workflow = 'CI'")  # the reader's read
+    assert row(writer)["class"] == "red"
+    rerun = CheckRun(9, "test", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), rerun, "completed", 1300), 3)
+    # the payload names no suite the hub holds: a second row, but only the newest run counts
+    assert [item[2:] for item in checks(writer)] == [
+        ("CI", "test", "completed", "failure", 1),
+        ("", "test", "completed", "success", 9),
+    ]
+    assert (row(writer)["ci"], row(writer)["ci_counts"], row(writer)["class"]) == ("success", {"success": 1}, "waiting")
+
+
+def test_a_rerun_takes_the_row_of_its_check_suite_s_workflow(writer: Connection) -> None:
+    repo = listed(writer)
+    opened(writer)
+    stored_check(writer, repo, ("CI", "GitHub Actions", "failure", 77), kind="check_suite")
+    stored_check(writer, repo, ("CI", "test", "failure", 1))
+    rerun = CheckRun(9, "test", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), rerun, "completed", 1300, [12], suite_id=77), 2)
+    assert [item[1:] for item in checks(writer) if item[1] == "check_run"] == [
+        ("check_run", "CI", "test", "completed", "success", 9)
+    ]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("success", {"success": 1})
+    # a suite the hub does not hold, or none: the run is stored with workflow ''
+    other = CheckRun(10, "lint", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), other, "completed", 1400, [12], suite_id=78), 3)
+    assert ("check_run", "", "lint", "completed", "success", 10) in [item[1:] for item in checks(writer)]
+
+
 def test_commit_statuses_count_by_their_context(writer: Connection) -> None:
     repo = listed(writer)
     opened(writer)
@@ -551,6 +614,27 @@ def test_a_deleted_branch_a_tag_and_another_branch(writer: Connection) -> None:
     assert hand(writer, "push", gh.push(double(), "refs/heads/lonely", HEAD, NEW_HEAD, 1000), 6) == []
 
 
+def test_a_late_older_push_never_sets_the_branch_head_back(writer: Connection) -> None:
+    """Review 2 of #1168: pushes 0->A and A->B, then GitHub's late delivery of 0->A keeps B."""
+    repo = listed(writer)
+
+    def head() -> object:
+        found = writer.execute("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'").fetchone()
+        assert found is not None
+        return found[0]
+
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", "0" * 40, DEVELOP, 1000), 1)
+    assert head() == DEVELOP
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 2)
+    assert head() == DEVELOP_NEXT
+    late = gh.push(double(), "refs/heads/develop", "0" * 40, DEVELOP, 1000)
+    assert hand(writer, "push", late, 3) == [Read(Key.branch_of(repo, "develop"), "push")]
+    assert head() == DEVELOP_NEXT
+    # a push that does not start at the stored head (a missed delivery between) is left to the branch read
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", FAR, HEAD, 1200), 4)
+    assert head() == DEVELOP_NEXT
+
+
 # --- the one-review waiver ----------------------------------------------------------------------------------------
 
 
@@ -670,6 +754,91 @@ def test_a_database_error_rolls_back_the_hand_off_only(
         writer.execute("UPDATE hub.core_repo SET read_at = %s", (FIXED_NOW,))
     assert writer.execute("SELECT open_issues, read_at FROM hub.core_repo").fetchone() == (None, FIXED_NOW)
     assert "pulls.handoff event=issues seq=9 failed (DivisionByZero)" in caplog.text
+    assert failures(writer) == [("issues", 1)]
+
+
+def failures(writer: Connection) -> list[tuple[Any, ...]]:
+    return writer.execute(
+        "SELECT reason, count FROM hub.github_delivery_count WHERE outcome = 'handoff_failed' ORDER BY reason"
+    ).fetchall()
+
+
+@pytest.mark.parametrize("error", [UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates"), OverflowError("x")])
+def test_any_error_rolls_back_the_hand_off_only_and_is_counted(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Review 2 of #1168: not only a database error - any exception leaves the caller's transaction usable."""
+    listed(writer)
+
+    def broken(hand: handoff.Hand) -> list[Read]:
+        hand.connection.execute("UPDATE hub.core_repo SET open_issues = 1")
+        raise error
+
+    monkeypatch.setitem(handoff.HANDLERS, "issues", broken)
+    with writer.transaction():
+        with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+            assert handoff.hand_off_safely(writer, "issues", gh.issues(double(), 1, "opened", 1), 4, FIXED_NOW) == []
+            assert handoff.hand_off_safely(writer, "issues", gh.issues(double(), 1, "opened", 1), 5, FIXED_NOW) == []
+        writer.execute("UPDATE hub.core_repo SET read_at = %s", (FIXED_NOW,))
+    assert writer.execute("SELECT open_issues, read_at FROM hub.core_repo").fetchone() == (None, FIXED_NOW)
+    assert f"pulls.handoff event=issues seq=4 failed ({type(error).__name__})" in caplog.text
+    assert failures(writer) == [("issues", 2)]
+
+
+def test_a_count_that_fails_is_logged_and_never_fails_the_delivery(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #1232: the count of a failed hand-off runs in its own savepoint; when it fails as well, the caller's
+    transaction stays usable and the line says the failure was not counted."""
+    listed(writer)
+
+    def broken(hand: handoff.Hand) -> list[Read]:
+        raise OverflowError("x")
+
+    def count_fails(connection: Any, *_: Any) -> None:
+        connection.execute("SELECT 1 / 0")
+
+    monkeypatch.setitem(handoff.HANDLERS, "issues", broken)
+    monkeypatch.setattr(store, "count", count_fails)
+    with writer.transaction():
+        with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+            assert handoff.hand_off_safely(writer, "issues", gh.issues(double(), 1, "opened", 1), 6, FIXED_NOW) == []
+        writer.execute("UPDATE hub.core_repo SET read_at = %s", (FIXED_NOW,))
+    assert writer.execute("SELECT read_at FROM hub.core_repo").fetchone() == (FIXED_NOW,)
+    assert "pulls.handoff event=issues seq=6 failed (OverflowError)" in caplog.text
+    assert "pulls.handoff event=issues not counted (DivisionByZero)" in caplog.text
+    assert failures(writer) == []
+
+
+def test_a_lone_surrogate_or_a_nul_counts_as_a_missing_field(writer: Connection) -> None:
+    repo = listed(writer)
+    for seq, title in enumerate(["\ud800 broken", "nul \x00"], start=1):
+        payload = gh.pull_request(double(), pull(), "opened", 1000)
+        payload["pull_request"]["title"] = title
+        assert hand(writer, "pull_request", payload, seq) == [Read(Key.pull(repo, 12), "pull_request")]
+    assert writer.execute("SELECT count(*) FROM hub.core_pull").fetchone() == (0,)
+    payload = gh.pull_request(double(), pull(), "opened", 1000)
+    payload["pull_request"]["labels"] = [{"name": "ok"}, {"name": "bad \udc00"}]
+    hand(writer, "pull_request", payload, 3)
+    assert row(writer)["labels"] == ["ok"]
+    named = gh.check_run(double(), CheckRun(1, "t\udc00", HEAD, "completed", "success"), "completed", 1100, [12])
+    assert hand(writer, "check_run", named, 4) == []
+    assert checks(writer) == []
+    assert failures(writer) == []
+
+
+def test_a_time_without_a_utc_value_counts_as_missing(writer: Connection) -> None:
+    listed(writer)
+    payload = gh.pull_request(double(), pull(state="closed", closed=1100), "closed", 1100)
+    payload["pull_request"]["closed_at"] = "0001-01-01T00:00:00+05:00"
+    hand(writer, "pull_request", payload)
+    assert (row(writer)["state"], row(writer)["closed_at"]) == ("closed", None)
+    # at the other end of the range: an `updated_at` without a UTC value is missing, so nothing is written
+    late = gh.pull_request(double(), pull(title="Later"), "edited", 1200)
+    late["pull_request"]["updated_at"] = "9999-12-31T23:00:00-05:00"
+    hand(writer, "pull_request", late, 2)
+    assert row(writer)["title"] == "01a274bd - Add a thing"
+    assert failures(writer) == []
 
 
 def test_the_check_throttle_allows_one_read_per_thirty_seconds_and_drops_none() -> None:
