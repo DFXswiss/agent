@@ -211,7 +211,7 @@ export function DragHandle({
     <>
       <button
         type="button"
-        className={`flex h-11 w-8 shrink-0 cursor-grab touch-none items-center justify-center rounded text-theme-text-subtle hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:cursor-not-allowed disabled:opacity-50 ${lifted ? 'cursor-grabbing bg-theme-accent-surface text-theme-accent-text' : ''}`}
+        className={`flex h-11 w-11 shrink-0 cursor-grab touch-none items-center justify-center rounded text-theme-text-subtle hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:cursor-not-allowed disabled:opacity-50 ${lifted ? 'cursor-grabbing bg-theme-accent-surface text-theme-accent-text' : ''}`}
         aria-label={t('work.dnd.handle', { task: drag.options.itemName(item) })}
         aria-describedby={describedBy}
         aria-pressed={lifted}
@@ -306,8 +306,8 @@ export function MoveMenu({
           ref={menu}
           id={menuId}
           role="menu"
-          aria-label={t('work.dnd.menu.label', { task: drag.options.itemName(item) })}
-          className="absolute right-0 top-full z-40 mt-1 flex min-w-[12rem] flex-col rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg"
+          aria-label={t('work.dnd.menu.list', { task: drag.options.itemName(item) })}
+          className="absolute left-0 top-full z-40 mt-1 flex min-w-[12rem] flex-col rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg"
           onKeyDown={onMenuKey}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) close(false);

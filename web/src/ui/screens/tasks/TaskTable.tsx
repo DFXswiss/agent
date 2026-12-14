@@ -130,17 +130,14 @@ function GroupedRows({
   // work management on and grouped by status: a row moves between the status groups by drag and drop or "Move to …"
   // (ADR-906 section 10; WM-06), the write of its status through the fields route
   const movable = useWorkOn() && group.by === STATUS_GROUP;
+  // a row moves only while it is shown, so its item is at hand
+  const rowOf = (task: string) => rows.find((row) => row.task_id === task)!;
   const drag = useDragDrop({
     targets: STATUSES,
     targetName: group.name,
-    itemName: (task) => {
-      const row = app.store.getState().tasks.tasks[task];
-      return row === undefined ? task : taskWords(app.store.getState(), row, t('tasks.title.loading'));
-    },
+    itemName: (task) => taskWords(app.store.getState(), rowOf(task), t('tasks.title.loading')),
     onMove: async (task, to) => {
-      const row = app.store.getState().tasks.tasks[task];
-      if (row === undefined) throw new Error('unknown task');
-      await putFields(app.tasks, row, { status: to as TaskStatus });
+      await putFields(app.tasks, rowOf(task), { status: to as TaskStatus });
     },
   });
   const homeOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
@@ -154,10 +151,15 @@ function GroupedRows({
   const homeGroups = new Map(groupRows(items, group.by, homeOf, group.name).map((item) => [item.key, item.rows]));
   const shownGroups = arranged(groupRows(items, group.by, keyOf, group.name), group);
   // while a row is lifted every status is a target, also one no loaded row has
+  // while one waits for the hub, the group it left keeps its header and count, also when no other row is in it
   const lifted = movable && drag.state.phase === 'lifted';
-  const groups = lifted
-    ? STATUSES.map((status) => shownGroups.find((item) => item.key === status) ?? { key: status, rows: [] })
-    : shownGroups;
+  const waiting = movable && drag.state.phase === 'pending';
+  const groups =
+    lifted || waiting
+      ? STATUSES.filter((status) => lifted || homeGroups.has(status) || shownGroups.some((g) => g.key === status)).map(
+          (status) => shownGroups.find((item) => item.key === status) ?? { key: status, rows: [] },
+        )
+      : shownGroups;
   // by person: the tasks no group takes (their opener can never be known) are named, never hidden in a group
   const unresolved = ungrouped(items, keyOf).map((item) => item.row);
   // the entries in the order shown (collapsed groups have none): one per group and task
@@ -249,12 +251,12 @@ function MovableRow({
           <TaskItem item={item} />
         </div>
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-2 pb-1 pl-9">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 pb-1 pl-12">
         <MoveMenu drag={drag} item={task} from={from} testId="tasks.move.menu" />
         {isPending(drag.state, task) && <PendingMark testId="tasks.move.pending" />}
       </div>
       {drag.state.phase === 'refused' && drag.state.item === task && (
-        <div className="pb-2 pl-9 pr-2">
+        <div className="pb-2 pl-12 pr-2">
           <Refusal drag={drag} testId="tasks.move.refused" />
         </div>
       )}

@@ -258,7 +258,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   const heading = (
     <>
       {/* work management on: the key (or handle) before the title (ADR-906 section 2; WM-06) */}
-      <TaskKey row={row} className="whitespace-nowrap tabular-nums opacity-80" testId="task.key" />
+      <TaskKey row={row} className="whitespace-nowrap opacity-80" testId="task.key" />
       {title.status === 'verified' && title.text}
       {title.status === 'missing' && t('tasks.title.loading')}
       {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}

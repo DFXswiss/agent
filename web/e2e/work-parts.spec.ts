@@ -1,0 +1,212 @@
+// The shared parts of work management (ADR-906 section 10; work package WM-06) against the real hub, which has work
+// management switched on (a hub on `localhost` is the environment `local`), on the desktop and both phones, with the
+// data of the hub's own routes (`helpers/work.ts`): a topic with keys, a workflow with an own status and a condition,
+// an own issue type, an epic with a story and sub-tasks, a bug and a task without a topic.
+// - The task list names every task by its key before its title (the handle where its topic has no keys) and shows the
+//   ticket parts of the row: type icon, priority icon, status lozenge (the own status by its name), the person's
+//   avatar, the epic badge and the progress of the children from the hub's per-reader object.
+// - Grouped by status, a row moves by keyboard, pointer and "Move to …": it waits at its drop place with a pending mark
+//   until the hub answers and changes no count meanwhile; the hub's refusal (a condition of the workflow) puts it back
+//   with the reason in words.
+// - A key in a task's description is a link that opens the task it names; the task page names the task by its key.
+// The switched-off state has no hub of its own in this suite: `tests/ui/work/*.test.tsx` render the parts and the
+// existing pages against a hub that has the switch off.
+//
+// With `DESIGN_ACCEPTANCE=<dir>` the test also takes the pictures of the design acceptance (rule 8 of
+// work-management-work-packages.md) in the light and the dark theme into that directory.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Locator, Page, TestInfo } from '@playwright/test';
+import { expect, test } from './fixtures/test.ts';
+import { addAuthenticator } from './helpers/authenticator.ts';
+import { axeViolations, layoutProblems } from './helpers/layout-checks.ts';
+import { navigateInApp, onboard } from './helpers/onboard.ts';
+import { openMoreFilters, closeMoreFilters } from './helpers/tasks.ts';
+import { PageUser } from './helpers/user.ts';
+import { seedWork, type WorkSeed } from './helpers/work.ts';
+
+const SHOTS = process.env.DESIGN_ACCEPTANCE ?? '';
+
+/** The pictures of the design acceptance: the viewport, light and dark, named by the project's device. */
+async function picture(page: Page, info: TestInfo, name: string, part?: Locator): Promise<void> {
+  if (SHOTS === '' || info.project.name === 'mobile-iphone') return;
+  mkdirSync(SHOTS, { recursive: true });
+  const device = info.project.name.startsWith('mobile') ? 'phone' : 'desktop';
+  if (part !== undefined) await part.scrollIntoViewIfNeeded();
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
+    await page.screenshot({ path: join(SHOTS, `${name}-${scheme}-${device}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
+const row = (page: Page, task: string) => page.locator(`[data-testid="tasks.row"][data-task="${task}"]`).first();
+
+/** Opens the full task list of the organization with every task. */
+async function openList(page: Page, seed: WorkSeed): Promise<void> {
+  await navigateInApp(page, `/o/${seed.org}/tasks/all`);
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
+  await expect(row(page, seed.plain)).toBeVisible();
+}
+
+/** Groups the list by status (on a phone the choice stands in "More filters"). */
+async function groupByStatus(page: Page): Promise<void> {
+  const select = page.getByTestId('tasks.group.by');
+  const sheet = !(await select.isVisible());
+  if (sheet) await openMoreFilters(page);
+  await select.selectOption('status');
+  if (sheet) await closeMoreFilters(page);
+  await expect(page.getByTestId('tasks.groups')).toHaveAttribute('data-group-by', 'status');
+}
+
+const group = (page: Page, status: string) =>
+  page.locator(`[data-testid="tasks.group.section"][data-group="${status}"]`);
+const header = (page: Page, status: string) => group(page, status).getByTestId('tasks.group.header');
+
+test('the task list names each task by its key and shows the ticket parts of the hub', async ({
+  page,
+  baseURL,
+}, info) => {
+  await addAuthenticator(page);
+  const ada = await onboard(page, { origin: baseURL! });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  const seed = await seedWork(user, ada.org);
+  await openList(page, seed);
+
+  // the key before the title, the handle where the topic has no keys - once, not beside the agent's handle again
+  await expect(row(page, seed.story).getByTestId('tasks.row.title')).toHaveText('PAY-2 Checkout page');
+  await expect(row(page, seed.bug).getByTestId('tasks.row.title')).toHaveText('PAY-5 Login fails on Safari');
+  const plain = row(page, seed.plain);
+  await expect(plain.getByTestId('tasks.row.key')).toHaveAttribute('data-kind', 'handle');
+  await expect(plain.getByTestId('tasks.row.agent.handle')).toHaveCount(0);
+
+  // the ticket parts: type, priority, the own status by its name, the person, the epic, the children's progress
+  const story = row(page, seed.story);
+  await expect(story.getByRole('img', { name: 'Type: Story' })).toBeVisible();
+  await expect(story.getByRole('img', { name: 'Priority: High' })).toBeVisible();
+  await expect(story.getByTestId('tasks.row.ticket.status')).toHaveText('Status: In review');
+  await expect(story.getByTestId('tasks.row.ticket.avatar')).toHaveText('AL');
+  await expect(story.getByTestId('tasks.row.ticket.epic')).toHaveText('Epic: Payments revamp');
+  await expect(story.getByTestId('tasks.row.ticket.epic')).toHaveAttribute('data-color', 'green');
+  await expect(story.getByTestId('tasks.row.ticket.progress')).toHaveText(
+    '1 of 2 children completed (1 to do, 0 begun, 1 completed)',
+  );
+  await expect(row(page, seed.epic).getByRole('img', { name: 'Type: Epic' })).toBeVisible();
+  await expect(row(page, seed.bug).getByRole('img', { name: 'Type: Bug' })).toBeVisible();
+  await expect(row(page, seed.bug).getByRole('img', { name: 'Priority: Urgent' })).toBeVisible();
+  await expect(row(page, seed.bug).getByTestId('tasks.row.ticket.status')).toHaveText('Status: To do');
+  const research = row(page, seed.research);
+  await expect(research.getByRole('img', { name: 'Type: Research spike' })).toHaveAttribute('data-icon', 'research');
+  await expect(research.getByRole('img', { name: 'Priority: Low' })).toBeVisible();
+  await expect(row(page, seed.done).getByTestId('tasks.row.ticket.status')).toHaveText('Status: Completed');
+  expect(await axeViolations(page)).toEqual([]);
+  expect(await layoutProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    page.viewportSize()!.width,
+  );
+  await picture(page, info, '01-task-list-ticket-parts', story);
+
+  // a key in the description is a link to the task it names; the task page names the task by its key
+  await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}?tab=details`);
+  await expect(page.getByTestId('task.title')).toHaveText('PAY-5 Login fails on Safari');
+  await picture(page, info, '02a-task-page-heading-with-key', page.getByTestId('task.title'));
+  const link = page.getByTestId('task.fields.description').getByTestId('work.keyref');
+  await expect(link).toHaveText('PAY-2');
+  await expect(page.getByTestId('task.fields.description')).toHaveText(
+    'Started after PAY-2 was deployed; see the review.',
+  );
+  await picture(page, info, '02b-task-page-key-link-in-description', page.getByTestId('task.fields.description'));
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/t/${seed.story}`));
+  await expect(page.getByTestId('task.title')).toHaveText('PAY-2 Checkout page');
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+test('a row moves between the status groups and waits for the hub, which may refuse it', async ({
+  page,
+  baseURL,
+}, info) => {
+  await addAuthenticator(page);
+  const ada = await onboard(page, { origin: baseURL! });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  const seed = await seedWork(user, ada.org);
+  await openList(page, seed);
+  await groupByStatus(page);
+  await expect(header(page, 'todo')).toContainText('(5)');
+  await expect(header(page, 'inProgress')).toContainText('(1)');
+  await expect(header(page, 'completed')).toContainText('(1)');
+  await picture(page, info, '03-status-groups', group(page, 'todo'));
+
+  // by keyboard: the bug to "Completed", which the workflow allows only with a person
+  const bugRow = row(page, seed.bug);
+  const handle = bugRow.getByTestId('tasks.move.handle');
+  await expect(handle).toHaveAccessibleName('Move PAY-5 Login fails on Safari');
+  await handle.focus();
+  await page.keyboard.press('Space');
+  await expect(page.getByTestId('tasks.move.live')).toHaveText('PAY-5 Login fails on Safari picked up, over To do.');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(group(page, 'completed')).toHaveAttribute('data-drop-over', 'true');
+  await picture(page, info, '04-move-by-keyboard-over-a-target', group(page, 'completed'));
+  // the hub's answer waits until the test lets it go: the row holds its drop place with the pending mark
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/v1/tasks/${seed.bug}/fields`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.keyboard.press('Enter');
+  const pending = group(page, 'completed').getByTestId('tasks.move.pending');
+  await expect(pending).toHaveText('Waiting for confirmation');
+  await expect(group(page, 'completed').locator(`[data-task="${seed.bug}"]`).first()).toBeVisible();
+  // no count changes before the hub's answer
+  await expect(header(page, 'todo')).toContainText('(5)');
+  await expect(header(page, 'completed')).toContainText('(1)');
+  await picture(page, info, '05-move-pending', pending);
+  release();
+  // refused: back at its place with the reason in words
+  const refused = page.getByTestId('tasks.move.refused');
+  await expect(refused).toHaveAttribute('data-reason', 'condition');
+  await expect(refused).toContainText(
+    'PAY-5 Login fails on Safari was not moved to Completed: it first needs a person.',
+  );
+  await expect(group(page, 'todo').locator(`[data-task="${seed.bug}"]`).first()).toBeVisible();
+  await expect(page.getByTestId('tasks.move.live')).toHaveText(
+    'PAY-5 Login fails on Safari was not moved to Completed: it first needs a person.',
+  );
+  expect(await axeViolations(page)).toEqual([]);
+  await picture(page, info, '06-move-refused', refused);
+  await page.unroute(`**/v1/tasks/${seed.bug}/fields`);
+  await refused.getByTestId('tasks.move.refused.dismiss').click();
+  await expect(refused).toHaveCount(0);
+
+  // by the menu "Move to …": the same move, accepted - the row and the counts follow the hub's answer
+  await bugRow.getByTestId('tasks.move.menu').click();
+  const menu = page.getByRole('menu', { name: 'Move PAY-5 Login fails on Safari to' });
+  await expect(menu.getByRole('menuitem')).toHaveText(['Begun', 'Completed']);
+  await picture(page, info, '07-move-menu', menu);
+  await menu.getByRole('menuitem', { name: 'Begun' }).click();
+  await expect(group(page, 'inProgress').locator(`[data-task="${seed.bug}"]`).first()).toBeVisible();
+  await expect(header(page, 'inProgress')).toContainText('(2)');
+  await expect(header(page, 'todo')).toContainText('(4)');
+  await expect(page.getByTestId('tasks.move.live')).toHaveText('PAY-5 Login fails on Safari is now in Begun.');
+  await expect(row(page, seed.bug).getByTestId('tasks.row.ticket.status')).toHaveText('Status: Begun');
+
+  // by pointer (a mouse; a finger on the phone): the open sub-task to "Begun"
+  if (!info.project.name.startsWith('mobile')) {
+    const source = row(page, seed.open).getByTestId('tasks.move.handle');
+    const box = (await source.boundingBox())!;
+    const target = (await header(page, 'inProgress').boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + 40, target.y + target.height / 2, { steps: 8 });
+    await expect(page.getByTestId('work.dnd.ghost')).toHaveText('PAY-4 Address form');
+    await expect(group(page, 'inProgress')).toHaveAttribute('data-drop-over', 'true');
+    await picture(page, info, '08-move-by-pointer');
+    await page.mouse.up();
+    await expect(group(page, 'inProgress').locator(`[data-task="${seed.open}"]`).first()).toBeVisible();
+    await expect(header(page, 'inProgress')).toContainText('(3)');
+  }
+  expect(await layoutProblems(page)).toEqual([]);
+});

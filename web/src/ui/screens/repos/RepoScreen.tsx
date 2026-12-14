@@ -25,7 +25,7 @@ type Item = RepoPull & { readonly org: string };
 
 /** The task of a pull request by its number - while work management is on, by its key where it has one (ADR-906
  *  section 2; WM-06). */
-function RepoTaskName({ task, number }: { readonly task: string; readonly number: number | null }) {
+export function RepoTaskName({ task, number }: { readonly task: string; readonly number: number | null }) {
   const { t } = useI18n();
   const label = useStoredLabel(task);
   if (label?.kind === 'key') return <>{t('work.key.label', { key: label.text })}</>;

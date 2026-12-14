@@ -288,6 +288,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-links | screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks; ADR-455 §4) | `task link --task --to --kind`, `task unlink --task --link`, `task links --task` | done |
 | workflows | – (agent only until the configuration pages of work package WM-19: the workflows of an organization with their statuses, transitions and conditions, its resolutions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1) | `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`, `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map` | done |
 | task-status | – (agent only until the status control of work package WM-08: the moves a task may take now and a move to a status of the workflow of its topic, judged by the hub; behind the feature `work_management`; ADR-906 §1) | `task transitions --task`, `task move --task --to --resolution` | done |
+| work-parts | screens/tasks, screens/task (the shared parts of work management, WM-06, ADR-906 §10: the key of a task before its title wherever a task is named - the handle `#<number>` where its topic has no keys -, the type and priority icons, the status lozenge, the epic and the progress of the children in the rows and cards, a key in a sealed text as a link that resolves it, a row moved between the status groups of the task list by drag and drop, keyboard or "Move to …"; only on a hub with work management switched on) | `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution` | done |
 | issue-types | – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2) | `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply` | done |
 | task-hierarchy | – (agent only until the task page of work package WM-08: a task's type, parent and an epic's colour, its children with their progress, and the resolution of a key; a key is taken wherever a command names a task; behind the feature `work_management`; ADR-906 §2) | `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org` | done |
 | tasks-table | screens/tasks (the view switch "List \| Table \| Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5) | `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit) | done |
@@ -444,11 +445,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
 | `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model |
-| `PUT /v1/tasks/{task}/fields` | task-fields, tasks-table |
+| `PUT /v1/tasks/{task}/fields` | task-fields, tasks-table, work-parts |
+| `GET /v1/orgs/{org}/issue-types` | issue-types, work-parts |
+| `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | work-parts |
 | `POST /v1/tasks/{task}/links` | task-links |
 | `GET /v1/tasks/{task}/links` | task-links |
 | `DELETE /v1/tasks/{task}/links/{link}` | task-links |
-| `GET /v1/tasks/{task}` | task-view, task-runtime, task-modes-view, task-details |
+| `GET /v1/tasks/{task}` | task-view, task-runtime, task-modes-view, task-details, work-parts |
 | `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person, task-details |
 | `GET /v1/tasks/{task}/consumption` | task-consumption, task-details |
 | `POST /v1/tasks/{task}/close` | task-close |

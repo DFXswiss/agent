@@ -183,7 +183,8 @@ describe('the menu "Move to …"', () => {
     const onMove = vi.fn(async () => undefined);
     mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
     const button = screen.getByTestId('menu.a');
-    expect(button).toHaveAccessibleName('Move Task a to');
+    // the visible words stand first in the name (WCAG 2.5.3)
+    expect(button).toHaveAccessibleName('Move to … – Task a');
     expect(button).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(button);
     const menu = screen.getByRole('menu', { name: 'Move Task a to' });

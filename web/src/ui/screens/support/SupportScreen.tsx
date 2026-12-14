@@ -231,7 +231,7 @@ function TaskItem({ item: row }: RowProps<TaskRow>) {
     >
       {/* work management on: the handle before the title - a support person cannot open the organization's sealed
           events and sees no key (ADR-906 section 12, invariant 16; WM-06) */}
-      <TaskKey row={row} className="mr-0.5 whitespace-nowrap font-semibold tabular-nums" testId="support.task.key" />
+      <TaskKey row={row} className="mr-0.5 whitespace-nowrap font-semibold" testId="support.task.key" />
       {title.status === 'verified' ? title.text : t('names.task.unknown')}
     </Link>
   );

@@ -24,7 +24,7 @@ export function ProgressBar({ counts, testId }: { readonly counts: TaskChildren;
           <span className="h-full bg-theme-work-done-text" style={{ width: share(counts.completed) }} />
         )}
         {counts.inProgress > 0 && (
-          <span className="h-full bg-theme-work-progress-text" style={{ width: share(counts.inProgress) }} />
+          <span className="h-full bg-theme-accent-border" style={{ width: share(counts.inProgress) }} />
         )}
       </span>
       <span className="text-xs text-theme-text-muted">

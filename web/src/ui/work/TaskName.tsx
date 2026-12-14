@@ -41,7 +41,7 @@ export function keyedWords(label: TaskLabel | null, title: string, numbered: str
   return label !== null && label.kind === 'key' ? `${label.text} ${title}` : numbered;
 }
 
-const KEY = 'shrink-0 whitespace-nowrap font-semibold tabular-nums text-theme-text-muted';
+const KEY = 'shrink-0 whitespace-nowrap font-semibold text-theme-text-muted';
 
 /**
  * The key or handle of a task, before its title (module comment), followed by a space; nothing while work management

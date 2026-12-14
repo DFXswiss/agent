@@ -1424,6 +1424,35 @@ bounds, pages and their routes, commands and options, tests.
   [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
 - *Exceptions to the invariants:* none.
 
+**Built by WM-06: the shared parts** (pull request #1078; the specification is 06-web.md §12.3a, "The shared parts
+of work management").
+
+- *What it is.* `web/src/core/work/` (the shared read of the per-reader object `reader.ts` with `refresh.ts`, the
+  sealed names `names.ts`, what each reader sees `naming.ts` and `label.ts`, keys in text `keys.ts`, the closed
+  codes `codes.ts`, the own types `types.ts`, the state of a move `dnd.ts`) and `web/src/ui/work/` (lozenge, type
+  and priority icons, avatar, progress, epic badge, the part that names a task, the key link, the ticket parts of the
+  existing row and card, drag and drop with "Move to …"). No page, route, navigation entry, hub route, table or event
+  kind is added; the client newly calls `GET /v1/orgs/{org}/issue-types` (the icons of own types) and
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (the key link) of WM-03 (agent-parity.md, row `work-parts`).
+- *Where it is used now.* The rows and board cards of every task list, the key before the title at every kind of
+  place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
+  and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
+  WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
+- *Settled here because the design left it open.* (1) A place that holds a task's ID only (an audit row, a
+  notification, a pull request) shows the key when the store holds the task's row, else the title as before; it reads
+  no row for it. (2) The epic badge reads an epic the store does not hold once per sign-in. (3) A reader without the
+  organization key sees an own type by the icon of its level: the own type's icon is a hub code (invariant 16), but
+  the route that answers it is org:member, which such a reader is not. (4) No drag-and-drop library was added
+  (the working draft named one): pointer events, the keyboard and a menu cover pointer, touch and keyboard in about
+  400 lines, so `CONTRIBUTING.md`'s rule against a dependency where something fits holds. (5) Where the handle
+  `#<number>` stands before a title, the agent's label beside it leaves its own handle out (E-70).
+- *The switch* (invariants 10 and 11). Off, and on a hub from before it, no part renders, nothing is read and every
+  existing place renders as before.
+- *Calm pages* (invariant 13). No new page; no entry of the calm guard's allow-list; the one-place check needs no
+  entry, because no new view or page exists.
+- *Design acceptance.* [design-acceptance/WM-06](../design-acceptance/WM-06/README.md).
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.** Work management ships behind one feature switch, `work_management`, as package WM-01 builds it in
