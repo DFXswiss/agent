@@ -278,7 +278,8 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
 
 def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys: Keys) -> None:
     """ADR-091 section 3d as of 2026-12-12: a subscription with a block of the hub (`hub.access_limit` of kind
-    `blocked`, a `401`/`403`: it needs a new login) does not recover by a reset. It counts at now as on the page and is
+    `blocked`, a `401`/`403`: it needs a new login, or for a record a reading or an answered request that shows its
+    current version works) does not recover by a reset. It counts at now as on the page and is
     left out of the preview after it, named per line (`held`), so the line reaches 100 % - before, it stayed at 0 % for
     ever and the line stopped below 100 %."""
     meter = keys.bill.meter

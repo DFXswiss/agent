@@ -34,7 +34,7 @@ more; the audit detail contract and its fixtures move to the new action).
 ADR-027 section 3, additive.
 `api/subscriptions-summary.response.json`, `$defs/preview`: every line of `preview` and
 of `ahead` may carry `held`, the subscriptions of the line that do not recover without an action, per reason - an array
-of at most two `{reason, count}`, `reason` one of `blocked` (the provider refused it: a new login or reading is needed)
+of at most two `{reason, count}`, `reason` one of `blocked` (the provider refused it: a new login or reading is needed; amended below)
 and `unknown_release` (not usable without any known end), `count` an integer of at least 1; a reason without such a
 subscription is left out, a line without any has `[]`.
 They count at `from`, as on the page, and are left out of every
@@ -44,3 +44,7 @@ tool (`subscriptions summary`, `subscriptions history --preview`) then name none
 Fixture
 `fixtures/api/subscriptions-summary.response/valid/fixed-readings.json` written again by the hub's test (it adds
 `held: []` to every line); `valid/shared.json` and `valid/empty.json` stay valid without it.
+
+## Amendment 2026-12-14 (ADR-818 section 6, "A record that works again")
+ADR-027 section 3, description only: no field, type or bound changes, and every answer and fixture stays valid.
+`api/subscriptions-summary.response.json`, `held`: a `blocked` subscription holds until a new login or until its current version is shown to work after the block by a reading or an answered request on it.

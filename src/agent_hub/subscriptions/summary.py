@@ -249,8 +249,9 @@ class Row:
     window is the file's fullest, also when the file names none)."""
     blocked: bool = False
     """The provider refused it (`401`/`403`: a `blocked` limit of `agent_hub.models.limits`, a token file in the state
-    `blocked`): it is usable again only after a new login or reading, never by a reset - the preview names it apart
-    (`HELD_BLOCKED`)."""
+    `blocked`): it is usable again only after a new login, a reading of a token file or - for a record - when its
+    current version is shown to work after the block (a reading or an answered request, `limits.read`,
+    `limits.worked`), never by a reset - the preview names it apart (`HELD_BLOCKED`)."""
     deferred_until: int | None = None
     """The end of the hub's deferral of a token file in the state `deferred` (its `until`), also on a record that takes
     the file's reading: the preview counts it from then on (`outlook`); None otherwise."""
@@ -1146,7 +1147,8 @@ def _records(
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
     stored = owner_records(connection, user)
     verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
-    # the limits the hub keeps centrally (ADR-818 section 6): a block ends only with a new login (`Row.blocked`)
+    # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
+    # when its current version is shown to work after the block (`Row.blocked`)
     own = limits.own_key(user)
     held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
     rows = []
