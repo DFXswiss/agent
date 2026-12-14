@@ -29,10 +29,17 @@ of it as `effect`):
   `429` of the session that deferred it count as well (`counted`), any other observation of a session that acted
   within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`): a record until its version changes (a
   new login), a token file until a reading of it taken after the block (`read`) - the hub knows no identity of a
-  file's content, and only a working content is read. A `401`/`403` of a record written within `GRACE` before the
-  refusal or after it is nothing (`none`), as for an own subscription: it makes no limit and is no act of the session.
-  The guard compares the hub's write time: a request that still carried the former token later than `GRACE` after
-  the write blocks the record as before;
+  file's content, and only a working content is read.
+  A `401`/`403` of a record is judged by the record version it names (`record_version`, the version the session's
+  gateway was provisioned from, `_replaced`): one that names another version than the record's current one is
+  nothing (`none`) - an older one is the refusal of a token a later write of the record replaced (a renewal revokes
+  the former token at once), a newer one the refusal of a version the hub does not hold yet -, makes no limit and is
+  no act of the session; one that names the current version blocks that version, and the block carries the version
+  the observation names, never a newer one: a refusal that reaches the hub before the write of the renewal blocks the
+  old version only, and the write ends the block.
+  An observation without the version (a runner before it) is judged by the time of the hub's write instead: a
+  `401`/`403` of a record written within `GRACE` before the refusal or after it is nothing (`none`), as for an own
+  subscription; a request that still carried the former token later than `GRACE` after the write blocks the record;
 - a **streak** of `STREAK` counted `429` within `STREAK_WINDOW` without a success in between marks the access
   `exhausted` until `at + PROBE`, unless it is marked already;
 - a counted `429` (`deferred` or `counted`) whose provider asks for a wait longer than `STREAK_WINDOW` (`retry_after`,
@@ -269,6 +276,9 @@ class Observed:
     provisioned: datetime
     retry_after: int | None = None
     """The provider's `Retry-After` of a `429` in seconds, else None."""
+    record_version: int | None = None
+    """The version of the subscription record the session's gateway was provisioned from (a refusal of a further
+    subscription, reported by a runner that knows it), else None."""
 
 
 _ORDERED = (
@@ -292,12 +302,28 @@ _ACTED = (
 )
 
 
+_VERSION = "SELECT version FROM hub.credential WHERE id = %s"
+
+
+def _replaced(connection: Connection, seen: Observed, key: str) -> bool | None:
+    """A refusal that names the version of its record (`record_version`): True when the record holds another version
+    now (module docstring: the refusal is no fact about the record of now), False when it holds that version; None
+    when the observation names none or the record is removed: the refusal is judged as before."""
+    if seen.record_version is None or not RECORD_RE.fullmatch(key):
+        return None
+    row = connection.execute(_VERSION, (key,)).fetchone()
+    return None if row is None else int(row[0]) != seen.record_version
+
+
 def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, datetime | None]:
     """A `401`, `403` or `429` of a subscription of the organization: the effect and the end of the limit it makes
-    (module docstring: the limit of the untrusted guest). A refusal of a record written within `GRACE` before it or
-    after it makes nothing and is no act of the session."""
-    if seen.status != "429" and _renewed_since(connection, key, seen.at - GRACE):
-        return NONE, None
+    (module docstring: the limit of the untrusted guest). A refusal that names another version than the record's
+    current one, and a refusal without a version of a record written within `GRACE` before it or after it, make
+    nothing and are no act of the session."""
+    if seen.status != "429":
+        replaced = _replaced(connection, seen, key)
+        if replaced or (replaced is None and _renewed_since(connection, key, seen.at - GRACE)):
+            return NONE, None
     acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
     if seen.status == "429":
         if acted is None:
@@ -353,15 +379,17 @@ def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
 
 _OBSERVED = (
     "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model, effect,"
-    " at, received_at, retry_after) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s, %(key)s, %(status)s,"
-    " %(model)s, %(effect)s, %(at)s, %(now)s, %(retry_after)s)"
+    " at, received_at, retry_after, record_version) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s, %(key)s,"
+    " %(status)s, %(model)s, %(effect)s, %(at)s, %(now)s, %(retry_after)s, %(record_version)s)"
 )
 _LIMITED = (
     "INSERT INTO hub.access_limit (id, access_key, kind, model, identity, at, until, org_id, session_id, device_id,"
     " created_at, reason) VALUES (%(id)s, %(key)s, %(kind)s, %(model)s,"
-    " (SELECT version::text FROM hub.credential WHERE id = %(record)s), %(at)s, %(until)s, %(org)s, %(session)s,"
-    " %(device)s, %(now)s, %(reason)s)"
+    " (SELECT COALESCE(%(identity)s::text, version::text) FROM hub.credential WHERE id = %(record)s), %(at)s,"
+    " %(until)s, %(org)s, %(session)s, %(device)s, %(now)s, %(reason)s)"
 )
+"""A limit of a record carries the version the observation names (`record_version`), else the record's version now;
+a limit of a removed record or of another access carries none."""
 _OPEN = (
     " AND o.at > COALESCE((SELECT max(x.at) FROM hub.access_observation x WHERE x.access_key = %(key)s"
     " AND x.status = 'success'), '-infinity')"
@@ -385,12 +413,15 @@ def _limit(
 ) -> None:
     key = seen.key
     assert key is not None  # only an access with a key is limited
+    record = key if RECORD_RE.fullmatch(key) else None
+    named = None if record is None or seen.record_version is None else str(seen.record_version)
     values = {
         "id": uuid7(int(now.timestamp() * 1000)),
         "key": key,
         "kind": kind,
         "model": seen.model if kind == REFUSED_MODEL else None,
-        "record": key if RECORD_RE.fullmatch(key) else None,
+        "record": record,
+        "identity": named,
         "at": seen.at,
         "until": until,
         "org": seen.org,
@@ -443,9 +474,10 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
         "at": seen.at,
         "now": now,
         "retry_after": seen.retry_after,
+        "record_version": seen.record_version,
     }
     connection.execute(_OBSERVED, values)
-    made = [effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
+    made =[effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
     for kind in made:
         _limit(connection, seen, kind, until, now)
     if effect not in (DEFERRED, COUNTED):
@@ -494,6 +526,7 @@ def success(connection: Connection, session: UUID, now: datetime) -> bool:
         "at": now,
         "now": now,
         "retry_after": None,
+        "record_version": None,
     }
     connection.execute(_OBSERVED, values)
     return True

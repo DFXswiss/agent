@@ -787,6 +787,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("at", TS),
         ("received_at", TS),
         ("retry_after", INT),  # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait
+        ("record_version", INT),  # ADR-818 section 6 amendment 2026-12-14, 20261214165218_observation_record_version
     ],
     "access_limit": [
         ("id", U),
