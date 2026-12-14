@@ -6,6 +6,8 @@
 - `github_app`: the hub's own read-only GitHub App client (section 2).
 - `derive`: the CI rollup and the fields computed at write time (class, `counted`, `merge_ready`, `release`,
   `on_head`; section 5), shared by the reader and the webhook routing.
+- `handoff`: the webhook routing - a verified delivery of a listed repository written at once and its reads queued
+  (section 3).
 - `frames`: the live frame `pulls` (`{org_id}`) after a write that changed something (section 7).
 - `reader`: the job `pulls.read`, the pull reader and its reconciliation (sections 2 and 3), with `graphql` (its
   queries and the parsing of GitHub's answers), `rules` (the reader's own facts for `derive`: the newest review per

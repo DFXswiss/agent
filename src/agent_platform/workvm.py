@@ -24,12 +24,14 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, cast
 from urllib.parse import urlencode
 
+from agent_platform import vmsize
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.eventio import open_all, pull, rows_of
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import OPERATIONS_LIMIT, session_row
+from agent_platform.weblinks import task_url
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import WG
@@ -118,17 +120,29 @@ _NEED_SHAPE: Mapping[str, Check] = {
     "disk_gib": _nullable(_integer(1, 65536)),
     "sources": lambda value: isinstance(value, list) and 1 <= len(value) <= 16 and all(_SOURCE(item) for item in value),
 }
+OLD_SIZE: Check = _one_of(*vmsize.OLD_SIZES)
+"""A size name of a record written before the VM packages (history only, `agent_platform.vmsize`)."""
+PACKAGE_CPUS: Check = _integer(vmsize.MIN_CPUS, vmsize.MAX_STORED_CPUS)
+"""The cores of a VM a record names: 1 to the largest size of any class (`agent_platform.vmsize`; 16 on class M5)."""
 _RESOURCES_SHAPE: Mapping[str, Check] = {
     "declared": lambda value: value is None or _matches(value, _NEED_SHAPE),
-    "size": _one_of("standard", "large", "xlarge"),
-    "reason": _one_of("declared", "not_declared", "enlarged"),
+    "reason": _one_of("declared", "not_declared", "enlarged", "requested"),
     "message": _pattern(r"[ -~]{1,1024}"),
+}
+_RESOURCES_OPTIONAL: Mapping[str, Check] = {
+    "size": OLD_SIZE,
+    "cpus": PACKAGE_CPUS,
+    "memory_mib": _integer(1, 4194304),
+    "disk_gib": _integer(1, 65536),
 }
 
 
 def _resources(value: object) -> bool:
-    """`workvm_resources` of `contracts/ops/objects.json`: the size a job or a test run got and why (ADR-390)."""
-    return _matches(value, _RESOURCES_SHAPE)
+    """`workvm_resources` of `contracts/ops/objects.json`: the size a job or a test run got and why (ADR-390): the
+    cores (`cpus`, with `memory_mib` and `disk_gib`) of a record of the VM packages, the old size name of one written
+    before (history); one of the two."""
+    shape = optional(value, _RESOURCES_SHAPE, _RESOURCES_OPTIONAL)
+    return _matches(value, shape) and ("size" in shape or "cpus" in shape)
 
 
 RESOURCES: Check = _resources
@@ -157,7 +171,6 @@ STATE_SHAPE: Mapping[str, Check] = {
     "workvm_id": _WORKVM_ID,
     "state": _one_of(*VM_STATES),
     "scope": _one_of("task", "session"),
-    "size": _one_of("standard", "large", "xlarge"),
     "cpus": _integer(1, 64),
     "memory_mib": _integer(512, 262144),
     "disk_gib": _integer(1, 4096),
@@ -197,12 +210,15 @@ def parse_run(body: object) -> dict[str, Any] | None:
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 
-STATE_OPTIONAL: Mapping[str, Check] = {"requested_at": _time}
-"""The optional fields of a `workvm.state` body: when the request that obtained the VM came (ADR-477 section 6)."""
+STATE_OPTIONAL: Mapping[str, Check] = {"requested_at": _time, "size": OLD_SIZE}
+"""The optional fields of a `workvm.state` body: when the request that obtained the VM came (ADR-477 section 6), and
+the size name of a body written before the VM packages (history; a body written since names only its cores, memory
+and disk)."""
 
 
 def parse_state(body: object) -> dict[str, Any] | None:
-    """A `workvm.state` body, or None when it does not follow the contract (`requested_at` is optional)."""
+    """A `workvm.state` body, or None when it does not follow the contract (`requested_at` and `size` are optional;
+    `cpus` up to 64, as a VM of the old size names had up to 16 cores)."""
     shape = optional(body, STATE_SHAPE, STATE_OPTIONAL)
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
@@ -324,7 +340,8 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
     if not isinstance(task, str):
         raise unverified("response_invalid")
     items, _last = pull(account, wg, {"kinds": f"{RUN_KIND},{STATE_KIND}", "task": task})
-    events, skipped = open_all(account, find_org(account, wg), (WG, wg), items)
+    org = find_org(account, wg)
+    events, skipped = open_all(account, org, (WG, wg), items)
     invalid = 0
     states: list[tuple[object, dict[str, Any]]] = []
     runs: dict[str, dict[str, Any]] = {}
@@ -361,6 +378,7 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
     return {
         "session_id": session,
         "task_id": task,
+        "url": task_url(account, org, task),  # the task's page (`agent_platform.weblinks`)
         **panel,
         "runtime": {
             "session_ms": workvm_runtime(of_session, now)["ms"],

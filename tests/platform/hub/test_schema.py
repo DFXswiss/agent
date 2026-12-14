@@ -163,6 +163,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retired_at", TS),
         ("retired_by", U),
         ("retire_reason", T),
+        # migration 20261214092727_device_vm_class: the stored class of the device (ADR-1085 D15)
+        ("vm_class", T),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -241,7 +243,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("removed_seq", INT),
         ("consented", BOOL),
     ],
-    "wg": [("id", U), ("org_id", U), ("is_default", BOOL), ("created_seq", INT), ("archived_seq", INT)],
+    # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
+    "wg": [
+        ("id", U),
+        ("org_id", U),
+        ("is_default", BOOL),
+        ("created_seq", INT),
+        ("archived_seq", INT),
+        ("session_vm_cpus", INT),
+    ],
     "wg_access": [
         ("wg_id", U),
         ("user_id", U),
@@ -674,6 +684,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
+        # PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand
+        ("assignee_id", U),
     ],
     # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [
@@ -1156,6 +1168,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reader", T),
         ("reader_reset_at", TS),
         ("reconcile_seconds", INT),
+        # the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration
+        # 20261214152049_core_repo_one_review)
+        ("one_review_authors", A),
     ],
     "core_branch": [
         ("id", U),
@@ -1626,6 +1641,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("value_micro_usd", BI),
         ("spread", "boolean"),
     ],
+    # the consumption of VMs no session held per UTC hour (ADR-1085 D15, migration 20261214122510_unheld_cost_hour)
+    "unheld_cost_hour": [
+        ("hour", TS),
+        ("device_id", U),
+        ("bearer_kind", T),
+        ("bearer_id", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("vm_id", T),
+        ("vm_kind", T),
+        ("vm_class", T),
+        ("resource", T),
+        ("price_id", BI),
+        ("quantity", BI),
+    ],
     # the usage counters per session and model (ADR-477, migration 0070_task_consumption)
     "usage_model_counter": [
         ("session_id", U),
@@ -1674,6 +1704,38 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("output_tokens", BI),
         ("cache_read_tokens", BI),
         ("cache_write_tokens", BI),
+    ],
+    # a dedicated Mac booked by a workgroup for at least 24 hours and its holders (ADR-1106, migration
+    # 20261214091252_mac_booking)
+    "mac_booking": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("device_id", U),
+        ("operation_id", U),
+        ("booked_by", U),
+        ("state", T),
+        ("minimum_hours", INT),
+        ("created_at", TS),
+        ("started_at", TS),
+        ("minimum_until", TS),
+        ("ends_at", TS),
+        ("ended_at", TS),
+        ("ended_by", U),
+        ("minimum_charged", BOOL),
+    ],
+    "mac_booking_holder": [
+        ("id", U),
+        ("booking_id", U),
+        ("seq", INT),
+        ("session_id", U),
+        ("task_id", U),
+        ("operation_id", U),
+        ("assigned_by", U),
+        ("assigned_at", TS),
+        ("unassigned_at", TS),
+        ("reason", T),
+        ("release_operation_id", U),
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
@@ -2196,11 +2258,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("xact", BI),
     ],
 }
-ARCHIVED = ("context_object", "attachment_object")
-"""The tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives): the
-live columns with their names and types after the order of removal and its time. The archives of the chunks, receipts,
-samples, rollups and nonces are dropped (owner's decision of 2026-12-14, migration
-20261214104832_drop_unneeded_archives): the schema has exactly the tables of `EXPECTED`, so none of them exists."""
+ARCHIVED = (
+    "context_object",
+    "context_chunk",
+    "attachment_object",
+    "attachment_chunk",
+    "outbox_receipt",
+    "metric_sample",
+    "metric_rollup",
+    "request_nonce",
+)
+"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives):
+the live columns with their names and types after the order of removal and its time."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
@@ -2298,6 +2367,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "token_usage": ("slot", "session_id", "user_id", "access", "model_id"),  # ADR-896 section 8
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
     "cost_hour": ("hour", "session_id", "source", "model_id", "price_id", "spread"),  # ADR-1010 section 4
+    # ADR-1085 D15, migration 20261214122510_unheld_cost_hour
+    "unheld_cost_hour": ("hour", "device_id", "bearer_kind", "bearer_id", "vm_id", "resource", "price_id"),
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),
@@ -2357,6 +2428,9 @@ PLAINTEXT_ALLOWED = {
     # 20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at
     # most) and the newest comment's ID, author and time - never a comment's text
     ("core_repo", "default_branch"),
+    # the GitHub logins of `one_review_authors` of the repository's `.github/pr-guard.json` (ADR-1137 sections 4, 5
+    # and 8, migration 20261214152049_core_repo_one_review)
+    ("core_repo", "one_review_authors"),
     ("core_branch", "repo_id"),
     ("core_pull", "repo_id"),
     ("core_pull", "title"),
@@ -2657,7 +2731,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("row_history", "(table_name, changed_at)"),
         ("row_history", "(sel_kind, sel_id)"),
         ("context_object_removed", "(org_id)"),
+        ("context_chunk_removed", "(object_id)"),
         ("attachment_object_removed", "(org_id)"),
+        ("attachment_chunk_removed", "(object_id)"),
+        ("outbox_receipt_removed", "(device_id)"),
+        ("metric_sample_removed", "(device_id)"),
+        ("metric_rollup_removed", "(device_id)"),
+        ("request_nonce_removed", "(owner_kind, owner_id)"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",
@@ -2976,6 +3056,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_state",
             "monitor_notice",
             "cost_hour",
+            "unheld_cost_hour",
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -2988,6 +3069,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_app_word",
             "github_owner_word",
             "direct_message",
+            "mac_booking",
+            "mac_booking_holder",
             "credit_origin",
             "referral_earning",
         ):
@@ -2998,13 +3081,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
             # change (ADR-695; a link's rows go with the link), the notices of monitors to their owner's hosted
-            # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour, which an update only
-            # adds to (ADR-1010 section 4), the combination of a task (its trigger refuses a change), the default of a
-            # workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch, releases and requests (ADR-904
-            # stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
+            # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour and those of VMs no
+            # session held, which an update only adds to (ADR-1010 section 4, ADR-1085 D15), the combination of a
+            # task (its trigger refuses a change), the default of a workgroup, overwritten by an admin (ADR-1027), the
+            # laptop bridge's switch, releases and requests (ADR-904 stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
             # only added up (ADR-1051, 20261212160512_github_budgets), the direct messages, whose read time is set
-            # once (ADR-1050), the purchased and other credit of an org, which every settle updates, and a referrer's
-            # day rows, which only add until they are booked (ADR-1104): never removed
+            # once (ADR-1050), the purchased and other credit of an org, which every settle updates, a referrer's
+            # day rows, which only add until they are booked (ADR-1104), and the bookings of a dedicated Mac with
+            # their holders, ended once (ADR-1106): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

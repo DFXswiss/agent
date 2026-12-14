@@ -13,8 +13,10 @@ from .support import RealHub, pair, person, run_ok
 def test_link_list_show_fix_and_unlink(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     task = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Fix the login bug")["task_id"])
     other = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Other work")["task_id"])
     address = "https://github.com/Octo-Org/Login.Service/pull/42"

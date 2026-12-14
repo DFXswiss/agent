@@ -98,17 +98,22 @@ def test_token_charges_use_the_factor_and_round_half_even_once() -> None:
     assert prices.token_charge(half, "platform", "m", {"output_tokens": 1}) == 2
 
 
+def _vm(size: str) -> prices.Held:
+    """A VM of an item that names its size (an older runner), `session` a session VM."""
+    return prices.Held(vm_kind="session" if size == "session" else "work", size=size, cpus=None, memory_mib=None)
+
+
 def test_runtime_charges_per_millisecond() -> None:
     parsed = prices.parse(price_list())
     # one hour of a session VM: 0.36 USD
-    assert prices.runtime_charge(parsed, "session", 3_600_000) == 360_000
+    assert prices.runtime_charge(parsed, _vm("session"), 3_600_000) == 360_000
     # one second: 100 micro-USD; 30 s of xlarge: 1.44 x 30 / 3600 = 0.012
-    assert prices.runtime_charge(parsed, "session", 1000) == 100
-    assert prices.runtime_charge(parsed, "xlarge", 30_000) == 12_000
-    assert prices.runtime_charge(parsed, "unknown", 1000) == 400
+    assert prices.runtime_charge(parsed, _vm("session"), 1000) == 100
+    assert prices.runtime_charge(parsed, _vm("xlarge"), 30_000) == 12_000
+    assert prices.runtime_charge(parsed, _vm("unknown"), 1000) == 400
     # 5 ms of a session VM = 0.5 micro-USD -> 0 (half-even), 15 ms = 1.5 -> 2
-    assert prices.runtime_charge(parsed, "session", 5) == 0
-    assert prices.runtime_charge(parsed, "session", 15) == 2
+    assert prices.runtime_charge(parsed, _vm("session"), 5) == 0
+    assert prices.runtime_charge(parsed, _vm("session"), 15) == 2
 
 
 def test_versions_in_force_and_storing(bill: Bill) -> None:
@@ -144,4 +149,4 @@ def test_the_first_price_list_of_the_repository_is_valid() -> None:
     path = Path(__file__).resolve().parents[4] / "docs/platform/billing/price-list-2026-11-24.json"
     parsed = prices.parse(json.loads(path.read_text(encoding="utf-8")))
     assert parsed.factors == {"platform": Decimal("1.06"), "operator": Decimal("1.0")}
-    assert prices.runtime_charge(parsed, "session", 3_600_000) == 360_000
+    assert prices.runtime_charge(parsed, _vm("session"), 3_600_000) == 360_000

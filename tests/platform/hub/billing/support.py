@@ -52,6 +52,12 @@ def price_list(**changes: Any) -> Json:
     return document
 
 
+def package_list(**changes: Any) -> Json:
+    """`price_list` of the package form (VM packages, 12-billing.md section 2): 0.072 USD per package hour, a
+    dedicated Mac 12 packages per hour."""
+    return price_list(runtime={"per_package_hour": 0.072, "mac_packages": 12}, **changes)
+
+
 def _catalog_prices() -> dict[str, Json]:
     """The catalog price of every model the test catalog offers through DFX access (`platform` and `subscription`, the
     access kinds `missing_models` reads)."""
@@ -182,6 +188,8 @@ class Bill:
         }
         body.update(fields)
         body.update(extra or {})
+        if body["size"] is None:
+            del body["size"]  # an item of a runner of the VM packages names no size
         if not valid:
             response = self.meter.push("runtime", body, device, extensions={"contract": False})
             assert response.status_code == 200, response.text

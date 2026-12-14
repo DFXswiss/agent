@@ -23,6 +23,13 @@ export interface Call {
   readonly body: unknown;
 }
 
+/** The summary as the hub answers a read of one variant (SUB-VARIANT): with `variant` the other one is null. */
+function oneVariant(answer: unknown, target: string): unknown {
+  const only = new URLSearchParams(target.split('?')[1] ?? '').get('variant');
+  if (only === null || typeof answer !== 'object' || answer === null) return answer;
+  return { ...answer, [only === 'fable' ? 'general' : 'fable']: null };
+}
+
 /** A signed client double: answers from `routes`, records every call; unknown routes are `404 not_found`. The rows a
  *  test gives `GET /v1/me/devices` are answered as the hub answers them (`can`, the order and `preferred` of a purpose;
  *  `requests/devices-hub.ts`), the device of a task's main session from `taskDevices`. */
@@ -42,6 +49,7 @@ export class FakeClient {
     const handler = this.routes.get(route);
     if (handler === undefined) throw new HubError('not_found', 404);
     const answer = await handler(options.body, target);
+    if (route === 'GET /v1/me/subscriptions/summary') return oneVariant(answer, target);
     return route === 'GET /v1/me/devices' ? hubDevices(answer, target, this.taskDevices) : answer;
   }
 

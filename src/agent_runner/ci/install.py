@@ -33,18 +33,22 @@ Install, in this order:
    set`: controller, 0700) and the textfile directory of the metrics (`--textfile-dir`, default `<base>/metrics`,
    controller, 0755).
 3. **Configuration** (`--config`, controller, 0600; `repos.py`): the repositories (`--repository
-   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,statuses=<mode>][,reports=<mode>]
-   [,release=<head>><base>]...[,build=<branch>><image>:<tag>]...`, repeatable; the fixed task of each repository,
-   D-12; `statuses=` the commit statuses of its heads, `checks`, `both` (default) or `aggregate` of `repos.py`;
-   `reports=` how the results reach GitHub, `statuses`, `check_runs` or `both` of `repos.py`; `release=` repeatable,
-   the release rules of `repos.py`, e.g. `release=develop>main`; `build=` repeatable, the build rules of `repos.py`,
-   e.g. `build=develop>example-org/example-api:beta`, a rule on `main` or `master` refused as
-   `build_branch_production`), `task_url`, `poll_seconds`, `socket` (`<base>/run/ci.sock`), `spool`, `images`
-   (`<base>/images`), `app.key_file` (`<base>/app.pem`) and, once a repository has build rules, the entry of Docker
-   Hub in `registries` (`credential_file` `<base>/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`;
-   an existing entry stays). An existing configuration keeps its `app` entries (`client_id`, `app_id`, `slug`,
-   `key_file`) and the `installation_id` of every repository it names: install never overwrites what `agent-ci setup`
-   wrote. Without `--repository` the existing repositories stay.
+   repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,statuses=<mode>][,reports=<mode>]
+   [,release=<head>><base>]...[,build=<branch>><image>:<tag>]...[,build_cpus=<cores>]`, repeatable; the fixed task of
+   each repository, D-12; `statuses=` the commit statuses of its heads, `checks`, `both` (default) or `aggregate` of
+   `repos.py`; `reports=` how the results reach GitHub, `statuses`, `check_runs` or `both` of `repos.py`; `release=`
+   repeatable, the release rules of `repos.py`, e.g. `release=develop>main`; `build=` repeatable, the build rules of
+   `repos.py`, e.g. `build=develop>example-org/example-api:beta`, a rule on `main` or `master` refused as
+   `build_branch_production`; `build_cpus=` the cores of a build's VM, required with `build=` (a VM size is the
+   number of CPU cores, one of the sizes of `agent_runner.vm_size`; the checks name their own `cpus` in
+   `.agent/ci.json`, so an entry names no size for them, and the former `size=` is refused `vm_size_invalid`)),
+   `task_url`, `poll_seconds`,
+   `socket` (`<base>/run/ci.sock`), `spool`, `images` (`<base>/images`), `app.key_file` (`<base>/app.pem`) and, once a
+   repository has build rules, the entry of Docker Hub in `registries` (`credential_file`
+   `<base>/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`; an existing entry stays). An existing
+   configuration keeps its `app` entries (`client_id`, `app_id`, `slug`, `key_file`) and the `installation_id` of
+   every repository it names: install never overwrites what `agent-ci setup` wrote. Without `--repository` the
+   existing repositories stay.
 4. **The runner's switch** `<runner home>/ci/area.json` (`--runner-home`, default `<home of the runner account>/
    .local/share/agent-runner`; runner, 0640): `socket`, `gid` (the controller's group), `spool` and `images`; every
    other key - `merge_gate` above all - stays as it is and is never written by install. The runner reads it at its next
@@ -138,13 +142,16 @@ from agent_runner.ci.repos import (
     REGISTRY_TOKEN_HOST,
     REPORT_DEFAULT,
     REPORT_MODES,
-    SIZES,
+    SIZE_CODE,
     STATUS_DEFAULT,
     STATUS_MODES,
     UUID,
     ConfigError,
+    CpusInvalid,
     Registry,
     builds_of,
+    cpus_of,
+    names_gone,
     parse,
     releases_of,
     repo_name,
@@ -177,7 +184,7 @@ USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,254}")
 """The account name of a registry token (`registry set`)."""
 NAME = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 REQUIRED = {"repo", "org", "wg", "task", "session"}
-REPOSITORY_KEYS = REQUIRED | {"size", "statuses", "reports"}
+REPOSITORY_KEYS = REQUIRED | {"statuses", "reports", "build_cpus"}
 _UNLOADED = ("no such process", "could not find service", "not loaded", "not found")
 _BUSY = ("input/output error",)
 """What launchd answers a `bootstrap` while the booted-out service is still going (module docstring step 6)."""
@@ -528,25 +535,45 @@ def _builds_option(texts: Sequence[str]) -> list[dict[str, str]]:
     return rules
 
 
+def _no_size_option(found: Mapping[str, str]) -> None:
+    """The former `size=` of `repository_option` is refused `vm_size_invalid`: each check names its own `cpus`."""
+    if "size" in found:
+        raise InstallFailed(SIZE_CODE, f"size=: {names_gone(found['size']).message}")
+
+
+def _build_cpus_option(found: Mapping[str, str], builds: Sequence[str]) -> int | None:
+    """`build_cpus=` of `repository_option`: the cores of a build's VM, required with `build=` (`vm_size_invalid`)."""
+    text = found.get("build_cpus")
+    if text is None and not builds:
+        return None
+    try:
+        return cpus_of(None if text is None else int(text) if text.isdigit() else text)
+    except CpusInvalid as refused:
+        raise InstallFailed(SIZE_CODE, f"build_cpus=: {refused.message}") from None
+
+
 def repository_option(text: str) -> dict[str, Any]:
-    """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,size=<size>][,statuses=<mode>]
-    [,release=<head>><base>]...[,build=<branch>><image>:<tag>]...` as a configuration entry; `release=` may repeat (the
-    release rules of `repos.py`, e.g. `release=develop>main`), `build=` too (the build rules of `repos.py`, e.g.
-    `build=develop>example-org/example-api:beta`), `statuses=` is `checks`, `both` or `aggregate`
+    """`repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,statuses=<mode>]
+    [,release=<head>><base>]...[,build=<branch>><image>:<tag>]...[,build_cpus=<cores>]` as a configuration entry;
+    `release=` may repeat (the release rules of `repos.py`, e.g. `release=develop>main`), `build=` too (the build rules
+    of `repos.py`, e.g. `build=develop>example-org/example-api:beta`), `statuses=` is `checks`, `both` or `aggregate`
     (`repos.STATUS_MODES`), `reports=` is `statuses`, `check_runs` or `both` (`repos.REPORT_MODES`, ADR-871 section
-    10)."""
+    10), `build_cpus=` the cores of a build's VM (required with `build=`). The former `size=` is refused with
+    `vm_size_invalid`: every check names its own `cpus` in `.agent/ci.json`."""
     pairs = [part.partition("=") for part in text.split(",")]
     repeated = ("release", "build")
     rules = [value.strip() for key, sep, value in pairs if sep and key.strip() == "release"]
     builds = [value.strip() for key, sep, value in pairs if sep and key.strip() == "build"]
     found = {key.strip(): value.strip() for key, sep, value in pairs if sep and key.strip() not in repeated}
+    _no_size_option(found)
     if len(found) + len(rules) + len(builds) != len(pairs) or not REQUIRED <= set(found) <= REPOSITORY_KEYS:
         raise InstallFailed(
             "repository_invalid",
-            "repo=,org=,wg=,task=,session= are required, size=, statuses=, reports=, release= and build= are optional",
+            "repo=,org=,wg=,task=,session= are required, statuses=, reports=, release=, build= and build_cpus= are "
+            "optional",
         )
-    if repo_name(found["repo"]) is None or found.get("size", "standard") not in SIZES:
-        raise InstallFailed("repository_invalid", "repo or size")
+    if repo_name(found["repo"]) is None:
+        raise InstallFailed("repository_invalid", "repo")
     if found.get("statuses", STATUS_DEFAULT) not in STATUS_MODES:
         raise InstallFailed("repository_invalid", "statuses=checks|both|aggregate")
     if found.get("reports", REPORT_DEFAULT) not in REPORT_MODES:
@@ -561,14 +588,16 @@ def repository_option(text: str) -> dict[str, Any]:
     except ConfigError:
         raise InstallFailed("repository_invalid", "release=<head branch>><base branch>, each once") from None
     build_rules = _builds_option(builds)
+    build_cpus = _build_cpus_option(found, builds)
     entry: dict[str, Any] = {
         "repo": found["repo"],
         "org_id": found["org"],
         "wg_id": found["wg"],
         "task_id": found["task"],
         "session_id": found["session"],
-        "size": found.get("size", "standard"),
     }
+    if build_cpus is not None:
+        entry["build_cpus"] = build_cpus
     if "statuses" in found:
         entry["statuses"] = found["statuses"]
     if "reports" in found:

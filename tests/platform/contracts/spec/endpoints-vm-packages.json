@@ -1,0 +1,29 @@
+{
+  "description": "Endpoints of the VM packages and device classes (rule E-84, ADR-1085, owner decision of 2026-12-14): the class of a device a platform operator sets, and the public offers of class M6 (03-api.md sections 4.1 and 4.11).",
+  "rights": [
+    "anon",
+    "platform:operator"
+  ],
+  "auth": [
+    "anon",
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/public/vm-offers",
+      "rights": [
+        "anon"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/platform/devices/{device}/vm-class",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

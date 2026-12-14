@@ -13,8 +13,10 @@
 // - `ciFailed` / `runState`: whether a check is red and the state of a whole run (red as soon as one check is red,
 //   green only when every check passed - like the aggregated commit status `agent/ci`).
 //
-// The log of an ended check is the encrypted log named by `log` (its `ref` is the `job_id`); it is read and shown
-// as text only by `core/logs` and `ui/logs/LogView` (never HTML, at most one 256 KiB page in the DOM).
+// `log` of an ended check is its log reference: `{bytes, kept: "nowhere"}` since the hub stores no full log
+// (ADR-080 addendum of 2026-12-12), or the encrypted log of a check that ended before, named by `log` (its `ref`
+// the `job_id`), read and shown as text only by `core/logs` and `ui/logs/LogView` (never HTML, at most one 256 KiB
+// page in the DOM).
 import { parseTime } from '../encoding/time';
 import { isUuid7 } from '../encoding/ids';
 import {

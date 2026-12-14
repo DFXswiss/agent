@@ -2,8 +2,7 @@
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
 autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 2026-12-12 (stored operations carry
-no file contents); addendum 2026-12-14 (six archives nothing reads are dropped, owner's decision amending E-66);
-the deletion rule of 1 December is replaced by
+no file contents); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08); section 1 is sharpened by the owner's decision of 2026-12-12
 ([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
 **a checkpoint holds no workspace** - the hub stores no copies of code, git holds it
@@ -102,10 +101,8 @@ deleted, E-66).
   `AGENT_HUB_CONTEXT_KEEP` is **1** per task since part 2 (the owner's rule of 1 December: only what a
   continuation needs is kept, and it needs the newest checkpoint; part 1 kept 3 as a fallback).
   Since E-66 (section 7)
-  this is the number a reader sees: the object of an older checkpoint moves into the archive
-  `hub.context_object_removed`; "pruned" and "deleted" below mean this move.
-  Its chunks are deleted without a copy since the addendum of 2026-12-14 (until then they moved to
-  `hub.context_chunk_removed`).
+  this is the number a reader sees: the older checkpoints move into the archive `hub.context_object_removed` /
+  `hub.context_chunk_removed` instead of being deleted; "pruned" and "deleted" below mean this move.
   A newest checkpoint
   that does not restore takes the documented emergency path (`context_missing`, ADR-072 §7), as before when all three
   failed; the runner's local cache keeps the previous one on the device that took it.
@@ -132,9 +129,8 @@ deleted, E-66).
   the running hub, as its writer role, one object per transaction with a pause between batches, and printed the size of
   the database and of every table before and after.
   Since E-66 (section 7) its phases for checkpoints, receipts and
-  samples, its option for the closed days and the keep and closed-days fields of its settings are gone: the jobs moved
+  samples, its option for the closed days and the keep and closed-days fields of its settings are gone: the jobs move
   such rows into the archives, which frees no disk, so a one-time run would gain nothing.
-  Since the addendum of 2026-12-14 the jobs delete the chunks, receipts and samples themselves, without a copy.
   Only the phases `terminal`
   and `browser` (section 2) remain; its settings are the batch and the pause.
 - **Giving the space back.**
@@ -163,8 +159,9 @@ Since E-46 (#357) the guest records nothing, the runner forwards nothing and the
 (`kind_not_allowed`), so nothing new arrives.
 An earlier draft of this part kept a window while the session lived; E-46
 replaces it, and no job keeps deleting: the operator removes **every** stored `session.terminal` event, of live and
-ended sessions alike, with one run of `agent-hub storage-cleanup --phase terminal` after the deployment
+ended sessions alike, with one run of `agent-hub storage-cleanup --apply --class terminal` after the deployment
 (`agent_hub.storage.terminal`: session by session, then whatever has no session the hub knows).
+Note of 2026-12-14 (#1127): `--phase terminal` is the former name of that run; without `--apply` it now only counts.
 The run removes them through `hub.prune_terminal` (hub migration 0051), the only way out of the append-only event
 table: a `SECURITY DEFINER` function that deletes only `session.terminal` rows and adds count, XOR of the `scope_seq`
 and bytes of what it removed to `hub.event_pruned`.
@@ -187,10 +184,11 @@ the action (ADR-085).
 Since the owner's decision of that day (ADR-085 amendment: the hub stores no pictures) the
 runner writes the entry as text only, so no new picture arrives.
 `hub.prune_browser` (migration 0051) removes such
-events the same way and into the same account, and `agent-hub storage-cleanup --phase browser` runs it; no default run
-includes that phase and no job calls it.
+events the same way and into the same account, and `agent-hub storage-cleanup --apply --class browser-pictures` runs
+it; no default run includes that class and no job calls it.
+Note of 2026-12-14 (#1127): `--phase browser` is the former name of that run; without `--apply` it now only counts.
 The hub cannot tell a sealed entry with a picture from one without, so the
-phase removes every stored entry, the text record included.
+class removes every stored entry, the text record included.
 Done on production: on 2026-12-12 the phase removed all
 19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded.
 Still
@@ -262,7 +260,7 @@ changed.
 Its growth is one row per distinct read in five minutes, not per request.
 
 ### 6. Measured (part 2)
-Measured before E-66: since section 7 `test_measured_sizes` runs only the phase `terminal` and asserts that the
+Measured before E-66: since section 7 `test_measured_sizes` applies only the class `terminal` (formerly the phase `terminal`) and asserts that the
 checkpoints, receipts and samples stay as they are; the figures below are those of part 2.
 `test_measured_sizes` at 1/100 of the production hub of 1 December, sizes after `VACUUM FULL` before and after the
 cleanup of that time (closed days 1): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
@@ -283,8 +281,6 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
   `context_chunk`, `attachment_object`, `attachment_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup` or
   `request_nonce` is moved into its typed archive twin `hub.<table>_removed` (migration `20261210092541_removed_archives`).
   No API reads an archive.
-  Since the addendum of 2026-12-14 only `context_object_removed` and `attachment_object_removed` remain; the retention of
-  the other six tables deletes again (owner's decision, [E-66](../KONZEPT.md#e-66) amendment).
 - **Every other delete or overwrite is kept by a trigger.**
   `hub.keep_row()` copies the old row into the append-only
   table `hub.row_history` before a delete or update of a kept table loses it (migration `20261210092540_row_history`), also for
@@ -312,7 +308,6 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **No disk is freed.**
   `agent-hub storage-cleanup` keeps only the phases `terminal` and `browser`; `storage-reclaim`
   gives back only what those and `VACUUM` free.
-  Since the addendum of 2026-12-14 the retention of the six tables of class `deleted` frees their space again.
 
 **Growth.**
 Without deletion the database grows.
@@ -322,11 +317,8 @@ in 3 h 40 min on 30 November (about 0.8 GB/h at the checkpoint sizes of that day
 9.8 GB in 5200 chunks, `event` 6.4 GB, `outbox_receipt` 683 MB for 3.6 million rows of 7 days, `metric_sample` 484 MB
 for 1.15 million rows of 48 hours; quota readings every 15 minutes (`agent_hub/subscriptions/history.py`), device
 samples every 15 s ([08-monitoring.md](../spec/08-monitoring.md)).
-Expected growth per day of what was kept from 2026-12-08
-(rows a day = cadence × count; bytes = rows × the row size).
-Since the addendum of 2026-12-14 the entries for `outbox_receipt_removed`, `metric_sample_removed`,
-`metric_rollup_removed`, `request_nonce_removed` and the chunks of `context_chunk_removed` no longer apply: those
-archives are dropped and their rows deleted.
+Expected growth per day of what is now kept
+(rows a day = cadence × count; bytes = rows × the row size):
 
 - Table (what writes): `outbox_receipt_removed`
   - Rows per day: about 514 000
@@ -787,10 +779,22 @@ checkpoint carries (the transcript with its tool results and tool inputs, [ADR-0
    The two rules contradict each other for this content; this addendum
    does not decide between them and changes no code for it - the owner decides.
 
-## Addendum 2026-12-14: what nothing reads is deleted
+## Addendum 2026-12-14: what nothing reads is deleted (superseded the same day)
+
+**Superseded on 2026-12-14.**
+Later the same day the owner chose decision B, a narrower cleanup instead of the full drop of the six archives that this addendum describes (DFXswiss/agent#1133).
+The owner's words, verbatim: „der hub speichert alles was der hub bekommt, nicht was local passiert“ and „diese Dinge löschen“.
+The drop is not retired: migration `20261214104832_drop_unneeded_archives` is on develop and stays as merged, since a merged migration never changes.
+It drops the six archives with their rows wherever it runs; DEV and STG ran it and lost the archive rows of before.
+Migration `20261214151831_restore_archives` creates the six archives again with their AFTER DELETE triggers wherever they are missing, and changes nothing where they exist; from then on the retention of the six live tables moves its rows into them as before (section 7, E-66).
+The owner decided that production never runs the full drop (R2): `agent-hub migrate` records the drop without running it wherever the restore migration is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`, #1224), so the release needs no step by hand ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8).
+A release from a commit with #1133 but without #1224 would run the full drop, and about 49 GB of archive rows would be lost.
+An export file written while the drop stood has no archive rows and restores as it is.
+The narrower cleanup follows in its own pull request.
+The rest of this addendum describes the change as #1133 made it and the measurement it was based on; its code beyond the migration is reverted.
 
 The owner's decision of 2026-12-14 (about 10:10 UTC), verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
-It amends [E-66](../KONZEPT.md#e-66) (KONZEPT, amendment of 2026-12-14).
+It amended [E-66](../KONZEPT.md#e-66) ([KONZEPT, amendment of 2026-12-14](../KONZEPT.md#e-66), superseded the same day).
 
 **Measured** on the production hub on 2026-12-14 at 10:05 UTC (read-only): the backup disk (200 GiB) no longer holds a backup, and the owner decided not to enlarge it.
 Database `agent_hub` 110 GB: `hub.context_chunk_removed` 45 GB (27 488 rows), `hub.context_chunk` 28 GB (53 752 rows), `hub.event` 21 GB, `hub.audit` 9277 MB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB, `hub.outbox_receipt` 883 MB, `hub.outbox_receipt_removed` 781 MB, `hub.metric_rollup` 438 MB, `hub.metric_sample` 403 MB.

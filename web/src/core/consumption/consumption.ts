@@ -165,7 +165,8 @@ export interface TaskConsumption {
   readonly models: readonly ModelRow[];
   readonly sessions: readonly SessionRow[];
   readonly workvms: readonly WorkvmRow[];
-  /** Cores and MiB each work VM size reserves (the hub's table): a test run's size is shown with them. */
+  /** Cores and MiB each old work VM size reserves (the hub's table, history; empty from a hub that names none): a
+   *  test run of an old size is shown with them, one of the VM packages names its own cores. */
   readonly sizes: Sizes;
   readonly truncated: boolean;
 }
@@ -496,7 +497,8 @@ export function taskConsumption(body: unknown, task: string): TaskConsumption | 
   const models = rows(body.models, model);
   const sessions = rows(body.sessions, session);
   const workvms = rows(body.workvms, workvm);
-  const capacities = sizes(body.sizes);
+  // a hub of the VM packages may name no sizes: its records carry their cores themselves
+  const capacities = body.sizes === undefined ? {} : sizes(body.sizes);
   if (summary === null || measuredAt === undefined || models === null || sessions === null || workvms === null)
     return null;
   if (capacities === null) return null;
