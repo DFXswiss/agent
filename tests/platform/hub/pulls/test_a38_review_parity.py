@@ -92,6 +92,22 @@ def test_a_hostile_block_is_an_invalid_review_never_an_error(value: str) -> None
         hub.loads_strict('{"defects":' + value + "}")
 
 
+@pytest.mark.parametrize("value", ["[]", "{}", "1", "null", "true"])
+def test_a_schema_of_another_type_is_an_invalid_review_never_an_error(value: str) -> None:
+    """Review 1 of #1166 on e58e03bd: `"schema":[]` made `validate_declaration` raise `TypeError` (unhashable), which
+    left `read_comment` and stopped the reader. Any value of another type is an invalid review."""
+    body = next(
+        text
+        for text in (path.read_text(encoding="utf-8") for path in BODIES)
+        if (answer := hub.read_comment(text)) is not None and answer.result == "no_defect"
+    )
+    changed, count = re.subn(r'"schema"\s*:\s*"[^"]*"', lambda _: f'"schema":{value}', body, count=1)
+    assert count == 1
+    answer = hub.read_comment(changed)
+    assert answer is not None
+    assert answer.result == "invalid"
+
+
 def test_no_body_is_no_review() -> None:
     assert hub.read_comment(None) is None
     assert not hub.mixes_report_and_review(None)

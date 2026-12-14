@@ -457,10 +457,16 @@ def test_a_secondary_limit_ends_the_pass_and_keeps_the_queue(scene: Scene) -> No
     assert scene.operations()[count:] == ["reconcile", "reconcile", "pull", "pull"]
 
 
-def test_a_hostile_review_comment_does_not_stop_the_reader(scene: Scene) -> None:
-    """Review 2 of #1166 on 114ae85a: a comment whose review block holds an integer beyond Python's digit limit made
-    `write_pull` raise on every pass, so the pull requests behind it were never stored. It is an invalid review now."""
-    huge = re.sub(r'"defects"\s*:\s*\d+', '"defects":' + "1" * 5000, review(1), count=1)
+@pytest.mark.parametrize(
+    ("pattern", "replacement"),
+    [(r'"defects"\s*:\s*\d+', '"defects":' + "1" * 5000), (r'"schema"\s*:\s*"[^"]*"', '"schema":[]')],
+    ids=["integer-beyond-digit-limit", "schema-of-another-type"],
+)
+def test_a_hostile_review_comment_does_not_stop_the_reader(scene: Scene, pattern: str, replacement: str) -> None:
+    """Review 2 of #1166 on 114ae85a and Review 1 on e58e03bd: a comment whose review block holds an integer beyond
+    Python's digit limit, or a list as its schema, made `write_pull` raise on every pass, so the pull requests behind
+    it were never stored. It is an invalid review now."""
+    huge = re.sub(pattern, lambda _: replacement, review(1), count=1)
     assert huge != review(1)
     scene.github.repos[NAME].pulls[11].comments = [comment(102, huge)]
     scene.run()

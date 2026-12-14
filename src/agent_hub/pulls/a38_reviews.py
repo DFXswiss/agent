@@ -998,8 +998,9 @@ def read_comment(body: str | None) -> Review | None:
         if mixes_report_and_review(body) or declaration_reasons(body):
             return Review(run, head, "invalid", None)
         defects = int(payload["defects"])
-    except (ValueError, RecursionError):
-        # `ReviewError` is a `ValueError`. Anyone may comment on a core pull request: whatever the body holds, it is
-        # at most an invalid review.
+    except Exception:
+        # Anyone may comment on a core pull request: whatever the body holds (a number beyond the digit limit, a
+        # nesting beyond the recursion limit, a list where a string belongs, ...), it is at most an invalid review and
+        # never an error that stops the reader.
         return Review(run, None, "invalid", None)
     return Review(run, head, "defects" if defects > 0 else "no_defect", defects)
