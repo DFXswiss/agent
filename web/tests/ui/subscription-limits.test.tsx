@@ -360,9 +360,11 @@ describe('refusals and limits of a subscription', () => {
 
   it('speaks German', async () => {
     const t = await world();
-    t.client.on(LIMITS, () => page([limit(1), limit(4, { kind: 'refused_model', status: 'model_not_in_plan', model: 'model-x', end: { cause: 'version', at: null } }), limit(5, { end: { cause: 'other_version', at: null } })])); // prettier-ignore
+    t.client.on(LIMITS, () => page([limit(1), limit(4, { kind: 'refused_model', status: 'model_not_in_plan', model: 'model-x', end: { cause: 'version', at: null } }), limit(5, { end: { cause: 'other_version', at: null } }), limit(6, { end: { cause: 'until', at: iso(NOW - 6 * 60_000) } })])); // prettier-ignore
     open(t, '', 'de');
-    await waitFor(() => expect(rows()).toHaveLength(3));
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    // "die Sperre": its time is "ihre Zeit"
+    expect(within(rows()[3]!).getByTestId('sublimits.end')).toHaveTextContent(/^Beendet, als ihre Zeit ablief/);
     expect(within(rows()[2]!).getByTestId('sublimits.end')).toHaveTextContent(
       'Für eine andere Version des Eintrags gesetzt; sie gilt nicht',
     );
