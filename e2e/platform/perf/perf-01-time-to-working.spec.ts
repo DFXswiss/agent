@@ -4,7 +4,7 @@
 // numbers (20 + 10 runs) are taken by ACC-M1/PFM-01 with E2E_PERF_RUNS/E2E_PERF_SHORT_RUNS; the default is 5 runs per
 // series. Every run's start estimate is the warm-pool value (AUD-01 A-30, PFM-01).
 import { expect, test } from '../fixtures/test.ts';
-import { onboard, platformDevice, poolReady, poolSize, sendPrompt } from '../fixtures/platform.ts';
+import { onboard, openComposer, platformDevice, poolReady, poolSize, sendPrompt } from '../fixtures/platform.ts';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { evaluate, firstTaskInNewOrg, POOL_ESTIMATE_MS, PROMPT, RUNS, scenario, SHORT_RUNS } from './measure.ts';
 import { navTo } from '../fixtures/nav.ts';
@@ -53,6 +53,9 @@ test('@PERF-01 @R-3.10 @needs-vm warm pool: the first task of a new workgroup in
   const tasks: string[] = [];
   for (const wg of workgroups) {
     await poolReady(orchestrator, size);
+    // from the second run on the organization has a task: "New task" is closed until it is opened
+    await expect(page.getByTestId('home.new.toggle')).toBeVisible({ timeout: 30_000 });
+    await openComposer(page);
     await expect(page.getByTestId('home.wg').locator(`option[value="${wg}"]`)).toHaveCount(1, { timeout: 30_000 });
     await page.getByTestId('home.wg').selectOption(wg);
     tasks.push(await sendPrompt(page, PROMPT));

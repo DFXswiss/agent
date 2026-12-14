@@ -70,6 +70,13 @@ OPERATION_TYPES = frozenset(
         "web.request",
         "host.exec",
         "host.file",
+        "host.applescript",
+        "host.browser.navigate",
+        "host.browser.snapshot",
+        "host.browser.click",
+        "host.browser.type",
+        "host.browser.evaluate",
+        "host.browser.screenshot",
         "telegram.find",
         "telegram.send",
         # ADR-1049 section 8: only while the feature `milestones` is on (`agent_hub.operations.register`, H3)

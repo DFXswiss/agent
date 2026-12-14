@@ -13,6 +13,10 @@ export const LIST_IDS = [
   'audit',
   'tasks.list',
   'tasks.overview',
+  // the full list of one situation of the start page and of the task overview (ADR-796 C4), paged by the hub
+  'attention.list',
+  // the full list of the people with open main agents, the view "By person" of the start page (ADR-796 C4)
+  'home.people',
   'members',
   'members.invites',
   'devices',
@@ -62,6 +66,13 @@ export const LIST_IDS = [
   'subscriptions.shared',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period
+  'costs.people',
+  'costs.person.tasks',
+  'costs.tasks',
+  // the models of the token costs of the period, and of one person (ADR-1010)
+  'costs.models',
+  'costs.person.models',
   // every milestone of an organization (paged by the hub), and the pull requests, tasks and checklist items of one
   // milestone (at most 100, 100 and 50, ADR-1049 section 1)
   'milestones',

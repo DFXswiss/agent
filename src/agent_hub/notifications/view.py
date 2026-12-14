@@ -24,6 +24,7 @@ values and split nothing themselves.
 | `subscription.attention` | `<blocker>:<subscription>:<cause>` | `{blocker, subscription, cause}` |
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
 | `monitor.alert` | the event: `degraded`, `stale`, `wake_cap`, `cost_cap`, `recovered` | `{event}` (ADR-940) |
+| `host.waiting` | the host operation that waits for the owner's laptop | `{operation}` (ADR-904 stage S4b) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
@@ -228,6 +229,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "subscription.attention": _subscription,
     "skills.failed": _skills,
     "monitor.alert": _monitor,
+    "host.waiting": _id("operation"),
     **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }
 
@@ -274,7 +276,9 @@ def _task_or_org(org: str, task: str | None) -> Detail:
     return {"kind": "org", "org": org} if task is None else {"kind": "task", "org": org, "task": task}
 
 
-TASK_KINDS = frozenset({"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device", "monitor.alert"})
+TASK_KINDS = frozenset(
+    {"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device", "monitor.alert", "host.waiting"}
+)
 """Kinds that open their task (the org's home without one)."""
 ORG_PAGES = {
     "support.people": "workgroups",

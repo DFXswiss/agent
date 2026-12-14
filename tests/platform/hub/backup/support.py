@@ -791,6 +791,13 @@ class Estate:
                 (self.session, self.session, str(self.session)),
             ),
             (
+                # the computed costs of the session per UTC hour (ADR-1010 section 4)
+                "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
+                " value_micro_usd) SELECT to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 3600) * 3600), id,"
+                " task_id, org_id, wg_id, 'tokens', 'claude-opus-5-5', 100, 5000 FROM hub.session WHERE id = %s",
+                (now, self.session),
+            ),
+            (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
                 " VALUES (%s, 'five_hour', 42.5, %s, %s, %s)",
                 (writer.id, now + timedelta(hours=5), now, device.id),
@@ -937,6 +944,12 @@ class Estate:
                 "INSERT INTO hub.telegram_bot_use (id, credential_id, owner_id, bot_id, state, refused, blocked,"
                 " state_at, device_id, claimed) VALUES (%s, %s, %s, 123456789, 'ok', 2, 1, %s, %s, true)",
                 (new_id(), self.bot, writer.id, now, device.id),
+            ),
+            # the writer's model-access record sealed only to the central executor (ADR-1027): ciphertext only
+            (
+                "INSERT INTO hub.central_credential (id, owner_id, kind, version, header_text, ct, sig, recipients,"
+                " created_at, updated_at) VALUES (%s, %s, 'openai_api_key', 1, '{}', %s, %s, %s, %s, %s)",
+                (new_id(), writer.id, secrets.token_bytes(40), secrets.token_bytes(64), [device.id], now, now),
             ),
             # a browser of the writer that gets push notifications (ADR-456)
             (
@@ -1110,6 +1123,19 @@ class Estate:
             (
                 "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (wg, writer.id, now),
+            ),
+            (
+                # the workgroup's default combination and the task's own (ADR-1027); the task may hold its row
+                # already when it was created while the feature was on
+                "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind,"
+                " model_id, set_by, set_at) VALUES (%s, %s, 'codex-app-server', 'openai', 'api_key', NULL, %s, %s)"
+                " ON CONFLICT (wg_id) DO NOTHING",
+                (wg, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+                " VALUES (%s, 'claude-code', 'claude', 'subscription', %s) ON CONFLICT (task_id) DO NOTHING",
+                (self.task, now),
             ),
             (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",

@@ -81,19 +81,38 @@ const VIEWS: Readonly<Record<string, string>> = {
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
   VaultItem: 'src/ui/settings/sections/vault/VaultView.tsx',
+  // ADR-1027: the default agent of a workgroup, only in its settings
+  AgentDefaultSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  // ADR-1027: the agent a task is pinned to and what is missing while it cannot run, only in the head of the task
+  // page (its model is the tab "Details", `TaskModel`; the chat's status line names the failure by its title only)
+  TaskCombination: 'src/ui/screens/task/TaskScreen.tsx',
+  // ADR-1027: the model access records of the families openai and google, only on the page "Model access"
+  ModelAccess: 'src/ui/settings/sections/credentials/index.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
   TaskTable: {
-    modules: ['src/ui/screens/tasks/OverviewScreen.tsx', 'src/ui/screens/tasks/TaskListScreen.tsx'],
-    reason: 'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`)',
+    modules: [
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+      'src/ui/screens/tasks/TaskListScreen.tsx',
+      'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    ],
+    reason:
+      'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
+      'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
+      'beginning of the list, not a second form of it)',
   },
   AttentionGroup: {
-    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
+    modules: [
+      'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+      'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    ],
     reason:
       'Home lists open tasks by situation (HOT-53); "All tasks" offers the situation filter and, in board mode, the ' +
-      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
+      'first ten entries of the list its sub-page shows in full (ADR-796)',
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -132,6 +151,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   Chart: {
     modules: [
+      // the course of the cost monitoring (ADR-1010)
+      'src/ui/screens/costs/parts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
@@ -143,6 +164,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
   OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
+  ResponsiveTable: { modules: [], reason: 'the bounded table of a landing page that never scrolls sideways (ADR-796)' },
   ActionGroup: { modules: [], reason: 'the actions of a row, the destructive ones apart (ADR-796)' },
   ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
@@ -228,6 +250,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
       'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
   },
+  // the sentence of what is missing for an agent combination (ADR-1027 section 6)
+  CombinationUnavailable: {
+    modules: ['src/ui/combination/TaskCombination.tsx', 'src/ui/composer/Composer.tsx'],
+    reason:
+      'a building block of one sentence per missing part, for two different facts: the refusal of a send in the ' +
+      "composer (no task exists yet) and the card of an existing task's waiting or failed session in the head of its " +
+      'page - the chat names that failure by its title only',
+  },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {
     modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
@@ -260,6 +290,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the way back of its sub-pages while the subscriptions are read
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the cost monitoring: subscription quotas are shares of a flat fee, not costs (ADR-1010 section 2)
+    'src/ui/screens/costs/CostsScreen.tsx',
   ],
   // the full list of the people of "Who used how much" (ADR-796): from its landing page and from the people above the
   // bars of a workspace (ADR-896 section 8)
@@ -290,14 +322,21 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
-  '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
+  '/o/:org/billing': [
+    'src/ui/shell/header/billing.tsx',
+    'src/ui/subscriptions/UsageOverview.tsx',
+    // the cost monitoring links an admin to the market prices of the span in the section "Credit and usage", their one
+    // place with its sources (ADR-1010, ADR-477 section 7)
+    'src/ui/screens/costs/parts.tsx',
+  ],
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
-  '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
+  '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
@@ -336,6 +375,15 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // the cost monitoring (ADR-1010): every person, one person's tasks, every task of the period
+  '/o/:org/costs/people': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPeopleScreen.tsx' },
+  '/o/:org/costs/people/:user': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPersonScreen.tsx' },
+  '/o/:org/costs/tasks': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsTasksScreen.tsx' },
+  '/o/:org/costs/models': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsModelsScreen.tsx' },
+  '/o/:org/costs/people/:user/models': {
+    landing: '/o/:org/costs',
+    module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
+  },
   '/platform/fleet/all': {
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
@@ -344,6 +392,27 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
+  // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
+  '/o/:org/situation': {
+    landing: '/o/:org',
+    // every task of one situation of the start page: the attention list with its window, searched and ordered
+    module: 'src/ui/screens/home/HomeScreen.tsx',
+  },
+  '/o/:org/people': {
+    landing: '/o/:org',
+    // every person with open main agents: the rows of the start page's view "By person", searched and ordered
+    module: 'src/ui/screens/home/people/PeopleScreen.tsx',
+  },
+  '/o/:org/tasks/all': {
+    landing: '/o/:org/tasks',
+    // every task of the readable workgroups: list, table and board, the saved views and every filter (ADR-108)
+    module: 'src/ui/screens/tasks/OverviewScreen.tsx',
+  },
+  '/o/:org/w/:wg/all': {
+    landing: '/o/:org/w/:wg',
+    // every task of one workgroup with its filters
+    module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {

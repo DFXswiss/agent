@@ -219,6 +219,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "orchestrator_unavailable",
                         "subscription_duplicate_account",
                         "conflict",
+                        "combination_fixed",
+                        "combination_unavailable",
                     ],
                 }
             ],
@@ -260,6 +262,30 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [{"type": "string", "enum": ["first", "correction"]}],
         },
         "required": ["day", "chf_per_usd_e8", "source", "kind"],
+    },
+    "central_credential.put": {
+        "properties": {
+            "kind": [
+                {
+                    "type": "string",
+                    "enum": ["openai_api_key", "openai_subscription", "google_api_key", "google_subscription"],
+                }
+            ],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+        },
+        "required": ["kind", "version"],
+    },
+    "central_credential.remove": {
+        "properties": {
+            "kind": [
+                {
+                    "type": "string",
+                    "enum": ["openai_api_key", "openai_subscription", "google_api_key", "google_subscription"],
+                }
+            ],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+        },
+        "required": ["kind", "version"],
     },
     "central_secret.put": {
         "properties": {
@@ -515,6 +541,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "model.check",
+                        "model.login",
                     ],
                 }
             ],
@@ -538,6 +566,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "model.check",
+                        "model.login",
                     ],
                 }
             ],
@@ -561,6 +591,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "model.check",
+                        "model.login",
                     ],
                 }
             ],
@@ -584,6 +616,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "model.check",
+                        "model.login",
                     ],
                 }
             ],
@@ -607,6 +641,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "model.check",
+                        "model.login",
                     ],
                 }
             ],
@@ -754,7 +790,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "attempt": [{"type": "integer", "minimum": 1, "maximum": 4}],
-            "type": [{"type": "string", "enum": ["host.exec", "host.file"]}],
+            "type": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "host.exec",
+                        "host.file",
+                        "host.applescript",
+                        "host.browser.navigate",
+                        "host.browser.snapshot",
+                        "host.browser.click",
+                        "host.browser.type",
+                        "host.browser.evaluate",
+                        "host.browser.screenshot",
+                    ],
+                }
+            ],
             "outcome": [
                 {
                     "type": "string",
@@ -781,6 +832,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "outdated",
                         "params_lost",
+                        "no_browser",
                     ],
                 }
             ],
@@ -1385,6 +1437,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1450,6 +1503,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1515,6 +1569,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1580,6 +1635,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1645,6 +1701,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1710,6 +1767,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1775,6 +1833,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1840,6 +1899,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -1905,6 +1965,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "timeout",
                         "model_not_allowed",
+                        "combination_unavailable",
                         "tree_mismatch",
                         "no_changes",
                         "workvm_unavailable",
@@ -2074,6 +2135,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "orchestrator_unavailable",
                         "subscription_duplicate_account",
                         "conflict",
+                        "combination_fixed",
+                        "combination_unavailable",
                     ],
                 }
             ],
@@ -2239,7 +2302,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "pr.conflict": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["detected", "told", "started"]}],
+            "event": [{"type": "string", "enum": ["detected", "told", "started", "untold"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "unsealed",
+                        "no_session",
+                        "unplaced",
+                        "device_away",
+                        "session_ended",
+                        "unreported",
+                        "untold",
+                        "unread",
+                        "pending",
+                        "unopened",
+                        "owner_gone",
+                        "no_owner",
+                        "identity",
+                        "not_connected",
+                        "repo_not_allowed",
+                        "quota",
+                        "github",
+                        "failed",
+                        "handed",
+                        "waiting",
+                        "in_turn",
+                        "keeper",
+                    ],
+                }
+            ],
         },
         "required": ["epoch", "event"],
     },
@@ -2306,6 +2398,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
+    "read.device.model_credential": {"properties": {}, "required": []},
     "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.personal_rules": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
@@ -2340,6 +2433,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
+    "read.me.model_credentials": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.pr_involvement": {"properties": {}, "required": []},
@@ -2367,6 +2461,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.audit.verify": {"properties": {}, "required": []},
     "read.org.billing": {"properties": {}, "required": []},
     "read.org.catch_up": {"properties": {}, "required": []},
+    "read.org.costs": {"properties": {}, "required": []},
+    "read.org.costs.person": {"properties": {}, "required": []},
     "read.org.devices": {"properties": {}, "required": []},
     "read.org.invites": {"properties": {}, "required": []},
     "read.org": {"properties": {}, "required": []},
@@ -2898,6 +2994,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "access_order_missing",
                         "context_overflow",
                         "model_outdated",
+                        "combination_unavailable",
                     ],
                 }
             ],
@@ -3024,6 +3121,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "access_order_missing",
                         "context_overflow",
                         "model_outdated",
+                        "combination_unavailable",
                     ],
                 }
             ],
@@ -3076,6 +3174,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "access_order_missing",
                         "context_overflow",
                         "model_outdated",
+                        "combination_unavailable",
                     ],
                 }
             ],
@@ -3817,6 +3916,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "workflow.unarchive": {
         "properties": {"version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["version"],
+    },
+    "workgroup.agent_default": {
+        "properties": {
+            "agent_program": [{"type": "string", "enum": ["claude-code", "codex-app-server", "antigravity-cli"]}],
+            "provider_family": [{"type": "string", "enum": ["claude", "openrouter", "openai", "google"]}],
+            "access_kind": [{"type": "string", "enum": ["subscription", "api_key", "platform"]}],
+            "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
+        },
+        "required": ["agent_program", "provider_family", "access_kind", "model_id"],
     },
     "workgroup.auto_merge": {
         "properties": {

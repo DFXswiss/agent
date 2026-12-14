@@ -55,6 +55,7 @@ SPEC_CREDENTIAL_KINDS = (
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
+    " model.check model.login"  # ADR-1027: offered only to a central executor
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -141,6 +142,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         # step P2: a device hands a pending renewal to a central executor, which confirms it; sections 3a and 5: a
         # central executor's grants of the model relay and its central secrets
         "ADR-538",
+        "ADR-1027",  # a central executor reads and writes the model-access records sealed only to it
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
         "ADR-1035",  # the reader of the repository overview: its entries and its reports
         "ADR-940",  # the report of a monitor's run and of a delivered wake

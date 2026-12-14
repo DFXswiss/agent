@@ -33,6 +33,22 @@
         "local": true
       }
     },
+    "cost_monitoring": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "multi_agent": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "milestones": {
       "environments": {
         "dev": true,

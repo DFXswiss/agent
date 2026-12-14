@@ -8,6 +8,9 @@ hub, not the runner, sets the binding, with its decision of the session's model 
 family (also for a child session that takes its parent's binding); the runner's walk and its
 `subagents.controller.inherited` are gone. The runner reads a bound session with its bound model, keeps the hub's
 binding with the session and keeps the checks of §5.
+Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §1 - the
+further provider families `openai` and `google`, each with the access kinds `subscription` and `api_key`, separated
+exactly like `claude` and `openrouter`.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -39,6 +42,14 @@ every prompt. The chain in the code (develop at 861a62dd):
 1. **The families.** `claude`: the access kinds `subscription` and `api_key` (the owner's own, the operator's pool and
    the shared subscriptions, reported as `subscription`); `openrouter`: `platform`. The packaged catalog allows
    disjoint models for them; a model belongs to the family whose kinds allow it.
+
+   *Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): two
+   further families, `openai` (the agent program Codex, `codex-app-server`) and `google` (the Antigravity CLI `agy`,
+   `antigravity-cli`, model Gemini 4 Neon), each with the access kinds `subscription` (the owner's ChatGPT plan login,
+   the owner's Google AI Pro/Ultra login) and `api_key` (the owner's OpenAI or Gemini API key). They are separated
+   exactly like `claude` and `openrouter`: disjoint models, the binding of §2 to §4, `model_not_allowed` of §5. A task
+   is pinned at creation to its program, family and access kind (ADR-1027 §6), so a session's family is known before
+   its first resolution; the fallback settings do not apply to these families.*
 2. **The binding.** The first resolution of a session binds it to the family of the access it chose and to the model
    it chose (none: the family's default, Claude Code's own model): `runner.session.bound_family`/`bound_model_id`
    (runner migration `0078_session_model_binding`). The hub binds the session from its first transition that reports a

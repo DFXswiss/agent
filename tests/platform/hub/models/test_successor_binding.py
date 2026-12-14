@@ -8,6 +8,7 @@ is free."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -43,11 +44,26 @@ def _working_on_dfx(keys: Keys, desk: Desk) -> tuple[str, str]:
     """A task whose main session works on the org device, bound to DFX access and `PRO` by its first order; then the
     owner prefers nothing any more, so a session without a binding takes the free subscription."""
     _settings(keys, "platform", PRO)
-    task, session = desk.started()
+    with _on_dfx_by_default(keys):
+        task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     assert _bound(keys, session) == (OPENROUTER, PRO)
     _settings(keys)
     return task, session
+
+
+@contextmanager
+def _on_dfx_by_default(keys: Keys) -> Iterator[None]:
+    """While the feature `multi_agent` is on a new task keeps its workgroup's default combination (ADR-1027): the
+    tasks created inside take DFX access by default, those after it the workgroup's derived default again."""
+    upsert = (
+        "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, model_id,"
+        " set_by, set_at) VALUES (%s, %s, 'claude-code', %s, %s, NULL, NULL, now()) ON CONFLICT (wg_id) DO UPDATE"
+        " SET provider_family = EXCLUDED.provider_family, access_kind = EXCLUDED.access_kind"
+    )
+    keys.execute(upsert, keys.bill.scene.wg, keys.org, "openrouter", "platform")
+    yield
+    keys.execute(upsert, keys.bill.scene.wg, keys.org, "claude", "subscription")
 
 
 def _order(keys: Keys, session: str) -> tuple[Any, ...]:
@@ -128,7 +144,8 @@ def test_the_next_session_after_a_cut_move_takes_the_binding_over(keys: Keys, mo
     desk, _pooled = _scene(keys)
     moves.room = _further_device(keys, desk, ROOM)
     _settings(keys, "platform", PRO)
-    task, session, prompt = _cut_scene(moves)
+    with _on_dfx_by_default(keys):
+        task, session, prompt = _cut_scene(moves)
     assert _bound(keys, session) == (OPENROUTER, PRO)
     _settings(keys)
     desk.offline(keys.issuer)  # the platform device is away: the further org device is the only one with room

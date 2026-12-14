@@ -61,7 +61,11 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
     " mode_needs"
     # ADR-455 section 4 (contracts/changes/TICKETS.md): the same link of two tasks under another ID
-    " conflict",
+    " conflict"
+    # ADR-1027 (contracts/changes/ADR-1027.md): a model outside the combination a task is pinned to
+    " combination_fixed"
+    # ADR-1027 section 8: a combination of another program named while the switch `multi_agent` is off
+    " combination_unavailable",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -83,7 +87,9 @@ SPEC_OPERATION_ERRORS = (
     "unknown_type params_invalid repo_not_allowed repo_not_accessible branch_protected branch_exists non_fast_forward"
     " path_invalid secret_detected size_exceeded github_not_connected not_found limit_exceeded budget_exceeded"
     " credit_exhausted"  # 12-billing.md section 6 (contracts/changes/KOR-31.md)
-    " rights_denied hub_unreachable upstream_error timeout model_not_allowed tree_mismatch no_changes"
+    " rights_denied hub_unreachable upstream_error timeout model_not_allowed"
+    " combination_unavailable"  # ADR-1027 section 13: a subagent of a task pinned to a further program
+    " tree_mismatch no_changes"
     " workvm_unavailable"  # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
     " identity_forbidden identity_unavailable"  # ADR-078 (contracts/changes/KOR-47.md)
     " conflict_markers conflicts_unresolved merge_outdated merge_pending merge_unsupported"
@@ -127,6 +133,8 @@ SPEC_SESSION_FAILURES = (
     # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md): a start queued on a device without
     # `task.model` ended by the hub when the task's model was chosen
     " model_outdated"
+    # ADR-1027 (contracts/changes/ADR-1027.md): the task's pinned combination cannot run, nothing falls back
+    " combination_unavailable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -260,6 +268,9 @@ ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
 # step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
 ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
+# ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
+# stored or hidden
+ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
 ADR538_P3_AUDIT = (
     "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
 )
@@ -365,7 +376,8 @@ SPEC_ATTENTION = {
         " limit_reached"  # ADR-088
         " vm_set_aside"  # HOT-34
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
-        " skills_unavailable",  # ADR-433 section 5
+        " skills_unavailable"  # ADR-433 section 5
+        " conflict_untold",  # ADR-608 amendment of 2026-12-12
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -524,6 +536,8 @@ MILESTONES_AUDIT = (
 """ADR-1049 section 6 (contracts/changes/MILESTONES.md): every change of a milestone and every transition the hub
 recorded; the reads come from INDEX.json."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
+# ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
+ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""

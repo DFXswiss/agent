@@ -224,6 +224,169 @@ that lists the row, or the question the row names); **no** – not possible, wit
   against a command the owner let run. Decisions 5 and 13 are enforced at the hub: with a standing permission, a
   compromised hub together with a platform device that holds the workgroup key could inject commands; the laptop's
   confirmation per operation is the gate that stops that.
+- **Built in stage S4b (2026-12-12): AppleScript, Chrome, the waiting notice and the switch.** On S4a's path - the
+  same hub decision (rule E-76, decisions 5 and 13), class `run`, sealed answer and content-free audit `host.use` -
+  the bridge answers `host.applescript` (a script run with `osascript` from its standard input in the owner's home,
+  the result of `host.exec`; the question shows the whole script, line by line after a mark, every invisible character
+  and every line's end written out, a line ending at every line terminator of the language - for JavaScript also a
+  lone carriage return, U+2028 and U+2029 -, so no code hides behind a line comment) and `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` (the platform
+  browser's tool shape: the page after each action with a snapshot of `[ref=e12]` lines; `ok: false` with `error` for
+  a failed action). The standing permission gets the categories `applescript` and `browser`; there is still no
+  keychain or hardware-key category, and a script that names the keychain, the Security framework, the password manager
+  or a hardware security key, or a credential tool or store of `host.exec`'s list, is refused before the question
+  (decisions 6 and 4, best effort: a script can build a name at run time - the question shows it whole). The bridge
+  reaches only a developer protocol the owner opened on the laptop's loopback (Chrome's own switch
+  "Allow remote debugging for this browser instance", whose port it reads from `DevToolsActivePort`, or a Chrome the
+  owner started with `--remote-debugging-port` and named to the bridge), never another address, and works in a tab of
+  its own - a window of its own opened in the background, never brought to the front, which counts as shown and
+  focused while an operation's session lasts (focus emulation: a windowed Chrome delivers no input to a page it holds
+  hidden, a background tab or a page once frozen; Review 1 pass 17 of #1044 at 8dea77d, defect P), and a click or an
+  Enter whose input did not reach the page all the same is refused, never answered `ok`; a switch off ends a browser
+  operation within a fraction of a second, also while a call waits for the
+  browser, and an operation ended by off or by its time closes that tab, so nothing it started in the page keeps
+  running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`, `Network`, `ServiceWorker`, `Browser`
+  and `Emulation` domains (`Emulation` only for the focus emulation of its tab, `Network` only for the remote address and address space of a response, to notice a WebSocket and
+  to follow the tab's requests and navigations, `IO` only for the body of the tab's documents, `Browser` only to cancel
+  a download of the tab), never a cookie or password store, and a snapshot never shows a password field's value; while
+  an operation runs the browser hands every one of its requests to the bridge at its start, and one of a frame that is
+  not the tab's - the owner's other tabs and new pages - goes on untouched and unkept, without a lookup of its name, as
+  soon as the bridge reads it; the bridge never stops reading while an operation runs - it waits by reading, and resolves
+  the names of its tab's requests in threads of its own, at most 2 s each (a name not resolved by then fails its
+  request), and finds this computer's own addresses before it pauses anything (at most 10 s; not found by then, or the
+  lookup ended with an exception, the operation's result says `this computer's own addresses could not be found:` and
+  why, the next operation looks again, and while they were never found every address counts as this computer; Review
+  1 passes 21 and 22) - so the owner's tabs are not held by the bridge's lookups or waits: in a headless and a windowed
+  Chromium, during a `type` with `submit`, a `navigate` to a page with four names whose lookups take 3 s each and a
+  first operation whose lookup of the own addresses takes 3 s, an owner's page opened during the operation asked its
+  site within about 0.03 s of the same page opened just before with nothing paused (measured on the test machine:
+  0.018-0.045 s against 0.015-0.025 s; 0.9 s and 11.9 s at 3ffb8b6, 2.6 s at 0cb6abb; the figures depend on the
+  machine), and an owner's page already open paused 0.061 s at most at a 50 ms beat (its responses alike) (Review 2 of #1044 at a349734, defect 1, at d08ad41, defect 2, and at 3ffb8b6,
+  defects 1 and 2). The tab never reaches this computer - the browser's own developer endpoint, whose origin
+  could read every cookie and tab, or the owner's local services: a `navigate` to an address of this computer
+  (loopback, unspecified, link-local, its own addresses) or to the endpoint's port is refused, and while an operation
+  runs every request of the tab is paused and failed when it goes to the endpoint's port, to such an address or to a
+  name that resolves to one (also a redirect, a `location` set by `evaluate` or a `fetch`); every response of the tab is
+  paused as well, and one whose name the browser resolved otherwise than the system is failed before the page gets it -
+  when the browser reports the loopback as its address space, or a local network while every address the system
+  resolved for its host is public, such as this computer's own address in its network (Review 2 of #1044 at aab3c99,
+  defect 3); behind a proxy the browser reports the space as unknown and connects to the proxy, so this check does not
+  apply there (Review 2 at a349734, defect 4) -, and any other response that arrives from this computer all the same
+  ends the operation (behind a proxy that is the proxy's address, so a proxy on this computer ends every operation; a
+  response from an own address that is public itself, or of a host the system resolved to a private address, is caught
+  only so, after the browser received it); both close the tab, and such a request may have reached the service once.
+  The tab opens no WebSocket at all (defect 2): the protocol names no address a WebSocket connected to and it is paused
+  by no check, so every document of the tab and its frames gets, before its own script, a script whose replacements
+  the page can neither redefine nor remove but may assign over (writable, so a page's own assignment in strict mode
+  works; its replacement can only call the bridge's, Review 2 at a349734, defect 5) that makes `WebSocket`,
+  `WebSocketStream` and `WebTransport` throw, every document is fulfilled with the policy `connect-src http: https:
+  data: blob:`, under which the browser refuses a WebSocket before it connects (frames without a response of their own
+  inherit it), and a WebSocket that appears all the same ends the operation and closes the tab - a page that needs a
+  WebSocket cannot be driven in the bridge's tab. No request outlives its page (defect 1): the same script rejects a
+  `fetch` whose request is `keepalive`, makes `navigator.sendBeacon` send nothing and `fetchLater` throw, and makes
+  `window.open` and `document.open(url, name, features)` open nothing and answer `null` and
+  `documentPictureInPicture.requestWindow` reject (Review 2 at a349734, defect 2, and Review 1 pass 17 at 8dea77d:
+  a window's own `fetch`, called by the tab's script, is attributed by the browser to the tab's frame); a beacon, a
+  hyperlink's `ping` or a policy's report that comes all the same, a prefetch and a request of the type `Other` (the
+  page's icon among them, which the browser neither cancels with the page nor reports as ended, and a
+  `<link rel=preload as=fetch>`) are failed at their request (an `<audio src>` sent no request in headless Chromium
+  160); the endpoints of the browser's own reports (`NEL`, `Report-To`, `Reporting-Endpoints`) are dropped from every
+  response, a document's and a subresource's (defect 6); a frame the browser starts in a process of its own without
+  waiting for the bridge (a sandboxed `srcdoc` frame) runs before its own checks and the script stand - its requests
+  are seen through the browser's own session and every one of them is failed (every request of the tab's frames that
+  session sees without the frame's own session having paused it first, unless the frame was attached waiting for the
+  bridge once: such a frame that moved back into the tab's process - a cross-site frame navigating to the tab's
+  site - is paused by the browser's session only, and its requests and
+  responses are judged there with every check; Review 2 at d08ad41, defect 2), so such a frame shows but reaches
+  nothing (defect 1), and so are the requests the browser attributes to a window the tab opened, which gets the script
+  and is closed; and the end of an operation waits until every `fetch` the bridge let through was answered or ended,
+  also one of a window or frame gone meanwhile (an image, a script, an `XMLHttpRequest` or another subresource ends
+  with its document; Chromium reports nothing of a request cancelled with its page), else it closes the tab but keeps
+  its address and what the session saw, so the next operation opens the page again in a new tab under every check
+  (defect 3: a page with a late `fetch` or a long poll keeps working); the residual: a request kept alive from a
+  document the script did not reach - such as a window opened by a document without it - that is still open when the
+  tab is closed is no longer watched once the bridge let go, and a redirect of it is then followed without the bridge's
+  checks. `navigate` and the end of an operation wait only for the load of the tab's own page, never a frame's (Review
+  2 at aab3c99, defect 4). A tab found at such an address is closed before
+  the next operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). Nothing of a page
+  outlives
+  an operation - a frozen page would wake when the owner shows the tab, outside every check (Review 1 pass 9 of #1044,
+  defect I): the end of an operation settles the tab - every further document request of it and its frames is failed,
+  its peer connections and media streams are closed, the address of its page is kept in the bridge's memory and the
+  tab is sent to the bridge's empty page (no script, the same worker policy), frozen and its loading stopped, and the
+  bridge waits until every navigation it let through was answered under its checks or ended, else it closes the tab
+  (Review 2 of #1044, defect 1) and keeps its address and what the session saw (only off and an operation stopped by
+  its time forget them; Review 2 at a349734, defect 3); the next operation that is no `navigate` opens the kept address again under every
+  check (the owner's question names that address) and takes its snapshot again, and a `click` or `type` goes on only
+  when the whole page is the one the session saw - the same snapshot text, neither snapshot cut, the same fingerprint
+  of the whole page (SHA-256 of its markup and every form control's value and checked state) and the target's element
+  with the fingerprint seen behind that ref (or, for a selector, one of the seen ones) - else it is refused and its
+  answer carries the reopened page (Review 1 passes 10 to 12, defects J, K and L); every click waits until the target's
+  position holds still (two reads 100 ms apart agree, at most 1.5 s, else refused), requires the element at its middle
+  to be the target or inside it, and right before the press - with the pointer on it - reads again the target's middle,
+  the element there and, after a reopen, the whole page's fingerprint: a moved point, another element (an overlay, a
+  layer that appears on hover) or a changed page refuse it; the press itself is guarded - an event of it that reaches
+  another element is stopped and the click refused (Review 1 passes 12 and 13, defect N), and a press that reached no
+  element of the page at all is refused as well, as is a `type` with `submit` whose Enter did not reach the page
+  (defect P) or arrived, undefended, in a text-like `<input>` (text, search, tel, url, email, password, date, month,
+  week, time, datetime-local, number) whose form an Enter sends - a submit button, or its only such field - and the
+  form was not sent, each with its own text; an Enter in a `<textarea>` or a contenteditable element adds a line and,
+  delivered, is `ok` (Review 1 pass 18 at 07e8a55, defect Q), and so is an Enter the page took over itself - its
+  `keydown` or `keypress` prevented, or the click the Enter makes on the form's submit button prevented or stopped -,
+  while a form the browser does not send (a required field empty, an invalid value, a disabled submit button) is still
+  refused (Review 2 at d08ad41, defect 1); the bridge's reads, refs and
+  fingerprints run in a world of its own, out of reach of the page's script - the cost: what a page held only in
+  itself (text typed but not sent, the scroll position, a page that answered a form) is gone between operations, a
+  form of several fields is filled and sent in one `evaluate` (or by a `type` that also sends it), and a page that
+  changes with every load (a varying order, a token of each load) is refused more often and clicked through
+  `evaluate`; the residual: behaviour that depends on nothing in the page's markup or form state (a listener that
+  chooses at random or by the server's time) can differ between the load the session saw and the reopened one; the
+  sign-ins stay; no camera, microphone or screen capture starts
+  in the tab (every document gets a permissions policy denying them, defect 2), and the page takes nothing of the
+  owner's screen or keys - the same policy denies fullscreen, a picture-in-picture window, a keyboard lock and a
+  pointer lock (the document's own policy is dropped, and a frame's `allow` cannot grant more than its parent), and the
+  script rejects `requestFullscreen`, a pointer lock, a video's picture-in-picture window and `navigator.keyboard.lock`
+  (`webkitRequestFullscreen` does nothing; Review 2 at d08ad41, defect 3); the tab saves no file - an attachment
+  or a document the browser would not show is failed at its response, any other download of the tab cancelled as it
+  begins (defect 3); the tab opens no window
+  that runs: while an operation runs every new page of the browser is attached paused before its first request, and
+  one the tab or its frames opened (`target=_blank`, also with `noopener`, a form; `window.open` answers `null`) is
+  closed right there,
+  while every other new page - the owner's - runs on untouched; a popup left from earlier is closed before and after
+  each operation; the tab starts no worker at all - every document it loads gets the policy
+  `worker-src 'none'`, so the browser refuses dedicated, shared and service workers before they run, frames in
+  processes of their own are attached before they run and get the same checks (one the browser starts without waiting,
+  a sandboxed `srcdoc` frame, gets every request failed), a service worker registration that
+  appears during an operation for an origin the tab, its frames or a popup loaded is unregistered after it as a
+  backstop, the tab's requests bypass the site's existing service workers, and the bridge never closes a worker of the
+  owner; a document is read in bounded parts and one larger than 8 MiB is failed before it runs, and a connection to
+  the browser lost during an operation (also by a message past the bridge's 32 MiB bound) fails closed - the bridge
+  connects again at once and closes its tab and popups before anything else; `host off` and the
+  bridge's start and end close the tab and its popups,
+  `evaluate` runs without a user gesture, and the connections to the endpoint never use a proxy (Review 1 of #1044 at
+  c68142f and its passes 2 to 9, Review 2 at 2eb6f0d, aab3c99 and a349734). The script of `host.applescript`, the expression of `evaluate`, the typed text and
+  the page's snapshot, value and picture reach the hub's events only as size and SHA-256 (the stored forms of the owner
+  decision of 2026-12-12). Residual, accepted with this section: the tab has the owner's
+  sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
+  reads (cookies without `HttpOnly`, field values); the confirmation per operation is the gate; a
+  site that needs a worker does not work in the bridge's tab; a service worker registration of the owner's that
+  appears in another tab during an operation for a site the tab loaded is unregistered as well (the site registers it
+  again on its next visit); after a lost connection, a document or popup the browser let go of may start in the moment
+  until the bridge has connected again and closed it; the closing of peer connections is best effort (a page could
+  reach an unwrapped constructor through a fresh frame of its own; capture is denied by the policy all the same), and a
+  site's own permissions policy is replaced by the bridge's in its tab; a download of the owner's is never touched,
+  and a page that is a PDF or another type the browser does not render does not open in the bridge's tab; and
+  the owner's own addresses are found best effort (the names of the computer and its outgoing addresses). A session
+  that waits
+  with `wait_seconds` makes the hub notify the owner - the notification `host.waiting` of the task, in the app and as a
+  push notification (variant `laptop`), naming only the operation, and not again for the same task while an earlier
+  one is unread; the hub, not the laptop, sends it, from the admission that starts the wait. The four writes of the bridge (`PUT /v1/me/host`, the poll, the answer and the
+  release) admit only the owner's personal agent tool: the agent a platform session holds (a hosted orchestrator or
+  hosted session, `hub.agent.session_id`) is refused (`personal_agent_only`), so no session can switch the bridge on
+  again, release it or answer in place of the laptop. Deviation: the menu bar switch is not built - this repository has
+  no macOS app build (the agent tool is a Python package), so a menu bar app would be an unsigned, untested binary
+  outside every gate; its job, switching at once, is `agent-platform host off` and `host on`, which a launcher's menu
+  entry can call. Contracts: `contracts/changes/ADR-904.md` (stage S4b); hub migration
+  `20261212145433_host_bridge_apps`.
 
 ### 5. Who can read what
 
