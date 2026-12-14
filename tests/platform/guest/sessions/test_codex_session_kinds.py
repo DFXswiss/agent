@@ -131,10 +131,12 @@ def test_a_subagent_with_a_rights_profile_runs_and_its_thread_is_its_conversatio
 ) -> None:
     launcher = started(manager, context, depth=1, parent_session_id=PARENT, profile=REVIEW)
     enabled = config_of(manager)["mcp_servers"]["platform"]["enabled_tools"]
-    assert "workvm_exec" not in enabled and "request_operation" in enabled  # the profile's tools only
+    assert "workvm_exec" not in enabled  # the profile's tools only
+    assert "request_operation" in enabled
     assert "orchestrator" not in config_of(manager)["mcp_servers"]
     session = context.state.session(SESSION)
-    assert session is not None and session.claude_session_id == THREAD
+    assert session is not None
+    assert session.claude_session_id == THREAD
     # the states name the thread as the first program's name its conversation
     idle = [body for body in records(context, "session.state") if body["state"] == "idle"]
     assert idle[-1]["claude_session_id"] == THREAD
@@ -154,11 +156,13 @@ def test_a_thread_that_is_no_uuid_is_not_recorded(manager: sessions.SessionManag
     manager._codex_thread(SESSION, "thread-1")
     manager._codex_thread(SESSION, None)
     session = context.state.session(SESSION)
-    assert session is not None and session.claude_session_id is None
+    assert session is not None
+    assert session.claude_session_id is None
     manager._codex_thread(SESSION, THREAD)
     manager._codex_thread(SESSION, THREAD)  # the same again changes nothing
     session = context.state.session(SESSION)
-    assert session is not None and session.claude_session_id == THREAD
+    assert session is not None
+    assert session.claude_session_id == THREAD
 
 
 def test_a_resume_continues_the_thread_and_the_first_prompt_carries_the_notice(

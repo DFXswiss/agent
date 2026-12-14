@@ -117,13 +117,15 @@ def test_a_profile_narrows_and_never_widens() -> None:
     every = list(codex_runtime.enabled_tools(None))
     assert every == list(settings.MCP_TOOLS)
     development = codex_runtime.enabled_tools(PROFILES[1])
-    assert "workvm_exec" in development and "browser_click" in development and "dfx_debug" in development
+    assert {"workvm_exec", "browser_click", "dfx_debug"} <= set(development)
     review = codex_runtime.enabled_tools(PROFILES[2])
     assert not any(tool.startswith(("workvm_", "browser_")) or tool == "dfx_debug" for tool in review)
     assert "request_operation" in review
     orchestrator = codex_runtime.enabled_tools(PROFILES[4])
-    assert "browser_navigate" in orchestrator and "browser_click" not in orchestrator  # no browser.input
-    assert "get_task" in orchestrator and "get_usage" not in orchestrator  # only its reads and lookups
+    assert "browser_navigate" in orchestrator
+    assert "browser_click" not in orchestrator  # no browser.input
+    assert "get_task" in orchestrator
+    assert "get_usage" not in orchestrator  # only its reads and lookups
     assert set(orchestrator) < set(every)
 
 

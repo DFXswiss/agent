@@ -79,8 +79,9 @@ def test_the_first_and_the_second_program_run_every_session_kind(
     second program pass the guest's start check like the first program's (the next check of the second program is the
     golden's attestation of its runtime, `device_runtime`)."""
     assert cause in {"subagents", "profile", "restore"}
-    assert sessions.further_limit({**started(program), **change}) is None
-    assert sessions.FULL_PROGRAMS == {"claude-code", "codex-app-server"}
+    body = {**request(), "agent_program": program} if program == "claude-code" else started(program)
+    assert sessions.further_limit({**body, **change}) is None
+    assert {"claude-code", "codex-app-server"} == sessions.FULL_PROGRAMS
     if program == "codex-app-server":
         with pytest.raises(sessions.SessionError) as refused:
             manager._further_check({**started(program), **change}, "codex")

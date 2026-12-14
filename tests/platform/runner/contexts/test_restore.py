@@ -227,6 +227,22 @@ def _stored(object_id: str, session: str, *, ts: str = TS, created: Any = None, 
     )
 
 
+def test_a_checkpoint_of_the_second_program_goes_only_into_a_session_of_it() -> None:
+    """ADR-1027, the owner's decision of 2026-12-14: only into a session of the same program (the request's
+    `agent_program`), without the first program's version rule; never a checkpoint of the first program into it."""
+    context = archive_format.parse_context(json.dumps(context_json()).encode())
+    second = replace(context, agent_kind="codex-app-server", max_version=(9, 9, 9))
+    assert compatible(second, "2.1.330", "codex-app-server")
+    assert compatible(second, None, "codex-app-server")
+    assert not compatible(second, "9.9.9")
+    assert not compatible(second, None, "claude-code")
+    assert not compatible(context, "9.9.9", "codex-app-server")
+    assert compatible(context, "9.9.9", "claude-code")
+    assert restore_module._program({"agent_program": "codex-app-server"}) == "codex-app-server"
+    assert restore_module._program({}) is None
+    assert restore_module._program({"agent_program": 3}) is None
+
+
 def test_choosing_and_parsing_the_checkpoint() -> None:
     """Review no. 10: the order of the hub - the session first (own, source, then by its creation), then UUIDv7."""
     early, late = parse_time_of("2026-11-20T00:00:00.000Z"), parse_time_of("2026-11-22T00:00:00.000Z")
@@ -268,15 +284,6 @@ def test_choosing_and_parsing_the_checkpoint() -> None:
     assert compatible(newer_transcript, "unknown")
     other = archive_format.parse_context(json.dumps(context_json(agent_kind="other")).encode())
     assert not compatible(other, None)
-    # the second agent program (ADR-1027, the owner's decision of 2026-12-14): only into a session of the same
-    # program, without the first program's version rule; never a checkpoint of the first program into it
-    second = replace(context, agent_kind="codex-app-server", max_version=(9, 9, 9))
-    assert compatible(second, "2.1.330", "codex-app-server")
-    assert compatible(second, None, "codex-app-server")
-    assert not compatible(second, "9.9.9")
-    assert not compatible(second, None, "claude-code")
-    assert not compatible(context, "9.9.9", "codex-app-server")
-    assert compatible(context, "9.9.9", "claude-code")
     restored = Restored(object_id="o", context=context, manifest={"ts": TS})
     assert "on a VM of another device" in restored_line(restored, where="other_device", stale=False)
     assert "on another VM of this device" in restored_line(restored, where="other_vm", stale=False)

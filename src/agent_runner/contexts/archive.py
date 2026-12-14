@@ -367,6 +367,7 @@ def transcript_version(
     digest: Any,
     kinds: set[str] | None = None,
     ended: list[bool] | None = None,
+    *,
     facts: LineFacts = _line_facts,
 ) -> tuple[int, ...] | None:
     """The highest version the lines of one transcript file name (see the module docstring); the content goes into
@@ -495,7 +496,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
                     _Tee(digest, spoken) if own else digest,
                     kinds if own else None,
                     ended if own else None,
-                    facts,
+                    facts=facts,
                 )
                 if version is not None and (highest is None or version > highest):
                     highest = version

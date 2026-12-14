@@ -41,6 +41,7 @@ from collections.abc import Callable, Generator, Iterable
 from agent_guest import codex_runtime, contexts, fscrypt, sessions
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
+from agent_guest.driver import AGENT_KIND
 from agent_guest.files import FilesError
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 
@@ -95,7 +96,7 @@ def export_context(context: ControlContext, request: Request) -> Response:
             transcript_max=request.data["transcript_max_bytes"],
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
             trees=None if "trees" not in request.data else contexts.trees_of(request.data["trees"]),
-            agent_kind=contexts.CODEX_KIND if codex else contexts.AGENT_KIND,
+            agent_kind=contexts.CODEX_KIND if codex else AGENT_KIND,
         )
     except FilesError as error:
         if error.code == "state_conflict":

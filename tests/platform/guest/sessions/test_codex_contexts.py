@@ -257,7 +257,7 @@ def test_a_working_session_is_exported_at_once_and_an_idle_one_waits_for_the_ans
         contexts.settle(fd, session, "", clock, found)  # the last record is an answer: at once
         assert now[0] == 0.0
         with (base / unit.CODEX_STATE_DIR / ROLLOUT).open("ab") as rollout:
-            rollout.write(line(call()))
+            rollout.write(b"\n" + line(call()))  # ends the cut line, then a complete call
         contexts.settle(fd, session, "", clock, found)  # a call after it: waits until the bound
         assert now[0] >= contexts.SETTLE_MAX_SECONDS
     finally:
@@ -338,7 +338,7 @@ def test_a_restore_refuses_a_link_where_it_needs_a_dated_directory(tmp_path: Pat
     outside.mkdir()
     os.symlink(outside, base / unit.CODEX_STATE_DIR / "sessions")
     found = contexts.Staged(str(staging), {"agent_kind": "codex-app-server", "cwd": str(base / "work")})
-    with pytest.raises(OSError):
+    with pytest.raises(NotADirectoryError):
         contexts.restore(found, str(base), recorder([]))
     assert list(outside.iterdir()) == []  # nothing was moved through the link
 

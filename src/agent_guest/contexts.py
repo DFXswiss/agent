@@ -529,9 +529,7 @@ class Settle:
     sleep: Callable[[float], None] = time.sleep
 
 
-def settle(
-    base: int, session: Session, slug: str, clock: Settle, conversation: Conversation | None = None
-) -> None:
+def settle(base: int, session: Session, slug: str, clock: Settle, conversation: Conversation | None = None) -> None:
     """Wait until the conversation file is quiet (see the module docstring); raises ``state_conflict`` when it then
     holds no complete turn. ``conversation``: the program's file and rules, the first program's by default."""
     found = conversation or claude_conversation(session, slug)

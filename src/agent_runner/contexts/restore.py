@@ -482,6 +482,12 @@ def choose(candidates: list[Candidate]) -> Candidate | None:
     return best
 
 
+def _program(request: dict[str, Any]) -> str | None:
+    """The agent program a start request names (`agent_program`, left out for the first program: None)."""
+    program = request.get("agent_program")
+    return program if isinstance(program, str) else None
+
+
 def compatible(context: archive.Context, target_version: str | None, program: str | None = None) -> bool:
     """The version rule (spike KOR-33, decisions/KOR-33.md): the agent kind of the restoring session's program
     (`program`, the request's `agent_program`; absent: the first program) - a checkpoint is never restored into a
@@ -588,8 +594,7 @@ class Restorer:
             return None
         env = self.env
         self.deadline = env.clock() + env.wait_s
-        program = request.get("agent_program")
-        self.program = program if isinstance(program, str) else None
+        self.program = _program(request)
         entry = listed(env.sessions, session.id)
         try:
             ref = parse_ref(None if entry is None else entry.get("context"))

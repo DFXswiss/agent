@@ -162,16 +162,16 @@ def config_text(
     The platform's tools come from the guest's MCP server ``platform`` exactly as Claude Code gets them
     (``images/mcp.json``): the same streamable HTTP endpoint, the session token as bearer (``bearer_token_env_var``:
     the program reads it from the unit's environment, it is never in this file) and the same allow-list narrowed by
-    the session's rights ``profile`` as Claude Code's ``--disallowedTools`` (``enabled_tools``: ``enabled_tools(profile)``,
-    without a profile ``sandbox.settings.MCP_TOOLS``, the managed settings' ``mcp__platform__*`` rules), approved
-    without asking like Claude Code's allow rules (``default_tools_approval_mode`` ``approve``). ``required``: the
-    program does not start without them. ``orchestrator``: the session is the claimed main orchestrator of this VM
-    (``orchestrator.launch_configs``, also a hosted orchestrator's main session): the second server ``orchestrator``
-    with its two tools (``settings.ORCHESTRATOR_TOOLS``), as ``images/mcp-orchestrator.json`` gives it to Claude Code.
-    The program's own subagents, its command execution and its sandbox stay off whatever the profile
-    (``DISABLED_FEATURES``; a subagent of the platform is only ``subagent.request``). Web search, updates and the
-    features of ``DISABLED_FEATURES`` are off; no
-    ``AGENTS.md`` of the workspace is read as instructions (``project_doc_max_bytes`` 0: ADR-045's protected
+    the session's rights ``profile`` as Claude Code's ``--disallowedTools`` (``enabled_tools``:
+    ``enabled_tools(profile)``, without a profile ``sandbox.settings.MCP_TOOLS``, the managed settings'
+    ``mcp__platform__*`` rules), approved without asking like Claude Code's allow rules
+    (``default_tools_approval_mode`` ``approve``). ``required``: the program does not start without them.
+    ``orchestrator``: the session is the claimed main orchestrator of this VM (``orchestrator.launch_configs``, also a
+    hosted orchestrator's main session): the second server ``orchestrator`` with its two tools
+    (``settings.ORCHESTRATOR_TOOLS``), as ``images/mcp-orchestrator.json`` gives it to Claude Code. The program's own
+    subagents, its command execution and its sandbox stay off whatever the profile (``DISABLED_FEATURES``; a subagent
+    of the platform is only ``subagent.request``). Web search, updates and the features of ``DISABLED_FEATURES`` are
+    off; no ``AGENTS.md`` of the workspace is read as instructions (``project_doc_max_bytes`` 0: ADR-045's protected
     instruction file, which the program's own edits could otherwise write; the session's harness reaches it as its
     developer instructions); no project is trusted, so a workspace's own ``.codex/config.toml`` is never loaded. The
     program's bundled skills and its skills block in every turn are off (``[skills]``, ATK-07; ADR-1027 amendment of

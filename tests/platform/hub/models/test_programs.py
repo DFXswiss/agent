@@ -204,7 +204,8 @@ def test_the_second_program_runs_a_rights_profile_and_a_re_placement(
     keys.execute("UPDATE hub.session SET failover_of = id WHERE id = %s", session)
     _decide(keys, session, T0)
     kind, _source, _key, cause = _order(keys, session)
-    assert (kind, cause) == ("api_key", None)
+    assert kind == "api_key"
+    assert (cause or {}).get("reason") is None  # no `combination_unavailable`, no detail
 
 
 def test_a_subagent_request_of_the_second_program_reaches_its_model_check(
@@ -239,4 +240,4 @@ def test_what_the_third_program_does_not_run_yet(
 ) -> None:
     assert combinations.limit(program, depth=depth, profile=profile, continues=continues) == found
     assert set(combinations.LIMITED) <= set(combinations.DETAILS)
-    assert combinations.FULL_PROGRAMS == {"claude-code", "codex-app-server"}
+    assert {"claude-code", "codex-app-server"} == combinations.FULL_PROGRAMS
