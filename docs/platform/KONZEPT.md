@@ -1396,8 +1396,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll (der Tab seit 2026-12-12 im Rahmen der Seite und an der neuesten Zeile
   geöffnet, Vollbild auf Wunsch, [E-43](#e-43), Pull Request #1014); vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
-  `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
-  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
+  `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --apply
+  --class terminal` (aus #329, HOT-37 Teil 2; seit #1127 misst `--phase terminal` allein nur); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
   [ADR-308](adr/308-local-agent-desktop-launcher.md); entfernt nach [E-51](#e-51)); die Prüfung gegen Rückfall ist
   `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
 - **Klarstellung (2026-12-04):** Verboten sind nur das Aufzeichnen und das Speichern von Bildschirm-, Terminal- oder
@@ -1409,8 +1409,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   REVIEW.md („Text only (E-46)“) hatte die Regel auf
   „records, transmits or stores“ ausgeweitet und folgt wieder diesem Wortlaut.
 - **Verhältnis zu [E-66](#e-66) (2026-12-08):** Das Löschen gespeicherter Aufzeichnungen durch den Hub
-  (`session.terminal`, `browser.action` – auf Produktion am 2026-12-12 ausgeführt –, `agent-hub storage-cleanup --phase
-  terminal` und `browser`) und das
+  (`session.terminal`, `browser.action` – auf Produktion am 2026-12-12 mit der damaligen Phase `browser` ausgeführt –,
+  heute `agent-hub storage-cleanup --apply --class terminal` und `--apply --class browser-pictures`) und das
   Verwerfen von Live-Bildern und abgewiesenen Terminal-Ereignissen ist unter E-66 eine erfasste Ausnahme, bis der
   Auftraggeber zwischen E-46 und E-66 entscheidet ([Offene Abweichungen](#d-offen)); bis dahin gilt E-46 hier
   unverändert, und es bleibt kein ungeklärter Widerspruch.
@@ -4071,7 +4071,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     das Bild einer Prüfung für Menschen eines Logins in der ungeloggten Tabelle `hub.request_picture` (Migration `20261212144627_request_pictures`, [ADR-100](adr/100-parallel-subscription-logins.md) Nachtrag vom 2026-12-12):
     der Hub reicht nur das neueste je Anfrage weiter und löscht es mit der nächsten Antwort nach seinem `verify`, mit dem Ende der Anfrage, mit dem Ausmustern ihres Geräts und nach ihrem Ablauf (`agent_hub.requests.store`:
     `drop_picture`, `drop_ended_pictures`, `fail_device`, `add_response`) – ein Bild, das der Hub nach dem Entscheid des Auftraggebers vom 2026-12-12 nicht speichern darf, keine informative Information; offener Punkt für den Auftraggeber;
-    abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --phase terminal` und `browser`; die Phase `browser` hat am 2026-12-12 auf dem Produktions-Hub alle 19 155 gespeicherten `browser.action`-Ereignisse, 1,13 GB, entfernt;
+    abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --apply --class terminal` und `--apply --class browser-pictures`, ohne `--apply` nur gemessen;
+    die damalige Phase `browser` hat am 2026-12-12 auf dem Produktions-Hub alle 19 155 gespeicherten `browser.action`-Ereignisse, 1,13 GB, entfernt;
     für DEV und STG ist kein Lauf festgehalten). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`;
     neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`);
     der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports);

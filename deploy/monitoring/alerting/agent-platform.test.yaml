@@ -651,6 +651,23 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
+  # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
+  # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_database_bytes{server="hub-host"}'
+        values: '0+600000x6100'
+      - series: 'agent_hub_database_bytes{server="healthy-hub"}'
+        values: '0+100000x6100'
+    alert_rule_test:
+      - eval_time: 1499m
+        alertname: agent-hub-database-growth
+        exp_alerts: []
+      - eval_time: 1500m
+        alertname: agent-hub-database-growth
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+
   # Hub data volume (ADR-111 addendum 2026-12-07): 85 % used fires the warning at minute 10 and never the critical;
   # 95 % fires the critical at minute 5 and the warning at minute 10; a healthy hub (40 %) fires neither.
   - interval: 15s

@@ -159,8 +159,9 @@ Since E-46 (#357) the guest records nothing, the runner forwards nothing and the
 (`kind_not_allowed`), so nothing new arrives.
 An earlier draft of this part kept a window while the session lived; E-46
 replaces it, and no job keeps deleting: the operator removes **every** stored `session.terminal` event, of live and
-ended sessions alike, with one run of `agent-hub storage-cleanup --phase terminal` after the deployment
+ended sessions alike, with one run of `agent-hub storage-cleanup --apply --class terminal` after the deployment
 (`agent_hub.storage.terminal`: session by session, then whatever has no session the hub knows).
+Note of 2026-12-14 (#1127): `--phase terminal` is the former name of that run; without `--apply` it now only counts.
 The run removes them through `hub.prune_terminal` (hub migration 0051), the only way out of the append-only event
 table: a `SECURITY DEFINER` function that deletes only `session.terminal` rows and adds count, XOR of the `scope_seq`
 and bytes of what it removed to `hub.event_pruned`.
@@ -183,10 +184,11 @@ the action (ADR-085).
 Since the owner's decision of that day (ADR-085 amendment: the hub stores no pictures) the
 runner writes the entry as text only, so no new picture arrives.
 `hub.prune_browser` (migration 0051) removes such
-events the same way and into the same account, and `agent-hub storage-cleanup --phase browser` runs it; no default run
-includes that phase and no job calls it.
+events the same way and into the same account, and `agent-hub storage-cleanup --apply --class browser-pictures` runs
+it; no default run includes that class and no job calls it.
+Note of 2026-12-14 (#1127): `--phase browser` is the former name of that run; without `--apply` it now only counts.
 The hub cannot tell a sealed entry with a picture from one without, so the
-phase removes every stored entry, the text record included.
+class removes every stored entry, the text record included.
 Done on production: on 2026-12-12 the phase removed all
 19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded.
 Still
@@ -258,7 +260,7 @@ changed.
 Its growth is one row per distinct read in five minutes, not per request.
 
 ### 6. Measured (part 2)
-Measured before E-66: since section 7 `test_measured_sizes` runs only the phase `terminal` and asserts that the
+Measured before E-66: since section 7 `test_measured_sizes` applies only the class `terminal` (formerly the phase `terminal`) and asserts that the
 checkpoints, receipts and samples stay as they are; the figures below are those of part 2.
 `test_measured_sizes` at 1/100 of the production hub of 1 December, sizes after `VACUUM FULL` before and after the
 cleanup of that time (closed days 1): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
