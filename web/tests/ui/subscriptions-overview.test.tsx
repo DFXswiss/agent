@@ -345,9 +345,12 @@ describe('My subscriptions: the landing page', () => {
       sub(id(8), { verdict: 'unverifiable' }),
     ];
     const parts = subs.slice(1).map((found) => part(String(found.key), null, 'unmeasured'));
+    // the hub names Night as asking its owner (a verified record whose need names a blocker); not Auto, which the
+    // platform renews, nor the record it does not verify
     t.client.on(SUMMARY, () =>
-      answer(
+      asked(
         NOW,
+        [id(3)],
         variant(NOW, subs, {
           sections: [
             section('workspace', parts, { counted: 6, usable: 0 }),

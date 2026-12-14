@@ -414,9 +414,30 @@ SOURCES = ("record", "operator", "shared")
 """The order of the hub's rows by source (`subscription_rows`)."""
 
 
-def assert_hub_order(answer: Json) -> None:
+def requested(answer: Json, needs: dict[str, Json]) -> list[str]:
+    """The keys the hub names in `owner_requests` beside the rows of `answer` (`owner_keys` over `Row.asks`): every own
+    record it verifies whose need of the list (`needs`) names a blocker and every token file that cannot be read, in the
+    order of `subscriptions[]` (the same in both variants); never a shared one."""
+    return [
+        row["key"]
+        for row in answer["general"]["subscriptions"]
+        if (
+            row["source"] == "record"
+            and row["verdict"] == "verified"
+            and needs.get(row["key"], {}).get("blocker") is not None
+        )
+        or (row["source"] == "operator" and not row["entry"]["readable"])
+    ]
+
+
+def assert_hub_order(answer: Json, needs: dict[str, Json] | None = None) -> None:
     """What the hub's order allows in both variants: the rows by source (`SOURCES`), the token files by label; every
-    section's parts and every list of `held` keep the order of the rows (`held_of` walks them)."""
+    section's parts and every list of `held` keep the order of the rows (`held_of` walks them). With the needs of the
+    list (`needs`, every test but the robustness ones) also `owner_requests`: exactly the keys `requested` gives, in the
+    order of the rows, and their number."""
+    if needs is not None:
+        keys = requested(answer, needs)
+        assert answer["owner_requests"] == {"count": len(keys), "subscriptions": keys}
     for variant in (answer["general"], answer["fable"]):
         rows = variant["subscriptions"]
         order = [row["key"] for row in rows]
@@ -435,9 +456,13 @@ def beside(hub: HubFake, account: User, answer: Json) -> None:
     `operator` with a granted organization (`operator`), so the summary may list token files; every own record the
     summary counts as measured has a reading in the list (the primary record's under its owner) with the use the
     summary's figure shows; every row of source `shared` is a row of `shared`, usable through the pool, with the state
-    of its summary item (not usable without a release: `usable` false, `release` null)."""
+    of its summary item (not usable without a release: `usable` false, `release` null). The summary's
+    `owner_requests` is the hub's from the same rows and the needs of the list (`requested`), so the pair is one the hub
+    can send; call it once the needs are set."""
     operator(hub, account)
     found = state_of(hub)
+    keys = requested(answer, found.needs)
+    answer["owner_requests"] = {"count": len(keys), "subscriptions": keys}
     found.shared = []
     for item in answer["general"]["subscriptions"]:
         if item["measured_at"] is None:
@@ -493,10 +518,13 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             {"reason": "blocked", "count": 5, "subscriptions": blocked},
             {"reason": "unknown_release", "count": 1, "subscriptions": [FILE]},
         ]
-    assert_hub_order(answer)
     assert [row["key"] for row in answer["general"]["subscriptions"]][-3:] == ["operator:seat-b", FILE, other]
     state_of(hub).summary = answer
     beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
+    # the hub names seat-a and the primary one as asking their owner - not Zeta (renewing), the token files (readable)
+    # or the shared one
+    assert_hub_order(answer, needs)
+    assert answer["owner_requests"]["subscriptions"] == [NAMED, PRIMARY]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     entries = {item["id"]: item for item in listed["subscriptions"]}
@@ -527,6 +555,7 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
         " seat-b, shared-0000b0b0), 1 not usable without a known end (seat-c)"
     )
     assert "not recovering" not in found["lines"][1]
+    assert found["lines"][-1] == "Action needed: 2 (seat-a, own sessions)"
     code, found = tool.run("subscriptions", "history", "--preview")
     assert code == 0, found
     assert [line["held"] for line in found["preview"]["lines"]] == [shown, []]
@@ -573,9 +602,12 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
         lines = answer[name]["preview"]["lines"]
         lines[0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
-    assert_hub_order(answer)
     state_of(hub).summary = answer
     beside(hub, account, answer)
+    # the hub names the ones whose need names a blocker - never the renewing one
+    assert_hub_order(answer, needs)
+    asking = [records["check_needed"], records["login_needed"], PRIMARY]
+    assert answer["owner_requests"]["subscriptions"] == asking
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}
@@ -596,6 +628,7 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
             for part in item["subscriptions"]
         ]
         assert {part["id"]: part.get("next") for part in parts} == expected, argv
+        assert found["lines"][-1] == "Action needed: 3 (C, L, own sessions)"
 
 
 def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login(
@@ -635,10 +668,10 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
         lines = answer[name]["preview"]["lines"]
         lines[0]["held"] = [{"reason": "blocked", "count": 2, "subscriptions": [PRIMARY, other]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
-    answer["owner_requests"] = {"count": len(asking), "subscriptions": asking}
-    assert_hub_order(answer)
     state_of(hub).summary = answer
     beside(hub, account, answer)
+    assert_hub_order(answer, needs)
+    assert answer["owner_requests"] == {"count": len(asking), "subscriptions": asking}
     names = {records["L"]: "L", records["C"]: "C", PRIMARY: "own sessions"}
     shown = [
         {
@@ -658,10 +691,6 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     assert listed["summary"][-1] == line
-    # the hub's count as it is, never counted by the tool
-    answer["owner_requests"] = {"count": 0, "subscriptions": []}
-    code, found = tool.run("subscriptions", "summary")
-    assert (found["owner_requests"], found["lines"][-1]) == ({"count": 0, "subscriptions": []}, "Action needed: 0")
     # an older hub sends none: no `owner_requests` and no line of it
     del answer["owner_requests"]
     code, found = tool.run("subscriptions", "summary")
