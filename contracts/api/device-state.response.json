@@ -1522,6 +1522,50 @@
           "minItems": 0,
           "maxItems": 10000
         },
+        "ci_retry": {
+          "type": "object",
+          "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "const": 1
+            },
+            "attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "description": "runs of one check at most, the first included"
+            },
+            "backoff_s": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600
+              },
+              "minItems": 1,
+              "maxItems": 9
+            },
+            "reasons": {
+              "type": "array",
+              "description": "the closed codes of an infrastructure fault after which a check runs again; never the end of a check's own command (failed, timed_out)",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "api",
+            "attempts",
+            "backoff_s",
+            "reasons"
+          ],
+          "additionalProperties": false
+        },
         "central": {
           "type": "object",
           "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15c); platform_head (api 2, step P2) - for a central executor, the seq of the hub's stored platform-log head, up to which it verifies its copy before it refuses a handed renewal. Always sent by a hub of this release, absent from older hubs",
