@@ -352,6 +352,7 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
 4. Sessions that worked when the power went are `suspended` (reason `device_restart`, daemon log
    `runner.session vm_stopped session_id=… state=suspended reason=device_restart`).
    Once their VM runs again the guest reports them `failed` with `agent_exited`; the hub starts a turn the stop cut off again by itself, and the next prompt of a task whose turn had ended, or a conflict notice of its pull request, starts a new main session restored from the task's newest checkpoint, while the task waits like an idle task.
+   A due run of the task's monitor starts one as well (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
    No other wake-up starts such a session yet (ADR-076, addendum of 2026-12-14, lists the open kinds).
    Nothing to do by hand.
 5. `agent-runner status`: the outbox backlog falls to 0 within a minute of the hub connection.

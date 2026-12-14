@@ -26,8 +26,10 @@ session interrupted because its device failed (ADR-087 section 2) ⇒ `schedulin
 follow-up prompt creates a new main session, so a failed main session is never "retry pending") - except a main
 session that only rests (`MainSession.rests`, addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after its
 turn had ended and nothing of it is open, so the task is `idle` like after any ended turn and its next prompt, or a
-conflict notice of the pull request watch (`agent_hub.contexts.watch`), starts the new main session; no other
-wake-up starts one yet (the addendum lists the open kinds).
+conflict notice of the pull request watch (`agent_hub.contexts.watch`), starts the new main session.
+A due run of the task's monitor starts one as well (`agent_hub.monitorops.placement`, ADR-940 section 3), unless a
+person stopped the session or the monitor itself had started it; no other wake-up starts one yet (the addendum lists
+the open kinds).
 """
 
 from __future__ import annotations

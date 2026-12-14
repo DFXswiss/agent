@@ -277,6 +277,8 @@ An open question of the resting session shows by rule 3a of section 10 and stays
 The session row keeps `failed` and its reason: the hub does not rewrite what a device reported (E-66), and the runner passes the guest's report on unchanged (E-76, ADR-820).
 A prompt to such a task starts a new main session restored from the newest context checkpoint, as after every ended main session (ADR-072).
 A conflict notice of the pull request watch starts one as well (`agent_hub.contexts.watch`, ADR-608).
+A due run of the task's monitor starts one as well while the mode `monitor` is on (`agent_hub.monitorops.placement`, job `monitor.sweep`, ADR-940 section 3).
+The monitor starts none after a person's stop sent to the session, and none when the resting session is one the monitor itself started (no loop); its monitor then goes `stale` and its owner is told, as ADR-940 says.
 A stop sent to a session that had already failed moves nothing: the task stays `idle` and its next prompt still starts a new main session.
 Its audit row `session.control` makes the pull request watch read the session as stopped by a person (`agent_hub.sessions.failover.held`), so a conflict notice then waits for a person instead of starting one.
 A live session is told of new things by three ping kinds (`agent_guest.pings.KINDS`); for a resting task each goes as follows:
@@ -285,7 +287,7 @@ A live session is told of new things by three ping kinds (`agent_guest.pings.KIN
 - `operation.finished`: an operation that was final before the rest was answered in the turn, and its result is in the restored conversation; one that was not keeps the task `failed` (above).
 - `whiteboard.entry`: it never wakes an idle session, a live one sees it with its next prompt; for a resting task an entry is not handed over, neither one pinged before the failure nor one written later (the hub pings no failed session), and the next session sees it only when it reads the whiteboard.
 
-No other wake-up starts a session for a resting task yet; these kinds are open:
+No wake-up other than the prompt, the conflict notice and the monitor's run starts a session for a resting task yet; these kinds are open:
 
 - the continuation of a turn a model error ended (`agent_runner.model.retry`): the task stays `failed`, and whether ADR-371 repeats such a turn needs a decision;
 - the continuation after a credit pause (`agent_runner.billing.pause`): it belongs to a session `suspended` with `credit_exhausted`, which never rests by this rule;
