@@ -148,6 +148,9 @@ def test_refusals_and_answers_outside_the_contract(tool: Tool, hub: HubFake, acc
         {**view(None), "booking": 1},
         {**view(None), "booking": {"state": "active"}},
         {**view(None), "booking": booking(holders=1)},
+        # the form before MAC-BOOKING-HOLDERS-CAP (no flag) and a flag that is no boolean
+        {**view(None), "booking": {key: value for key, value in booking().items() if key != "holders_truncated"}},
+        {**view(None), "booking": booking(holders_truncated="false")},
         {**view(None), "agents": 1},
     ):
 
@@ -156,6 +159,34 @@ def test_refusals_and_answers_outside_the_contract(tool: Tool, hub: HubFake, acc
 
         hub.hooks[("GET", path)] = served
         assert tool.run("wg", "mac-booking", "--wg", wg)[1]["reason"] == "response_invalid", answer
+
+
+def test_an_older_tool_writes_before_it_refuses_the_answer(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An agent tool from before MAC-BOOKING-HOLDERS-CAP (its key set without `holders_truncated`) checks the answer
+    after the hub carried out the write: `--book` and `--end` reach the hub and still end in `response_invalid`
+    (contracts/changes/MAC-BOOKING-HOLDERS-CAP.md); `--assign` sends nothing after the read it refuses."""
+    monkeypatch.setattr(mac, "BOOKING_KEYS", mac.BOOKING_KEYS - {"holders_truncated"})
+    wg = default_wg(hub, account)
+    path = f"/v1/workgroups/{wg}/mac-booking"
+    agent, held = uuid7(), booking()
+    sent: list[str] = []
+
+    def answer(method: str, served: Any) -> Any:
+        def hook(body: Any, request: Any) -> tuple[int, Any]:
+            sent.append(method)
+            return 200, served
+
+        return hook
+
+    hub.hooks[("POST", path)] = answer("book", view(held, agent))
+    hub.hooks[("POST", f"{path}/end")] = answer("end", {"booking": {**held, "state": "ended"}})
+    hub.hooks[("GET", path)] = answer("read", view(held, agent))
+    hub.hooks[("PUT", f"{path}/holder")] = answer("assign", view(held, agent))
+    for argv in (("--book", agent), ("--end", held["booking_id"]), (), ("--assign", agent)):
+        assert tool.run("wg", "mac-booking", "--wg", wg, *argv)[1]["reason"] == "response_invalid", argv
+    assert sent == ["book", "end", "read", "read"]
 
 
 def test_a_booked_mac_state_is_read() -> None:

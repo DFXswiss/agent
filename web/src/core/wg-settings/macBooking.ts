@@ -49,7 +49,10 @@ export interface MacBooking {
   readonly endedAt: string | null;
   readonly endedBy: string | null;
   readonly minimumCharged: boolean;
+  /** The newest holders, at most the hub's cap (100), oldest first; the current one is among them. */
   readonly holders: readonly MacHolder[];
+  /** Whether older holders exist than the listed ones (the hub's `holders_truncated`). */
+  readonly holdersTruncated: boolean;
 }
 
 export interface MacAgent {
@@ -102,7 +105,7 @@ function parseHolder(body: unknown): MacHolder {
 export function parseBooking(body: unknown): MacBooking {
   if (!isRecord(body)) invalid();
   const { booking_id, state, device_id, booked_by, minimum_hours, created_at, started_at, minimum_until } = body;
-  const { ends_at, ended_at, ended_by, minimum_charged, holders } = body;
+  const { ends_at, ended_at, ended_by, minimum_charged, holders, holders_truncated } = body;
   if (!text(booking_id) || !text(state) || !STATES.includes(state) || !text(device_id) || !optionalText(booked_by)) {
     invalid();
   }
@@ -110,7 +113,7 @@ export function parseBooking(body: unknown): MacBooking {
   if (!text(ends_at) || !optionalText(ended_at) || !optionalText(ended_by) || typeof minimum_charged !== 'boolean') {
     invalid();
   }
-  if (!Array.isArray(holders)) invalid();
+  if (!Array.isArray(holders) || typeof holders_truncated !== 'boolean') invalid();
   return {
     bookingId: booking_id,
     state: state as BookingState,
@@ -125,6 +128,7 @@ export function parseBooking(body: unknown): MacBooking {
     endedBy: ended_by,
     minimumCharged: minimum_charged,
     holders: holders.map(parseHolder),
+    holdersTruncated: holders_truncated,
   };
 }
 

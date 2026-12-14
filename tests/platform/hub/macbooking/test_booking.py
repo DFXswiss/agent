@@ -507,13 +507,39 @@ def test_the_view_lists_the_newest_holders_up_to_the_cap(bill: Bill, ops: Ops) -
     ops.finish(operation)
     wg = UUID(bill.meter.desk.wg)
     (booking_id,) = bill.rows("SELECT id FROM hub.mac_booking")[0]
+    # an earlier, ended booking of the workgroup with holders of its own: the view lists only its booking's holders
+    earlier = new_id()
+    bill.execute(
+        "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, booked_by, state, minimum_hours, created_at,"
+        " started_at, minimum_until, ends_at, ended_at) SELECT %s, org_id, wg_id, device_id, %s, 'ended',"
+        " minimum_hours, created_at, created_at, minimum_until, ends_at, ends_at FROM hub.mac_booking WHERE id = %s",
+        earlier,
+        bill.scene.writer.id,
+        booking_id,
+    )
+    for seq in (1, 2, 3):
+        bill.execute(
+            "INSERT INTO hub.mac_booking_holder (id, booking_id, seq, session_id, task_id, assigned_by, assigned_at,"
+            " unassigned_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'ended')",
+            new_id(),
+            earlier,
+            seq,
+            session,
+            task,
+            bill.scene.writer.id,
+            bill.hub.clock() - timedelta(days=2, seconds=-seq),
+            bill.hub.clock() - timedelta(days=1),
+        )
 
     def add_holders(up_to: int) -> None:
         """Moves of the Mac by a member up to `up_to` holders: every row ends `moved`, the newest stays open."""
-        (last,) = bill.rows("SELECT max(seq) FROM hub.mac_booking_holder")[0]
+        (last,) = bill.rows("SELECT max(seq) FROM hub.mac_booking_holder WHERE booking_id = %s", booking_id)[0]
         now = bill.hub.clock()
         bill.execute(
-            "UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = 'moved' WHERE unassigned_at IS NULL", now
+            "UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = 'moved' WHERE booking_id = %s"
+            " AND unassigned_at IS NULL",
+            now,
+            booking_id,
         )
         for seq in range(last + 1, up_to + 1):
             bill.execute(
@@ -539,10 +565,15 @@ def test_the_view_lists_the_newest_holders_up_to_the_cap(bill: Bill, ops: Ops) -
 
     def assigned(first: int, last: int) -> list[str]:
         rows = bill.rows(
-            "SELECT assigned_at FROM hub.mac_booking_holder WHERE seq BETWEEN %s AND %s ORDER BY seq", first, last
+            "SELECT assigned_at FROM hub.mac_booking_holder WHERE booking_id = %s AND seq BETWEEN %s AND %s"
+            " ORDER BY seq",
+            booking_id,
+            first,
+            last,
         )
         return [format_time(row[0]) for row in rows]
 
+    assert shown() == (assigned(1, 1), False)
     add_holders(store.HOLDERS_MAX)
     assert shown() == (assigned(1, store.HOLDERS_MAX), False)
     add_holders(store.HOLDERS_MAX + 5)
