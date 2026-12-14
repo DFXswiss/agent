@@ -539,7 +539,9 @@ New audit actions: `auth.method_add`,
     `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
     a task's list (`?task=`) also holds the links of closed tasks that the task is the watching task of (ADR-608, adopted links), each with `watching_task_id` = that task; optional: the `link` of the `POST` answer below has none of them; the `link` of `pr-involvement` carries all three); nothing about a pull request is in clear (ADR-084 §1);
     `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time) are what the device that registered the link reported (`POST /v1/device/pr-outcomes`), both null while it is open or nothing was reported and for a person's link: a client shows such a link as it is and asks no device for its state (contracts/changes/PR-LINKS.md, [KONZEPT E-58](../KONZEPT.md#e-58));
-    every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields
+    every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields;
+    while the feature `auto_fix_conflicts` is on, the list, one tag and the `link` of `pr-involvement` carry `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}` beside `auto_merge` (ADR-1088 §10:
+    the setting, whether it is in effect, `idle` or the state of the newest order - `ordered`, `handed`, `taken`, `blocked` - with the reason of a blocked one, when the hub last ordered a fix, the newest order `{id, state, at}` and the sealed step of a blocked one `{task_id, sealed}`)
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`
@@ -553,6 +555,17 @@ New audit actions: `auth.method_add`,
     A link the hub stopped (three refusals) or that holds a refusal of its current head starts afresh (`waiting`, no attempt, no refusals).
     A link that waits for the outcome of an ordered merge (`merging`) keeps that attempt for the report only (`hub.auto_merge_state.restarted`; the device may have merged it already): it is never ordered again, its reported `merged` is taken (audit and metric), and a refusal or an outdated attempt then starts the link afresh as the setting asks.
     The same setting and conditions of a link that holds none of these, or whose attempt was restarted already, change nothing; audit `pr.auto_merge_setting {epoch, setting, github_approvals, checks (their number, never a name), quiet_minutes}` on the link's task; an unknown or malformed link `404`
+- Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix` **(ADR-1088 §7; feature `auto_fix_conflicts`)**
+  - Right: wg:write
+  - Request → Response: `{setting}` (`on` or `off`) → the link's `auto_fix` (as in `GET …/pr-links/{epoch}/{tag}`): a person switches auto-fix of one link on or off (`hub.pr_link_auto_fix`, updated in place; a link without a row is `on`).
+    A session's request (an agent whose pairing belongs to a session) is `403 forbidden`.
+    `off` outdates an open order that was not handed yet; a handed one runs to its end.
+    The same setting changes nothing; audit `pr.auto_fix_setting {epoch, setting}` on the link's task; an unknown or malformed link `404`; while the switch is off the route does not exist (`404`).
+- Endpoint: `POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck` **(ADR-1088 §2; feature `auto_fix_conflicts`)**
+  - Right: wg:write
+  - Request → Response: `{}` → `{recheck_at}`: a client's fresh read found a conflict the kept state does not show; the hub sets the link first in the next assignment of its watching device (`pr_link_watch.recheck_at`) and sends that device the hint `pr_watch_now`.
+    The hub decides nothing on the client's read: only the watching device's report orders a fix.
+    An unknown or malformed link `404`; while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` **(ADR-650)**
   - Right: wg:read
   - Request → Response: → `{link,involved,truncated,tasks,tasks_truncated}`: who took part in the pull request of the opaque tag - `link` as `GET .../pr-links/{epoch}/{tag}` answers it or null; `involved` every `pr_involvement_row` `{id,task_id,session_id,user_id,role,sealed,at}` oldest first (at most 1000;
@@ -3167,7 +3180,8 @@ A refused client waits the
   - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
-    `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup
+    `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup.
+    While the feature `auto_fix_conflicts` is on the frame also carries the link's `auto_fix` (ADR-1088 §10), and a report that changes only it sends the frame as well
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `resync`
@@ -3610,6 +3624,18 @@ receive → browser frame: p95 < 300 ms on LAN.
     with another state it is `400 request_invalid` at `/items/<i>/reason`.
     The hub keeps it with the state (`pr_link_watch.reason`; `checking` renews it with `polled_at`, a settled state clears it) and keeps `conflict_at`, the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it.
     A link of a closed task that an open task works on (the `GET` above) is found for that task: its notice is kept for it, a session of it is started for it and its sessions' reports count.
+    **ADR-1088 (feature `auto_fix_conflicts`; contracts/changes/PR-AUTO-FIX.md):** while the switch is on, an item of the `GET` carries `auto_fix {in_effect, read_only, responsible, order}` for a link with auto-fix in effect and for a closed task's link without an open responsible task.
+    Such a link is assigned for reading only to the device of that task's newest main session while its owner still writes in the workgroup.
+    The responsible task is the link's own task while open, else the task of the newest `pushed` or `rebased` involvement row of the link if open, else none (`agent_hub.autofix.store.responsible`).
+    An item of the `POST` may then carry `auto_fix {facts, outcome}`: with a confirmed `conflict` the facts `{head_key, writable, unwritable, sealed_step}`, and the outcome of the order the assignment named (`handed`, `taken`, `outdated`, `lost`, `refused`).
+    In the same transaction the hub decides (`agent_hub.autofix.store.decide`): a `conflict` of a responsible watching task on a writable branch makes a new order (`hub.pr_link_fix`, `ordered`, priority 1),
+    when its key was not ordered since the last `clean`, no order of the same head is open and, for the same head, the newest order was taken, its turn ended, it is an hour old and no `human.question` or `human.approval` of the task is open.
+    No responsible task or an unwritable branch makes a `blocked` row, told once per link, head and reason as `pr.conflict_unfixable` to the task's assignee, else its owner.
+    `checking` is never a conflict: with reason `pending` it changes no order, and the answer's `again_s` orders an early read at 15, 30 and 60 seconds for the first three such reports in a row.
+    `clean` clears every order of the link and outdates an open one; `merged` and `closed` outdate an open one.
+    The answer item carries `auto_fix {state, reason, order, again_s}`; a task whose newest main session ended while its order waits is started like a person's prompt would start it (reason `platform_conflict_fix`), at most once per link and head, after which the order is `blocked` with `wake_failed`.
+    Audited `pr.auto_fix {epoch, event, order_id, reason, code}`; counted as `agent_auto_fix_total{event}`.
+    While the switch is off, none of this exists and the watch works as above.
     The job `contexts.pr_watch_untold` (every 60 s) audits on the watching task `pr.conflict {epoch, event: untold, reason}` (actor the hub) for every link past the bound (`untold` of the link list), once per reason since the time it counts from
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
@@ -3859,7 +3885,8 @@ scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq
 `request {request_id}`, `ping {org_id,wg_id?,task_id?,level,entry_id}`, `decertified {}`, `browser {session_id}` (someone watches the session's browser, KOR-44: start the live frames),
 `github_events {}` (platform devices only: GitHub's webhooks delivered something new, read `GET /v1/device/github-events`,
 ADR-798 addendum 1), `repo_overview {}` (the reader of an organization's watched repositories: the list changed, and on every connection of
-a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035).
+a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035), `pr_watch_now {}` (ADR-1088 §2, feature `auto_fix_conflicts`: a base of a
+linked pull request may have moved - a stored `push` webhook delivery, at most once per device every 30 s, or a client's recheck: run the watch round now).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.

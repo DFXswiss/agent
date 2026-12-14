@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-recheck-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck request",
+  "description": "Body of POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck (03-api.md section 4.6, ADR-1088 section 2 point 4, contracts/changes/PR-AUTO-FIX.md): a client's fresh read found a conflict the kept state does not show; the hub sets the link first in the next assignment and hints its watching device. It decides nothing on the client's read. Exists only while the feature auto_fix_conflicts is on.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

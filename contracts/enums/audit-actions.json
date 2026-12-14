@@ -1198,6 +1198,14 @@
       "group": "pr"
     },
     {
+      "action": "pr.auto_fix_setting",
+      "group": "pr"
+    },
+    {
+      "action": "pr.auto_fix",
+      "group": "pr"
+    },
+    {
       "action": "read.workgroup.auto_merge",
       "group": "read"
     },

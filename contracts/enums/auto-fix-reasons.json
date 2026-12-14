@@ -1,0 +1,12 @@
+{
+  "description": "Closed list of the reasons why the hub could not order the fix of a conflict (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): the branch the task cannot write (from the device's facts), no open responsible task, and a wake that failed. The clients translate them; they compute none.",
+  "reasons": [
+    "fork_unwritable",
+    "branch_protected",
+    "repo_not_allowed",
+    "identity",
+    "not_connected",
+    "no_task",
+    "wake_failed"
+  ]
+}

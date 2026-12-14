@@ -726,6 +726,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],
@@ -2093,6 +2094,54 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["stored", "ignored"],
     },
+    "pr.auto_fix": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "ordered",
+                        "handed",
+                        "taken",
+                        "outdated",
+                        "superseded",
+                        "lost",
+                        "blocked",
+                        "started",
+                        "notified",
+                    ],
+                }
+            ],
+            "order_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "fork_unwritable",
+                        "branch_protected",
+                        "repo_not_allowed",
+                        "identity",
+                        "not_connected",
+                        "no_task",
+                        "wake_failed",
+                    ],
+                },
+                {"type": "null"},
+            ],
+            "code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["epoch", "event", "order_id", "reason", "code"],
+    },
+    "pr.auto_fix_setting": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "setting": [{"type": "string", "enum": ["on", "off"]}],
+        },
+        "required": ["epoch", "setting"],
+    },
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2259,9 +2308,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.moderators": {"properties": {}, "required": []},
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
-    "read.direct_messages.conversations": {"properties": {}, "required": []},
-    "read.direct_messages.list": {"properties": {}, "required": []},
-    "read.direct_messages.message": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
@@ -2295,6 +2341,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.workgroup.usage": {"properties": {}, "required": []},
     "read.device.wraps": {"properties": {}, "required": []},
     "read.device_request": {"properties": {}, "required": []},
+    "read.direct_messages.conversations": {"properties": {}, "required": []},
+    "read.direct_messages.list": {"properties": {}, "required": []},
+    "read.direct_messages.message": {"properties": {}, "required": []},
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
@@ -3234,6 +3283,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "browser.state",
                         "mac.state",
                         "ci.check",
+                        "pr.fix_instruction",
                     ],
                 }
             ],

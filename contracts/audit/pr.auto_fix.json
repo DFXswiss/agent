@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.auto_fix.json",
+  "title": "audit detail pr.auto_fix",
+  "description": "detail of audit rows with action pr.auto_fix: what became of an order to fix a conflict (ADR-1088 section 10, contracts/changes/PR-AUTO-FIX.md): ordered, handed, taken, outdated, superseded, lost, blocked (with its reason), started (the hub started a session for it) or notified (a person was told of a blocked conflict); code is the guest's refusal of a lost order, else null; the link's tag is target_id (target_kind pr_link), the task is task_id. Metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "handed",
+        "taken",
+        "outdated",
+        "superseded",
+        "lost",
+        "blocked",
+        "started",
+        "notified"
+      ]
+    },
+    "order_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "fork_unwritable",
+            "branch_protected",
+            "repo_not_allowed",
+            "identity",
+            "not_connected",
+            "no_task",
+            "wake_failed"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "code": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "epoch",
+    "event",
+    "order_id",
+    "reason",
+    "code"
+  ],
+  "additionalProperties": false
+}

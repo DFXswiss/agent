@@ -1,0 +1,16 @@
+{
+  "setting": "on",
+  "effective": true,
+  "state": "handed",
+  "reason": null,
+  "last_ordered_at": "2026-12-14T10:02:00.000Z",
+  "order": {
+    "id": "01a273a5-3b0c-795f-b865-114dd154676f",
+    "state": "handed",
+    "at": "2026-12-14T10:02:00.000Z"
+  },
+  "step": {
+    "task_id": "01a27394-1d4b-72cd-8e78-59197427ff52",
+    "sealed": "https://github.com/apps/x/installations/new"
+  }
+}

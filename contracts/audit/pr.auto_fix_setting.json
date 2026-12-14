@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.auto_fix_setting.json",
+  "title": "audit detail pr.auto_fix_setting",
+  "description": "detail of audit rows with action pr.auto_fix_setting: a person set auto-fix of a pull-request link on or off (ADR-1088 section 7, contracts/changes/PR-AUTO-FIX.md); the link's tag is target_id (target_kind pr_link), the task is task_id. Metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "setting": {
+      "type": "string",
+      "enum": [
+        "on",
+        "off"
+      ]
+    }
+  },
+  "required": [
+    "epoch",
+    "setting"
+  ],
+  "additionalProperties": false
+}

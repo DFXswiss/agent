@@ -1,0 +1,26 @@
+{
+  "wg_id": "01930033-0000-7000-8000-000000000002",
+  "epoch": 1,
+  "tag": "AbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbA",
+  "watch": {
+    "state": "conflict",
+    "checked_at": "2026-12-12T10:00:00.000Z",
+    "conflict_since": "2026-12-12T10:00:00.000Z",
+    "told_at": null,
+    "current": true
+  },
+  "untold": null,
+  "auto_fix": {
+    "setting": "on",
+    "effective": true,
+    "state": "ordered",
+    "reason": null,
+    "last_ordered_at": "2026-12-14T10:02:00.000Z",
+    "order": {
+      "id": "01a273a5-3b0c-795f-b865-114dd154676f",
+      "state": "ordered",
+      "at": "2026-12-14T10:02:00.000Z"
+    },
+    "step": null
+  }
+}

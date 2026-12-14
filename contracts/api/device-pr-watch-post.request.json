@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch-post.request.json",
   "title": "POST /v1/device/pr-watch request",
-  "description": "Body of POST /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the merge state the watching device read per link - clean, conflict with its opaque conflict_key, checking (GitHub has not computed it, or the device could not read the link this round), merged or closed -, the session it told of the conflict, or the sealed notice for a conflict no live session could take (04-crypto.md section 4.11b). conflict_key is present exactly for a conflict; told_session_id and notice only with a conflict. contracts/changes/ADR-695.md: auto_merge (the facts of the head and the outcome of an attempt) only for an item whose assignment carried auto_merge.",
+  "description": "Body of POST /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the merge state the watching device read per link - clean, conflict with its opaque conflict_key, checking (GitHub has not computed it, or the device could not read the link this round), merged or closed -, the session it told of the conflict, or the sealed notice for a conflict no live session could take (04-crypto.md section 4.11b). conflict_key is present exactly for a conflict; told_session_id and notice only with a conflict. contracts/changes/ADR-695.md: auto_merge (the facts of the head and the outcome of an attempt) only for an item whose assignment carried auto_merge. contracts/changes/PR-AUTO-FIX.md: auto_fix (the facts of a conflict and the outcome of an order) only for an item whose assignment carried auto_fix.",
   "type": "object",
   "properties": {
     "items": {
@@ -64,6 +64,9 @@
           },
           "auto_merge": {
             "$ref": "objects.json#/$defs/auto_merge_report"
+          },
+          "auto_fix": {
+            "$ref": "objects.json#/$defs/auto_fix_report"
           },
           "reason": {
             "description": "ADR-608 (amendment of 2026-12-12): only with checking or conflict - why the device did not read the link (pending, unopened, owner_gone, no_owner, identity, not_connected, repo_not_allowed, quota, github, failed) or did not tell its conflict (handed, waiting, in_turn, keeper); null or absent: none given",

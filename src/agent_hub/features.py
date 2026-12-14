@@ -68,6 +68,10 @@ TASK_HANDLING = "task_handling"
 """The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
 DIRECT_MESSAGES = "direct_messages"
 """Members write to each other end-to-end encrypted (ADR-1050): the routes of `agent_hub.directmessages`."""
+AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
+"""The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
+`agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
+ADR-608 works as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -77,6 +81,7 @@ FEATURES = (
     MULTI_AGENT,
     TASK_HANDLING,
     DIRECT_MESSAGES,
+    AUTO_FIX_CONFLICTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -86,6 +91,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "resolution.profile": WORK_MANAGEMENT,
         "type.profile": WORK_MANAGEMENT,
         "topic.key": WORK_MANAGEMENT,
+        "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

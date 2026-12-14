@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "wg_id": "01a20964-2442-786c-8adf-f5eda558456c",
+      "epoch": 1,
+      "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "found": true,
+      "auto_fix": {
+        "state": "idle",
+        "reason": null,
+        "order": null,
+        "again_s": 90
+      }
+    }
+  ]
+}

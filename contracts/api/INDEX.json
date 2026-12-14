@@ -1126,6 +1126,48 @@
       "owner": "ADR-695"
     },
     {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix",
+      "name": "workgroup-pr-link-auto-fix-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-link-auto-fix-put.request.json",
+      "response": "api/workgroup-pr-link-auto-fix-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck",
+      "name": "workgroup-pr-link-recheck-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-link-recheck-post.request.json",
+      "response": "api/workgroup-pr-link-recheck-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
       "method": "GET",
       "path": "/v1/tasks/{task}/operations",
       "name": "task-operations",

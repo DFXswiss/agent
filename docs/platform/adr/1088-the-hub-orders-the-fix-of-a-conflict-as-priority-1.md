@@ -72,9 +72,14 @@ The hub decides it in `agent_hub.autofix.store.responsible`, from rows it holds 
    An older push of another open task does not count: "the task that pushed last".
 3. Else none.
 
+There is no further fallback (decision 1 below).
 Under the switch, the watching task of a closed task's link (ADR-608 amendment "the bound", point 1, `contexts.watch._WATCHER`) is the task of rule 2 when there is one, so the responsible task's device reads, reports and hands the fix.
-Without one the watching task stays as ADR-608 chose it, which tells the conflict as before and gets no order.
-The assignment item says which case it is (`auto_fix.responsible`).
+Without one the watching task stays as ADR-608 chose it, which tells the conflict as before and gets no order; a confirmed conflict there is `no_task` (section 8).
+A link of a closed task with neither an open responsible task nor a watching task of ADR-608 is still read (decision 2).
+The hub assigns it for reading only (`auto_fix.read_only` true: no `tell`, no notice, no session start, no order) to the device of the closed task's newest main session, while the task's owner still writes in the workgroup.
+That device reads it acting for the owner (ADR-636 `acting.writing_owner`).
+A confirmed conflict reported there is the one `no_task` report of section 8.
+The assignment item says which case it is (`auto_fix.responsible`: `link_task`, `last_pusher` or `none`).
 Involvement rows under another epoch carry another tag of the same pull request, and the hub cannot relate them: the rules read the rows of the link's own epoch and tag.
 
 ### 4. The order (points 3 and 4)
@@ -84,12 +89,12 @@ A link has auto-fix **in effect** while the switch is on, its setting is `on` (s
 On a report of a link with auto-fix in effect, in the same transaction as ADR-608's `_watch` (`agent_hub.autofix.store.decide`, called from `contexts.watch._one` after the merge state was kept):
 
 1. An item `conflict` carries the facts of section 5 (`auto_fix.facts`).
-   The hub makes an order (`hub.pr_conflict_fix`, state `ordered`, a new UUIDv7 `id`) when all of these hold:
+   The hub makes an order (`hub.pr_link_fix`, state `ordered`, a new UUIDv7 `id`) when all of these hold:
    - a responsible task exists and is the watching task (section 3);
    - the facts say the branch is writable (`writable` true);
    - no order of the link with the same `conflict_key` exists whose `cleared_at` is null (point 4: never twice for the same pull request, head and base, until the pull request was read clean in between);
    - no order of the link is open (`ordered`, `handed`) for the same `head_key` - a newer base of the same head waits until that order ended (section 6), because `github.merge_base` merges the newest base tip anyway;
-   - for the same `head_key`, the newest order was taken at least `SAME_HEAD_S` (3600 s) ago and its turn ended, so a session that waits for a person's answer on that head is not ordered again with every push to the base.
+   - for the same `head_key`, the newest order was taken, its turn ended (the session's state after `taken_at` was `idle` or ended), it was ordered at least `SAME_HEAD_S` (3600 s) ago, and the task waits for no person's answer (no open `human.question` or `human.approval` of the task), so a session that waits for a person on that head is not ordered again with every push to the base (decision 4).
 2. An open order of the link that was not handed yet and whose key the report replaced is `superseded` by the new one.
 3. The answer of the report carries the new order in the item (`auto_fix.order`), and the device carries it out right after the report, as ADR-695's attempt.
    Every later assignment carries the link's open order as well, until its outcome was reported.
@@ -139,7 +144,7 @@ A taken order counts as told for ADR-608 (`told_session_id`, the hub's `told_key
 A task whose newest main session ended while an order of it is `ordered` (never handed, or `lost`) is woken by the hub like a person's prompt would wake it (`agent_hub.autofix.store.wake`, from the report and from the job of section 11):
 
 - the hub starts a new main session of the open task (`contexts.watch._start` with the new reason `platform_conflict_fix`, one of `prompts.RETRY_REASONS`, so it takes over the prompts its predecessor did not deliver), also after a person's stop and after a failure HOT-51 would not retry, because a person's prompt starts one then too;
-- at most once per link and `head_key` (`hub.pr_conflict_fix.started_session_id`): a session the hub started for an order of the same head that ended without taking it is not followed by another start, so a failing task never loops; the order then is `blocked` with reason `wake_failed` and reported (section 8);
+- at most once per link and `head_key` (`hub.pr_link_fix.started_session_id`): a session the hub started for an order of the same head that ended without taking it is not followed by another start, so a failing task never loops; the order then is `blocked` with reason `wake_failed` and reported (section 8);
 - a credit, budget or quota stop holds the new session as it holds a person's prompt;
 - a closed task is never woken (ADR-608 section 4).
 
@@ -159,7 +164,7 @@ A live session on a device that is away is not woken: the failover of ADR-087 mo
 ### 8. What cannot be done (point 6)
 
 A `blocked` row carries `reason`: `fork_unwritable`, `branch_protected`, `repo_not_allowed`, `identity`, `not_connected` (from the facts), `no_task` (no open responsible task) or `wake_failed` (section 6a).
-The hub tells a person once per link, `head_key` and reason, never in a loop (`hub.pr_conflict_fix.notified_at`; a new head is a new occasion):
+The hub tells a person once per link, `head_key` and reason, never in a loop (`hub.pr_link_fix.notified_at`; a new head is a new occasion):
 
 - the notification kind `pr.conflict_unfixable` (`agent_hub/autofix/notification_kinds.py`, feature `auto_fix_conflicts`, preference key `conflict_fixes`, `ref` the row's ID, `detail {order_id, reason}`), written by `agent_hub.notifications.work.notify`;
 - to the responsible task's assignee, else its owner; for `no_task` to the assignee, else the owner, of the link's own task, which the row names;
@@ -194,7 +199,7 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 - **Chat**: with the hand-over the device writes a sealed task event of the new kind `pr.fix_instruction` through its outbox (`POST /v1/device/outbox`), sealed under the workgroup key like the session's other events: `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}`.
   The kind is a row of `agent_hub.features.KIND_FEATURES` for `auto_fix_conflicts`.
   The web's chat and `agent-platform task follow` show it as one line: "agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head abc123, base develop at def456".
-- **Audit** on the task, `pr.auto_fix {epoch, event, order_id, reason}` with `event` `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`, `started` or `notified` (`agent_hub.audit.actions`, `detail_schemas`).
+- **Audit** on the task, `pr.auto_fix {epoch, event, order_id, reason, code}` (`code` the guest's refusal of an order that ends `lost`, else null) with `event` `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`, `started` or `notified` (`agent_hub.audit.actions`, `detail_schemas`).
 - **Link reads**: `GET /v1/workgroups/{wg}/pr-links`, the single link read and the `link` of the involvement read (`contexts.store`, `contexts.routes`, `contexts.involvement`, beside `auto_merge`) carry `auto_fix {setting, effective, state, reason, last_ordered_at, order}`.
   `effective` says whether it is in effect, `state` is `idle`, `ordered`, `handed`, `taken` or `blocked`, `reason` that of a blocked state, `last_ordered_at` when it last fired and `order {id, state, at}` the newest order.
   The stream frame `pr_watch` carries `auto_fix` as well.
@@ -210,13 +215,44 @@ It takes its rows `FOR UPDATE SKIP LOCKED` in the lock order of ADR-608 (the tas
 
 - Hub migration, series `hub`, an ID: `python scripts/new_migration.py hub pr_auto_fix --purpose "auto-fix of conflicts: setting, orders, retries"`, with `-- requires: 20261212151132_pr_watch_bound`.
   It adds the table `hub.pr_link_auto_fix` (section 7).
-  It adds the table `hub.pr_conflict_fix (id, wg_id, epoch, tag, task_id, conflict_key, head_key, state, reason, priority, session_id, started_session_id, sealed_step, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at)`.
+  It adds the table `hub.pr_link_fix (id, wg_id, epoch, tag, task_id, conflict_key, head_key, state, reason, priority, session_id, started_session_id, sealed_step, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at)`.
+  It adds the table `hub.pr_link_watch_hint (device_id, hinted_at)`, the time of the last hint `pr_watch_now` per device (section 2 point 3).
   It adds the columns `hub.pr_link_watch.pending_reads` and `recheck_at`, and the kind `pr.conflict_unfixable` to `notification_kind_check`.
+  The tables are named `pr_link_*`, as the schema allows a pull-request word only in a table of an opaque link (`tests/platform/hub/test_schema.py`).
 - Runner migration (series `runner`, an ID): the column `runner.platform_prompt.priority` and the continuation cause `conflict_fix` (`agent_runner.credentials.acting.CAUSES`).
 - The hub deletes nothing of it (E-66): an order ends by its state, a setting changes in place.
 - Contracts: `contracts/api/objects.json` (`pr_watch_item.auto_fix`, `pr_watch_report_item.auto_fix`, `pr_link.auto_fix`, `notification_kind`), `enums/auto-fix-states.json`, `enums/auto-fix-reasons.json` and the change note `contracts/changes/PR-AUTO-FIX.md`.
 - Specifications: 03-api.md section 6.1, 04-crypto.md section 4.11b (the labels `pr-fix-head` and `pr-fix-step`) and 05-runner.md section 11.5.
 - Metric `agent_auto_fix_total{event}`.
+
+### 13. The wire shapes
+
+Parts B, C and D build against these shapes; `contracts/changes/PR-AUTO-FIX.md` and `contracts/api/objects.json` hold them exactly.
+Every field below exists only while the switch is on.
+
+- Assignment item of `GET /v1/device/pr-watch`: `auto_fix {in_effect, read_only, responsible, order}`, present for a link with auto-fix in effect and for a read-only link (section 3).
+  `responsible` is `link_task`, `last_pusher` or `none`; `order` is `{id, conflict_key, head_key, priority, state}` with `state` `ordered` or `handed`, or null.
+- Report item of `POST /v1/device/pr-watch`: `auto_fix {facts, outcome}`, only for an item whose assignment carried `auto_fix`.
+  `facts` is `{head_key, writable, unwritable, sealed_step}` or null; `outcome` is `{id, outcome, session_id, code}` or null, `outcome` one of `handed`, `taken`, `outdated`, `lost`, `refused`.
+- Answer item: `auto_fix {state, reason, order, again_s}` for a found item whose assignment carried `auto_fix`; `again_s` is 15, 30, 60 or null (section 2).
+- Link reads and the frame `pr_watch`: `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{task_id, sealed}` for a blocked state with a sealed step, else null.
+- `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix` takes `{setting}` and answers the link's `auto_fix`; `POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck` takes `{}` and answers `{recheck_at}`.
+- The device hint `pr_watch_now` `{type}` has no content.
+- The order states are `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost` and `blocked` (`enums/auto-fix-states.json`); the reasons are those of section 8 (`enums/auto-fix-reasons.json`).
+
+## Decisions on the open points (2026-12-14)
+
+The main session of the task decided the points the draft left open; the sections above follow them.
+
+1. **Responsible task**: the literal rule of section 3 - the link's own task (role `created`) if open, else the task of the newest `pushed` or `rebased` involvement row if that task is open, else no task (`no_task`, section 8).
+   There is no further fallback.
+2. **A closed task's link without an open responsible task** is still read for detection: the hub assigns it for reading only (no `tell`, no session start) to the device of the closed task's newest main session, acting for the task owner while the owner still writes in the workgroup (ADR-636 `acting.writing_owner`).
+   A confirmed conflict there produces the one `no_task` report.
+3. **Report recipient**: the task's assignee, else its owner; for `no_task` the assignee, else the owner, of the link's own task.
+4. **Same head, new base**: a new order only after the previous order was taken and its turn ended, never while the task waits for a person's answer (an open `human.question` or `human.approval`), and at most once per hour per pull request and head.
+5. **Wake**: start the session like a person's prompt, also after a person's stop or a failure HOT-51 would not retry, at most one start per pull request and head; then `blocked` with reason `wake_failed`, reported once.
+6. **A stalled session** is a device that is away: the failover of ADR-087 handles it, and there is no extra mechanism.
+7. **The instruction text v2** replaces v1 for every sender (a person's "Fix conflicts", `pr fix-conflicts`, the hub's order); the hub's order adds the reason line (pull request, head, base).
 
 ## Work breakdown
 

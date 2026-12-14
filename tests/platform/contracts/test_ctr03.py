@@ -26,6 +26,7 @@ SPEC_HINTS = (
     " browser"  # 13-work-vm.md section 13.6 (KOR-44)
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
     " repo_overview"  # ADR-1035: the watched list of the repository overview changed (its reader)
+    " pr_watch_now"  # ADR-1088 section 2: run the watch round of linked pull requests now
 )
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0

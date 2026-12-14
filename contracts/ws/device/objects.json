@@ -401,6 +401,9 @@
         },
         {
           "$ref": "#/$defs/hint_repo_overview"
+        },
+        {
+          "$ref": "#/$defs/hint_pr_watch_now"
         }
       ]
     },
@@ -481,6 +484,20 @@
         "type": {
           "type": "string",
           "const": "repo_overview"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "hint_pr_watch_now": {
+      "type": "object",
+      "description": "A base of a linked pull request may have moved (a push webhook, or a client's recheck): run the watch round now, as if the tick had come (ADR-1088 section 2, contracts/changes/PR-AUTO-FIX.md; only while the feature auto_fix_conflicts is on)",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "pr_watch_now"
         }
       },
       "required": [

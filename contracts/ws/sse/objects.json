@@ -286,7 +286,7 @@
     },
     "data_pr_watch": {
       "type": "object",
-      "description": "the merge state the platform keeps for a link and its untold after a report or the job contexts.pr_watch_untold changed either (PR-LIST-OPEN, ADR-608), for browsers whose user reads the link's workgroup; a client sets or clears both from the frame",
+      "description": "the merge state the platform keeps for a link and its untold after a report or the job contexts.pr_watch_untold changed either (PR-LIST-OPEN, ADR-608), for browsers whose user reads the link's workgroup; a client sets or clears both from the frame; contracts/changes/PR-AUTO-FIX.md: auto_fix, the link's auto-fix, only while the feature auto_fix_conflicts is on",
       "properties": {
         "wg_id": {
           "$ref": "../../common.json#/$defs/uuid"
@@ -311,6 +311,9 @@
         },
         "untold": {
           "$ref": "../../api/objects.json#/$defs/pr_untold"
+        },
+        "auto_fix": {
+          "$ref": "../../api/objects.json#/$defs/pr_link_auto_fix"
         }
       },
       "required": [

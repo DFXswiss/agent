@@ -38,6 +38,7 @@ FILE: dict[str, Any] = {
         "multi_agent": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "task_handling": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "direct_messages": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "auto_fix_conflicts": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
 ALL = frozenset(
@@ -50,6 +51,7 @@ ALL = frozenset(
         "multi_agent",
         "task_handling",
         "direct_messages",
+        "auto_fix_conflicts",
     }
 )
 """The features on in `dev` and for a hub outside the three environments."""
@@ -85,6 +87,7 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
         features.MULTI_AGENT,
         features.TASK_HANDLING,
         features.DIRECT_MESSAGES,
+        features.AUTO_FIX_CONFLICTS,
     ],
 )
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
@@ -121,6 +124,7 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
         "multi_agent",
         "task_handling",
         "direct_messages",
+        "auto_fix_conflicts",
     )
     assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -132,6 +136,15 @@ def test_the_versioned_file_switches_direct_messages_on_in_dev_and_locally_only(
     assert features.DIRECT_MESSAGES == "direct_messages"
     assert features.load().switches["direct_messages"] == DEV_AND_LOCAL
     assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
+
+
+def test_the_versioned_file_switches_auto_fix_conflicts_on_in_dev_and_locally_only() -> None:
+    """ADR-1088 section 1: auto-fix of conflicts is on in DEV and for a local hub, off in STG and production; its
+    sealed event kind is `pr.fix_instruction`."""
+    assert features.AUTO_FIX_CONFLICTS == "auto_fix_conflicts"
+    assert features.load().switches["auto_fix_conflicts"] == DEV_AND_LOCAL
+    assert features.KIND_FEATURES["pr.fix_instruction"] == features.AUTO_FIX_CONFLICTS
+    assert features.Switches("prd").off_kinds() >= {"pr.fix_instruction"}
 
 
 def test_switches_of_an_environment() -> None:
@@ -159,10 +172,11 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: cost_monitoring, device_retirement, direct_messages, multi_agent, repo_overview,"
-            " task_handling, work_management, workspace_usage",
+            "features misses keys: auto_fix_conflicts, cost_monitoring, device_retirement, direct_messages,"
+            " multi_agent, repo_overview, task_handling, work_management, workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "auto_fix_conflicts"), drop=True), "features misses keys: auto_fix_conflicts"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
         (changed(("features", "workspace_usage"), drop=True), "features misses keys: workspace_usage"),
@@ -262,6 +276,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "multi_agent",
                 "task_handling",
                 "direct_messages",
+                "auto_fix_conflicts",
             }
         ),
     )

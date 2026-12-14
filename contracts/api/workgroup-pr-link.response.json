@@ -45,6 +45,9 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
+        },
+        "auto_fix": {
+          "$ref": "objects.json#/$defs/pr_link_auto_fix"
         }
       },
       "required": [
@@ -99,6 +102,9 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
+        },
+        "auto_fix": {
+          "$ref": "objects.json#/$defs/pr_link_auto_fix"
         }
       },
       "required": [
@@ -146,6 +152,9 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
+        },
+        "auto_fix": {
+          "$ref": "objects.json#/$defs/pr_link_auto_fix"
         }
       },
       "required": [

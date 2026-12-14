@@ -668,6 +668,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_session_id", U),
         ("conflict_at", TS),  # hub migration 20261212151132_pr_watch_bound (ADR-608 amendment 2026-12-12)
         ("reason", T),
+        ("pending_reads", INT),  # hub migration 20261214082911_pr_auto_fix (ADR-1088 section 2)
+        ("recheck_at", TS),
     ],
     "pr_link_notice": [
         ("wg_id", U),
@@ -977,6 +979,38 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
     ],
+    # auto-fix of conflicts (ADR-1088, migration 20261214082911_pr_auto_fix): a person's setting of a link, the hub's
+    # orders and blocked conflicts, and the last `pr_watch_now` hint of a device
+    "pr_link_auto_fix": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("setting", T),
+        ("set_by", U),
+        ("set_at", TS),
+    ],
+    "pr_link_fix": [
+        ("id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("task_id", U),
+        ("conflict_key", T),
+        ("head_key", T),
+        ("state", T),
+        ("reason", T),
+        ("priority", INT),
+        ("session_id", U),
+        ("started_session_id", U),
+        ("sealed_step", T),
+        ("ordered_at", TS),
+        ("handed_at", TS),
+        ("taken_at", TS),
+        ("ended_at", TS),
+        ("cleared_at", TS),
+        ("notified_at", TS),
+    ],
+    "pr_link_watch_hint": [("device_id", U), ("hinted_at", TS)],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -2032,6 +2066,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
     "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
+    "pr_link_auto_fix": ("wg_id", "epoch", "tag"),  # ADR-1088
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -2285,6 +2320,14 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
+        # ADR-1088, migration 20261214082911_pr_auto_fix
+        ("pr_link_fix", "(wg_id, epoch, tag, ordered_at DESC)"),
+        (
+            "pr_link_fix",
+            "(ordered_at) WHERE ((state = ANY (ARRAY['ordered'::text, 'handed'::text])) OR ((state = 'blocked'::text)"
+            " AND (notified_at IS NULL)))",
+        ),
+        ("pr_link_fix", "(task_id)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -2497,6 +2540,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "task.agent_offer",
                 "automation.notice",
                 "message.direct",  # ADR-1050, migration 20261212154500_direct_messages
+                "pr.conflict_unfixable",  # ADR-1088, migration 20261214082911_pr_auto_fix
             ],
         ),
         ("task_watcher", "source", ["manual", "creator", "assignee", "mention", "rule"]),
@@ -2649,6 +2693,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "pr_link_auto_fix",
+            "pr_link_fix",
+            "pr_link_watch_hint",
             "monitor_notice",
             "cost_hour",
             "task_combination",

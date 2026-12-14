@@ -149,6 +149,10 @@
         {
           "type": "repo_overview",
           "data": "ws/device/repo_overview.json"
+        },
+        {
+          "type": "pr_watch_now",
+          "data": "ws/device/pr_watch_now.json"
         }
       ],
       "from_client": [

@@ -101,6 +101,8 @@ AUDIT_ACTIONS = frozenset(
         "workgroup.agent_default",
         "pr.auto_merge_setting",
         "pr.auto_merge",
+        "pr.auto_fix_setting",  # ADR-1088 section 7
+        "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
         "task.fields",
         "task.link",

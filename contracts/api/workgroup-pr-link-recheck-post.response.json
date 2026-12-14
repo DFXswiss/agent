@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-recheck-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck: the time the hub set the link first in the next assignment.",
+  "type": "object",
+  "properties": {
+    "recheck_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "recheck_at"
+  ],
+  "additionalProperties": false
+}

@@ -212,6 +212,9 @@ KIND_RULES: tuple[KindRule, ...] = (
         {**_SESSION, "ref": "set"},
         "only for a run this device wrote first, under the same task (hub)",
     ),
+    # The instruction "fix merge conflicts" the device handed to a session as priority 1 (ADR-1088 section 10; the
+    # feature auto_fix_conflicts, `agent_hub.features.KIND_FEATURES`)
+    KindRule("pr.fix_instruction", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
 )
 _BY_KEY = {(rule.kind, rule.scope, author): rule for rule in KIND_RULES for author in rule.authors}
 
