@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.task_handling.json",
+  "title": "audit detail org.task_handling",
+  "description": "detail of audit rows with action org.task_handling: the organization's role models or preselected handling were changed (target the organization; ADR-1012 section 4); the changed values only, at least one. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "orchestrator_model": {
+      "$ref": "../common.json#/$defs/model_id"
+    },
+    "executor_model": {
+      "$ref": "../common.json#/$defs/model_id"
+    },
+    "session_model": {
+      "$ref": "../common.json#/$defs/model_id"
+    },
+    "default_handling": {
+      "$ref": "../common.json#/$defs/task_handling"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

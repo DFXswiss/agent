@@ -318,3 +318,25 @@ def test_a_successor_and_a_child_take_the_binding_over(keys: Keys) -> None:
     plain = _child(keys, parent)
     assert _decide(keys, plain, T0, applied=True, trigger=access.CHILD) == Order("subscription", SHARED, pooled)
     assert _bound(keys, plain) == (CLAUDE, None)
+
+
+def test_a_role_model_of_the_task_leaves_the_child_its_parents_binding(keys: Keys) -> None:
+    """ADR-1012 section 4 with ADR-791 section 2: a role model the hub stored on the task is a preference, not a model
+    someone chose - a child that names none takes its parent's binding, so the task does not mix provider families
+    (`access.CHOSEN_MODEL`); a person's model of the task still binds the child to that model's family."""
+    writer = keys.bill.scene.writer.id
+    pooled = _further(keys, writer, 20)
+    _dfx(keys)
+    first = _session(keys, bound_family=OPENROUTER, bound_model_id=PRO)
+    _obeys(keys, first)
+    child = _child(keys, first)
+    _task(keys, child, model_id=FABLE, model_by_role=True)
+    assert _decide(keys, child, T0, applied=True, trigger=access.CHILD) == Order("platform")
+    assert _bound(keys, child) == (OPENROUTER, PRO)
+    with keys.hub.pool.connection() as connection:
+        assert access.model_of(connection, child) == {"model_id": PRO, "required": True}
+    # the same model as a person's choice for the task: it binds the child to that model's family
+    chosen = _child(keys, first)
+    _task(keys, chosen, model_id=FABLE, model_by_role=False)
+    assert _decide(keys, chosen, T0, applied=True, trigger=access.CHILD) == Order("subscription", SHARED, pooled)
+    assert _bound(keys, chosen) == (CLAUDE, FABLE)

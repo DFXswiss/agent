@@ -6,7 +6,8 @@ Evidence for [E-43](../../KONZEPT.md#e-43) and [ADR-105](../../adr/105-claude-co
 
 The side-by-side screenshots of the terminal and of the browser that this evidence held, and the recorded terminal
 bytes they were made from, are deleted: [E-46](../../KONZEPT.md#e-46) forbids screen, terminal and video recordings
-and requires existing ones to be deleted. Since E-46 the "Claude Code" tab shows the session's text protocol instead of
+and requires existing ones to be deleted.
+Since E-46 the "Claude Code" tab shows the session's text protocol instead of
 a terminal recording.
 
 ## Automated checks

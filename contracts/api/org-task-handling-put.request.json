@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-task-handling-put.request.json",
+  "title": "PUT /v1/orgs/{org}/task-handling request",
+  "description": "Set the organization's role models and preselected handling (ADR-1012 section 4; org:admin; feature task_handling): all four values; a model the catalog allows for no access kind is 400 params_invalid at the field; an unchanged setting writes nothing.",
+  "$ref": "../common.json#/$defs/task_handling_settings"
+}
