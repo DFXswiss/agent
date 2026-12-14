@@ -29,6 +29,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_budget_held_longest_seconds` | gauge | `identity`, `resource`, `lane` |
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
+| `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
 | `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
@@ -37,6 +38,9 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
 | `agent_hub_statement_info` | gauge | `statement`, `sql` (start of the shape, values replaced by `?`) |
 | `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
+
+The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
+for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
 minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
@@ -79,6 +83,7 @@ import psycopg
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.github_budgets import view
 from agent_hub.http import timing
+from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import health
 from agent_hub.storage.sizes import Sizes, measure
@@ -260,10 +265,12 @@ def render(
     budgets: Sequence[view.View] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
     owners: Sequence[tuple[str, int, int]] = (),
+    pulls_reads: Sequence[str] = (),
     timings: timing.Snapshot | None = None,
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
-    failures per device, GitHub budgets and the durations of requests and statements at Unix time `wall`."""
+    failures per device, GitHub budgets, the reads of the core pull requests and the durations of requests and
+    statements at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -285,6 +292,7 @@ def render(
         *_start_failures(start_failures or {}),
         *_budgets(budgets),
         *_webhook_alarms(apps, owners),
+        *pulls_reads,
         *(timing.prom_lines(timings) if timings is not None else []),
     ]
     return "\n".join(lines) + "\n"
@@ -328,6 +336,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             budgets=budget_store.views(connection, now),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
+            pulls_reads=pull_metrics.READ_SECONDS.lines(),
             timings=taken,
         ),
     )
