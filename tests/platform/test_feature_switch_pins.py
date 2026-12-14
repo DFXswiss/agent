@@ -19,7 +19,21 @@ It fails on every such place outside the ones that belong to the mechanism: the 
 (`FORM_TEST`, which checks its form, never a value), the helper that puts the test file in the shipped file's place
 (`tests/platform/feature_switches.py`) and this guard. The test hubs of the test process never read the shipped file
 (`tests/platform/conftest.py`, `test_feature_file`). It is a net, not a proof: a test that copied a value without
-reading the file is the review's to find."""
+reading the file is the review's to find.
+
+The approval gate's switch per environment (`environments` in `src/agent_runner/github/approval-policy.json`, ADR-871
+section 6) is a feature switch as well. The rest of that file is the gate's rule, which tests read, so the guard looks
+only at its switches; it knows these forms in a module that imports `agent_runner.github.approval_policy` or
+`approval_gate` by name:
+
+- `.enabled` or `.environments` of `<approval_policy>.load()` without a path, directly or through a name bound to it
+  in the module or in the same function;
+- a subscript `["environments"]`, whatever it reads;
+- `<approval_gate>.run(...)` in a function that does not put a policy of its own in place of the shipped one
+  (`<monkeypatch>.setattr(<approval_policy>, "load", ...)`, itself or through a top-level function of the module that
+  does).
+
+It allows them only in the form test of that file (`APPROVAL_FORM_TEST`) and in this guard."""
 
 from __future__ import annotations
 
@@ -41,6 +55,14 @@ PROCESS_TESTS = frozenset(
 """The tests of the entry point `python -m agent_hub` itself: their hub process reads the shipped file, and they assert
 nothing that depends on a switch (its health, its stream and its stop)."""
 READERS = frozenset({"PATH", "load", "switches"})
+APPROVAL_MODULE = "agent_runner.github.approval_policy"
+GATE_MODULE = "agent_runner.github.approval_gate"
+APPROVAL_SHIPPED = "src/agent_runner/github/approval-policy.json"
+APPROVAL_READERS = frozenset({"enabled", "environments"})
+APPROVAL_FORM_TEST = (
+    "tests/platform/runner/github/test_approval_policy.py",
+    "test_the_shipped_file_is_in_form_with_one_line_per_switch",
+)
 
 
 def _feature_names(tree: ast.Module) -> tuple[set[str], set[str]]:
@@ -155,18 +177,129 @@ def readings(path: Path, text: str) -> Iterator[tuple[int, str | None, str]]:
             yield getattr(node, "lineno", 0), owner.get(node), found
 
 
+def _module_names(tree: ast.Module, module: str) -> set[str]:
+    """The names under which a module holds `module` (`from <package> import <leaf> [as x]`, `import <module> as x`)."""
+    package, _, leaf = module.rpartition(".")
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == package:
+            names.update(alias.asname or alias.name for alias in node.names if alias.name == leaf)
+        elif isinstance(node, ast.Import):
+            names.update(alias.asname for alias in node.names if alias.name == module and alias.asname)
+    return names
+
+
+def _shipped_policy(node: ast.AST, policies: set[str]) -> bool:
+    """`<approval_policy>.load()` without a path: the shipped approval policy."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "load"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in policies
+        and not node.args
+        and not node.keywords
+    )
+
+
+def _bound_to_shipped(scope: ast.AST, policies: set[str], *, nested: bool) -> set[str]:
+    """The names a scope binds to the shipped approval policy (`x = <approval_policy>.load()`); the module's own
+    statements only when `nested` is false."""
+    nodes = ast.walk(scope) if nested else iter(getattr(scope, "body", []))
+    return {
+        target.id
+        for node in nodes
+        if isinstance(node, ast.Assign) and _shipped_policy(node.value, policies)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+
+def _sets_own_policy(scope: ast.AST, policies: set[str]) -> bool:
+    """Whether a function puts a policy of its own in place of the shipped one
+    (`<monkeypatch>.setattr(<approval_policy>, "load", ...)`)."""
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "setattr"
+        and len(node.args) >= 2
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id in policies
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "load"
+        for node in ast.walk(scope)
+    )
+
+
+def approval_readings(path: Path, text: str) -> Iterator[tuple[int, str | None, str]]:
+    """The places of a Python module that read the shipped environment switches of the approval policy
+    (`APPROVAL_SHIPPED`): (line, enclosing function, what). The rest of the shipped policy (its rule, its App, its
+    repositories) is no switch and stays readable."""
+    tree = ast.parse(text, filename=str(path))
+    policies = _module_names(tree, APPROVAL_MODULE)
+    gates = _module_names(tree, GATE_MODULE)
+    if not policies and not gates:
+        return
+    module_bound = _bound_to_shipped(tree, policies, nested=False)
+    tops = [top for top in tree.body if isinstance(top, ast.FunctionDef | ast.AsyncFunctionDef)]
+    switchers = {top.name for top in tops if _sets_own_policy(top, policies)}
+    scopes: list[tuple[str | None, list[ast.AST]]] = [(None, [node for node in tree.body if node not in tops])]
+    scopes += [(top.name, [top]) for top in tops]
+    for function, roots in scopes:
+        bound = module_bound | {name for root in roots for name in _bound_to_shipped(root, policies, nested=True)}
+        own = any(_sets_own_policy(root, policies) for root in roots) or any(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in switchers
+            for root in roots
+            for node in ast.walk(root)
+        )
+        for root in roots:
+            for node in ast.walk(root):
+                found: str | None = None
+                if (
+                    isinstance(node, ast.Attribute)
+                    and node.attr in APPROVAL_READERS
+                    and (
+                        _shipped_policy(node.value, policies)
+                        or (isinstance(node.value, ast.Name) and node.value.id in bound)
+                    )
+                ):
+                    found = f"the shipped approval policy's {node.attr}"
+                elif (
+                    policies
+                    and isinstance(node, ast.Subscript)
+                    and isinstance(node.slice, ast.Constant)
+                    and node.slice.value == "environments"
+                ):
+                    found = "the shipped approval policy's environments"
+                elif (
+                    not own
+                    and isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "run"
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id in gates
+                ):
+                    found = "the shipped approval policy's switches (approval_gate.run without a policy of its own)"
+                if found is not None:
+                    yield getattr(node, "lineno", 0), function, found
+
+
 def allowed(relative: str, function: str | None, what: str = "") -> bool:
     if what.startswith("a hub process"):
         return relative == GUARD or (relative, function) in PROCESS_TESTS
+    if what.startswith("the shipped approval policy"):
+        return relative == GUARD or (relative, function) == APPROVAL_FORM_TEST
     return relative in {HELPER, GUARD} or (relative, function) == FORM_TEST
 
 
 def python_findings(root: Path = REPO) -> list[str]:
-    """Every place of a Python test module (`tests/`) that reads the shipped feature file and is not allowed."""
+    """Every place of a Python test module (`tests/`) that reads the shipped feature file or the shipped switches of the
+    approval policy and is not allowed."""
     findings: list[tuple[str, int, str]] = []
     for path in sorted((root / "tests").rglob("*.py")):
         relative = path.relative_to(root).as_posix()
-        for line, function, what in readings(path, path.read_text(encoding="utf-8")):
+        text = path.read_text(encoding="utf-8")
+        for line, function, what in [*readings(path, text), *approval_readings(path, text)]:
             if not allowed(relative, function, what):
                 findings.append((relative, line, what))
     return [f"{relative}:{line}: {what}" for relative, line, what in sorted(findings)]
@@ -261,3 +394,52 @@ def test_the_guard_finds_each_form(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert web_findings(tmp_path) == ["web/e2e/a.spec.ts:2: the shipped file's name"]
+
+
+def test_the_guard_finds_each_form_of_the_approval_switches(tmp_path: Path) -> None:
+    """Every form of the approval policy's switches the guard knows, the readings of its rule it leaves alone, and the
+    form test it allows."""
+    github = tmp_path / "tests" / "platform" / "runner" / "github"
+    github.mkdir(parents=True)
+    (github / "test_pinned_gate.py").write_text(
+        "import json\n"
+        "from agent_runner.github import approval_gate, approval_policy as ap\n"
+        "SHIPPED = ap.load()\n"
+        "RULE = ap.load().rule\n"
+        "def own(monkeypatch):\n"
+        "    monkeypatch.setattr(ap, 'load', lambda: SHIPPED)\n"
+        "def test_pin():\n"
+        "    assert ap.load().enabled('dev')\n"
+        "    assert SHIPPED.environments\n"
+        "    found = ap.load()\n"
+        "    assert found.enabled('stg') is False\n"
+        "    assert json.loads(ap.PATH.read_text())['environments']\n"
+        "    approval_gate.run(None)\n"
+        "def test_own_policy(monkeypatch):\n"
+        "    own(monkeypatch)\n"
+        "    approval_gate.run(None)\n"
+        "    found = ap.parse({})\n"
+        "    assert found.enabled('dev') and ap.load(ap.PATH).rule and SHIPPED.rule\n"
+        "def test_patched(monkeypatch):\n"
+        "    monkeypatch.setattr(ap, 'load', lambda: None)\n"
+        "    approval_gate.run(None)\n",
+        encoding="utf-8",
+    )
+    (github / "test_approval_policy.py").write_text(
+        "from agent_runner.github import approval_policy\n"
+        "def test_the_shipped_file_is_in_form_with_one_line_per_switch():\n"
+        "    approval_policy.load().enabled('dev')\n"
+        "def test_other():\n"
+        "    approval_policy.load().environments\n",
+        encoding="utf-8",
+    )
+    reads = "the shipped approval policy's"
+    run = f"{reads} switches (approval_gate.run without a policy of its own)"
+    assert python_findings(tmp_path) == [
+        f"tests/platform/runner/github/test_approval_policy.py:5: {reads} environments",
+        f"tests/platform/runner/github/test_pinned_gate.py:8: {reads} enabled",
+        f"tests/platform/runner/github/test_pinned_gate.py:9: {reads} environments",
+        f"tests/platform/runner/github/test_pinned_gate.py:11: {reads} enabled",
+        f"tests/platform/runner/github/test_pinned_gate.py:12: {reads} environments",
+        f"tests/platform/runner/github/test_pinned_gate.py:13: {run}",
+    ]

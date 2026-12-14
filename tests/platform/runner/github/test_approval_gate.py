@@ -1176,7 +1176,16 @@ def daemon(hub_url: str | None, rounds: int, *, gate: bool = True, kind: str = "
     )
 
 
-def test_the_gate_runs_only_where_the_operator_placed_it() -> None:
+def switched(monkeypatch: pytest.MonkeyPatch, *on: str) -> None:
+    """The daemon's policy with environment switches of the test's own: the shipped policy with exactly the
+    environments `on` switched on. Which environment the shipped file switches on is never a test's business
+    (CONTRIBUTING.md, "Switching a feature on or off is a one-line change")."""
+    own = replace(POLICY, environments={name: name in on for name in approval_policy.ENVIRONMENTS})
+    monkeypatch.setattr(approval_policy, "load", lambda: own)
+
+
+def test_the_gate_runs_only_where_the_operator_placed_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    switched(monkeypatch, *approval_policy.ENVIRONMENTS)
     assert approval_gate.placed(daemon("https://dev-agent.dfx.swiss", 0))
     assert not approval_gate.placed(daemon("https://dev-agent.dfx.swiss", 0, gate=False))
     assert not approval_gate.placed(daemon("https://dev-agent.dfx.swiss", 0, kind="org"))
@@ -1188,10 +1197,16 @@ def test_the_gate_runs_only_where_the_operator_placed_it() -> None:
     assert "approval_gate off device" in context.log.getvalue()
 
 
-def test_the_task_is_off_without_a_valid_policy_or_outside_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_task_is_off_without_a_valid_policy_or_where_its_switch_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    switched(monkeypatch, "dev", "stg")
     context = daemon("https://agent.dfx.swiss", 1)
     asyncio.run(approval_gate.run(context))
     assert "approval_gate off environment=prd" in context.log.getvalue()
+    switched(monkeypatch, "prd")
+    context = daemon("https://stg-agent.dfx.swiss", 1)
+    asyncio.run(approval_gate.run(context))
+    assert "approval_gate off environment=stg" in context.log.getvalue()
+    switched(monkeypatch, *approval_policy.ENVIRONMENTS)
     context = daemon(None, 1)
     asyncio.run(approval_gate.run(context))
     assert "off environment=None" in context.log.getvalue()
@@ -1205,7 +1220,11 @@ def test_the_task_is_off_without_a_valid_policy_or_outside_dev(monkeypatch: pyte
     assert "policy_invalid reason=schema must be approval-policy/v1" in context.log.getvalue()
 
 
-def test_the_task_runs_rounds_on_events_and_sweeps_in_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("environment", approval_policy.ENVIRONMENTS)
+def test_the_task_runs_rounds_on_events_and_sweeps_where_its_switch_is_on(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    switched(monkeypatch, environment)
     sweeps: list[bool] = []
 
     async def run_once(context: Any, policy: Any, *, sweep: bool) -> int:
@@ -1225,13 +1244,14 @@ def test_the_task_runs_rounds_on_events_and_sweeps_in_dev(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(approval_gate, "run_once", run_once)
     monkeypatch.setattr(events, "until", until)
-    context = daemon("https://dev-agent.dfx.swiss", 2)
+    hosts = {"dev": "dev-agent.dfx.swiss", "stg": "stg-agent.dfx.swiss", "prd": "agent.dfx.swiss"}
+    context = daemon(f"https://{hosts[environment]}", 2)
     approval_gate.gate_for(context).clock = lambda: now[0]
     asyncio.run(approval_gate.run(context))
     assert sweeps == [False, True]
     assert approval_gate.gate_for(context).active is True
     log = context.log.getvalue()
-    assert "approval_gate on environment=dev" in log
+    assert f"approval_gate on environment={environment}" in log
     assert "round_crashed error=RuntimeError" in log
 
 
