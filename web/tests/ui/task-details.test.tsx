@@ -156,11 +156,18 @@ describe('the tab Details', () => {
     expect(field('title')).toHaveAttribute('data-state', 'verified');
     expect(field('workgroup')).toHaveTextContent('Research');
     expect(field('created-by')).toHaveTextContent('Ada Lovelace');
-    const created = within(field('created')).getByText(/\d/);
-    expect(created.tagName).toBe('TIME');
+    // relative times with the exact local time on demand, never milliseconds (calm pages C7)
+    const created = field('created').querySelector('time')!;
     expect(created).toHaveAttribute('dateTime', '2026-11-20T09:15:00.000Z');
+    expect(screen.getByTestId('task.details.created.time')).toHaveAttribute('data-variant', 'relative');
     // the last change is the later of the last activity and the last state change
-    expect(within(field('changed')).getByText(/\d/)).toHaveAttribute('dateTime', '2026-11-21T10:30:00.000Z');
+    const changed = screen.getByTestId('task.details.changed.time');
+    expect(field('changed').querySelector('time')).toHaveAttribute('dateTime', '2026-11-21T10:30:00.000Z');
+    expect(changed).toHaveAttribute('data-variant', 'relative');
+    for (const id of ['created', 'changed']) expect(field(id).textContent).not.toMatch(/\d{1,2}:\d{2}:\d{2}[.,]\d{3}/);
+    fireEvent.click(screen.getByTestId('task.details.changed.time.toggle'));
+    expect(screen.getByTestId('task.details.changed.time.exact').textContent).toMatch(/\d/);
+    expect(screen.getByTestId('task.details.changed.time.exact').textContent).not.toMatch(/:\d{2}[.,]\d{3}/);
     // the agent's state comes with the task's read (`attention`)
     await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.working'));

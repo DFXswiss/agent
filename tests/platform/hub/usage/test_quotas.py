@@ -5,13 +5,20 @@ owner, the smallest ID), the move of the duty when that device goes offline, `qu
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
+from typing import cast
 from uuid import UUID
 
 from agent_hub.credentials.eligibility import eligible_device_ids
+from agent_hub.device.access import DeviceView
+from agent_hub.device.state import StateRequest
 from agent_hub.stream.presence import online_devices
-from agent_hub.usage import polling
-from tests.platform.hub.conftest import contracts_registry
+from agent_hub.subscriptions import device_state as subscriptions_state
+from agent_hub.usage import binding, polling
+from agent_hub.usage import device_state as usage_state
+from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -87,6 +94,86 @@ def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter) -> None:
     meter.execute("UPDATE hub.wg_device SET unassigned_seq = 1 WHERE device_id = %s", meter.low.id)
     with meter.hub.pool.connection() as connection:
         assert polling.poll_owners(connection, meter.high.id, meter.hub.clock(), 30) == [UUID(writer.id)]
+
+
+def test_an_owner_of_the_second_programs_subscription_has_one_measuring_device(meter: Meter) -> None:
+    """The owner decision of 2026-12-14: an owner whose only subscription login is the second agent program's
+    (`openai_subscription`) gets one measuring device exactly like an owner of the first program's - the one renewing
+    party of that login (`agent_hub.credentials.renewal`); an owner with neither gets none."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
+        new_id(),
+        writer.id,
+        b"ct",
+        bytes(64),
+        meter.hub.clock(),
+        meter.hub.clock(),
+    )
+    assert polling.SUBSCRIPTION_KINDS == ("claude_subscription", "openai_subscription")
+    with meter.hub.pool.connection() as connection:
+        now = meter.hub.clock()
+        found = {
+            device.id: polling.polls_for(connection, device.id, writer.id, now, 30)
+            for device in (meter.low, meter.high)
+        }
+        assert sorted(found.values()) == [False, True]
+        assert not any(
+            polling.polls_for(connection, device.id, reader.id, now, 30) for device in (meter.low, meter.high)
+        )
+
+
+def _second_program_owner(meter: Meter) -> tuple[str, str]:
+    """The writer holds only the second program's subscription login (stored directly: while `multi_agent` is off the
+    hub takes no such record), the reader the first program's: their IDs."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
+        new_id(),
+        writer.id,
+        b"ct",
+        bytes(64),
+        meter.hub.clock(),
+        meter.hub.clock(),
+    )
+    meter.subscribe(reader)
+    return writer.id, reader.id
+
+
+def test_with_multi_agent_on_the_second_programs_owner_is_measured_and_renewal_announced(meter: Meter) -> None:
+    """The switch `multi_agent` on (the test hub's own state): the owner of the second program's login alone is one
+    the device measures, its `quota` item is taken, and the hub announces `subscriptions.api` 7 (the renewal without a
+    request)."""
+    writer, reader = _second_program_owner(meter)
+    state = meter.state(meter.low)
+    assert state["quota_poll_owners"] == sorted([writer, reader])
+    assert state["subscriptions"]["api"] == 7
+    assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("ok", None)
+
+
+def test_with_multi_agent_off_the_second_programs_owner_is_not_measured(meter: Meter) -> None:
+    """Condition 3 of the owner decision of 2026-12-14: while `multi_agent` is off the second program's login makes
+    nobody an owner (`polling.subscription_kinds`) - the device state elects no device for it, its `quota` item is
+    refused - and the hub announces `subscriptions.api` 6, so no runner renews such a login towards it; the first
+    program's owner is measured as before. The sections run with the hub's configuration switched off."""
+    writer, reader = _second_program_owner(meter)
+    off = replace(meter.hub.config, features=SWITCHED_OFF, platform_budget_usd_per_org_day=None)
+    view = cast(DeviceView, SimpleNamespace(assigned=list))  # the sections read only the assigned workgroups
+    try:
+        with meter.hub.pool.connection() as connection:
+            request = StateRequest(
+                connection=connection, device_id=UUID(meter.low.id), view=view, now=meter.hub.clock(), config=off
+            )
+            assert usage_state.provide(request)["quota_poll_owners"] == [reader]
+            assert subscriptions_state.provide(request)["subscriptions"]["api"] == 6
+        # the outbox reads the switches the hub bound (`usage.binding`): switched off, as the section above bound them
+        assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("rejected", "forbidden")
+        assert meter.quota(reader, window("five_hour", 10), device=meter.low) == ("ok", None)
+    finally:
+        binding.bind(meter.hub.config)
+    assert polling.subscription_kinds(SWITCHED_OFF) == ("claude_subscription",)
 
 
 def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:

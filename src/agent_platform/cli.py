@@ -63,7 +63,7 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import put_record, read_record
+from agent_platform.credentials import put_record, read_record, valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
@@ -340,11 +340,34 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
         raise modelaccess.model_refusal(error, modelaccess.SUBAGENT_POINTER) from None
 
 
-def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    key = context.read_stdin().strip()
-    if not key or not all("!" <= char <= "~" for char in key) or len(key) > 4096:
+API_KEY_KINDS = {"claude": "anthropic_api_key", "openai": "openai_api_key"}
+"""The own API key record of each provider family `credentials set-api-key --family` stores: the first program's and
+the second program's, both under the owner's `CK` (the owner decision of 2026-12-14, ADR-1027)."""
+
+
+def _printable(text: str) -> str:
+    """A key or token read from stdin: printable ASCII without spaces, 1 to 4096 characters."""
+    value = text.strip()
+    if not value or not all("!" <= char <= "~" for char in value) or len(value) > 4096:
         raise PlatformError("invalid_argument")
-    return {**put_record(account, "anthropic_api_key", {"key": key}), "kind": "anthropic_api_key"}
+    return value
+
+
+def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    kind = API_KEY_KINDS[getattr(args, "family", None) or "claude"]
+    key = _printable(context.read_stdin())
+    return {**put_record(account, kind, {"key": key}), "kind": kind}
+
+
+def cmd_set_program_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`credentials set-subscription --family openai`: the token of the second agent program's login (stdin), with
+    `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`."""
+    body: dict[str, Any] = {"token": _printable(context.read_stdin())}
+    if args.expires_at is not None:
+        body["expires_at"] = args.expires_at
+    if not valid_body("openai_subscription", body):
+        raise PlatformError("invalid_argument")
+    return {**put_record(account, "openai_subscription", body), "kind": "openai_subscription"}
 
 
 def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -637,6 +660,36 @@ STARTED_HELP = (
 )
 
 
+def _credential_commands(tree: Tree) -> None:
+    """The group `credentials`: the own API key of each provider family and the second agent program's subscription
+    login, records under the owner's `CK`."""
+    credentials = tree.group("credentials", "credential records")
+    sub = tree.add(
+        credentials,
+        "set-api-key",
+        writing(cmd_set_api_key),
+        "store an API key (stdin): Anthropic, or with --family openai the second agent program's",
+        example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
+        words="anthropic-schlüssel schlüssel hinterlegen speichern store openai codex",
+    )
+    sub.add_argument(
+        "--family",
+        choices=sorted(API_KEY_KINDS),
+        default="claude",
+        help="the provider family of the key: claude (default) or openai, the second agent program's",
+    )
+    sub = tree.add(
+        credentials,
+        "set-subscription",
+        writing(cmd_set_program_subscription),
+        "store the token of the second agent program's subscription login (stdin)",
+        example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
+        words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
+    )
+    sub.add_argument("--family", choices=["openai"], required=True, help="the provider family of the login")
+    sub.add_argument("--expires-at", help="the token's expiry (YYYY-MM-DDTHH:MM:SS.mmmZ) when the login names one")
+
+
 def _account_commands(tree: Tree) -> None:
     sub = tree.add(
         tree.commands,
@@ -774,15 +827,7 @@ def _account_commands(tree: Tree) -> None:
         choices=["on", "off"],
         help="when the organization's subscriptions are used up, continue on DFX access over OpenRouter (default on)",
     )
-    credentials = tree.group("credentials", "credential records")
-    tree.add(
-        credentials,
-        "set-api-key",
-        writing(cmd_set_api_key),
-        "store an Anthropic API key (stdin)",
-        example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
-        words="anthropic-schlüssel schlüssel hinterlegen speichern store",
-    )
+    _credential_commands(tree)
     sub = tree.add(
         tree.commands,
         "diagnose",

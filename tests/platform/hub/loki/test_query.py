@@ -481,3 +481,24 @@ def test_a_query_that_ran_is_in_the_audit_chain_also_when_the_hub_stops(
         hashlib.sha256(QUERY.encode()).hexdigest(),
     )
     assert logs.queries()[0][5:] == (None, None, False)
+
+
+@pytest.mark.parametrize("access", ["api_key", "subscription"])
+def test_a_working_session_of_a_task_pinned_to_the_second_program_is_outside(
+    logs: Logs, store: LogStore, access: str
+) -> None:
+    """The owner decision of 2026-12-14: a task pinned to the second program runs its own `api_key` or `subscription`
+    record - the first program's names, not an Anthropic access (`OTHER_PROGRAM`). Its working main session on either
+    kind is outside the rule: the query is refused `rights_denied`, the store is never asked and no record is kept."""
+    logs.released()
+    task, session = logs.session(access)
+    operation = logs.accepted(session)
+    logs.desk.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " VALUES (%s, 'codex-app-server', 'openai', %s, now())",
+        task,
+        access,
+    )
+    assert logs.answer(operation, session) == failed("rights_denied", service.NOT_ANTHROPIC)
+    assert store.requests == []
+    assert logs.queries() == []

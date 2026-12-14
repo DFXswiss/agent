@@ -16,6 +16,8 @@ anything. This net keeps it so:
 - no other module of `agent_runner` (and none of the guest agent) names one of the family `google`'s kinds, the
   central request kind `model.check`, the hub's routes or table of the central records, or the announcements
   `credential.openai` / `credential.google`;
+- the second program's kinds are records under the owner's `CK` that the runner opens like the first program's
+  (`agent_runner.crypto.credential.KINDS`, `test_the_second_program_kinds_are_ck_records`);
 - every handler of `central_models` refuses with `forbidden` on a device that is no central executor, before it
   fetches, opens or calls anything, and none of them is discovered by a runner device's request service; `model.login`
   is only that handler's - the login area handles the second program's login as its own kind `program.login`;
@@ -52,7 +54,7 @@ CENTRAL_KINDS = ("google_api_key", "google_subscription")
 """The kinds that stay the central executor's (the relay-only family)."""
 DIRECT_KINDS = ("openai_api_key", "openai_subscription")
 """The second program's kinds, handled like the first program's (owner decision of 2026-12-14)."""
-CK_KINDS = ("openai_api_key", "openai_subscription")
+CK_KINDS = DIRECT_KINDS
 """The second agent program's kinds: records under the owner's `CK` like the first program's (owner decision of
 2026-12-14)."""
 REQUEST_KINDS = ("model.check", "model.login")
