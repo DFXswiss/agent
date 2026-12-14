@@ -52,6 +52,7 @@ KINDS = (
     "process.profile",
     "terminal.attach",
     "telegram.link",
+    "model.check",
 )
 ACTIVE = ("pending", "delivered")
 LINK = "telegram.link"

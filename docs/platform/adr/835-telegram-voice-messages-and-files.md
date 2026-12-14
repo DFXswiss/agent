@@ -151,11 +151,13 @@ The options before the owner:
   written there reaches it -, every file bound by `LimitFSIZE`; the script writes nothing there), both counted to
   `MemoryMax`; the `/tmp` and `/var/tmp` of `PrivateTmp`, which `DynamicUser` forces, lie on the guest's disk without a
   total size (`LimitFSIZE` bounds each file only), so they are made inaccessible (`InaccessiblePaths=/tmp /var/tmp`;
-  `ReadOnlyPaths` does not do it; measured on systemd 255: no private directory on the disk is mounted, so in the
-  fresh root neither path is there and the read-only root lets nothing make it, and where a mount point of one is left
-  in the root it is an empty, read-only `tmpfs` that runs nothing); a Linux test checks from inside the real unit that
-  this `/run` is the unit's own, that `/tmp` and `/var/tmp` are absent or read-only `tmpfs` in both cases and that
-  writes to them, its root, `/etc`, `/var` and the bound system fail -, the system call set `@system-service` for the
+  `ReadOnlyPaths` does not do it; measured on systemd 255: no private directory on the disk is mounted) and each is an
+  empty, read-only, `noexec` `tmpfs` of the unit's own (`TemporaryFileSystem=/tmp:ro,noexec /var/tmp:ro,noexec`,
+  `transcribe.EMPTY_TMP`; without it a mount point left in the root is a directory of the read-only root whose
+  `noexec` follows the guest's `/run`, and `NoExecPaths` does nothing inside `RootDirectory` on systemd 255); a Linux
+  test checks from inside the real unit that this `/run` is the unit's own, that `/tmp` and `/var/tmp` are such a
+  `tmpfs` in a fresh root and where their mount points are left, and that writes to them, its root, `/etc`, `/var`
+  and the bound system fail -, the system call set `@system-service` for the
   native architecture only (`SystemCallArchitectures=native`), no capabilities (an empty `CapabilityBoundingSet=`), no
   other process visible (`ProtectProc=invisible`), kernel tunables, modules and logs, the clock, the host name and the
   control groups protected, no namespaces (`RestrictNamespaces=yes`), no realtime scheduling, a locked personality,

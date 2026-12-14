@@ -106,7 +106,7 @@ NEXT: dict[str, str] = {
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
         "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
-        "organization of the user."
+        "organization of the account."
     ),
     # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
@@ -419,6 +419,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
+    ),
+    ("no_device", "central_unavailable"): (
+        "No central executor of the platform takes model access yet (ADR-1027, ADR-538): nothing was sealed or sent; "
+        "run the command again once the platform runs one."
+    ),
+    ("hub_refused", "device_not_assigned"): (
+        "A central executor the hub named does not verify against the platform log (its certificate, its "
+        "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
     ),
     ("hub_refused", "hub_outdated"): (
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "

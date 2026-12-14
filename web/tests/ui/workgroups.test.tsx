@@ -151,6 +151,27 @@ describe('workgroup screen', () => {
     expect(within(row()).queryByTestId('workgroups.item.stale')).toBeNull();
   });
 
+  it('shows a served placement on a device without a VM as the device alone', async () => {
+    const { w, one } = await wgWorld();
+    const { dev1 } = w.others;
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({
+      devices: [{ device_id: dev1.id, online: true, vms: [] }],
+      placement: { device_id: dev1.id, vm_id: null },
+      effective_placement: { device_id: dev1.id, vm_id: null },
+      default_stale: false,
+    }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = () => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    await waitFor(() =>
+      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(
+        /^Device: Device without a name$/,
+      ),
+    );
+    expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', dev1.id);
+  });
+
   it('marks a workgroup as a test workgroup with a VM of its own per task (ADR-112)', async () => {
     const { w, one } = await wgWorld();
     let perTask = false;

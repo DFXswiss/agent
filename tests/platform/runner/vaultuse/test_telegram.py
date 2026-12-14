@@ -33,7 +33,8 @@ from agent_doubles.mtproto.double import MtprotoDouble
 from agent_hub.outbox.bodies import AuditBody
 from agent_runner import registry
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
-from agent_runner.vaultuse import executors, item, telegram, telegramform, web
+from agent_runner.vaultuse import address as address_rule
+from agent_runner.vaultuse import executors, item, telegram, telegramform
 from agent_runner.vaultuse.executors import telegram_find, telegram_send
 from tests.platform.runner.credentials.kit import Env, kit_env
 from tests.platform.runner.loki.kit import OpEnv, operation_context
@@ -260,7 +261,7 @@ def test_an_account_of_another_form_or_address_never_connects(
             serve_use(env.hub, [_answer(scene, fields=fields)])
             failed = await _fails(telegram_find, env, op_env, {"item": ITEM})
             assert (failed.code, failed.message) == ("not_found", telegramform.UNUSABLE)
-        monkeypatch.setattr(telegramform, "PUBLIC", web.public)  # the double's loopback address is not public
+        monkeypatch.setattr(telegramform, "PUBLIC", address_rule.public)  # the double's loopback address is not public
         serve_use(env.hub, [_answer(scene)])
         failed = await _fails(telegram_find, env, op_env, {"item": ITEM})
         assert (failed.code, failed.message) == ("rights_denied", telegramform.PRIVATE)

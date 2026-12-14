@@ -322,6 +322,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the subject of the one hold of a send before its insert, also for an insert of the previous hub code (ADR-904
     # stages S2a and S2b, migration 20261212090949_hold_subjects)
     expected.append(("vault_send", "vault_send_subject", "O", 1 | 2 | 4, "vault_send_subject"))
+    # and the retirement of a device that stays final before every update, enabled always (ADR-1006, migration
+    # 20261212091414_device_retirement)
+    expected.append(("device", "device_retired_final", "A", 1 | 2 | 16, "device_retired_final"))
     # rule E-66: a direct message is never deleted or changed but for its read time, set once, before every update and
     # delete and before a truncate, also by the previous hub code (ADR-1050, migration 20261212154500_direct_messages)
     expected.append(("direct_message", "direct_message_kept", "A", 1 | 2 | 8 | 16, "direct_message_kept"))
