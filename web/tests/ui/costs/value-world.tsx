@@ -120,7 +120,13 @@ export function open(path: string, answer: Answer, options: Options = {}) {
   const request = vi.fn(async (method: string, target: string, init?: { body?: unknown }) =>
     answer(target, method, init?.body),
   );
-  const app = { store, tasks: { store, client: { request }, now: () => Date.now() } };
+  // as the session's `tasks` (`core/account/session.ts`): a getter that builds a new object on every access
+  const app = {
+    store,
+    get tasks() {
+      return { store, client: { request }, now: () => Date.now() };
+    },
+  };
   const router = createMemoryRouter(PAGES, { initialEntries: [path] });
   const view = render(
     <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>

@@ -23,7 +23,7 @@ import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../../shell/header/billing';
 import { useAppEnv } from '../../../shell/context';
 import { costsPath } from '../parts';
 import type { CostRead } from '../useCosts';
-import { useReads } from '../useCosts';
+import { useReads, useTasksContext } from '../useCosts';
 
 /** The key of the view in the address. */
 export const VIEW_KEY = 'view';
@@ -55,11 +55,12 @@ export function useValueRead(
   scope: ValueScope = 'top',
   sort: string | null = null,
 ): CostRead<ValueAnswer> {
+  const context = useTasksContext();
   const { app } = useAppEnv();
   const target = query === null ? null : valueTarget(org, query, view, scope, sort);
   const [round, setRound] = useState(0);
   // "Reload" and a save keep the figures of the same request shown until the new ones are read
-  const { state, again } = useReads(app.tasks, target, round, true, readValue);
+  const { state, again } = useReads(context, target, round, true, readValue);
   useFreshReload(app.store, again, CREDIT_REFRESH_MS);
   const failure = state.error;
   return {
@@ -74,9 +75,9 @@ export function useValueRead(
  *  (`admin`; a member is refused by the hub and never asks), on every visit and again after every save (`reload`,
  *  which keeps the settings shown until the new ones are read). */
 export function useStoredSettings(org: string, admin: boolean): CostRead<StoredSettings> {
-  const { app } = useAppEnv();
+  const context = useTasksContext();
   const [round, setRound] = useState(0);
-  const { state } = useReads(app.tasks, admin ? org : null, round, true, readStoredSettings);
+  const { state } = useReads(context, admin ? org : null, round, true, readStoredSettings);
   return {
     answer: state.value,
     error: state.error?.code ?? null,
