@@ -14,6 +14,7 @@
 // clock); the tree itself is rebuilt only when an entity turns stale. The task titles come from one selector for the
 // whole list. A hub that cuts the overview at 2 000 sessions says so with `sessions_total`/`truncated`,
 // one that cuts the devices at 10 000 with `devices_truncated`.
+import '../../../core/i18n/lazy/monitoring';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';

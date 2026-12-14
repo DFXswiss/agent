@@ -1,5 +1,4 @@
 {
-  "nav": "Monitoring",
   "title": "Monitoring",
   "loading": "Loading the monitoring overview…",
   "failed": "The monitoring overview could not be loaded ({code}).",

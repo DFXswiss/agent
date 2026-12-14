@@ -2,10 +2,12 @@
 
 > As built: the register [`spec-deviations.md`](../spec-deviations.md) has no entries for this document (DOC-01).
 
-Status: binding order of work. Work packages (WP) are the unit a planner assigns to one agent; each WP lands as
+Status: binding order of work.
+Work packages (WP) are the unit a planner assigns to one agent; each WP lands as
 one or more draft PRs against the integration branch `ad5f2026-agent-platform` of its repository (ADR-001).
 Every WP ships its own tests at 100 % line and branch coverage of the code it adds (`07-testing.md`) and its
-JSON Schemas/contract tests where it touches a contract. A WP may only change a contract in `contracts/`
+JSON Schemas/contract tests where it touches a contract.
+A WP may only change a contract in `contracts/`
 through a dedicated contract WP of the current milestone (owner: the architect role), never as a side effect.
 
 Test categories used below: **CON** contract tests (schemas, vectors), **U-*** unit, **I-*** integration
@@ -43,22 +45,76 @@ M4 Cutover plan (document only)
 
 Goal: everything that later work packages build on exists, is tested and is frozen as contract.
 
-| WP | Repo / component | Scope | Depends on | Parallel group |
-|---|---|---|---|---|
-| WP-M0-01 | both / – | Integration branches, `docs/platform/` with spec + ADRs + `PLATFORM-DESIGN.md`, package skeletons (`agent_hub`, `web`, `agent_runner`, `agent_guest`, `agent_doubles`), console scripts, coverage configurations (100 % gates), `platform-*.yml` workflows, `make platform-ci` local gate | – | A |
-| WP-M0-02 | agent-core / CON | `contracts/` JSON Schemas for every message of `03-api.md` (API, WS, guest, MCP, ops, events, credentials, audit actions), schema test harness for Python and TS, copy + hash check into `agent` | 01 | A |
-| WP-M0-03 | agent / RUN crypto | Python crypto core (`04-crypto.md` §1–4, §6): canonical JSON, HKDF/HPKE/AES-GCM, bundle, wraps, events, credential records, device requests, invitation package, log + platform log verification, dedupe tags; vector generator `contracts/vectors/` | 02 | B |
-| WP-M0-04 | agent-core / WEB core | TypeScript crypto/log core mirroring WP-M0-03, byte-identical against vectors; Vitest 100 % | 03 (vectors) | B |
-| WP-M0-05 | agent-core / HUB | Config (fail-closed), migrate CLI, roles, base migrations for all tables of `02-data-model.md` §2, append-only triggers, audit chain + checkpoints, signed-request gate (reusing `agent_core.signing`), error shape, CSP/security headers, static serving | 01 | C |
-| WP-M0-06 | agent / RUN | Runner config, local PostgreSQL cluster (pattern `agent_cli.pg`), store migrations, identity files, outbox with gapless `origin_seq`, signed HTTP client with hub-response verification, WS client with backoff | 01 | C |
-| WP-M0-07 | agent / GST + SBX | Golden image definition (`images/`), provisioning, managed settings, harness text, nftables, mounts, users; guest API + control processes skeleton (health, assign, journal, sessions create/stop), Landlock launcher, unit properties; image build command | 01 | D |
-| WP-M0-08 | agent / RUN vm | Lima wrapper, golden build/version registry, warm pool, clone fallback, restart, idle stop, delete, control-socket forwarding + token, capacity computation | 07 | D |
-| WP-M0-09 | agent / DBL | Model double adopted from Spike C to 100 %; GitHub double (device flow, REST, Git Data API, tarball); mail double (SMTP in, IMAP out); login-CLI double | 01 | E |
-| WP-M0-10 | agent / SBX test | Attack suite ATK baseline from Spike B (scripted adversary via model double + OS probe) runnable against a golden VM | 07, 09 | E |
-| WP-M0-11 | agent-core / E2E | Orchestrator skeleton (start hub, runner, doubles; topologies T1/T2; Playwright with virtual authenticator incl. PRF; coverage collection) | 05, 06, 09 | E |
-| WP-M0-12 | agent-core / WEB | Vite/React/Tailwind skeleton, routing, i18n de/en, CSP-compatible build with SRI, Playwright + monocart merged coverage gate; verify that xterm (`@xterm/addon-webgl`, canvas fallback) and uPlot inject no runtime `<style>` under the CSP (ADR-019 amendment rule otherwise) | 04 | B |
-| WP-M0-13 | both / – | Copy the spike sources needed as baseline into the repositories (model double, scripted attack list and adversary double, Landlock launcher prototype, sandbox probe, vector generator, PRF/virtual-authenticator fixtures) – hygiene-scanned (no host names, accounts, secrets) and attributed; the spikes themselves are not public | 01 | A |
-| WP-M0-14 | agent / RUN + GST | Early measurements on the runner device: Claude TUI start under Landlock, clone path end to end (clone → boot → harden unit with Lima-param control token → guest health → assign → session → prompt accepted); LIVE-03 subscription gateway check (read-only current access token; does the usage endpoint accept setup tokens?) | 07, 08 | C |
+- WP: WP-M0-01
+  - Repo / component: both / –
+  - Scope: Integration branches, `docs/platform/` with spec + ADRs + `PLATFORM-DESIGN.md`, package skeletons (`agent_hub`, `web`, `agent_runner`, `agent_guest`, `agent_doubles`), console scripts, coverage configurations (100 % gates), `platform-*.yml` workflows, `make platform-ci` local gate
+  - Depends on: –
+  - Parallel group: A
+- WP: WP-M0-02
+  - Repo / component: agent-core / CON
+  - Scope: `contracts/` JSON Schemas for every message of `03-api.md` (API, WS, guest, MCP, ops, events, credentials, audit actions), schema test harness for Python and TS, copy + hash check into `agent`
+  - Depends on: 01
+  - Parallel group: A
+- WP: WP-M0-03
+  - Repo / component: agent / RUN crypto
+  - Scope: Python crypto core (`04-crypto.md` §1–4, §6): canonical JSON, HKDF/HPKE/AES-GCM, bundle, wraps, events, credential records, device requests, invitation package, log + platform log verification, dedupe tags; vector generator `contracts/vectors/`
+  - Depends on: 02
+  - Parallel group: B
+- WP: WP-M0-04
+  - Repo / component: agent-core / WEB core
+  - Scope: TypeScript crypto/log core mirroring WP-M0-03, byte-identical against vectors; Vitest 100 %
+  - Depends on: 03 (vectors)
+  - Parallel group: B
+- WP: WP-M0-05
+  - Repo / component: agent-core / HUB
+  - Scope: Config (fail-closed), migrate CLI, roles, base migrations for all tables of `02-data-model.md` §2, append-only triggers, audit chain + checkpoints, signed-request gate (reusing `agent_core.signing`), error shape, CSP/security headers, static serving
+  - Depends on: 01
+  - Parallel group: C
+- WP: WP-M0-06
+  - Repo / component: agent / RUN
+  - Scope: Runner config, local PostgreSQL cluster (pattern `agent_cli.pg`), store migrations, identity files, outbox with gapless `origin_seq`, signed HTTP client with hub-response verification, WS client with backoff
+  - Depends on: 01
+  - Parallel group: C
+- WP: WP-M0-07
+  - Repo / component: agent / GST + SBX
+  - Scope: Golden image definition (`images/`), provisioning, managed settings, harness text, nftables, mounts, users; guest API + control processes skeleton (health, assign, journal, sessions create/stop), Landlock launcher, unit properties; image build command
+  - Depends on: 01
+  - Parallel group: D
+- WP: WP-M0-08
+  - Repo / component: agent / RUN vm
+  - Scope: Lima wrapper, golden build/version registry, warm pool, clone fallback, restart, idle stop, delete, control-socket forwarding + token, capacity computation
+  - Depends on: 07
+  - Parallel group: D
+- WP: WP-M0-09
+  - Repo / component: agent / DBL
+  - Scope: Model double adopted from Spike C to 100 %; GitHub double (device flow, REST, Git Data API, tarball); mail double (SMTP in, IMAP out); login-CLI double
+  - Depends on: 01
+  - Parallel group: E
+- WP: WP-M0-10
+  - Repo / component: agent / SBX test
+  - Scope: Attack suite ATK baseline from Spike B (scripted adversary via model double + OS probe) runnable against a golden VM
+  - Depends on: 07, 09
+  - Parallel group: E
+- WP: WP-M0-11
+  - Repo / component: agent-core / E2E
+  - Scope: Orchestrator skeleton (start hub, runner, doubles; topologies T1/T2; Playwright with virtual authenticator incl. PRF; coverage collection)
+  - Depends on: 05, 06, 09
+  - Parallel group: E
+- WP: WP-M0-12
+  - Repo / component: agent-core / WEB
+  - Scope: Vite/React/Tailwind skeleton, routing, i18n de/en, CSP-compatible build with SRI, Playwright + monocart merged coverage gate; verify that xterm (`@xterm/addon-webgl`, canvas fallback) and uPlot inject no runtime `<style>` under the CSP (ADR-019 amendment rule otherwise)
+  - Depends on: 04
+  - Parallel group: B
+- WP: WP-M0-13
+  - Repo / component: both / –
+  - Scope: Copy the spike sources needed as baseline into the repositories (model double, scripted attack list and adversary double, Landlock launcher prototype, sandbox probe, vector generator, PRF/virtual-authenticator fixtures) – hygiene-scanned (no host names, accounts, secrets) and attributed; the spikes themselves are not public
+  - Depends on: 01
+  - Parallel group: A
+- WP: WP-M0-14
+  - Repo / component: agent / RUN + GST
+  - Scope: Early measurements on the runner device: Claude TUI start under Landlock, clone path end to end (clone → boot → harden unit with Lima-param control token → guest health → assign → session → prompt accepted); LIVE-03 subscription gateway check (read-only current access token; does the usage endpoint accept setup tokens?)
+  - Depends on: 07, 08
+  - Parallel group: C
 
 Acceptance criteria:
 - CON: all schemas present and validated against example fixtures; Python and TS implementations produce identical vector files (`test_vectors_file_is_current` green in both repos).
@@ -76,16 +132,39 @@ Exit gate: all coverage gates 100 % (Python per package; web merged), contract t
 
 Goal: the complete chain works end to end for the main path on both topologies.
 
-| WP | Repo / component | Scope | Depends on |
-|---|---|---|---|
-| WP-M1-01 | HUB | Passkey register/login/session certificates (reuse `agent_core.passkey`, ES256 only), invitation binding (`registered_user`, 24 h orphan cleanup), user credential key `CK_1` at registration, recovery slot storage, `/v1/me`, platform invitations, platform entitlement (ADR-026), root-signed operator requests and CLI (`platform init`, `invite-user`, `invite-device`, `certify-pending`, `grant-org-access`) | M0 |
-| WP-M1-02 | WEB | Invitation page, passkey + PRF registration, recovery code display/confirm, login/unlock, private org genesis | M1-01 |
-| WP-M1-03 | HUB | Org genesis, membership-log append/verify (L1–L8), wraps, events append/read, scope heads, SSE stream, device WS hints | M0 |
-| WP-M1-04 | RUN | Platform device enrollment + certification, reconcile, pull/push loop, log verification, wrap handling | M1-03 |
-| WP-M1-05 | HUB | Tasks, sessions, transitions, scheduler, `POST /v1/tasks`, device candidates, auto-assignment support | M1-03 |
-| WP-M1-06 | RUN + GST | Session start in pool VM: sandbox, Claude Code TUI, harness, hooks, prompt delivery + origin check, transcript → `session.output`, terminal recorder → `session.terminal`, platform model access via gateway (model double) | M0-07/08, M1-04 |
-| WP-M1-07 | WEB | Workgroup task list, new task with countdown and status steps, chat view, read-only terminal view (xterm.js) | M1-02, M1-05 |
-| WP-M1-08 | E2E | Scenarios: invitation → passkey → private org → first task → answer in chat → live terminal; follow-up prompt; reconnect after hub restart; on T1 and T2 | all above |
+- WP: WP-M1-01
+  - Repo / component: HUB
+  - Scope: Passkey register/login/session certificates (reuse `agent_core.passkey`, ES256 only), invitation binding (`registered_user`, 24 h orphan cleanup), user credential key `CK_1` at registration, recovery slot storage, `/v1/me`, platform invitations, platform entitlement (ADR-026), root-signed operator requests and CLI (`platform init`, `invite-user`, `invite-device`, `certify-pending`,
+    `grant-org-access`)
+  - Depends on: M0
+- WP: WP-M1-02
+  - Repo / component: WEB
+  - Scope: Invitation page, passkey + PRF registration, recovery code display/confirm, login/unlock, private org genesis
+  - Depends on: M1-01
+- WP: WP-M1-03
+  - Repo / component: HUB
+  - Scope: Org genesis, membership-log append/verify (L1–L8), wraps, events append/read, scope heads, SSE stream, device WS hints
+  - Depends on: M0
+- WP: WP-M1-04
+  - Repo / component: RUN
+  - Scope: Platform device enrollment + certification, reconcile, pull/push loop, log verification, wrap handling
+  - Depends on: M1-03
+- WP: WP-M1-05
+  - Repo / component: HUB
+  - Scope: Tasks, sessions, transitions, scheduler, `POST /v1/tasks`, device candidates, auto-assignment support
+  - Depends on: M1-03
+- WP: WP-M1-06
+  - Repo / component: RUN + GST
+  - Scope: Session start in pool VM: sandbox, Claude Code TUI, harness, hooks, prompt delivery + origin check, transcript → `session.output`, terminal recorder → `session.terminal`, platform model access via gateway (model double)
+  - Depends on: M0-07/08, M1-04
+- WP: WP-M1-07
+  - Repo / component: WEB
+  - Scope: Workgroup task list, new task with countdown and status steps, chat view, read-only terminal view (xterm.js)
+  - Depends on: M1-02, M1-05
+- WP: WP-M1-08
+  - Repo / component: E2E
+  - Scope: Scenarios: invitation → passkey → private org → first task → answer in chat → live terminal; follow-up prompt; reconnect after hub restart; on T1 and T2
+  - Depends on: all above
 
 Acceptance criteria:
 - E2E scenarios covering R-0.x, R-1.x (user invitation and passkey), R-2.x, R-3.x (VM, sandbox, countdown), R-4.8, R-6.x (chat, terminal live and history; R-6.8 offline/reconnect via E2E-14) and the session-side execution ban R-10.1–R-10.5, R-10.7, R-10.8, R-10.12 (E2E-23, E2E-34, E2E-35) pass on T1 and T2, three consecutive runs each.
@@ -97,7 +176,8 @@ Exit gate: coverage 100 %, contract tests green, M1 E2E green on T1 and T2.
 
 ## M2 – Expansion (parallel tracks)
 
-All tracks start after M1. Each track ends with its E2E scenarios green on T1 (and on T2 where the scenario
+All tracks start after M1.
+Each track ends with its E2E scenarios green on T1 (and on T2 where the scenario
 involves the device link).
 
 ### M2a – Identity and membership complete
@@ -156,16 +236,22 @@ green on T2.
 
 ## M3 – Completion
 
-| WP | Scope |
-|---|---|
-| WP-M3-01 | Full E2E matrix on T1 and T2 (every scenario of `07-testing.md`, desktop and mobile viewport), three green consecutive runs |
-| WP-M3-02 | ATK gate final: scripted + model-driven (red-team harness, model double and one LIVE DeepSeek run) + OS probes; documented results |
-| WP-M3-03 | PERF final: time-to-working distribution, 30 parallel first tasks, reconnect latency, terminal latency |
-| WP-M3-04 | LIVE tests: OpenRouter/DeepSeek full chain, GitHub test repository (branch, commit, push, PR, comment, cleanup), subscription access token read-only mini turn |
-| WP-M3-05 | Disaster recovery: export/restore of an org, rebuild of projections, runner database wipe with identity retained |
-| WP-M3-06 | PRF device matrix (manual): real platforms listed in ADR-006, results documented |
-| WP-M3-07 | Documentation into repos (`docs/platform/`), operator runbooks (platform root, device certification, golden image release, Claude Code upgrade gate), `PLATFORM-DESIGN.md` final |
-| WP-M3-08 | Draft PRs of both integration branches against `develop` with summary, Reused/Added lists, local CI reports; **no merge** |
+- WP: WP-M3-01
+  - Scope: Full E2E matrix on T1 and T2 (every scenario of `07-testing.md`, desktop and mobile viewport), three green consecutive runs
+- WP: WP-M3-02
+  - Scope: ATK gate final: scripted + model-driven (red-team harness, model double and one LIVE DeepSeek run) + OS probes; documented results
+- WP: WP-M3-03
+  - Scope: PERF final: time-to-working distribution, 30 parallel first tasks, reconnect latency, terminal latency
+- WP: WP-M3-04
+  - Scope: LIVE tests: OpenRouter/DeepSeek full chain, GitHub test repository (branch, commit, push, PR, comment, cleanup), subscription access token read-only mini turn
+- WP: WP-M3-05
+  - Scope: Disaster recovery: export/restore of an org, rebuild of projections, runner database wipe with identity retained
+- WP: WP-M3-06
+  - Scope: PRF device matrix (manual): real platforms listed in ADR-006, results documented
+- WP: WP-M3-07
+  - Scope: Documentation into repos (`docs/platform/`), operator runbooks (platform root, device certification, golden image release, Claude Code upgrade gate), `PLATFORM-DESIGN.md` final
+- WP: WP-M3-08
+  - Scope: Draft PRs of both integration branches against `develop` with summary, Reused/Added lists, local CI reports; **no merge**
 
 Traceability rule for every milestone: the exit of M0–M3 requires that the traceability test lists the R-IDs
 assigned to that milestone (by the acceptance criteria above) as green; M3 requires all of them.
@@ -180,22 +266,47 @@ Deliverable: `docs/platform/CUTOVER.md` describing deployment roles (hub device 
 following the infrastructure repository's stack pattern; runner device runs `agent-runner` as LaunchDaemon),
 required infrastructure changes (DNS, tunnel ingress, access policy for invitation-based external users) which
 require owner approval and the infrastructure repository's PR process, fixing the WebAuthn RP ID before the first
-real passkey, retirement of the legacy hub, and rollback. No deployment, DNS or tunnel change is part of this work.
+real passkey, retirement of the legacy hub, and rollback.
+No deployment, DNS or tunnel change is part of this work.
 
 ## Risks per milestone
 
-| Milestone | Risk | Mitigation |
-|---|---|---|
-| M0 | Contract churn after M0 forces rework in many WPs | Contract WPs owned centrally; changes only via contract WP + version bump |
-| M0 | Lima socket forwarding or guest permissions behave differently than assumed | Verified first in WP-M0-07/08; fallback: host-initiated `limactl shell` transport |
-| M0 | Hook `additionalContext` / `--restricted` behaviour differs in the pinned Claude Code version | Verified in WP-M0-07 with the model double; ADR update if needed |
-| M1 | Claude Code TUI start + prompt acceptance inside the sandbox exceeds the 10 s budget; clone path margin is thin (≈ 6 s measured for clone + boot alone) | Measured in WP-M0-14; self-test off the hot path; control token as Lima param; pool sized for expected bursts; argv initial prompt |
-| M1 | Two-device topology network differences (LAN, TLS) | T2 from M1 on; hub reachable by plain HTTP only in test topology |
-| M2a | PRF unavailable on target platforms | Recovery code mandatory; IndexedDB device key; matrix in M3 |
-| M2a | Concurrent rotations by two admins | `seq_conflict` + automatic retry; dedicated test |
-| M2b | GitHub API semantics differ between double and real GitHub | LIVE tests against the test repository; double shapes recorded from LIVE runs |
-| M2c | Subscription token via gateway injection rejected by the provider | LIVE read-only access-token test early in M2c; fallback documented |
-| M2c | Login page automation brittle | Optional feature with setup-token fallback; hermetic tests only |
-| M2e | Prometheus cardinality from session labels | IDs only, 15-day retention; aggregate-only fallback switch |
-| M3 | Flaky E2E on real VMs | Three-run stability requirement; deterministic doubles; timeouts derived from PERF data |
-| M4 | Access policy of the production host blocks external users | Owner decision documented as prerequisite |
+- Milestone: M0
+  - Risk: Contract churn after M0 forces rework in many WPs
+  - Mitigation: Contract WPs owned centrally; changes only via contract WP + version bump
+- Milestone: M0
+  - Risk: Lima socket forwarding or guest permissions behave differently than assumed
+  - Mitigation: Verified first in WP-M0-07/08; fallback: host-initiated `limactl shell` transport
+- Milestone: M0
+  - Risk: Hook `additionalContext` / `--restricted` behaviour differs in the pinned Claude Code version
+  - Mitigation: Verified in WP-M0-07 with the model double; ADR update if needed
+- Milestone: M1
+  - Risk: Claude Code TUI start + prompt acceptance inside the sandbox exceeds the 10 s budget; clone path margin is thin (≈ 6 s measured for clone + boot alone)
+  - Mitigation: Measured in WP-M0-14; self-test off the hot path; control token as Lima param; pool sized for expected bursts; argv initial prompt
+- Milestone: M1
+  - Risk: Two-device topology network differences (LAN, TLS)
+  - Mitigation: T2 from M1 on; hub reachable by plain HTTP only in test topology
+- Milestone: M2a
+  - Risk: PRF unavailable on target platforms
+  - Mitigation: Recovery code mandatory; IndexedDB device key; matrix in M3
+- Milestone: M2a
+  - Risk: Concurrent rotations by two admins
+  - Mitigation: `seq_conflict` + automatic retry; dedicated test
+- Milestone: M2b
+  - Risk: GitHub API semantics differ between double and real GitHub
+  - Mitigation: LIVE tests against the test repository; double shapes recorded from LIVE runs
+- Milestone: M2c
+  - Risk: Subscription token via gateway injection rejected by the provider
+  - Mitigation: LIVE read-only access-token test early in M2c; fallback documented
+- Milestone: M2c
+  - Risk: Login page automation brittle
+  - Mitigation: Optional feature with setup-token fallback; hermetic tests only
+- Milestone: M2e
+  - Risk: Prometheus cardinality from session labels
+  - Mitigation: IDs only, 15-day retention; aggregate-only fallback switch
+- Milestone: M3
+  - Risk: Flaky E2E on real VMs
+  - Mitigation: Three-run stability requirement; deterministic doubles; timeouts derived from PERF data
+- Milestone: M4
+  - Risk: Access policy of the production host blocks external users
+  - Mitigation: Owner decision documented as prerequisite

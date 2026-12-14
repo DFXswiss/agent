@@ -30,7 +30,8 @@ Contract changes of milestones, behind the feature switch `milestones` (on in `d
 - `api/objects.json`: `milestone`, `milestone_target`, `milestone_figures`, `milestone_pr`, `milestone_pr_link`,
   `milestone_task`, `milestone_item`, `milestone_events`; `common.json`: `milestone_day`, `milestone_time`,
   `milestone_zone`, `milestone_state`, `milestone_reason`, `milestone_pr_state`, and the reason `milestone_ended` of
-  `409 conflict` in the error detail. The bounds are `413 quota_exceeded` with `detail.quota.scope` `object` (per
+  `409 conflict` in the error detail.
+  The bounds are `413 quota_exceeded` with `detail.quota.scope` `object` (per
   milestone) or `org` (open milestones of an organization).
 - Notifications: the kinds `milestone.at_risk`, `milestone.overdue`, `milestone.reached` (`notification_kind`), their
   `ref` `<milestone>:<seq>`, `detail {milestone, seq}` and the target kind `milestone` (`notification_target.milestone`).
@@ -56,7 +57,9 @@ Contract changes of milestones, behind the feature switch `milestones` (on in `d
 - `enums/audit-actions.json` (group `milestone`): `milestone.create`, `milestone.edit`, `milestone.cancel`,
   `milestone.pr_link`, `milestone.pr_unlink`, `milestone.task_link`, `milestone.task_unlink`, `milestone.item_add`,
   `milestone.item_remove`, `milestone.item_done`, `milestone.item_undone`, `milestone.state`; group `read`:
-  `read.milestones`, `read.milestone`. Detail schemas `audit/<action>.json` with fixtures. A detail is flat:
+  `read.milestones`, `read.milestone`.
+  Detail schemas `audit/<action>.json` with fixtures.
+  A detail is flat:
   `milestone.edit` names each changed field as `<field>_from` and `<field>_to`, `milestone.state` its reasons as one
   comma-separated text.
 
@@ -76,6 +79,7 @@ Contract changes of milestones, behind the feature switch `milestones` (on in `d
 - `vectors/milestones/state.json`: the shared vectors of the state function.
 
 Rollout: the hub migration `20261212151830_milestones`, then the hub (feature on in `dev`, `local`), then the runner
-(the clear fields and the executors), the agent tool (`agent-platform milestone`) and the web. An older hub answers the
+(the clear fields and the executors), the agent tool (`agent-platform milestone`) and the web.
+An older hub answers the
 routes `404` and rejects the operation types with `unknown_type`; an older runner never sends the clear fields, which
 the hub rejects with `params_invalid`.
