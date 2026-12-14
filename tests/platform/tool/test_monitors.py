@@ -232,6 +232,11 @@ def test_task_pause_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     document = tool.run("task", "pause", "--task", task)[1]
     assert (document["error"], document["hub_error"], document["reason"]) == ("hub_refused", "conflict", "monitor_off")
     assert document["next"] == errors.NEXT_FOR_REASON[("hub_refused", "monitor_off")]
+    # the task is closed while the mode is on: the hub answers the same refusal, and the next step names both causes
+    document = tool.run("task", "resume", "--task", task)[1]
+    assert (document["error"], document["reason"]) == ("hub_refused", "monitor_off")
+    assert "mode on" in document["next"]
+    assert "reopen the task" in document["next"]
     # another conflict, a task without a monitor, a malformed answer
     hub.hooks[path] = lambda body, request: (409, {"error": "conflict"})
     document = tool.run("task", "resume", "--task", task)[1]

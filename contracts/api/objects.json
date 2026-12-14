@@ -493,6 +493,17 @@
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
         },
+        "monitor_state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "degraded",
+            "stale",
+            "paused",
+            "off"
+          ],
+          "description": "the state of the task's monitor as GET /v1/tasks/{task}/monitor names it (ADR-940 section 8): the record's state while the mode monitor is on and the task open (running while no record is written yet), off for a monitor whose mode is off or whose task is closed (closing the task ends the monitor); absent for a task that never had the mode and from an older hub"
+        },
         "combination": {
           "$ref": "#/$defs/agent_combination",
           "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
