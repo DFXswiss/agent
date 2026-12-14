@@ -574,7 +574,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.3
   - Ref: [§7 b2](../KONZEPT.md#k-7-b2)
   - Requirement: … and historised.
-  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows kept in their archives ([E-66](../KONZEPT.md#e-66), ADR-111 §7); Prometheus retention as in the existing stack.
+  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows deleted without a copy since 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14; kept in archives from 2026-12-08 until then); Prometheus retention as in the existing stack.
   - Comp: HUB, MON
   - Spec: 02 §2.8
   - Tests: E2E-17
@@ -1115,7 +1115,7 @@ row adds `R-` rows with their tests and replaces the row here.
   - Ref: [Idee 27](../KONZEPT.md#k-idee-27)
   - Requirement: Temporary test VMs: every test run gets an isolated temporary Lima VM; results, logs and exit codes stored; VM removed even on failure.
   - Status: gebaut
-  - As built today: Operation `test.run`: a fresh VM per run, result with exit code and summary, the complete log kept encrypted outside the VM, the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
+  - As built today: Operation `test.run`: a fresh VM per run, result with exit code, summary and a log reference `{bytes, kept: "nowhere"}` (ADR-080 addendum), the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
   - Package: KOR-43
 - ID: K-28
   - Ref: [Idee 28](../KONZEPT.md#k-idee-28)
@@ -1643,7 +1643,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
-    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; a log keeps its own limit (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB)
+    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bounds nothing (no log stored, ADR-080 addendum)
 - ID: E-68
   - Ref: [E-68](../KONZEPT.md#e-68)
   - Rule (short): All development happens on agent.dfx.swiss: an org admin names the organization's skill source (a GitHub repository, a branch or commit and a manifest; optionally per workgroup), and every session - main session, subagent, a session started again - gets the complete set of the team's Claude Code skills pinned to a commit, read-only;
@@ -1755,6 +1755,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
+- ID: E-83
+  - Ref: [E-83](../KONZEPT.md#e-83)
+  - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
+  - Status: offen
+  - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

@@ -280,6 +280,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal.
     It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a)
   - Right: user
+- Route: `/monitors`
+  - Screen: the monitors of the tasks the user reads: the hub's six figures and the ten most recently changed monitors, "Show all {total}" (§5.1d, ADR-940 §8, ADR-796); outside the navigation tree, reached from a task's monitor block (§5.2b)
+  - Right: user
+- Route: `/monitors/all`
+  - Screen: its full list: every monitor the hub lists with search, order and the state filter (§5.1d, ADR-796)
+  - Right: user
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -1443,6 +1449,16 @@ Composer (same as §4.1) for users with `wg:write`.
 Task creation is possible in any workgroup with
 write access.
 
+**Monitor chip (ADR-940 §8).**
+A task with a monitor carries the chip "Monitor: <state word>" ("Monitor: Running",
+"… Degraded", "… Silent", "… Paused", "… Off") with the tone of its state, next to the chips of its working modes.
+The state is the hub's task-row field `monitor_state` (`rowMonitorState`), never derived by the client: the record's
+state while the mode is on and the task open (`running` while no record exists yet), `off` once the mode is off or the
+task is closed; a task that never had the mode has no field and no chip.
+A monitor's state change reaches the row as the `task` frame with the new `monitor_state`.
+The chip sits inside the row's link and links nowhere itself; the monitor's values have their one place in the task's
+monitor block (§5.2b).
+
 **A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; WP-1).
 The landing page
 `/o/:org/w/:wg` has the heading "Tasks of <workgroup>" and the links to the workgroup's pull requests, whiteboard and
@@ -2043,6 +2059,37 @@ a session that waits because no subscription covers its model (cause `model_unav
 It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
 
+### 5.1d Monitors (`/monitors`, `/monitors/all`, [ADR-940](../adr/940-monitor-mode.md) §8)
+
+The page "Monitors" shows the monitors of the tasks the user reads (`ui/screens/monitors/`, a calm page of §12.3c,
+ADR-796), all from `GET /v1/monitors`: at most 100 monitors, newest change first, with the hub's `total`, its number
+per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub.
+The client computes no figure
+of its own (rule E-58): it shows the hub's figures, and the open hits as the number of digests the hub answers (the
+complete set of the last report, at most 50); an answer without the figures is read as `unavailable`.
+A failed read is
+"The monitor could not be loaded: <reason>" with "Try again".
+
+- **Landing** (`/monitors`): six figures, "All" and one per state (Running, Degraded, Silent, Paused, Off), each the
+  hub's number; the ten most recently changed monitors as rows (`MonitorRow`: the task's number and title as the link
+  to the task, the state word with its reason, the interval, the last run, the open hits); "Show all {total}" with the
+  hub's total leads to the full list.
+  Without a monitor: "No task you can read has a monitor."
+- **Full list** (`/monitors/all`, `FullListPage`): the hub's items with the search (task title or number, state word),
+  the order (the hub's "Newest change first", or "By state") and the filter by state; when the hub says `truncated`
+  the cut-note line "Showing the {shown} most recently changed of {total} monitors."
+  The way back leads to `/monitors`.
+- **Place.**
+  The page is outside the navigation tree of §12.1: no category and no menu entry lead to it.
+  It is reached
+  from the link "All monitors" of a task's monitor block (§5.2b), the one place a monitor is shown with its values;
+  the chip of the task list (§5.1) sits inside its row's link and links nowhere.
+  A monitor belongs to its task, so the
+  page is an overview below the tasks, not a top-level item; `one-place.test.tsx` lists both routes among the pages
+  outside the main navigation, each with how it is reached.
+- The page reads the list when it opens, on "Try again" and after every reconnect or resync of the live channel
+  (`useLiveReload`); nothing is kept across loads.
+
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
 The second tab of the task page since the owner's decision of 2026-12-02 ("wenn ich sage gib mir den link zum task dann
@@ -2327,6 +2374,23 @@ The task list links here
   with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
 - **Pull requests**: the link to the tab "Pull requests" (§5.6), the one place of the task's linked pull requests on
   its page ([ADR-642](../adr/642-every-view-in-one-place.md); until then this tab listed them a second time).
+- **Monitor** (`TaskMonitor`, [ADR-940](../adr/940-monitor-mode.md) §8): the task's monitor from
+  `GET /v1/tasks/{task}/monitor` - the state word with its reason ("paused by a person", "too many wake-ups within one
+  hour", "daily cost cap reached", "the check failed", "the check ran out of time") and since when, the interval, the
+  check version ("not published yet" before the first), the last run with its outcome (ordered, ok, failed, timed
+  out), the last success, the last hit ("never" for each that did not happen), the open hits, the wakes of the last
+  hour against their limit ("1 of at most 6") and the cost of the UTC day against its cap.
+  "Pause" / "Resume"
+  (`PUT /v1/tasks/{task}/monitor` with `paused`) for writers of the workgroup while the monitor is not `off` - never for
+  a closed task, whose monitor the hub names `off`, nor once the mode is off; a refusal is shown in its words
+  (`forbidden`: "You do not have the right to pause or resume this monitor.").
+  The block reads the monitor again when
+  the task changes its state or the task row names another `monitor_state` (the frame of a pause at a cap), so it never
+  offers a stale "Pause"; a failed read is an alert with "Try again", never the older answer.
+  The link "All monitors"
+  leads to the page "Monitors" (§5.1d).
+  The block is left out when the hub answers `404` (a task that never had the
+  mode).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
@@ -2647,8 +2711,8 @@ the hub stored without it since the owner decision of 2026-12-12 says, once it e
 contents, and the session got the output.", `testrun.tail.not_stored`, and a `workvm.run` without `output` the same,
 `workvm.run.output.not_stored`) and "Open log"; the operation card of `test.run` shows the summary and "Open log" on the tab "Operations" only, the conversation
 shows them once, in the run's card (ADR-642 §3).
-`workvm.run` items whose job kept a full log offer
-"Open full log".
+`workvm.run` items name the size of a longer output and that it stays on the job's machine (ADR-080, addendum of 2026-12-12);
+an item whose job kept a full log before offers "Open full log".
 The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642).
 The log viewer reads
@@ -2658,6 +2722,13 @@ with the workgroup key of the manifest's epoch (`src/core/crypto/runlog.ts`, `04
 lines (never the whole log in the page), jumps to the end and downloads the whole log as a file chunk by chunk.
 A
 truncated log says how much was kept.
+Since the ADR-080 addendum of 2026-12-12 the hub stores no full log:
+a log reference without an object (`{bytes, kept}`) offers no viewer;
+in its place the card says "Full log not kept by the hub" / "Volles Log nicht im Hub gespeichert" with the size of the
+output and where the complete output is - "it stays in the work VM or on the Mac while that runs" (`machine`) or "the
+complete output ended with its VM" (`nowhere`) - never an error (`ui/logs/LogView.tsx`, `UnkeptLog`,
+`data-testid="log.not-kept"`).
+Logs stored before open as described.
 A work VM that starts implicitly (`workvm.state` `starting`) counts down like an
 open `workvm.request`; a stopped one (paused session) reads "stopped – starts again on the next use".
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
@@ -2920,7 +2991,8 @@ Every frame
   commit, the run's state (red as soon as one check is red, green only when every check passed, else in progress) and
   when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
-  ended (the log viewer of §5.2, text only, one page at a time).
+  ended for a log stored before 2026-12-12 (the log viewer of §5.2, text only, one page at a time);
+  a check since then names only the size of its output and says "Full log not kept by the hub" (§5.4a).
   There is no live log: a running check shows "After
   the end".
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
@@ -3008,6 +3080,11 @@ Every frame
 - Toasts for live notifications (auto-dismiss 6 s, accessible live region).
 - `prompt.waiting_for_device` (KOR-46): "Your instruction in task Y waits for the device of its session", opening the
   task.
+- `monitor.alert` (ADR-940 §7), one text per event of the detail, opening the task: `degraded` "The monitor of task Y
+  is degraded: its check failed", `stale` "The monitor of task Y has reported no run for a while", `wake_cap` "The
+  monitor of task Y was paused: too many wake-ups within one hour", `cost_cap` "The monitor of task Y was paused: the
+  daily cost cap is reached", `recovered` "The monitor of task Y runs again"; an event the client does not know reads
+  "The monitor of task Y reports" (German texts in the same catalog).
 - `host.waiting` (ADR-904 stage S4b): "A session of task Y wants your laptop – switch the laptop bridge on", opening
   the task; pushed to the installed app with the variant `laptop` ("A session wants your laptop.", `sw.js`).
 
@@ -4369,6 +4446,9 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
+  Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
+  pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
+  reached from the link "All monitors" of a task's monitor block.
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px.
   Below `md`: a white bottom navigation with a
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
@@ -4447,7 +4527,6 @@ of the start page and the situation view (#272, #283) and the Claude Code view (
 The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
 `connect` are lazily added as well, which brings it to 223.5 KiB.
-`connect` are lazily added as well, which brings it to 223.5 KiB.
 The device names (#337, #338, #341), the name of the
 default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
@@ -4491,6 +4570,42 @@ Later packages took it to 225.2 KiB (the texts of the calm task pages,
 with develop 9698eee3); the area `recover`, which only the lazily loaded recovery screen uses, is lazily added as
 well, and the link to it on the sign-in page stays in the first load as the area `recover-shell`, which brings it to
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
+Staging 4c98927e, which does not hold #1062, measured 231.5 KiB with `npm run build:check`.
+The staging fixes of #1105, merged with develop b48d8628, which holds #1062, measured 219.8 KiB with `npm run build:check`, so no further area moved.
+
+### 12.2a Page budget: 100 ms
+
+Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
+The budget has three parts; a page held to it that exceeds a bound fails its check.
+
+1. **In-app visit.**
+   The person is signed in and opens a page inside the app (a link, back or forward).
+   The page shows its content within **100 ms** of the navigation in the volume gate (the real hub, the volume data set, network time zero) on the desktop profile; the phone profile (CPU ×4) has 400 ms.
+   The page reads what it shows again at every visit, unless a client of its own keeps it current from the live frames (`/community`, below) (CONTRIBUTING.md, "The frontend shows what the database holds"), so the 100 ms bind the hub's time and the browser's work together.
+   Every request a page waits for answers within **50 ms** at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
+   On production one network round trip comes on top: 28-41 ms from the platform browser to agent.dfx.swiss on 2026-12-14.
+2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
+3. **Cold load.**
+   A new tab loads the document, the scripts and the fonts and needs the passkey and the verified logs before it shows a page with data.
+   That cannot happen in 100 ms: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).
+   Its bounds are those of section 12.2 (initial JavaScript, time to interactive) and of the volume gate (ADR-086 section 4, `usableMs`).
+
+**The check.**
+The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, each by the id its spec measures it with in `openView` and a CSS selector of its content.
+After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
+It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
+A held page fails when the visit took longer than its bound or a request took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
+Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
+A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
+`/community` is held without a read of the hub at the visit: the community client of the browser runs from the sign-in on and pulls every message and deletion the live frames `message` and `delete` announce, and after every reconnect (14-community.md section 4.2), so its held number is the browser's work alone.
+
+**Measuring production.**
+A signed-in member measures a page in any environment with the developer tools of the browser, reading only:
+
+1. Open `/settings`, open the developer tools, tab "Network", filter "Fetch/XHR", and clear the list.
+2. Open the page through the app (its link in the navigation), and wait until its content is shown.
+3. The requests of the visit are listed with their start (column "Waterfall"), duration ("Time") and size; a request's "Timing" tab shows its time to the first byte ("Waiting for server response") and the hub's own time ("Server Timing: hub").
+4. The tab "Performance", recording steps 1 and 2, shows when the content was painted and the browser's work after the last answer.
 
 ### 12.3 Accessibility
 

@@ -27,7 +27,6 @@ from typing import Any
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.handover import runs
 from agent_hub.jobs import Job
 from agent_hub.operations import dedupe
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
@@ -62,7 +61,6 @@ def _expire_batch(context: Any) -> int:
             )
             add_transition(connection, ref.id, "expired", code, at=now, by_id=None)
             dedupe.release(connection, ref.id)
-            runs.ended(connection, ref.id, now)  # ADR-631 section 8: the workspace copy of a handed run is released
             audit_step(connection, ref, "expired", now, actor_kind="hub", actor_id=None, error_code=code)
             effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
             attention.refresh(connection, ref.task_id, now, effects)

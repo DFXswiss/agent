@@ -1,8 +1,7 @@
 {
-  "ceiling": 25,
+  "ceiling": 22,
   "names": {
     "agent_runner.ci.area": {
-      "DEFER_S": "EA-03",
       "KEEP_S": "MQ-09",
       "LOST_S": "MQ-09"
     },
@@ -35,10 +34,6 @@
       "PERSON_WAIT_S": "MQ-17",
       "POLL_S": "MQ-17",
       "STATE_MAX_S": "MQ-17"
-    },
-    "agent_runner.handover.ci": {
-      "KEPT_S": "EA-04",
-      "UNASKED_S": "EA-04"
     }
   },
   "settings": {}

@@ -75,11 +75,14 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 80 | 194 |
-| total | 433 | 54 | 97 | 584 |
+| medium | 197 | 24 | 13 | 234 |
+| low | 91 | 23 | 80 | 194 |
+| total | 430 | 57 | 97 | 584 |
 
-584 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
+584 items in 855 modules; 377 modules decide nothing (their line in the module table names why).
+The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
+the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
+Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
 
 ## The five highest risks
 
@@ -1572,7 +1575,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
-  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600), and that an orchestrator session or an "impossible" session is never due.
+  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the turn's start (the guest's `prompt_accepted`) after a taken checkpoint (`store.working_since`), and that an orchestrator session or an "impossible" session is never due.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
@@ -1716,7 +1719,7 @@ covers that.
   - Package: WP-29
 - ID: EA-01
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, choose
   - Where: `src/agent_runner/handover/runs.py` `copy_for` (131), `_copy` (152-166); `src/agent_runner/operations/pipeline.py` `Pipeline._copy` (967), the registration (`workspace_copy`, 950-953)
   - Decides: that a `test.run` that passed its checks is offered for handover only while the hub sends `capacity_move` and the device's own admission (`WorkVms.can_start`, WV-10) would not start the VM now at the size the device chose (`TestRuns.choose`, WV-03); otherwise, or on any failure of export, pack, key or upload, the run stays here;
@@ -1724,7 +1727,7 @@ covers that.
   - Package: WP-08
 - ID: EA-03
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, threshold, local-state, choose
   - Where: `src/agent_runner/ci/area.py` `DEFERRED` (161), `DEFER_S` (163), `Area._held` (487), `Area._check` (550), `Area._hand` (579-635), `Area._resume` (637), `Area.result` (644-663), `Area.cancel` (665); `src/agent_runner/ci/controller.py` (946-948)
   - Decides: that a check is handed only when `can_start` says no for its size and the hub sends `capacity_move`, never when its owner's session is not in this device's `runner.session`; that after the hub refuses, the size counts as not fitting for 300 s unless the hint `handover_room` comes on again;
@@ -2088,8 +2091,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, fallback, admit
-  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `contributing` (85-173)
-  - Decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:` line at the base branch (three paths in order), else the team rule; an unreadable rule is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80).
+  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `read_facts`, `_judge_pull` (85-173); `src/agent_runner/github/pull_text.py` `rule_at`, `markdown_only`, `compared`, `release_of`, `facts_of`, `written`, `judged`, `broken_of`
+  - Decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:`, `Title:` and `Required sections:` lines at the base branch (three paths in order), else the team rule;
+    an unreadable rule or changed-file list is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80);
+    whether a pull request is Markdown-only (its changed files, or GitHub's compare for a new one; 500 or more changed files are not) and a release pull request of the release automation (exempt);
+    the same judgement of an existing pull request for `github.merge`, auto-merge's facts and the watch's report (only where the repository states its rule; ADR-702 amendment of 2026-12-14).
   - Package: WP-29
 - ID: GB-42
   - Risk: medium
@@ -3297,7 +3303,7 @@ covers that.
   - Package: WP-07
 - ID: EA-02
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: threshold, schedule
   - Where: `src/agent_runner/operations/pipeline.py` `REMOTE_PULL_S` (220), `HUB_ENDED` (222), `Pipeline._remote` (1313-1369), the branch in `_advance` (504); `src/agent_runner/handover/runs.py` `REMOTE_SLACK_S` (47), `LOST` (50), `wait_limit` (91)
   - Decides: that a handed run waits for the target's `operation.result` for its time limit plus 7200 s and then ends `failed` (`timeout`, retryable) with `LOST`; that the device pulls the inbox at most every 30 s meanwhile; and that a run the hub lists as ended without a result is mapped to `timeout` or the hub's code with this device's message.
@@ -4954,8 +4960,6 @@ covers that.
   - Items: CT-24
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
-- Module: `src/agent_runner/contexts/logs.py`
-  - Items: CT-10, CT-11
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/outcomes.py`
@@ -5278,6 +5282,8 @@ covers that.
   - Items: GB-17
 - Module: `src/agent_runner/github/pull_status.py`
   - Items: GB-04, GB-21, GB-22
+- Module: `src/agent_runner/github/pull_text.py`
+  - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
   - Items: none - carries out parameters
 - Module: `src/agent_runner/github/pullbatch.py`
@@ -5330,16 +5336,6 @@ covers that.
   - Items: none - error classes only
 - Module: `src/agent_runner/guestlink/reader.py`
   - Items: none - transport loop only
-- Module: `src/agent_runner/handover/__init__.py`
-  - Items: none - package docstring only
-- Module: `src/agent_runner/handover/ci.py`
-  - Items: EA-04
-- Module: `src/agent_runner/handover/objects.py`
-  - Items: none - packs, seals and verifies the handed object (format, crypto)
-- Module: `src/agent_runner/handover/reconcile.py`
-  - Items: none - routes the hub's `handed_runs` and `ci_handovers` to the take and the CI handover; a device without a CI area reports `gone` (physics)
-- Module: `src/agent_runner/handover/runs.py`
-  - Items: EA-01, EA-02, SE-45
 - Module: `src/agent_runner/hardware.py`
   - Items: none - reports name proposal
 - Module: `src/agent_runner/host.py`

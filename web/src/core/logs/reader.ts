@@ -19,7 +19,7 @@ import { concat } from '../encoding/bytes';
 import { fail } from '../crypto/errors';
 import { CHUNK_BYTES, checkManifest, logKey, type Manifest, openChunk, verifyManifest } from '../crypto/runlog';
 import { sha256 } from '../crypto/subtle';
-import type { LogRef } from '../chat/shape';
+import type { StoredLogRef } from '../chat/shape';
 import { DEVICE, epochKey, WG } from '../log/state';
 import { RequestError } from '../requests/client';
 import { isRecord } from '../registry';
@@ -28,13 +28,16 @@ import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { decodeWindow, missingBytes } from './text';
 
-/** Where a log is named: the event's workgroup and task, the run or job ID and the log reference. */
+/**
+ * Where a log is named: the event's workgroup and task, the run or job ID and the reference of a log the hub stored
+ * (before the ADR-080 addendum of 2026-12-12; since then no log object exists to read).
+ */
 export interface LogSource {
   readonly wg: string;
   readonly task: string;
   /** `run_id` of a test run or `job_id` of a work VM job. */
   readonly ref: string;
-  readonly log: LogRef;
+  readonly log: StoredLogRef;
 }
 
 export interface OpenedLog {

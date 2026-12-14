@@ -113,7 +113,9 @@
         "task_id": "0193a000-0000-7000-8000-000000000101",
         "set": {
           "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
-          "topic_id": "0193a000-0000-7000-8000-0000000000c1"
+          "topic_id": "0193a000-0000-7000-8000-0000000000c1",
+          "estimate_seconds": 28800,
+          "remaining_seconds": 3600
         },
         "times": [
           "2026-11-20T23:30:00.000Z",
@@ -132,7 +134,8 @@
           "urgency": "urgent",
           "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
           "topic_id": "0193a000-0000-7000-8000-0000000000c1",
-          "status_id": "0193a000-0000-7000-8000-000000000305"
+          "status_id": "0193a000-0000-7000-8000-000000000305",
+          "estimate_seconds": 7200
         },
         "times": [
           "2026-11-21T04:59:59.000Z",
@@ -163,7 +166,9 @@
           "status": "completed",
           "status_id": "0193a000-0000-7000-8000-000000000306",
           "resolution_id": "0193a000-0000-7000-8000-000000000311",
-          "issue_type": "bug"
+          "issue_type": "bug",
+          "estimate_seconds": 3600,
+          "remaining_seconds": 0
         },
         "times": [
           "2026-11-16T00:00:00.000Z",
@@ -329,6 +334,25 @@
     ],
     "keys": [
       "0193a000-0000-7000-8000-0000000000c1"
+    ],
+    "worklogs": [
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000101",
+        "seconds": 1800
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000101",
+        "seconds": 600,
+        "voided": true
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000103",
+        "seconds": 5400
+      },
+      {
+        "task_id": "0193a000-0000-7000-8000-000000000104",
+        "seconds": 3600
+      }
     ]
   },
   "rows": [
@@ -361,6 +385,11 @@
         "key": {
           "topic_id": "0193a000-0000-7000-8000-0000000000c1",
           "number": 1
+        },
+        "time": {
+          "original": 28800,
+          "remaining": 3600,
+          "spent": 1800
         }
       },
       "sealed": {
@@ -414,6 +443,11 @@
         "key": {
           "topic_id": "0193a000-0000-7000-8000-0000000000c1",
           "number": 2
+        },
+        "time": {
+          "original": 7200,
+          "remaining": null,
+          "spent": 0
         }
       },
       "sealed": {
@@ -461,7 +495,12 @@
         "parent_id": null,
         "color": "purple",
         "epic_id": null,
-        "key": null
+        "key": null,
+        "time": {
+          "original": null,
+          "remaining": null,
+          "spent": 5400
+        }
       },
       "sealed": {
         "title": "Quarterly report",
@@ -499,7 +538,12 @@
         "parent_id": null,
         "color": null,
         "epic_id": null,
-        "key": null
+        "key": null,
+        "time": {
+          "original": 3600,
+          "remaining": 0,
+          "spent": 3600
+        }
       },
       "sealed": {
         "title": "Old task",
@@ -544,7 +588,12 @@
         "parent_id": null,
         "color": null,
         "epic_id": null,
-        "key": null
+        "key": null,
+        "time": {
+          "original": null,
+          "remaining": null,
+          "spent": 0
+        }
       },
       "sealed": {
         "title": "UPPER case Title",
@@ -582,7 +631,12 @@
         "parent_id": "0193a000-0000-7000-8000-000000000103",
         "color": null,
         "epic_id": "0193a000-0000-7000-8000-000000000103",
-        "key": null
+        "key": null,
+        "time": {
+          "original": null,
+          "remaining": null,
+          "spent": 0
+        }
       },
       "sealed": {
         "title": "zeta",
@@ -622,7 +676,12 @@
         "parent_id": "0193a000-0000-7000-8000-000000000106",
         "color": null,
         "epic_id": "0193a000-0000-7000-8000-000000000103",
-        "key": null
+        "key": null,
+        "time": {
+          "original": null,
+          "remaining": null,
+          "spent": 0
+        }
       },
       "sealed": {
         "title": "first of a millisecond",
@@ -660,7 +719,12 @@
         "parent_id": null,
         "color": null,
         "epic_id": null,
-        "key": null
+        "key": null,
+        "time": {
+          "original": null,
+          "remaining": null,
+          "spent": 0
+        }
       },
       "sealed": {
         "title": "second of a millisecond",
@@ -6480,6 +6544,483 @@
         5,
         7
       ]
+    },
+    {
+      "text": "original_estimate = 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "=",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "original_estimate != 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "!=",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "original_estimate < 7200",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "<",
+        "value": 7200
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "original_estimate <= 7200",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "<=",
+        "value": 7200
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        3
+      ]
+    },
+    {
+      "text": "original_estimate > 7200",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": ">",
+        "value": 7200
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "original_estimate >= 7200",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": ">=",
+        "value": 7200
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "original_estimate IN (3600, 7200)",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "in",
+        "values": [
+          3600,
+          7200
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        3
+      ]
+    },
+    {
+      "text": "original_estimate NOT IN (3600, 7200)",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "not_in",
+        "values": [
+          3600,
+          7200
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "original_estimate IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "original_estimate IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "original_estimate",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "text": "remaining_estimate = 0",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "=",
+        "value": 0
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "remaining_estimate != 0",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "!=",
+        "value": 0
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "remaining_estimate < 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "<",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "remaining_estimate <= 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "<=",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "remaining_estimate > 0",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": ">",
+        "value": 0
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "remaining_estimate >= 600",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": ">=",
+        "value": 600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "remaining_estimate IN (0, 3600)",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "in",
+        "values": [
+          0,
+          3600
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "remaining_estimate NOT IN (0, 3600)",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "not_in",
+        "values": [
+          0,
+          3600
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "remaining_estimate IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "remaining_estimate IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        3
+      ]
+    },
+    {
+      "text": "time_spent = 0",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "=",
+        "value": 0
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "time_spent != 0",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "!=",
+        "value": 0
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3
+      ]
+    },
+    {
+      "text": "time_spent < 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "<",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "time_spent <= 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "<=",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "time_spent > 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": ">",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "time_spent >= 3600",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": ">=",
+        "value": 3600
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3
+      ]
+    },
+    {
+      "text": "time_spent IN (1800, 5400)",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "in",
+        "values": [
+          1800,
+          5400
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2
+      ]
+    },
+    {
+      "text": "time_spent NOT IN (1800, 5400)",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "not_in",
+        "values": [
+          1800,
+          5400
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "time_spent IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "time_spent IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "time_spent",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
     }
   ],
   "orders": [
@@ -6921,6 +7462,46 @@
         6,
         5,
         2
+      ]
+    },
+    {
+      "text": "ORDER BY original_estimate DESC",
+      "order": [
+        {
+          "field": "original_estimate",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        0,
+        1,
+        3,
+        7,
+        6,
+        5,
+        4,
+        2
+      ]
+    },
+    {
+      "text": "ORDER BY remaining_estimate ASC",
+      "order": [
+        {
+          "field": "remaining_estimate",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        3,
+        0,
+        7,
+        6,
+        5,
+        4,
+        2,
+        1
       ]
     }
   ],
@@ -30480,6 +31061,2574 @@
             }
           },
           "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate = 3600",
+      "where": {
+        "field": "original_estimate",
+        "op": "=",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 3660
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate != 3600",
+      "where": {
+        "field": "original_estimate",
+        "op": "!=",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 3660
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate < 7200",
+      "where": {
+        "field": "original_estimate",
+        "op": "<",
+        "value": 7200
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 7140
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 7200
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate <= 7200",
+      "where": {
+        "field": "original_estimate",
+        "op": "<=",
+        "value": 7200
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 7200
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 7260
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate > 7200",
+      "where": {
+        "field": "original_estimate",
+        "op": ">",
+        "value": 7200
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 7260
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 7200
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate >= 7200",
+      "where": {
+        "field": "original_estimate",
+        "op": ">=",
+        "value": 7200
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 7200
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 7140
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate IN (3600, 7200)",
+      "where": {
+        "field": "original_estimate",
+        "op": "in",
+        "values": [
+          3600,
+          7200
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 999
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate NOT IN (3600, 7200)",
+      "where": {
+        "field": "original_estimate",
+        "op": "not_in",
+        "values": [
+          3600,
+          7200
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "original": 999
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "original": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate IS EMPTY",
+      "where": {
+        "field": "original_estimate",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "time": {
+              "original": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "original_estimate IS NOT EMPTY",
+      "where": {
+        "field": "original_estimate",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "time": {
+              "original": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "original": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": "5"
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": true
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": 2.5
+            }
+          },
+          "problem": "original_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "original": [
+                5
+              ]
+            }
+          },
+          "problem": "original_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate = 0",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "=",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 0
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 60
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate != 0",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "!=",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 60
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 0
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate < 3600",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "<",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 3540
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate <= 3600",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "<=",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 3660
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate > 0",
+      "where": {
+        "field": "remaining_estimate",
+        "op": ">",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 60
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 0
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate >= 600",
+      "where": {
+        "field": "remaining_estimate",
+        "op": ">=",
+        "value": 600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 540
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate IN (0, 3600)",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "in",
+        "values": [
+          0,
+          3600
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 0
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 999
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate NOT IN (0, 3600)",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "not_in",
+        "values": [
+          0,
+          3600
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "remaining": 999
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "remaining": 0
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate IS EMPTY",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "time": {
+              "remaining": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "remaining_estimate IS NOT EMPTY",
+      "where": {
+        "field": "remaining_estimate",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "time": {
+              "remaining": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "remaining": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": "5"
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": true
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": 2.5
+            }
+          },
+          "problem": "remaining_estimate"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "remaining": [
+                5
+              ]
+            }
+          },
+          "problem": "remaining_estimate"
+        }
+      ]
+    },
+    {
+      "text": "time_spent = 0",
+      "where": {
+        "field": "time_spent",
+        "op": "=",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 0
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 60
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent != 0",
+      "where": {
+        "field": "time_spent",
+        "op": "!=",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 60
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 0
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent < 3600",
+      "where": {
+        "field": "time_spent",
+        "op": "<",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 3540
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent <= 3600",
+      "where": {
+        "field": "time_spent",
+        "op": "<=",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 3660
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent > 3600",
+      "where": {
+        "field": "time_spent",
+        "op": ">",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 3660
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent >= 3600",
+      "where": {
+        "field": "time_spent",
+        "op": ">=",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 3540
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent IN (1800, 5400)",
+      "where": {
+        "field": "time_spent",
+        "op": "in",
+        "values": [
+          1800,
+          5400
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 1800
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 999
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent NOT IN (1800, 5400)",
+      "where": {
+        "field": "time_spent",
+        "op": "not_in",
+        "values": [
+          1800,
+          5400
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "time": {
+              "spent": 999
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "time": {
+              "spent": 1800
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent IS EMPTY",
+      "where": {
+        "field": "time_spent",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "time": {
+              "spent": 3600
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "time_spent IS NOT EMPTY",
+      "where": {
+        "field": "time_spent",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "time": {
+              "spent": 3600
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": {
+              "spent": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "time": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": "5"
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": true
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": 2.5
+            }
+          },
+          "problem": "time_spent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "time": {
+              "spent": [
+                5
+              ]
+            }
+          },
+          "problem": "time_spent"
         }
       ]
     }

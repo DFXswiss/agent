@@ -1002,6 +1002,8 @@ Like the conflict key the format is runner-only and has no reference in `agent_h
 > it sealed to the central executor's key.
 > This section describes today's state.
 
+No log is written in this format any more (ADR-080, addendum of 2026-12-12: the hub stores no full log);
+it is kept for reading the logs the hub stored before.
 A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 
@@ -2021,11 +2023,23 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the order of the assignment, `pr list`/`pr show` without a device read (except `pr show` of a kept conflict), once per conflict, the notice for a session that ended (relayed to the task's next session)
 - Data: Repository overview (ADR-1035): per watched entry its ID, organization, workgroup, epoch, the sealed name (§4.11c), who added and removed it and when, the time, device and error code of the newest report; per repository snapshot whether it is private, the count of open issues and the CI state (`success`, `failure`, `pending`, `none` or absent) of `develop`, `staging` and `main`;
   per version of a pull request its opaque tag, `state`, `class`, `draft`, `release`, `counted`, `ci`, `mergeable`, `review`, the epoch, the sealed body, the opaque `fp` and the opaque `pr_link` tags of the pull request (which tie it to a task's link, ADR-608); every change (`opened`, `merged`, `closed`, a class change, a branch's CI change) with its time;
-  never a repository, number, title, author or branch name
+  never a repository, number, title, author or branch name.
+  Retired by ADR-1137 (2026-12-14): these rows stay (E-66) and are no longer written
   - Purpose: counts, totals, filters and the change feed of the overview without opening anything; the task of a pull request
+- Data: Pull requests of the core repositories (ADR-1137 section 4, every column; rule E-83), only for the repositories `docs/a38.md` lists as core repositories: per repository its name (also of a private one), alias, GitHub's ID, whether it is private, its default branch, when it was listed and unlisted, the count of open issues, the time, error and reader state of its newest read;
+  per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
+  per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
+  its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;
+  per check suite, check run or commit status of such a head its head SHA, kind, name, workflow, status, conclusion, GitHub's ID, times and whether it is a heavy suite;
+  per A38 review comment its ID, pull request, run, the head it names, its result and number of defects, its author and its time;
+  every change of these fields with its old and new value, time and cause; the task of a pull request (task, session, operation, role, source `operation` or `title`, time).
+  The hub reads them itself with a read-only GitHub App whose private key lies in the hub's service environment and whose tokens stay in its memory, never in the database.
+  Never the text of a pull request, a comment or a review, a diff, a file or a log of a check run
+  - Purpose: the current state of every pull request of the core repositories, its counts and lists within 100 ms, the change feed, the task of a pull request
 - Data: GitHub's webhooks (ADR-798 addendum 1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends;
   per verified delivery its GitHub delivery ID, hook, event, action, the time the payload names and the receipt time, and the daily counts of received deliveries by event and refused ones by reason.
-  The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15)
+  The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15).
+  A delivery of a core repository is also handed in memory to the hub's reader of ADR-1137, which writes what it reads into the row "Pull requests of the core repositories"
   - Purpose: verifying GitHub's deliveries, replay guard, the feed of the platform devices, monitoring
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);
   per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason)
@@ -2084,6 +2098,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   A key number tells how far its topic's numbering has run (ADR-906 §12, invariant 2).
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
+- Data: Time logging and estimates (ADR-906 §9): per work log of a task (`hub.work_log`) whose work it is, from when and how many seconds, who wrote it when, who voided it when and which log it replaced; a task's original and remaining estimate in seconds (`task.estimate_seconds`, `task.remaining_seconds`);
+  the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
+  Never the note of a log: it stays sealed in the workgroup event `task.worklog`
+  - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log
 - Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
   - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).

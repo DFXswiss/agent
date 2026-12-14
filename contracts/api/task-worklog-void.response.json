@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-worklog-void.response.json",
+  "title": "POST /v1/tasks/{task}/worklogs/{worklog}/void response",
+  "description": "The voided log and the task's time after the void (ADR-906 section 9).",
+  "type": "object",
+  "properties": {
+    "worklog": {
+      "$ref": "objects.json#/$defs/work_log"
+    },
+    "time": {
+      "$ref": "objects.json#/$defs/task_time"
+    }
+  },
+  "required": [
+    "worklog",
+    "time"
+  ],
+  "additionalProperties": false
+}
