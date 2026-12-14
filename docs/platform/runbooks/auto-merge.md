@@ -89,7 +89,9 @@ The conditions of ADR-695 §3 stay the same.
   paths of a rename, the path of a deletion - must be taken by the same class; a mixed pull request, an empty one and
   one whose list GitHub may have cut are in no class.
 - Write the test patterns from the repository's real conventions; leave out test configuration (`jest.config.*`,
-  `playwright.config.*`, `pytest.ini`, `conftest.py`), test workflows and anything that ships.
+  `playwright.config.*`, `pytest.ini`, `conftest.py`, setup files), test workflows and anything that ships.
+- Leave out every test file that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration: changing it changes the rule.
+  A new such test joins the `except` list in the same pull request.
 - Prefer listing the folders a class may take over listing exceptions: a document nobody listed, also a new one, then
   stays with a person.
 - Leave out every Markdown file a push deploys or publishes (a handbook, a package's README, legal texts) and every

@@ -46,8 +46,9 @@
 # comments through the API, checks out nothing and runs no code of the pull request. The heavy suites stay manual
 # (ADR-863, ADR-902): a person starts each by hand on staging (Actions -> <suite> -> Run workflow, branch staging). Each
 # suite runs as its own workflow run, in its own concurrency group `<suite>-refs/heads/staging`; the gate calls none of
-# them, so no two suites share a group and none cancels another. A push to staging cancels them (ci-cancel.yml) and
-# moves the head, which then needs its own runs.
+# them, so no two suites share a group and none cancels another. A push to staging cancels none of them (ci-cancel.yml
+# gives it a group of its own): it moves the head, the running suites report on the older head only, and the new head
+# needs its own runs.
 #
 # When it judges: (a) the release pull request staging -> main of this repository is opened, reopened, synchronized,
 # edited or marked ready; (b) a comment on a pull request is created, edited or deleted whose body holds the record

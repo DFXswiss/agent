@@ -59,9 +59,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
-            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
-            " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
-            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire);"
+            " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
             " live rows move to context_object_removed",
         ),
         "context_chunk": (
@@ -260,6 +259,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
         "repo_item": ("record", "one per changed version of a pull request of a watched repository (ADR-1035)"),
         "repo_change": ("record", "one per change of the repository overview, append-only (E-66, ADR-1035)"),
+        # the pull requests of the core repositories (ADR-1137 section 4): bound by the list of docs/a38.md and by
+        # what GitHub holds; an unlisted repository or branch is kept (E-66)
+        "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
+        "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
+        "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
+        "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
+        "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
+        "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -459,8 +467,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_handover": (
             "record",
-            "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
-            " after it ended (KONZEPT E-66; the writer has no DELETE)",
+            "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
+            " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
@@ -468,6 +476,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fx_rate": ("record", "the exchange rates (append-only)"),
         "credit_entry": ("record", "the credit bookings (append-only)"),
         "charge": ("record", "the charges (append-only)"),
+        "referral": ("entity", "one per private organization created through a platform invitation (ADR-1104)"),
+        "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
+        "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
+        "referral_paid": ("record", "one per purchase that paid earning runtime deficit (append-only, ADR-1104)"),
+        "referral_earning": (
+            "record",
+            "one per referrer, invitation and UTC day: the summed earnings and their booking (ADR-1104); every read is"
+            " bounded by a partial index of the rows not yet booked or of one entry",
+        ),
         "charge_daily": ("record", "charges per org and day"),
         "charge_person_daily": ("record", "charges per person and day"),
     }

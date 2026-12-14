@@ -2714,8 +2714,8 @@ the hub stored without it since the owner decision of 2026-12-12 says, once it e
 contents, and the session got the output.", `testrun.tail.not_stored`, and a `workvm.run` without `output` the same,
 `workvm.run.output.not_stored`) and "Open log"; the operation card of `test.run` shows the summary and "Open log" on the tab "Operations" only, the conversation
 shows them once, in the run's card (ADR-642 §3).
-`workvm.run` items whose job kept a full log offer
-"Open full log".
+`workvm.run` items name the size of a longer output and that it stays on the job's machine (ADR-080, addendum of 2026-12-12);
+an item whose job kept a full log before offers "Open full log".
 The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642).
 The log viewer reads
@@ -2725,6 +2725,13 @@ with the workgroup key of the manifest's epoch (`src/core/crypto/runlog.ts`, `04
 lines (never the whole log in the page), jumps to the end and downloads the whole log as a file chunk by chunk.
 A
 truncated log says how much was kept.
+Since the ADR-080 addendum of 2026-12-12 the hub stores no full log:
+a log reference without an object (`{bytes, kept}`) offers no viewer;
+in its place the card says "Full log not kept by the hub" / "Volles Log nicht im Hub gespeichert" with the size of the
+output and where the complete output is - "it stays in the work VM or on the Mac while that runs" (`machine`) or "the
+complete output ended with its VM" (`nowhere`) - never an error (`ui/logs/LogView.tsx`, `UnkeptLog`,
+`data-testid="log.not-kept"`).
+Logs stored before open as described.
 A work VM that starts implicitly (`workvm.state` `starting`) counts down like an
 open `workvm.request`; a stopped one (paused session) reads "stopped – starts again on the next use".
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
@@ -2987,7 +2994,8 @@ Every frame
   commit, the run's state (red as soon as one check is red, green only when every check passed, else in progress) and
   when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
-  ended (the log viewer of §5.2, text only, one page at a time).
+  ended for a log stored before 2026-12-12 (the log viewer of §5.2, text only, one page at a time);
+  a check since then names only the size of its output and says "Full log not kept by the hub" (§5.4a).
   There is no live log: a running check shows "After
   the end".
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
@@ -4567,6 +4575,40 @@ well, and the link to it on the sign-in page stays in the first load as the area
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 Staging 4c98927e, which does not hold #1062, measured 231.5 KiB with `npm run build:check`.
 The staging fixes of #1105, merged with develop b48d8628, which holds #1062, measured 219.8 KiB with `npm run build:check`, so no further area moved.
+
+### 12.2a Page budget: 100 ms
+
+Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
+The budget has three parts; a page held to it that exceeds a bound fails its check.
+
+1. **In-app visit.**
+   The person is signed in and opens a page inside the app (a link, back or forward).
+   The page shows its content within **100 ms** of the navigation in the volume gate (the real hub, the volume data set, network time zero) on the desktop profile; the phone profile (CPU ×4) has 400 ms.
+   The page reads what it shows again at every visit, unless a client of its own keeps it current from the live frames (`/community`, below) (CONTRIBUTING.md, "The frontend shows what the database holds"), so the 100 ms bind the hub's time and the browser's work together.
+   Every request a page waits for answers within **50 ms** at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
+   On production one network round trip comes on top: 28-41 ms from the platform browser to agent.dfx.swiss on 2026-12-14.
+2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
+3. **Cold load.**
+   A new tab loads the document, the scripts and the fonts and needs the passkey and the verified logs before it shows a page with data.
+   That cannot happen in 100 ms: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).
+   Its bounds are those of section 12.2 (initial JavaScript, time to interactive) and of the volume gate (ADR-086 section 4, `usableMs`).
+
+**The check.**
+The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, each by the id its spec measures it with in `openView` and a CSS selector of its content.
+After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
+It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
+A held page fails when the visit took longer than its bound or a request took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
+Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
+A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
+`/community` is held without a read of the hub at the visit: the community client of the browser runs from the sign-in on and pulls every message and deletion the live frames `message` and `delete` announce, and after every reconnect (14-community.md section 4.2), so its held number is the browser's work alone.
+
+**Measuring production.**
+A signed-in member measures a page in any environment with the developer tools of the browser, reading only:
+
+1. Open `/settings`, open the developer tools, tab "Network", filter "Fetch/XHR", and clear the list.
+2. Open the page through the app (its link in the navigation), and wait until its content is shown.
+3. The requests of the visit are listed with their start (column "Waterfall"), duration ("Time") and size; a request's "Timing" tab shows its time to the first byte ("Waiting for server response") and the hub's own time ("Server Timing: hub").
+4. The tab "Performance", recording steps 1 and 2, shows when the content was painted and the browser's work after the last answer.
 
 ### 12.3 Accessibility
 

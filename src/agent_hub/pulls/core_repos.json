@@ -1,0 +1,53 @@
+{
+  "repositories": [
+    {
+      "repo": "DFXswiss/agent",
+      "branches": ["develop", "staging", "main"],
+      "heavy_suites": [
+        "test",
+        "platform-runner",
+        "platform-guest-linux",
+        "platform-web",
+        "platform-web-e2e",
+        "platform",
+        "legacy",
+        "web"
+      ]
+    },
+    {
+      "repo": "DFXswiss/app",
+      "branches": ["develop", "staging", "main"],
+      "heavy_suites": ["Full-stack E2E", "Visual regression"]
+    },
+    {
+      "repo": "DFXswiss/wallet-api",
+      "branches": ["develop", "staging", "main"],
+      "heavy_suites": ["Wallet API heavy suites", "Full-stack E2E"]
+    },
+    {
+      "repo": "DFXswiss/front-api",
+      "branches": ["develop", "staging", "main"],
+      "heavy_suites": ["Full-stack E2E"]
+    },
+    {
+      "alias": "api",
+      "branches": ["develop", "staging", "main"],
+      "heavy_suites": ["API test suite", "test", "Full-stack E2E"]
+    },
+    {
+      "repo": "DFXswiss/packages",
+      "branches": ["develop", "main"],
+      "heavy_suites": []
+    },
+    {
+      "repo": "DFXswiss/docs",
+      "branches": ["develop", "main"],
+      "heavy_suites": []
+    },
+    {
+      "alias": "internal",
+      "branches": ["main"],
+      "heavy_suites": []
+    }
+  ]
+}

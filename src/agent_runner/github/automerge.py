@@ -108,12 +108,16 @@ device's: a repository without the file has no class. After an attempt of such a
 comment on the pull request with the merge account naming the class and the head (`report_merge`; a comment that
 fails changes nothing of the outcome).
 
-**The checks of `github.merge` in the facts.** Two checks of `github.merge` that no fact of the contract names are
+**The checks of `github.merge` in the facts.** Three checks of `github.merge` that no fact of the contract names are
 reported as the failing value of the nearest fact, so the hub never orders a merge `github.merge` would refuse (the
 least change of the contract, `contracts/changes/ADR-695.md`): a base the workgroup protects (`protected_branches`,
 `operations.rules.protected`; `github.merge` refuses it `branch_protected`) is `criteria` false - a merge rule of the
-workgroup that does not hold; agent CI's merge gate of a gated repository (`merge.gate_of`, spec 16 section 18.1 step 7)
-that holds the head (`gate_passes`: `merge._decide` with the gate alone) is `checks` `failure`.
+workgroup that does not hold; a title or text of the pull request that breaks the binding rule of its repository
+(`text_keeps`, `merge.text_refusal`, CONTRIBUTING.md "Pull request text"; a rule or file list that does not read
+breaks it) is `criteria` false as well; agent CI's merge gate of a gated repository (`merge.gate_of`, spec 16 section
+18.1 step 7) that holds the head (`gate_passes`: `merge._decide` with the gate alone) is `checks` `failure`. The
+attempt runs the text check once more right before the call (`merge_checks`): a text edited since is `refused`
+`rights_denied`.
 
 **Attempt** (`carry_out`): an attempt ID is carried out at most once on this device - its row in
 `runner.auto_merge_attempt` is written before anything else (`begin`), and an ID with a row is never carried out again,
@@ -158,7 +162,7 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
-from agent_runner.github import app, approval_gate, approval_policy, keeper, merge, migration_numbers, ops
+from agent_runner.github import app, approval_gate, approval_policy, keeper, merge, migration_numbers, ops, pull_text
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -1185,6 +1189,15 @@ async def gate_passes(
     return True
 
 
+async def text_keeps(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
+    """Whether the pull request's title and text keep the binding rule of its repository (`pull_text`, as
+    `merge.text_refusal` judges them); a rule or file list that does not read does not."""
+    try:
+        return not pull_text.judged(pull, await pull_text.facts_of(client, repo, number, pull))
+    except GitHubError:
+        return False
+
+
 UNCLASSED: Mapping[str, Any] = {
     "open": False,
     "draft": True,
@@ -1280,6 +1293,8 @@ async def read_facts(
     )
     if protected(base_ref, settings.protected_branches):
         facts["criteria"] = False  # `github.merge` refuses a base the workgroup protects (`branch_protected`)
+    if not await text_keeps(client, repo, number, pull):
+        facts["criteria"] = False  # `github.merge` refuses a text that breaks the repository's rule (`text_refusal`)
     if found_class is None:  # a head in a class has its full list already
         paths = await _paths(client, repo, number, pull)
     facts["protected"] = paths is None or matches(paths, (*order.protected_paths, *own_protected))
@@ -1472,6 +1487,10 @@ async def merge_checks(
         return (OUTDATED, None) if code is None else (REFUSED, code)
     if found != base_ref:
         return OUTDATED, None
+    try:
+        await merge.text_refusal(client, target.repo, target.number, Refusal)
+    except Refusal:
+        return REFUSED, "rights_denied"  # the text broke the rule since the facts were read (`github.merge`'s check)
     refused = await merge.migration_refusal(
         client, _no_reader, repo=target.repo, number=target.number, base_ref=base_ref, reads=frozenset(READS)
     )

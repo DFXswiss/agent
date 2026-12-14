@@ -2572,6 +2572,54 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
     asyncio.run(body())
 
 
+# --- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ----------------------------------------
+
+RULES_TEXT = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
+RULES = {
+    ("GET", f"/repos/{REPO}/contents/CONTRIBUTING.md"): {"content": base64.b64encode(RULES_TEXT.encode()).decode()}
+}
+"""The repository's written rule of the pull request text on the base branch (`.github/` has none: GitHub's 404)."""
+KEPT_TEXT = {
+    "title": "01a27446 - Feature",
+    "body": "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n",
+}
+"""A title and text that keep the rule: the summary and both sections of a pull request that changes code."""
+
+
+def test_a_pull_request_text_that_breaks_the_rule_is_criteria_false() -> None:
+    kept = FakeClient({**routes(pull=pull_data(**KEPT_TEXT)), **RULES})
+    assert facts_read(kept).facts["criteria"] is True
+    # pull request 1135: code changed, neither section shown
+    broken = FakeClient({**routes(pull=pull_data(title="Feature", body="EN:\nThe feature.")), **RULES})
+    assert facts_read(broken).facts["criteria"] is False
+    # a rule that does not read fails closed
+    unread = {("GET", f"/repos/{REPO}/contents/CONTRIBUTING.md"): GitHubError("server_error", status=502)}
+    failing = FakeClient({**routes(pull=pull_data(**KEPT_TEXT)), **unread})
+    assert facts_read(failing).facts["criteria"] is False
+    # a repository that states no rule is not judged at the merge
+    assert facts_read(FakeClient(routes(pull=pull_data(title="Feature")))).facts["criteria"] is True
+
+
+def test_a_pull_request_text_that_breaks_the_rule_refuses_the_attempt(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A text edited on GitHub after the facts were read: `github.merge`'s own text check refuses the attempt before
+    the merge call (`merge.text_refusal`)."""
+    merger = Merger()
+    merger.client.routes.update(RULES)
+    merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/reviews")] = []
+    merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/files")] = [{"filename": "src/app.py", "status": "modified"}]
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(title="Feature", body="EN:\nThe feature.")
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.REFUSED
+        assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+        assert merger.puts() == []
+
+    with_env(store_dsn, body)
+
+
 # --- the classes (ADR-695, addendum of 2026-12-14) -----------------------------------------------------------------
 
 CLASSES_FILE: dict[str, Any] = {
@@ -2691,7 +2739,7 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
         "web/README.md",
     ):
         assert automerge.change_class([path], own) == "none", path
-    both = ["tests/platform/hub/automerge/test_decision.py", "web/tests/a.test.ts", "tests/platform/runner/x/y.json"]
+    both = ["tests/platform/hub/tasks/test_prompts.py", "web/tests/a.test.ts", "tests/platform/runner/x/y.json"]
     assert automerge.change_class(both, own) == "tests"
     gate = (
         "CONTRIBUTING.md",
@@ -2712,6 +2760,17 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
         "images/harness/RULES.md",
         "tests/platform/pytest.ini",
         "tests/platform/hub/conftest.py",
+        "tests/platform/hub/test_schema.py",
+        "tests/platform/contracts/test_ctr02.py",
+        "tests/test_a38_guard.py",
+        "tests/test_prd_publish.py",
+        "tests/platform/hub/automerge/test_decision.py",
+        "tests/platform/runner/github/test_automerge.py",
+        "tests/platform/runner/github/test_label_ci.py",
+        "tests/platform/runner/ci/test_controller.py",
+        "web/tests/scripts/list-markup.test.ts",
+        "tests/platform/migrations/test_released.py",
+        "web/tests/core/crypto/imports.test.ts",
         "web/tests/ui/setup.ts",
         "tests/platform/runner/crypto/copy_tool.py",
         "tests/platform/runner_decisions/allowed.json",

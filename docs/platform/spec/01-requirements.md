@@ -1115,7 +1115,7 @@ row adds `R-` rows with their tests and replaces the row here.
   - Ref: [Idee 27](../KONZEPT.md#k-idee-27)
   - Requirement: Temporary test VMs: every test run gets an isolated temporary Lima VM; results, logs and exit codes stored; VM removed even on failure.
   - Status: gebaut
-  - As built today: Operation `test.run`: a fresh VM per run, result with exit code and summary, the complete log kept encrypted outside the VM, the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
+  - As built today: Operation `test.run`: a fresh VM per run, result with exit code, summary and a log reference `{bytes, kept: "nowhere"}` (ADR-080 addendum), the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
   - Package: KOR-43
 - ID: K-28
   - Ref: [Idee 28](../KONZEPT.md#k-idee-28)
@@ -1643,7 +1643,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
-    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; a log keeps its own limit (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB)
+    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bounds nothing (no log stored, ADR-080 addendum)
 - ID: E-68
   - Ref: [E-68](../KONZEPT.md#e-68)
   - Rule (short): All development happens on agent.dfx.swiss: an org admin names the organization's skill source (a GitHub repository, a branch or commit and a manifest; optionally per workgroup), and every session - main session, subagent, a session started again - gets the complete set of the team's Claude Code skills pinned to a commit, read-only;
@@ -1760,6 +1760,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
   - Status: offen
   - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
+- ID: E-85
+  - Ref: [E-85](../KONZEPT.md#e-85)
+  - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
+  - Status: gebaut
+  - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

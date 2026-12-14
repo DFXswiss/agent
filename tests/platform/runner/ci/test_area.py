@@ -301,11 +301,6 @@ def test_review_answers_whether_the_defect_free_review_1_comment_of_the_head_was
 
 def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(world: World, spool: Path) -> None:
     world.scripts[PASSING] = (TAIL, "exited", 0)
-    logs: list[tuple[str, str, int, str]] = []
-
-    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
-        logs.append((identity.task_id, job_id, total, ref))
-        return {"log_ref": "lg-1", "bytes": total}
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
@@ -320,14 +315,14 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
         assert await records.delete_reason(area.db, vm_id) == "ci_ended"
         return answer
 
-    answer = _run(world, body, spool=spool, capture=capture)
+    answer = _run(world, body, spool=spool)
     assert answer["state"] == "passed"
     assert answer["exit_code"] == 0
     assert answer["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
-    assert answer["log"] == {"log_ref": "lg-1", "bytes": len(TAIL)}
+    # the complete output goes with the VM: the hub stores no full log (ADR-080, addendum of 2026-12-12)
+    assert answer["log"] == {"bytes": len(TAIL), "kept": "nowhere"}
     assert answer["reason"] is None
     # JOB-TIMELINE: the answer names the check's job, whose timeline the controller's audit row carries on
-    assert answer["job_id"] == logs[0][1]
     assert answer["job_id"].startswith("j-")
     assert world.browser.uploads == [
         ("/workspace", {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"})
@@ -335,16 +330,13 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     started = world.started[-1]
     assert (started["command"], started["cwd"], started["timeout"]) == (PASSING, "/workspace/service", "600")
     assert started["env"] == {}  # a controller that names no head (before ADR-817)
-    assert [(task, total) for task, _job, total, _ref in logs] == [(PR_TASK, len(TAIL))]
-    assert logs[0][3] == logs[0][1]  # the log's ref is its job ID (04-crypto.md section 4.12), like a work VM job's
-    assert logs[0][3].startswith("j-")
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
 
 
-def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, spool: Path) -> None:
-    """JOB-TIMELINE: the timeline's window is the job's own start and end on the runner's clock, never moved by a log
-    capture that took minutes (the VM's own times then lie outside the window's slack and would be dropped)."""
+def test_the_check_s_timeline_is_the_job_s_own_window(world: World, spool: Path) -> None:
+    """JOB-TIMELINE: the timeline's window is the job's own start and end on the runner's clock (the VM's own times
+    lie outside the window's slack and would be dropped)."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     world.reported = []
     world.timelines["*"] = {
@@ -358,15 +350,11 @@ def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, sp
     }
     world.now = START
 
-    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
-        world.now = START + timedelta(minutes=5)  # the capture of a large log
-        return {"log_ref": "lg-1", "bytes": total}
-
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         check_id = (await area.handle("check", request()))["check_id"]
         return await _ended(area, check_id)
 
-    answer = _run(world, body, spool=spool, capture=capture)
+    answer = _run(world, body, spool=spool)
     [item] = world.reported
     assert item["job_id"] == answer["job_id"]
     assert (item["started_at"], item["ended_at"]) == (format_time(START), format_time(START))
@@ -386,18 +374,27 @@ def test_a_check_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: 
         "oom_kills": 0,
         "samples": [[0, 1024, 8192, 0, 0, 0]],
     }
-    areas: list[Area] = []
-
-    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
-        areas[0].workvms.alerted.add(vm.id)  # the alarm rose while the check ran
-        return {"log_ref": "lg-1", "bytes": total}
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        areas.append(area)
+        original = area.workvms.deps.shell_for
+
+        def shell_for(vm: Any) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> Any:
+                answer = await call(argv, **kwargs)
+                if argv[3] == "wait":  # the alarm rose while the check ran
+                    area.workvms.alerted.add(vm.id)
+                return answer
+
+            return wrapped
+
+        area.workvms.deps.shell_for = shell_for
+        area.workvms.heard = lambda vm: None  # type: ignore[method-assign]  # an answer does not end the alarm here
         check_id = (await area.handle("check", request()))["check_id"]
         return await _ended(area, check_id)
 
-    answer = _run(world, body, spool=spool, capture=capture)
+    answer = _run(world, body, spool=spool)
     assert answer["state"] == "passed"
     assert world.reported == []
     assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
@@ -624,7 +621,8 @@ def test_the_state_follows_the_job(  # noqa: PLR0917 - the fixtures and the para
 
     answer = _run(world, body, spool=spool)
     assert (answer["state"], answer["exit_code"], answer["reason"]) == (state, exit_code, reason)
-    assert answer["log"] is None  # no capture configured
+    # a log reference only for a job with output, kept nowhere (ADR-080, addendum of 2026-12-12)
+    assert answer["log"] == ({"bytes": len(script[0]), "kept": "nowhere"} if script[0] else None)
 
 
 def test_a_check_over_its_time_is_killed_on_the_host_clock(world: World, spool: Path) -> None:
@@ -863,20 +861,6 @@ def test_a_silent_poll_ends_the_check_at_once_when_waiting_cannot_help(
     assert (found["state"], found["reason"]) == expected
     assert polls <= 1  # the first poll after the change ended the check
     assert not any("runner.ci unresponsive" in line for line in world.logs)
-
-
-def test_a_failed_capture_keeps_the_state(world: World, spool: Path) -> None:
-    world.scripts[PASSING] = (TAIL, "exited", 0)
-
-    async def capture(*_args: Any) -> dict[str, Any]:
-        raise RuntimeError("store down")
-
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        return await _ended(area, (await area.handle("check", request()))["check_id"])
-
-    answer = _run(world, body, spool=spool, capture=capture)
-    assert (answer["state"], answer["log"]) == ("passed", None)
-    assert "runner.ci capture_failed" in "\n".join(world.logs)
 
 
 def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, spool: Path) -> None:
@@ -1183,12 +1167,8 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
 # -- the page of a head (ADR-691) ----------------------------------------------------------------------------------
 
 RUN = "0193000c-0000-7000-8000-0000000000aa"
-LOG = {
-    "object_id": "0193001e-0000-7000-8000-00000000004c",
-    "bytes": len(TAIL),
-    "stored_bytes": len(TAIL),
-    "truncated": False,
-}
+LOG = {"bytes": len(TAIL), "kept": "nowhere"}
+"""The log reference of a check with output: its size, kept nowhere (ADR-080, addendum of 2026-12-12)."""
 QUEUED = "2026-12-06T12:00:00.000Z"
 
 
@@ -1225,9 +1205,6 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     world.scripts[PASSING] = (TAIL, "exited", 0)
     events, emit = _emitter()
 
-    async def capture(*_args: Any) -> dict[str, Any]:
-        return dict(LOG)
-
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> str:
         assert await area.handle("report", report()) == {}
         check_id = str((await area.handle("check", request()))["check_id"])
@@ -1238,7 +1215,7 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
         await area.handle("report", report("passed", check_id=check_id))
         return check_id
 
-    check_id = _run(world, body, spool=spool, capture=capture, emit=emit)
+    check_id = _run(world, body, spool=spool, emit=emit)
     assert [(owner, run) for owner, run, _event in events] == [(owner_of(OWNER), RUN)] * 3
     held, running, passed = (event for _who, _ref, event in events)
     assert held == {
@@ -1267,8 +1244,8 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     assert TIME.fullmatch(running["started_at"])
     assert passed["check_id"] == check_id
     assert passed["job_id"] is not None
-    assert passed["job_id"].startswith("j-")  # the log's ref
-    assert running["job_id"] is None  # no log yet
+    assert passed["job_id"].startswith("j-")  # the job of the output the log reference names
+    assert running["job_id"] is None  # no log reference yet
     assert running["duration_ms"] is None  # no duration while it runs (not repeated, so it would stay at its start)
     assert (passed["exit_code"], passed["log"]) == (0, LOG)
     assert passed["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
@@ -1285,18 +1262,27 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     assert any(line.startswith(f"runner.ci reported run={RUN} state=passed") for line in world.logs)
 
 
-def test_a_final_report_waits_until_the_area_has_kept_the_log(world: World, spool: Path) -> None:
-    """`result` answers the final state while the area still stores the log: a final report then is `not_ready`, and
-    the one after the area ended the check carries the log."""
+def test_a_final_report_waits_until_the_area_has_ended_the_check(world: World, spool: Path) -> None:
+    """`result` answers the final state while the area still reads the summary: a final report then is `not_ready`,
+    and the one after the area ended the check carries the counts and the log reference."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     events, emit = _emitter()
     release = asyncio.Event()
 
-    async def capture(*_args: Any) -> dict[str, Any]:
-        await release.wait()
-        return dict(LOG)
-
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        original = area.workvms.deps.shell_for
+
+        def shell_for(vm: Any) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> Any:
+                if argv[3] == "wait" and argv[6] != "0":  # the read of the summary (a poll asks no bytes): held
+                    await release.wait()
+                return await call(argv, **kwargs)
+
+            return wrapped
+
+        area.workvms.deps.shell_for = shell_for
         check_id = str((await area.handle("check", request()))["check_id"])
         while (await area.handle("result", {"check_id": check_id}))["state"] != "passed":
             await asyncio.sleep(0)
@@ -1306,7 +1292,7 @@ def test_a_final_report_waits_until_the_area_has_kept_the_log(world: World, spoo
         await _ended(area, check_id)
         await area.handle("report", report("passed", check_id=check_id))
 
-    _run(world, body, spool=spool, capture=capture, emit=emit)
+    _run(world, body, spool=spool, emit=emit)
     [(_who, _ref, passed)] = events
     assert (passed["state"], passed["log"]) == ("passed", LOG)
     assert passed["job_id"] is not None

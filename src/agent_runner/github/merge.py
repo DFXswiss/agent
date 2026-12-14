@@ -15,7 +15,10 @@
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
   (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
   workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
-  the first criterion not met). The executor reads and checks everything again right before the merge call (a verdict
+  the first criterion not met), and the pull request's current title and text keep the binding rule of its
+  repository (`text_refusal`, `pull_text`, CONTRIBUTING.md "Pull request text": `rights_denied` with
+  `comment_rules=<codes>` and the fix, also for a text edited on GitHub outside the platform; a rule or file list that
+  does not read refuses). The executor reads and checks everything again right before the merge call (a verdict
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the caller's method (default `merge`; a squash with `squash_text` as title and message,
   without skip markers): GitHub merges only exactly that head. The device chooses no method (KONZEPT E-76): a method
@@ -61,7 +64,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.github import access, app, events, identity, keeper_migrations, migration_numbers, ops, push, reach
+from agent_runner.github import (
+    access,
+    app,
+    events,
+    identity,
+    keeper_migrations,
+    migration_numbers,
+    ops,
+    pull_text,
+    push,
+    reach,
+)
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
 from agent_runner.operations import drain
 from agent_runner.operations import settings as workgroup_settings
@@ -761,6 +775,16 @@ async def migration_refusal(
             return await _assessed(reader, repo, number, base_ref, series)
 
 
+async def text_refusal(github: GitHubClient, repo: str, number: int, failure: Callable[..., Exception]) -> None:
+    """The text check of the merge (module docstring): the pull request's current title and text under the binding
+    rule of its repository (`pull_text.broken_of`, CONTRIBUTING.md "Pull request text"); `rights_denied` with
+    `comment_rules=<codes>` and the fix when they break it, also for a text edited on GitHub outside the platform. A
+    rule or file list that does not read raises its `GitHubError` (no merge without the check)."""
+    broken = await pull_text.broken_of(github, repo, number)
+    if broken:
+        raise failure("rights_denied", message=pull_text.merge_message(broken))
+
+
 async def merge_check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     gate = gate_of(request.context, repo)
@@ -785,6 +809,7 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     base_ref=base_ref,
                     reads=reads,
                 )
+                await text_refusal(github, repo, number, CheckFailed)
             except ops.NotConnected:  # the files' client of the migration check (the gates' one is open already)
                 raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
             except GitHubError as error:
@@ -824,7 +849,7 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
 
         async def decide() -> str:
-            return await _decide(
+            found = await _decide(
                 reader,
                 pool=ctx.context.pool,
                 session=ctx.session,
@@ -833,6 +858,8 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
                 failure=OperationFailed,
                 gate=gate,
             )
+            await text_refusal(reader, repo, number, OperationFailed)  # a text edited while the merge waited
+            return found
 
         base_ref = str((await _pull(reader, repo, number))["base_ref"])
         if not await _declares(reader, repo, base_ref):
