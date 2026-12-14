@@ -64,7 +64,17 @@ MULTI_AGENT = "multi_agent"
 it is off every task runs as before - no combination is stored or answered, its routes do not exist, no device is
 asked for a program's runtime and its request fields are refused (another program than the first one with
 `409 combination_unavailable`, `agent_hub.agents.pinning.refused_fields`)."""
-FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, REPO_OVERVIEW, WORKSPACE_USAGE, COST_MONITORING, MULTI_AGENT)
+TASK_HANDLING = "task_handling"
+"""The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
+FEATURES = (
+    WORK_MANAGEMENT,
+    DEVICE_RETIREMENT,
+    REPO_OVERVIEW,
+    WORKSPACE_USAGE,
+    COST_MONITORING,
+    MULTI_AGENT,
+    TASK_HANDLING,
+)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
     {

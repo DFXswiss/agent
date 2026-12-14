@@ -5,6 +5,7 @@
 // (ADR-074: the package asks for the code). The result follows the verified log: once the device's `accept` arrives (the
 // live channel's `log` frame refreshes the log) it says the device has enrolled, and the device appears in the list.
 // Open device invitations (checked against the verified log, `OpenInvites`, windowed) can be revoked.
+import '../../../core/i18n/lazy/devices';
 import { useEffect, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { actionErrorCode, keyRing } from '../../../core/org/batch';
