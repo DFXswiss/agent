@@ -56,6 +56,10 @@ BOUNDS: dict[str, str] = {
         " the operator's account; administrative set, complete by design: the device needs every one of them)"
     ),
     "/v1/device/github-identities/{id}": ONE,
+    # ADR-1050: the direct messages of one organization, `before` and `limit` of the contract
+    "/v1/direct-messages": "paged",
+    "/v1/direct-messages/conversations": "paged",
+    "/v1/direct-messages/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
@@ -76,6 +80,10 @@ BOUNDS: dict[str, str] = {
     "/v1/device/sessions/{session}/orchestrator": "structural: one session's owner, request and newest pairing",
     "/v1/device/state": "structural: the device's assignments, sessions and VMs, bounded by its capacity",
     "/v1/device/tasks/{task}": "capped:100",
+    # ADR-940 section 8 (P2): one sealed check version (at most agent_guest.monitor.SCRIPT_MAX, 256 KiB, before
+    # sealing) and one run's sealed result and state (agent_hub.monitor.routes.REPORT_BODY_MAX bounds what was stored)
+    "/v1/device/tasks/{task}/monitor/check/{version}": ONE,
+    "/v1/device/tasks/{task}/monitor/runs/{run}/sealed": ONE,
     "/v1/device/workgroups/{wg}/tasks": "paged",
     # KOR-53 (ADR-097 section 4): the analysis reads of one workgroup; `group_by` answers at most 200 groups
     "/v1/device/workgroups/{wg}/usage": "paged",
@@ -184,6 +192,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/resolutions": "capped:100",  # STORED_RESOLUTIONS, the query's LIMIT
     "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
     "/v1/orgs/{org}/topics/{topic}/work": ONE,
+    # ADR-906 section 2 (WM-03), agent_hub.workitems.store: the stored bound of own types, archived ones included
+    "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
+    "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
+    "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",

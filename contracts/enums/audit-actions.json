@@ -390,6 +390,10 @@
       "group": "community"
     },
     {
+      "action": "direct_message.send",
+      "group": "message"
+    },
+    {
       "action": "community.mute",
       "group": "community"
     },
@@ -906,6 +910,18 @@
       "group": "read"
     },
     {
+      "action": "read.direct_messages.conversations",
+      "group": "read"
+    },
+    {
+      "action": "read.direct_messages.list",
+      "group": "read"
+    },
+    {
+      "action": "read.direct_messages.message",
+      "group": "read"
+    },
+    {
       "action": "read.platform.ui_health",
       "group": "read"
     },
@@ -1298,11 +1314,23 @@
       "group": "task"
     },
     {
+      "action": "org.task_handling",
+      "group": "org"
+    },
+    {
+      "action": "task.handling",
+      "group": "task"
+    },
+    {
       "action": "read.org.quotas",
       "group": "read"
     },
     {
       "action": "read.org.models",
+      "group": "read"
+    },
+    {
+      "action": "read.org.task_handling",
       "group": "read"
     },
     {
@@ -1374,6 +1402,22 @@
       "group": "task"
     },
     {
+      "action": "monitor.check_set",
+      "group": "task"
+    },
+    {
+      "action": "monitor.mute",
+      "group": "task"
+    },
+    {
+      "action": "monitor.notice",
+      "group": "task"
+    },
+    {
+      "action": "monitor.turn",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },
@@ -1387,6 +1431,14 @@
     },
     {
       "action": "read.monitors",
+      "group": "read"
+    },
+    {
+      "action": "read.device.monitor.check",
+      "group": "read"
+    },
+    {
+      "action": "read.device.monitor.run",
       "group": "read"
     },
     {
@@ -1655,6 +1707,38 @@
     },
     {
       "action": "read.task.transitions",
+      "group": "read"
+    },
+    {
+      "action": "issue_type.put",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.archive",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.types",
+      "group": "settings"
+    },
+    {
+      "action": "topic.keys_start",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.issue_types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.key",
       "group": "read"
     }
   ]

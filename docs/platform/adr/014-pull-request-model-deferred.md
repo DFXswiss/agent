@@ -8,7 +8,8 @@ Status: Accepted (2026-11-21); amended by [ADR-608](608-every-session-on-a-pull-
 - Summary: Pull-request data model deferred
 
 ## Context
-KONZEPT §11 states that a detailed relational model for pull requests and their links was deliberately postponed; §14.7 lists it as "later". PR identifiers, titles and URLs are confidential under ADR-003.
+KONZEPT §11 states that a detailed relational model for pull requests and their links was deliberately postponed; §14.7 lists it as "later".
+PR identifiers, titles and URLs are confidential under ADR-003.
 
 ## Decision
 - v1 has **no PR tables** at the hub or in the runner store.
@@ -22,8 +23,10 @@ KONZEPT §11 states that a detailed relational model for pull requests and their
 ## Addendum (KOR-48, 2026-11-24)
 [ADR-084](084-fix-conflicts-by-merge-commit.md) adds only what the "Fix conflicts" button needs: the opaque
 `hub.pr_link` of ADR-072 gains a sealed body (repository and number, AEAD under the workgroup key, bound to task and
-origin), a list per workgroup and task, and links a person makes by address. The hub still holds no plaintext pull
-request data and no PR table with states; states are read fresh from GitHub through a device. The detailed model of
+origin), a list per workgroup and task, and links a person makes by address.
+The hub still holds no plaintext pull
+request data and no PR table with states; states are read fresh from GitHub through a device.
+The detailed model of
 §11 Punkt 7 stays deferred.
 
 ## Amendment (2026-12-04, ADR-608)
@@ -33,14 +36,17 @@ task's newest main session last read for each link (`hub.pr_link_watch`: `clean`
 `closed`, when it was read, an opaque conflict key and when a session was told) and at most one sealed conflict notice
 per link (`hub.pr_link_notice`), so every session on a conflicting pull request is told and `pr list` needs no
 device read for a recent settled state (`pr show` neither, except for a kept `conflict`, which it reads through a
-device because "Fix conflicts" needs the pull request). Both tables name a link only by its opaque tag and epoch; the hub still holds
+device because "Fix conflicts" needs the pull request).
+Both tables name a link only by its opaque tag and epoch; the hub still holds
 no plaintext pull-request data (no repository, number, branch, path, title or URL), and a stale or `checking` state of a
 link without an outcome is still read fresh through a device (a link with an outcome shows it, and no client reads
-it by itself: agent-platform never, the web only on a person's "Check again"; contracts/changes/PR-LINKS.md). The detailed model of §11 Punkt 7 stays deferred.
+it by itself: agent-platform never, the web only on a person's "Check again"; contracts/changes/PR-LINKS.md).
+The detailed model of §11 Punkt 7 stays deferred.
 ## Addendum (ADR-650, 2026-12-04)
 [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) adds `hub.pr_involvement`: per operation that
 touched a pull request the same opaque tag and sealed body as a link, with the acting task and session, the role and
-the time. It holds no plaintext pull-request data and no states either.
+the time.
+It holds no plaintext pull-request data and no states either.
 
 ## Alternatives considered
 Plaintext PR table at the hub (violates §5); encrypted PR index events now (scope creep against the explicit deferral).

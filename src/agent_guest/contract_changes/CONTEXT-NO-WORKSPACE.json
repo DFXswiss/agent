@@ -1,0 +1,7 @@
+{
+  "summary": "The context export carries no workspace (the hub stores no copies of code, ADR-072 addendum 2026-12-12): context.json names workspace none and unsaved (paths and counts of what git does not hold), and the request takes the repositories' trees to count it against.",
+  "parts": [
+    "contracts/guest/session-context-export.request.json",
+    "contracts/guest/session-context-export.response.json"
+  ]
+}

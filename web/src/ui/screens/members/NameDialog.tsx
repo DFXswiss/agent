@@ -1,6 +1,7 @@
 // "Enter name" / "Change name" (ADR-073): an admin gives a member without an own name – or the person of an
 // invitation – a provisional name (`member.name`, sealed with the org key). Every member sees it until the person's
 // own name is written.
+import '../../../core/i18n/lazy/members';
 import { useId, useState } from 'react';
 import { displayName } from '../../../core/account/genesis';
 import { giveName } from '../../../core/org/names';

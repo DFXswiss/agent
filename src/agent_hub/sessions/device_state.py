@@ -4,16 +4,21 @@
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
-  owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
-  for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
-  only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
-  parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
-  the owner's default model. `binding` `{family, model_id}` once the session is bound (ADR-791:
-  `bound_family`/`bound_model_id`, set by the hub with its first order of a model access that a runner carries out,
-  `agent_hub.models.access.bind`, ADR-818 section 11, else by its first transition that reported a model access),
-  else the binding of the session it continues after a device failure or a failed attempt (`failover_of`), else - for
-  a child whose parent runs on another device and for which neither its task nor its request (`requested_model`,
-  ADR-818 section 5) chose a model - its parent's binding as the parent's own device state lists it (ADR-791 section
+  owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the model a child's
+  `subagent.request` asked for - or the hub chose for it, the executor model of a subagent of an orchestrator task at
+  any depth whose request named no model (`session.requested_model`, ADR-818 section 5, ADR-1012 section 4) -, else
+  the task's model when one is chosen for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2);
+  `model_required: true` (the session runs only on an access whose catalog allows it) only for a model a person
+  chose - the request's `model_id` or a person's model of the task -, never for the executor model or a role model,
+  which the hub chose (`access.REQUIRED_MODEL`, ADR-1012 section 4: a preference); else - for a child whose parent
+  runs on another device - the model its parent runs on (`hub.session.model_id`, as the parent's device reported it;
+  not required, ADR-631 section 7), else the owner's default model. `binding` `{family, model_id}` once the session is
+  bound (ADR-791: `bound_family`/`bound_model_id`, set by the hub with its first order of a model access that a
+  runner carries out, `agent_hub.models.access.bind`, ADR-818 section 11, else by its first transition that reported
+  a model access), else the binding of the session it continues after a device failure or a failed attempt
+  (`failover_of`), else - for a child whose parent runs on another device and for which neither a person chose the
+  task's model (a role model counts as none, ADR-1012 section 4) nor its request (`requested_model`, ADR-818 section
+  5) named a model - its parent's binding as the parent's own device state lists it (ADR-791 section
   2: the parent's own, else that of its `failover_of`; the hub decides the child's access within the parent's own
   binding, `agent_hub.models.access.BOUND_FAMILY`, which a parent that requests a child always has), absent while
   none is bound: the runner then serves the session only from
@@ -125,7 +130,8 @@ BINDING_OF = (
 )
 """The `CASE` branches of the family of `binding` of a session `s` (module docstring): its own, else that of the
 session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent for which
-neither its task nor its request chose a model (`ps`) - its parent's own, else that of the session its parent
+neither its request named a model nor a person chose the task's (a role model blocks nothing, ADR-1012 section 4;
+`ps`) - its parent's own, else that of the session its parent
 continues (`pf`); NULL while none is bound."""
 BINDING_MODEL_OF = (
     "WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"
@@ -232,7 +238,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         "model_consent": row[16],
     }
     if row[19]:
-        item["model_required"] = True  # the task's model (ADR-641 section 2)
+        # the requested or the task's model (ADR-641 section 2, ADR-818 section 5); a role model or an executor model
+        # the hub chose is a preference and not required (ADR-1012 section 4, `access.REQUIRED_MODEL`)
+        item["model_required"] = True
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
     if row[18]:
@@ -272,11 +280,12 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        f" COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, {PARENT_MODEL}, u.model_id),"
+        f" COALESCE(u.model_access, 'auto'), COALESCE(s.requested_model, t.model_id, {PARENT_MODEL}, u.model_id),"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
+        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
+        f" {access.REQUIRED_MODEL},"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
         " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
@@ -286,7 +295,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
         " LEFT JOIN hub.session f ON f.id = s.failover_of"
         " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
-        " AND t.model_id IS NULL AND s.requested_model IS NULL"
+        " AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL"
         " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",

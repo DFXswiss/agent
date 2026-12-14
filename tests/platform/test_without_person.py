@@ -54,8 +54,8 @@ def needed() -> set[str]:
 
 
 def listed() -> list[list[str]]:
-    found = [cells for cells in table(HEADING) if cells[0] != "Step"]
-    assert all(len(cells) == 3 for cells in found), found
+    found = table(HEADING, ("Step", "Way without a person", "Kind"))
+    assert all(cells[0] for cells in found), found
     return found
 
 

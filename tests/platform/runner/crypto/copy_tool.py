@@ -10,6 +10,7 @@
 | `src/agent_hub/agents/vectors.py`| `src/agent_runner/crypto/agents/vectors.py`   |
 | `src/agent_hub/contexts/vectors.py`| `src/agent_runner/crypto/contexts/vectors.py` |
 | `src/agent_hub/methods/vectors.py` | `src/agent_runner/crypto/methods/vectors.py`  |
+| `src/agent_hub/directmessages/vectors.py` | `src/agent_runner/crypto/directmessages/vectors.py` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
 | `tests/platform/hub/log/...`     | `tests/platform/runner/crypto/log/...`        |
 
@@ -59,6 +60,8 @@ SOURCE_FILES = (
     ("src/agent_hub/agents/vectors.py", "src/agent_runner/crypto/agents/vectors.py"),
     ("src/agent_hub/contexts/vectors.py", "src/agent_runner/crypto/contexts/vectors.py"),
     ("src/agent_hub/methods/vectors.py", "src/agent_runner/crypto/methods/vectors.py"),
+    # ADR-1050: the vector section of the direct message (`direct-message.json`).
+    ("src/agent_hub/directmessages/vectors.py", "src/agent_runner/crypto/directmessages/vectors.py"),
 )
 TEST_DIRS = (
     ("tests/platform/hub/crypto", "tests/platform/runner/crypto"),
@@ -68,6 +71,8 @@ TEST_DIRS = (
 MODULE_NAMES = (
     ("agent_hub.methods.vectors", "agent_runner.crypto.methods.vectors"),
     ("agent_hub.methods", "agent_runner.crypto.methods"),
+    ("agent_hub.directmessages.vectors", "agent_runner.crypto.directmessages.vectors"),
+    ("agent_hub.directmessages", "agent_runner.crypto.directmessages"),
     ("agent_hub.contexts.vectors", "agent_runner.crypto.contexts.vectors"),
     ("agent_hub.contexts", "agent_runner.crypto.contexts"),
     ("agent_hub.agents.vectors", "agent_runner.crypto.agents.vectors"),

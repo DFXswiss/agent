@@ -197,6 +197,7 @@
       "FILE_TOOL_TIMEOUT_S": "transport",
       "JOURNAL_MARGIN_S": "transport",
       "JOURNAL_WAIT_MAX_S": "transport",
+      "MONITOR_MARGIN_S": "transport",
       "ORCHESTRATOR_TIMEOUT_S": "transport",
       "PROFILE_MARGIN_S": "transport",
       "RESTORE_CREATE_TIMEOUT_S": "transport",
@@ -415,6 +416,9 @@
     "agent_runner.telegram.mirror": {
       "TYPING_SHOWN_S": "transport"
     },
+    "agent_runner.telegram.questionform": {
+      "POLL_OPTIONS_MAX": "format"
+    },
     "agent_runner.terminal.requests": {
       "POLL_SECONDS": "transport"
     },
@@ -519,6 +523,10 @@
     "agent_guest.relay_gateway": {
       "CONNECT_TIMEOUT": "transport",
       "READ_TIMEOUT": "transport"
+    },
+    "agent_guest.monitor": {
+      "GRACE_SECONDS": "physics",
+      "WAIT_STEP_SECONDS": "transport"
     }
   },
   "settings": {}

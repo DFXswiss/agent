@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-task-handling.request.json",
+  "title": "GET /v1/orgs/{org}/task-handling request",
+  "description": "query parameters (ADR-1012 section 4)",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

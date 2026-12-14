@@ -36,6 +36,8 @@ export const NOTIFICATION_KINDS = [
   'skills.failed',
   // a session waits for the owner's laptop bridge (ADR-904 stage S4b), to the task owner
   'host.waiting',
+  // a direct message from another member of the organization (ADR-1050 C5)
+  'message.direct',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md
@@ -59,10 +61,12 @@ export interface NotificationTarget {
   readonly task?: string;
   readonly level?: Level;
   readonly subscription?: string;
+  /** The other person of a conversation (`messages`, ADR-1050 C5). */
+  readonly with?: string;
 }
 
 /** The IDs each target kind needs; a target without them is refused like a malformed row. */
-export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task')[]>> = {
+export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task' | 'with')[]>> = {
   subscriptions: [],
   settings: [],
   board: ['org'],
@@ -73,6 +77,7 @@ export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task'
   workgroups: ['org'],
   workgroup_settings: ['org', 'wg'],
   org_skills: ['org'],
+  messages: ['org', 'with'],
 };
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */
@@ -123,7 +128,7 @@ const isIdOrNull = (value: unknown): boolean => value === null || isId(value);
 
 function isTarget(value: unknown): value is NotificationTarget {
   if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
-  const optional = ['org', 'wg', 'task', 'subscription'].every(
+  const optional = ['org', 'wg', 'task', 'subscription', 'with'].every(
     (name) => value[name] === undefined || isId(value[name]),
   );
   const level = value.level === undefined || LEVELS.includes(value.level as Level);

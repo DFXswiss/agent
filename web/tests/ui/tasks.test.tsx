@@ -1297,6 +1297,14 @@ describe('task page', () => {
     for (const [reason, text] of [
       ['workspace_partial', 'Continued with the full conversation; the workspace was only partly restored.'],
       ['workspace_omitted', 'Continued with the full conversation; the workspace was too large and was not restored.'],
+      [
+        'workspace_from_git',
+        'Continued with the full conversation; git held all of the work – the session checks out its branches again, if it had any.',
+      ],
+      [
+        'workspace_unsaved',
+        'Continued with the full conversation; the code comes back from git, but changes that were not committed and pushed are lost.',
+      ],
     ] as const) {
       act(() =>
         putSession(
@@ -1662,7 +1670,7 @@ describe('task page', () => {
     putSession(t.store, sessionRow(t, { state: 'requested', ...recovered }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
     expect(screen.getByTestId('task.recovery')).toHaveTextContent(
-      'Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war (Session hing fest)',
+      'Die Plattform hat diese Session selbst neu gestartet, nachdem die vorige gescheitert war (Session hing fest)',
     );
   });
 
@@ -1705,7 +1713,15 @@ describe('task page', () => {
       ],
       [
         'workspace_omitted',
-        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt.',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu gross und wurde nicht wiederhergestellt.',
+      ],
+      [
+        'workspace_from_git',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; Git hielt die ganze Arbeit – die Session checkt ihre Branches wieder aus, falls sie welche hatte.',
+      ],
+      [
+        'workspace_unsaved',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Code kommt aus Git zurück, aber nicht committete und gepushte Änderungen sind verloren.',
       ],
     ] as const) {
       act(() =>

@@ -86,11 +86,11 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
-    # context checkpoints: contracts/changes/KOR-33.md
+    # context checkpoints: contracts/changes/KOR-33.md; trees and unsaved: contracts/changes/CONTEXT-NO-WORKSPACE.md
     ("POST", "/v1/sessions/{id}/context/export"): (
-        "workspace_max_bytes transcript_max_bytes",
+        "workspace_max_bytes transcript_max_bytes trees",
         "v agent_kind agent_version claude_session_id session_id task_id cwd created_at transcript_files workspace"
-        " workspace_files workspace_bytes",
+        " workspace_files workspace_bytes workspace_omitted unsaved",
     ),
     ("POST", "/v1/contexts/{id}/stage"): ("", "files bytes"),
     ("POST", "/v1/sessions/{id}/pings"): ("ping_id kind level ref", ""),
@@ -111,6 +111,12 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/file"): (
         "data name type caption album prompt_id",
         "event_id scope_seq session_id",
+    ),
+    # a monitor's check (ADR-940 P2)
+    ("POST", "/v1/sessions/{id}/monitor/check"): ("path", "script size"),
+    ("POST", "/v1/sessions/{id}/monitor/run"): (
+        "run_id task_id interpreter script salt last_ok_at state timeout_s",
+        "outcome error_code started_at ended_at hits state note operations",
     ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
@@ -223,7 +229,8 @@ JOURNAL_ADDITIONS = {
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
     "usage": "provider_outside_allowlist refusal context_answered retry_after",
-    "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
+    # contracts/changes/GST-07.md (05-runner.md section 12 step 1); origin: a monitor's door (ADR-940 section 3)
+    "operation.request": "local_check local_error origin",
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
 SPEC_JOURNAL_RECORD = "seq ts session_id kind body"
@@ -938,6 +945,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-940 section 8 (P2): the operations of a monitor's session, no dedupe
+    "monitor.set_check": ("path interpreter", "version size sha256", "", None),
+    "monitor.result": ("run_id", "run_id outcome error_code hits note", "", None),
+    "monitor.mute": ("key hours ack", "acked muted_until", "", None),
+    "monitor.configure": ("interval_s", "interval_s", "", None),
     # ADR-904 stage S2a: writing to a mailbox released to the workgroup, no dedupe (mail.send: an idempotency key)
     "mail.draft": ("mailbox to cc bcc subject body", "mailbox message_id drafted", "", None),
     "mail.send": ("mailbox to cc bcc subject body", "mailbox message_id recipients refused sent_copy", "", None),

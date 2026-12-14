@@ -435,6 +435,39 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "have it yet; nothing was changed. Every task runs on the first agent program as before. It is switched per "
         "environment by the platform, not by a setting of yours: run the command again once it is switched on."
     ),
+    ("hub_refused", "task_handling_off"): (
+        "Task handling (to-do only, one session or an orchestrator session, and the organization's role models) is "
+        "switched off on this hub, or the hub does not have it yet; nothing was changed. It is switched per "
+        "environment by the platform, not by a setting of yours: run the command without `--handling` (every task is "
+        "then handled by one session), and again once it is switched on."
+    ),
+    ("invalid_argument", "handling_invalid"): (
+        "A task's handling is todo, session or orchestrator (`allowed` names the ones this command takes): "
+        "`task capture` takes only todo, `task create` and `task start` take session or orchestrator, and the hub "
+        "takes todo only for an open task whose agent has not started. Nothing was changed."
+    ),
+    ("hub_refused", "handling_running"): (
+        "A main session of the task is still running, and a running session never changes its rights: wait until it "
+        "ended (`agent-platform task wait --task <task_id>`) or stop it (`agent-platform session stop`), then change "
+        "the handling; the next main session takes it."
+    ),
+    ("hub_refused", "handling_started"): (
+        "The task's agent has already started, so it cannot become a to-do again; nothing was changed. Choose session "
+        "or orchestrator (`agent-platform task handling --task <task_id> --handling session`), or close the task "
+        "(`agent-platform task edit --task <task_id> --status completed`) when no agent is to work on it."
+    ),
+    ("hub_refused", "handling_closed"): (
+        "The task is closed, so its handling stays as it is; reopen it first (`agent-platform task edit --task "
+        "<task_id> --status inProgress`) when it is to go on."
+    ),
+    ("hub_refused", "handling_fixed"): (
+        "The hosted orchestrator's task and an analysis (`fixed_for`) are always handled by one session; their "
+        "handling cannot change. Nothing was changed."
+    ),
+    ("invalid_argument", "setting_invalid"): (
+        "`--set` takes NAME=VALUE, each name once: orchestrator_model, executor_model and session_model take a model "
+        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator."
+    ),
     ("hub_refused", "device_retirement_off"): (
         "Retiring devices is switched off on this hub, or the hub does not have it yet; nothing was sent. It is "
         "switched per environment by the platform, not by a setting of yours: close the device for new sessions "
@@ -454,6 +487,27 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Cost monitoring is switched off on this hub, or the hub does not have it yet; nothing was read. It is "
         "switched per environment by the platform: use `agent-platform billing --org <org_id>` and `agent-platform "
         "task usage --task <task_id>`, and run the command again once it is switched on."
+    ),
+    ("hub_refused", "direct_messages_off"): (
+        "Direct messages are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
+        "switched per environment by the platform, not by a setting of yours: write on a whiteboard instead "
+        "(`agent-platform whiteboard add`), and run the command again once they are switched on."
+    ),
+    ("hub_refused", "readers_changed"): (
+        "The members of the organization changed while the message was sealed (a person or an agent joined or left); "
+        "nothing was stored. Run the command again: it reads the organization anew."
+    ),
+    ("hub_refused", "message_unverified"): (
+        "The message to answer could not be verified (its signature, its header, its readers or its persons do not "
+        "match the organization's verified log), or it is not one of yours; nothing was sent. Write with "
+        "`agent-platform message send --org <org_id> --to <user_id>` instead."
+    ),
+    ("invalid_argument", "to"): (
+        "The recipient is no other member of the organization: find the user IDs with `agent-platform member list "
+        "--org <org_id>`; you cannot write to yourself."
+    ),
+    ("invalid_argument", "text"): (
+        "The text must hold 1 to 2000 characters after cleaning (no control characters but line breaks and tabs)."
     ),
     ("not_found", "topic_unknown"): (
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "

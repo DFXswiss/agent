@@ -59,5 +59,9 @@
   "page.account": "Account and security",
   "page.preferences": "Preferences",
   "page.connections": "Connections",
-  "link.subscriptions": "Go to your AI subscriptions"
+  "link.subscriptions": "Go to your AI subscriptions",
+  "page.costs": "Costs",
+  "page.devices": "Devices",
+  "page.monitoring": "Monitoring",
+  "page.members": "Members"
 }

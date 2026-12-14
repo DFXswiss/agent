@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/topic.types.json",
+  "title": "audit detail topic.types",
+  "description": "detail of audit rows with action topic.types: an admin changed the list of the types a topic offers (ADR-906 section 2); the target is the topic; offered and hidden are the numbers of the types the list offers and hides. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "offered": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 105
+    },
+    "hidden": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 104
+    }
+  },
+  "required": [
+    "offered",
+    "hidden"
+  ],
+  "additionalProperties": false
+}

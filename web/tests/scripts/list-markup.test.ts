@@ -192,6 +192,21 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the models of the catalog and of the withheld ones (the hub lists at most 256 each, ADR-641)',
   },
+  // how a task is handled (ADR-1012)
+  'src/ui/composer/HandlingChoice.tsx': {
+    count: 1,
+    reason: 'the three ways a task is handled (to-do, one session, orchestrator session: a closed list)',
+  },
+  'src/ui/screens/tasks/HandlingFilter.tsx': {
+    count: 1,
+    reason: 'native <option>s of the three ways a task is handled',
+  },
+  'src/ui/screens/task-handling/TaskHandlingScreen.tsx': {
+    count: 2,
+    reason:
+      "the three model fields of the organization's setting and the native <option>s of the models of the catalog " +
+      '(the hub lists at most 256, ADR-641)',
+  },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
     reason:
@@ -387,6 +402,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
+  'src/ui/screens/messages/MessagesScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
+  },
   'src/ui/analysis/AnalysisButton.tsx': {
     count: 2,
     reason: 'native <option>s of the writable workgroups and of the four period presets (ADR-097 section 6)',

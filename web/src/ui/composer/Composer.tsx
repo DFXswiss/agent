@@ -16,7 +16,8 @@
 // The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
 // the task as `modes` (left out when none is chosen).
 // The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
-// /v1/orgs/{org}/models`), "Default (settings)" first; a chosen model goes with the task as `model_id`. While the list
+// /v1/orgs/{org}/models`), its default entry first (`useDefaultModel`: what applies without a chosen model); a chosen
+// model goes with the task as `model_id`. While the list
 // is not read (or a hub of an older release has none) the field is not shown and the task takes the default.
 // The field "Agent" (`AgentChoice`, ADR-1027) appears only while the hub has `multi_agent` on: the combinations the
 // hub lists for the workgroup, preselected on the workgroup's default; the chosen one goes with the task as
@@ -27,17 +28,32 @@
 // as missing. Off: neither the field nor a request field - the composer as before.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
+// How the task is handled (ADR-1012, `HandlingChoice`, only while the hub has the feature on): above the prompt field;
+// "One session" and "Orchestrator session" send the task with its prompt and `handling`; while no option is chosen
+// (the organization's preselection is not read, or its read failed) the task goes with its prompt and without
+// `handling`, and the hub applies the organization's preselection. "To-do only" - only once chosen or preselected -
+// captures the task instead (`POST /v1/tasks` with the sealed `task.meta` only and `handling: "todo"`, `handling.ts`
+// `todoMeta`: no agent starts, no device, no files) and opens its page – the fields that only an agent's start takes
+// are not shown meanwhile. A request sent without `handling` before the preselection was read and kept after a lost
+// answer is sent again with its IDs until the person chooses, also once the preselection reads "To-do only": never a
+// second task. "Orchestrator session" runs only the first agent program (ADR-1012 section 7): while it is chosen the
+// field "Agent" offers only rows of the first program, and a workgroup default or a pick of another program sends no
+// combination ("your current access"), so the hub gives the task the first program instead of refusing it. The line
+// below the model's default entry names what the hub applies to what is sent (`defaultOrder`).
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
+import { todoMeta } from '../../core/tasks/handling';
 import { selectable } from '../../core/tasks/models';
 import {
   type AgentTriple,
+  CLAUDE_CODE,
   COMBINATION_UNAVAILABLE,
   type FailureDetail,
   familyModels,
   FIRST_FAMILY,
+  LEGACY_FAMILIES,
   multiAgentOn,
   offered,
   otherProgram,
@@ -48,6 +64,8 @@ import {
 import { AgentChoice, initialTriple, useAgentSetup } from './AgentChoice';
 import { CombinationUnavailable } from '../combination/CombinationUnavailable';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
+import { type PreparedCapture, prepareCapture, sendCapture } from '../../core/tasks/tickets';
+import { HandlingChoice, useHandling } from './HandlingChoice';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -56,7 +74,7 @@ import { useAboveKeyboard } from '../responsive/keyboard';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
-import { DEFAULT_MODEL, ModelChoice, useOrgModels } from './ModelChoice';
+import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
@@ -111,9 +129,20 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const multiAgent = useStore(multiAgentOn, app.store);
   const agentSetup = useAgentSetup(wg, multiAgent);
   const [agentPick, setAgentPick] = useState<AgentTriple | null | undefined>(undefined);
-  const setup = agentSetup.status === 'ready' ? agentSetup.setup : null;
-  // "your current access" is offered where the workgroup's default is the migrated one
-  const current = setup?.currentAccess === true;
+  const handling = useHandling(org);
+  // an orchestrator session runs only the first agent program (ADR-1012 section 7): while "Orchestrator session" is
+  // chosen the field offers only its rows, and a default or a pick of another program sends no combination, so the
+  // hub's rule of the first program applies (`first_only` of ADR-1027 section 13)
+  const orchestrator = handling.on && handling.value === 'orchestrator';
+  const fullSetup = agentSetup.status === 'ready' ? agentSetup.setup : null;
+  const setup =
+    fullSetup === null || !orchestrator
+      ? fullSetup
+      : { ...fullSetup, combinations: fullSetup.combinations.filter((row) => row.agent_program === CLAUDE_CODE) };
+  const otherDefault = orchestrator && fullSetup?.default != null && fullSetup.default.agent_program !== CLAUDE_CODE;
+  // "your current access" is offered where the workgroup's default is the migrated one, and for an orchestrator task
+  // whose workgroup default is another program (no combination: the hub gives it the first program)
+  const current = setup?.currentAccess === true || otherDefault;
   const picked = setup?.combinations.find((row) => offered(row) && sameTriple(row, agentPick ?? null));
   const agent: AgentTriple | null = setup === null ? null : (picked ?? (current ? null : initialTriple(setup)));
   // the field is shown while the hub lists a row that can be chosen, or the migrated default
@@ -137,14 +166,42 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
+  // the line below the model's default entry: what the hub applies to what is sent (ADR-1012 sections 4 and 7) - no
+  // agent: the workgroup default's model, else the role model, else the settings; an agent of the first program's
+  // families: the role model (the hub takes no default model for a named combination), else the settings; another
+  // program: that program's default model
+  const fallback = useDefaultModel();
+  const roleOrder = (family: string | null): string =>
+    t(
+      family === null || LEGACY_FAMILIES.includes(family)
+        ? 'model.task.default.order.role'
+        : 'model.task.default.program',
+    );
+  // an orchestrator task whose workgroup default is another program takes the first program without that default's
+  // model: the role model, else the settings
+  const defaultOrder =
+    fallback.order === null
+      ? null
+      : agent === null
+        ? otherDefault
+          ? roleOrder(null)
+          : fallback.order
+        : roleOrder(agent.provider_family);
+  // "To-do only": the task is captured, nothing starts (module comment)
+  const todo = handling.on && handling.value === 'todo';
+  // nothing chosen (the preselection not read): no `handling`, the hub applies the organization's (module comment)
+  const sentHandling = handling.on && handling.value !== null && handling.value !== 'todo' ? handling.value : undefined;
+  const capture = useRef<{ readonly key: string; readonly prepared: PreparedCapture } | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
   useAboveKeyboard(form);
   const label = useId();
   const sending = status.kind === 'sending';
-  const disabled = sending || !online || !sendable(text);
   const attachments = useAttachments();
+  // a captured task takes no files: they go with a prompt
+  const filesInTodo = todo && attachments.items.length > 0;
+  const disabled = sending || !online || !sendable(text) || filesInTodo;
   const handlers = attachHandlers(attachments, sending);
   const mention = mentionsGithub(text);
   const offerGithub = githubStatus !== 'connected' && (github || (mention && githubStatus !== 'unknown'));
@@ -160,20 +217,56 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     if (disabled) return;
     const startedAt = Date.now();
     setStatus({ kind: 'sending', startedAt, assigning: false });
+    const known = prepared.current;
+    // a request sent without `handling` before the preselection was read stays that request, also once the read
+    // preselection is "To-do only": it is repeated with its IDs, never captured as a second task; only a choice of the
+    // person makes a new one
+    const keptWithout =
+      known !== null &&
+      known.org === org &&
+      known.wg === wg &&
+      known.prompt === text &&
+      known.body.handling === undefined &&
+      !handling.picked;
+    if (todo && !keptWithout) {
+      // "To-do only": the task is captured (the same request again after a failure that can pass, as below)
+      const key = JSON.stringify([org, wg, text]);
+      try {
+        const known = capture.current;
+        const ready =
+          known?.key === key
+            ? known.prepared
+            : await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text), handling: 'todo' });
+        capture.current = { key, prepared: ready };
+        const row = await sendCapture(app.tasks, ready);
+        capture.current = null;
+        // nothing started: the task opens on "Details"
+        navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}`);
+      } catch (failure) {
+        const code = sendErrorCode(failure);
+        if (!RETRYABLE.has(code)) capture.current = null;
+        setStatus({ kind: 'error', code, detail: sendErrorDetail(failure) });
+      }
+      return;
+    }
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, org, wg);
-      const known = prepared.current;
       const task =
         known !== null &&
-        known.org === org &&
-        known.wg === wg &&
-        known.prompt === text &&
-        sameObjects(known.attachments, refs) &&
-        (known.body.github_identity ?? AUTOMATIC) === identity &&
-        sameModes(known.body.modes ?? [], modes) &&
-        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
-        sameAgent(known, agent)
+        // "To-do only" reaches here only with the kept request without `handling` (above): it is repeated as it is
+        (todo ||
+          (known.org === org &&
+            known.wg === wg &&
+            known.prompt === text &&
+            sameObjects(known.attachments, refs) &&
+            (known.body.github_identity ?? AUTOMATIC) === identity &&
+            sameModes(known.body.modes ?? [], modes) &&
+            (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
+            sameAgent(known, agent) &&
+            // a request without `handling` (the hub applied the preselection) stays the same request once the
+            // preselection is read; only a choice of the person makes a new one
+            (known.body.handling === sentHandling || (known.body.handling === undefined && !handling.picked))))
           ? known
           : await prepareTask(app.tasks, {
               org,
@@ -183,6 +276,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
               ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
+              ...(sentHandling !== undefined && { handling: sentHandling }),
               ...(agent !== null && { agent }),
             });
       prepared.current = task;
@@ -246,6 +340,16 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             ))}
           </ul>
         )}
+        {handling.on && (
+          <HandlingChoice
+            value={handling.value}
+            onChange={handling.choose}
+            disabled={sending}
+            failed={handling.failed}
+            onRetry={handling.retry}
+            testId="composer.handling"
+          />
+        )}
         <label htmlFor={label} className="sr-only">
           {t('home.prompt.label')}
         </label>
@@ -262,59 +366,70 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           data-testid="composer.prompt"
         />
         <AttachmentList attachments={attachments} disabled={sending} testId="composer.attachments" />
-        <IdentityChoice
-          org={org}
-          wg={wg}
-          orgName={directory.orgName}
-          value={identity}
-          onChange={setIdentity}
-          disabled={sending}
-          testId="composer.identity"
-        />
-        {agentSetup.status === 'loading' && (
-          <p className="text-xs text-gray-600" data-testid="composer.agent.loading">
-            {t('combination.composer.loading')}
+        {filesInTodo && (
+          <p className="text-sm text-gray-700" role="status" data-testid="composer.handling.files">
+            {t('handling.todo.files')}
           </p>
         )}
-        {agentSetup.status === 'error' && (
-          <p className="text-xs text-gray-600" data-testid="composer.agent.load-failed">
-            {t('combination.composer.load-failed', { reason: error(agentSetup.code).title })}
-          </p>
-        )}
-        {setup !== null && !agentField && (
-          <p className="text-xs text-gray-600" data-testid="composer.agent.none">
-            {t('combination.composer.none')}
-          </p>
-        )}
-        {setup !== null && agentField && (
-          <div className="flex flex-col gap-1">
-            <AgentChoice
-              setup={setup}
-              value={agent}
-              current={current}
-              onChange={(next) => {
-                setAgentPick(next);
-                // the model belongs to the family: a new agent starts on its default again
-                setModel(null);
-              }}
+        {/* the fields only an agent's start takes: not shown while "To-do only" is chosen */}
+        {!todo && (
+          <>
+            <IdentityChoice
+              org={org}
+              wg={wg}
+              orgName={directory.orgName}
+              value={identity}
+              onChange={setIdentity}
               disabled={sending}
-              testId="composer.agent"
+              testId="composer.identity"
             />
-            <p className="text-xs text-gray-600" data-testid="composer.agent.hint">
-              {t('combination.composer.hint')}
-            </p>
-          </div>
+            {agentSetup.status === 'loading' && (
+              <p className="text-xs text-gray-600" data-testid="composer.agent.loading">
+                {t('combination.composer.loading')}
+              </p>
+            )}
+            {agentSetup.status === 'error' && (
+              <p className="text-xs text-gray-600" data-testid="composer.agent.load-failed">
+                {t('combination.composer.load-failed', { reason: error(agentSetup.code).title })}
+              </p>
+            )}
+            {setup !== null && !agentField && (
+              <p className="text-xs text-gray-600" data-testid="composer.agent.none">
+                {t('combination.composer.none')}
+              </p>
+            )}
+            {setup !== null && agentField && (
+              <div className="flex flex-col gap-1">
+                <AgentChoice
+                  setup={setup}
+                  value={agent}
+                  current={current}
+                  onChange={(next) => {
+                    setAgentPick(next);
+                    // the model belongs to the family: a new agent starts on its default again
+                    setModel(null);
+                  }}
+                  disabled={sending}
+                  testId="composer.agent"
+                />
+                <p className="text-xs text-gray-600" data-testid="composer.agent.hint">
+                  {t('combination.composer.hint')}
+                </p>
+              </div>
+            )}
+            {modelList !== null && (
+              <ModelChoice
+                list={modelList}
+                value={chosenModel}
+                onChange={setModel}
+                disabled={sending}
+                defaultOrder={defaultOrder}
+                testId="composer.model"
+              />
+            )}
+            <ModeChoice value={modes} onChange={setModes} disabled={sending} />
+          </>
         )}
-        {modelList !== null && (
-          <ModelChoice
-            list={modelList}
-            value={chosenModel}
-            onChange={setModel}
-            disabled={sending}
-            testId="composer.model"
-          />
-        )}
-        <ModeChoice value={modes} onChange={setModes} disabled={sending} />
         <div className="flex items-center gap-3">
           <button
             type="submit"
@@ -324,7 +439,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           >
             {online ? t('home.send') : t('home.offline')}
           </button>
-          <AttachButton attachments={attachments} disabled={sending} testId="composer.attach" />
+          {!todo && <AttachButton attachments={attachments} disabled={sending} testId="composer.attach" />}
           <span className="hidden text-xs text-gray-600 md:inline">{t('home.send.shortcut')}</span>
         </div>
         {status.kind === 'error' && (
@@ -341,7 +456,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             )}
           </div>
         )}
-        {status.kind === 'sending' && <PreparingPanel startedAt={status.startedAt} assigning={status.assigning} />}
+        {/* the countdown of an agent's start: none for a captured task */}
+        {status.kind === 'sending' && !todo && (
+          <PreparingPanel startedAt={status.startedAt} assigning={status.assigning} />
+        )}
       </form>
       {offerGithub && (
         <div className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid="composer.github-hint">

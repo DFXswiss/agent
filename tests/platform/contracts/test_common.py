@@ -136,6 +136,12 @@ CASES: list[tuple[str, object, bool]] = [
     ("seq", 1.0, False),
     ("positive", 0, False),
     ("positive", 1, True),
+    # ADR-906 section 2: the number of a key, 1 to the one highest key number of every writer
+    ("task_key_number", 1, True),
+    ("task_key_number", 999999999, True),
+    ("task_key_number", 0, False),
+    ("task_key_number", 1000000000, False),
+    ("task_key_number", 9007199254740991, False),
     # ADR-706: a counter of a Telegram bot (refused updates, blocked messages), the bound of its tables
     ("telegram_counter", 0, True),
     ("telegram_counter", 2147483647, True),
@@ -225,6 +231,10 @@ CASES: list[tuple[str, object, bool]] = [
     ("community_wrap_text", b64u(bytes(80)), True),
     ("community_wrap_text", b64u(bytes(97)), False),
     ("community_wrap_text", "", False),
+    # a wrap of a direct message's key: exactly enc 32 B, key 32 B, tag 16 B (ADR-1050 C2)
+    ("direct_message_wrap", b64u(bytes(80)), True),
+    ("direct_message_wrap", b64u(bytes(79)), False),
+    ("direct_message_wrap", b64u(bytes(81)), False),
     ("empty", {}, True),
     ("empty", {"a": 1}, False),
     # the rules text of a level, no line opens a level heading (ADR-478 sections 2, 3 and 5)

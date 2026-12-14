@@ -32,6 +32,11 @@ VM = "vm-0a1b2c3d"
 ORG = "01930001-0000-7000-8000-000000000001"
 WG = "01930002-0000-7000-8000-000000000002"
 SESSION = "01a1ee56-5e00-7003-8f1b-340691d99f03"
+PREPARED = (
+    b'{"workspace_max_bytes":5,"transcript_max_bytes":6,"trees":[{"dir":"repos/o/r","files":'
+    b'{"a":"1111111111111111111111111111111111111111"},"format":"sha1"}]}'
+)
+"""An export request body as `contexts.offload.export_body` builds it (ADR-072 addendum 2026-12-12)."""
 
 
 def run(coro: Any) -> Any:
@@ -622,7 +627,13 @@ def test_context_export_and_stage() -> None:
     async def body() -> Any:
         async with mock(handler) as client:
             await client.export_context(SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6)
-            return await client.stage_context(SESSION, pieces(), 4)
+            staged = await client.stage_context(SESSION, pieces(), 4)
+            # ADR-072 addendum 2026-12-12: a guest with CONTEXT-NO-WORKSPACE gets the repositories' trees, in a body
+            # built once in a worker process and sent as these bytes (no second encode, no copy on the loop)
+            await client.export_context(
+                SESSION, collector([]), workspace_max_bytes=5, transcript_max_bytes=6, body=PREPARED
+            )
+            return staged
 
     assert run(body()) == {"files": 2, "bytes": 4}
     assert b"".join(chunks) == b"tar-bytes"
@@ -631,6 +642,8 @@ def test_context_export_and_stage() -> None:
     assert seen[1].url.path == f"/v1/contexts/{SESSION}/stage"
     assert seen[1].headers["Content-Length"] == "4"
     assert seen[1].content == b"abcd"
+    assert seen[2].content == PREPARED  # the very bytes, as JSON
+    assert seen[2].headers["Content-Type"] == "application/json"
 
 
 def test_a_stage_names_the_folder_key_in_a_header_only() -> None:
@@ -671,3 +684,20 @@ def test_context_export_failures() -> None:
     assert isinstance(refused, GuestRefused)
     assert refused.error == "size_exceeded"
     assert isinstance(run(body(httpx.ConnectError("refused"))), GuestUnreachable)
+
+
+def test_monitor_endpoints_send_the_documented_requests() -> None:
+    """ADR-940 P2: a check's file and a monitor's run, whose read limit is its time limit and the margin."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            assert await client.monitor_check(SESSION, "monitor/check.py") == {}
+            assert await client.monitor_run(SESSION, {"run_id": "r"}, 60) == {}
+
+    run(body())
+    assert [(r.method, r.url.path, json.loads(r.content)) for r in seen] == [
+        ("POST", f"/v1/sessions/{SESSION}/monitor/check", {"path": "monitor/check.py"}),
+        ("POST", f"/v1/sessions/{SESSION}/monitor/run", {"run_id": "r"}),
+    ]
+    assert seen[1].extensions["timeout"]["read"] == 60 + client_module.MONITOR_MARGIN_S

@@ -239,7 +239,15 @@ RULES: tuple[TableRule, ...] = (
     TableRule("workflow_transition", ORG_ROWS),
     TableRule("resolution", ORG_ROWS),
     TableRule("topic_workflow", ORG_ROWS),
+    # the own issue types of the org and the types each topic offers (ADR-906 section 2): before the task rows, whose
+    # own type refers to them
+    TableRule("issue_type", ORG_ROWS),
+    TableRule("topic_type", ORG_ROWS),
     TableRule("task", ORG_ROWS),
+    # the keys of the org's topics (ADR-906 section 2): after the task rows they name; exported keys keep their
+    # numbers, so each topic's counter continues
+    TableRule("topic_key_counter", ORG_ROWS),
+    TableRule("task_key", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -262,6 +270,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_hit", TASK_ROWS),
     TableRule("monitor_wake", TASK_ROWS),
     TableRule("monitor_tell", TASK_ROWS, append_only=True),
+    # the notices of the org's monitors to their owner's hosted orchestrator (ADR-940 section 7, migration
+    # 20261211195311_monitor_notice)
+    TableRule("monitor_notice", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
@@ -301,6 +312,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
+    # the sealed direct messages between members of the org (ADR-1050)
+    TableRule("direct_message", ORG_ROWS),
     TableRule("session_ping", SESSION_ROWS),
     # the org's notifications and the account notifications of its users (`agent.account_change`, no org; ADR-056)
     TableRule("notification", "org_id = %(org)s OR (org_id IS NULL AND recipient_id = ANY(%(users)s))"),
@@ -323,6 +336,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
+    # the org's role models and preselected task handling (ADR-1012 section 4)
+    TableRule("org_task_handling", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),

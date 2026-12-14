@@ -36,6 +36,7 @@ SPEC_SSE_FRAMES = (
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
     " repo_overview"  # ADR-1035: the repository overview of a workgroup changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
+    " direct_message"  # ADR-1050 C6: a new direct message of a conversation
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
@@ -246,6 +247,9 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the names of workflows and resolutions (ADR-906 section 1): read by members, never pulled by a device
             "workflow.profile",
             "resolution.profile",
+            # the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
+            "type.profile",
+            "topic.key",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"

@@ -209,6 +209,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
+        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
@@ -240,6 +241,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "resolution": ("entity", "one per resolution of an organization, at most 100 (ADR-906 section 1)"),
         "topic_workflow": ("entity", "one per topic that was given a workflow (ADR-906 section 1)"),
+        "issue_type": ("entity", "one per own issue type of an organization, at most 100 (ADR-906 section 2)"),
+        "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
+        "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
+        "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
@@ -304,6 +309,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_member": ("entity", "one per community member"),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
+        "direct_message": ("entity", "one per direct message between two members, rate-limited per person (ADR-1050)"),
         "platform_key": ("entity", "one per epoch of the platform key (ADR-470)"),
         "platform_key_wrap": ("entity", "one per epoch of the platform key and platform device"),
         "platform_cred_wrap": ("entity", "one per user credential-key epoch and platform-key epoch"),
@@ -389,10 +395,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",
         ),
         "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
-        "host_request": (
-            "record",
-            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
-        ),
         "monitor_check": ("record", "one per published version of a monitor's sealed check (ADR-940), append-only"),
         "monitor_run": (
             "record",
@@ -405,6 +407,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per hit a wake of a monitor told, at most 50 open hits and their clears per wake (ADR-940),"
             " append-only",
+        ),
+        "monitor_notice": (
+            "record",
+            "one per brake, stale, recovery or told end of a turn of a monitor (ADR-940 section 7), never deleted;"
+            " the device state lists at most 100 undelivered of an owner",
+        ),
+        "host_request": (
+            "record",
+            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
         ),
         "ci_handover": (
             "record",

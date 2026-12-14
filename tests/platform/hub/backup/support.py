@@ -51,6 +51,8 @@ from tests.platform.hub.whiteboards.support import Board
 
 Json = dict[str, Any]
 CANARIES = ("canary-prompt-7f3a", "canary-whiteboard-91bc", "canary-credential-0d2e", "canary-community-5c1d")
+DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
+"""The ID of the estate's direct message (ADR-1050)."""
 
 
 @dataclass
@@ -189,16 +191,19 @@ class Estate:
 
     def _monitor(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
         """The task's monitor (ADR-940, migration 20261211141501_monitor): its record, a sealed check version, a run
-        that opened a hit, the wake that told it and that telling."""
+        that opened a hit, the wake that told it and that telling, and a notice to the owner's hosted orchestrator
+        (20261211195311_monitor_notice), with the ended watches of the wake's and the orchestrator's turn
+        (20261212065926_monitor_turn_end)."""
         scene, run, hit, wake = self.scene, new_id(), new_id(), new_id()
         digest = "D" * 43
         return [
             (
                 "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
                 " daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, cost_day, cost_base_micro_usd,"
-                " state_at, created_at, updated_at) VALUES (%s, %s, %s, 'running', 180, 6, 10000000, 1, %s, %s, %s, 0,"
-                " %s, %s, %s)",
-                (self.task, scene.org, scene.wg, now, now, now.date(), now, now, now),
+                " state_at, created_at, updated_at, asked_at, asked_event, asked_session, asked_ended_at,"
+                " asked_end_reason) VALUES (%s, %s, %s, 'running', 180, 6, 10000000, 1, %s, %s, %s, 0, %s, %s, %s, %s,"
+                " %s, %s, %s, 'reported')",
+                (self.task, scene.org, scene.wg, now, now, now.date(), now, now, now, now, new_id(), self.session, now),
             ),
             (
                 "INSERT INTO hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)"
@@ -218,13 +223,19 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.monitor_wake (id, task_id, run_id, kind, new_hits, changed_hits, cleared_hits,"
-                " ordered_at) VALUES (%s, %s, %s, 'hits', 1, 0, 0, %s)",
-                (wake, self.task, run, now),
+                " ordered_at, delivered_at, delivered_by, turn_session, turn_ended_at, turn_end_reason)"
+                " VALUES (%s, %s, %s, 'hits', 1, 0, 0, %s, %s, %s, %s, %s, 'session_ended')",
+                (wake, self.task, run, now, now, scene.device.id, self.session, now),
             ),
             (
                 "INSERT INTO hub.monitor_tell (wake_id, hit_id, task_id, before_at, before_wake, told_at)"
                 " VALUES (%s, %s, %s, NULL, NULL, %s)",
                 (wake, hit, self.task, now),
+            ),
+            (
+                "INSERT INTO hub.monitor_notice (id, task_id, owner_id, event, ordered_at, delivered_at, delivered_by)"
+                " VALUES (%s, %s, %s, 'turn_end', %s, %s, %s)",
+                (new_id(), self.task, scene.writer.id, now, now, scene.device.id),
             ),
         ]
 
@@ -235,6 +246,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
+        own_type, keyed_topic = new_id(), new_id()
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -335,6 +347,27 @@ class Estate:
                 "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), org, workflow, writer.id, now),
+            ),
+            # an own issue type offered by a topic, and the keys of a topic with the task's key (ADR-906 section 2)
+            (
+                "INSERT INTO hub.issue_type (id, org_id, level, icon, created_by, created_at)"
+                " VALUES (%s, %s, 'standard', 'feature', %s, %s)",
+                (own_type, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position)"
+                " VALUES (%s, %s, %s, 'custom', %s, 0)",
+                (new_id(), keyed_topic, org, own_type),
+            ),
+            (
+                "INSERT INTO hub.topic_key_counter (topic_id, org_id, last, started_by, started_at)"
+                " VALUES (%s, %s, 1, %s, %s)",
+                (keyed_topic, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (keyed_topic, self.task, org, now, now),
             ),
             (
                 # the writer's pin of the task (ADR-715)
@@ -458,6 +491,23 @@ class Estate:
                 " VALUES (%s, %s, 'task.idle', %s, %s, %s, %s)",
                 (new_id(), writer.id, org, wg, self.task, now),
             ),
+            # a sealed direct message between two members of the org (ADR-1050)
+            (
+                "INSERT INTO hub.direct_message (id, org_id, sender_id, author_id, recipient_id, reply_to, thread_id,"
+                " created_at, ct_bytes, header, ct, sig) VALUES (%s, %s, %s, %s, %s, NULL, %s, %s, 48, %s, %s, %s)",
+                (
+                    DIRECT_MESSAGE,
+                    org,
+                    writer.id,
+                    writer.id,
+                    scene.admin.id,
+                    DIRECT_MESSAGE,
+                    now,
+                    Jsonb({"v": 1, "id": DIRECT_MESSAGE}),
+                    secrets.token_bytes(48),
+                    secrets.token_bytes(64),
+                ),
+            ),
             (
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
                 " created_at, is_primary) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, %s, %s, true)",
@@ -503,6 +553,13 @@ class Estate:
                 "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
                 " VALUES (%s, %s, true, %s, %s, %s)",
                 (wg, org, company, writer.id, now),
+            ),
+            (
+                # the organization's role models and preselected handling (ADR-1012 section 4)
+                "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+                " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
+                " 'claude-opus-5-5', 'orchestrator', %s, %s)",
+                (org, writer.id, now),
             ),
             (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"

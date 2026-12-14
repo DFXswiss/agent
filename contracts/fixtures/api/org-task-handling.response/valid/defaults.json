@@ -1,0 +1,16 @@
+{
+  "settings": {
+    "orchestrator_model": "claude-fable-5-2",
+    "executor_model": "claude-opus-5-5",
+    "session_model": "claude-opus-5-5",
+    "default_handling": "session"
+  },
+  "defaults": {
+    "orchestrator_model": "claude-fable-5-2",
+    "executor_model": "claude-opus-5-5",
+    "session_model": "claude-opus-5-5",
+    "default_handling": "session"
+  },
+  "stored": false,
+  "set_at": null
+}

@@ -311,6 +311,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
         "github_enablement": (Kept(WG, ("identity_id", "wg_id")),),
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
+        # the org's role models and preselected handling, overwritten by an admin's change (ADR-1012 section 4)
+        "org_task_handling": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -360,6 +362,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_workflow",
             ),
+            # the type, the parent, the epic's colour and the topic (ADR-906 section 2): also changed by the row's
+            # triggers (a sub-task follows its parent's topic, a colour stays only on an epic); every overwrite is kept
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("issue_type", "type_id", "parent_id", "color", "topic_id"),
+                events="UPDATE",
+                suffix="history_tree",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -367,6 +378,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "workflow_transition": (Kept(ORG, ("id",)),),
         "resolution": (Kept(ORG, ("id",)),),
         "topic_workflow": (Kept(ORG, ("topic_id",)),),
+        # --- own issue types, the types of a topic and the keys of its tasks (ADR-906 section 2): an own type is
+        # archived, a type a topic offers is hidden, a key is ended - never deleted ---
+        "issue_type": (Kept(ORG, ("id",)),),
+        "topic_type": (Kept(ORG, ("id",)),),
+        "task_key": (Kept(ORG, ("topic_id", "number")),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -385,6 +401,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "cap_since",
                     "cost_day",
                     "cost_base_micro_usd",
+                    "asked_at",
+                    "asked_event",
+                    "asked_session",
+                    "asked_ended_at",
+                    "asked_end_reason",
                 ),
             ),
         ),
@@ -480,6 +501,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "scope_head": ("cursor", "the newest seq of a scope"),
         "device_stream": ("cursor", "a device's outbox position"),
         "task_counter": ("cursor", "the next task number of an org"),
+        "topic_key_counter": ("cursor", "the next key number of a topic and the start of its keys (ADR-906 section 2)"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
@@ -506,6 +528,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_epoch": ("kept", "never deleted or changed"),
         "community_wrap": ("kept", "never deleted or changed"),
         "community_reject": ("kept", "never deleted or changed"),
+        "direct_message": (
+            "kept",
+            "never deleted; read_at is set once, the trigger direct_message_kept refuses every other change"
+            " (20261212154500_direct_messages, ADR-1050)",
+        ),
         "platform_key": ("kept", "never deleted or changed"),
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
@@ -627,8 +654,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "monitor_wake": (
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
-            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141501_monitor,"
-            " monitor/store.py)",
+            " when the mode went off or the task closed, turn_session with the delivery, turn_ended_at and"
+            " turn_end_reason once by the device's report of the end of the turn the wake started or by the sweep when"
+            " that session ended; the order is audited (monitor.wake; 20261211141501_monitor, monitor/store.py;"
+            " 20261212065926_monitor_turn_end, monitorops/notices.py)",
+        ),
+        "monitor_notice": (
+            "kept",
+            "never deleted; delivered_at and delivered_by are set once by the device that served the owner's hosted"
+            " orchestrator, audited (monitor.notice; 20261211195311_monitor_notice, monitorops/notices.py)",
         ),
         "log_query": (
             "kept",

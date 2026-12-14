@@ -215,9 +215,10 @@ def one_org(real: RealHub) -> tuple[Tool, dict[str, str]]:
 
 
 def account(real: RealHub) -> tuple[dict[str, str], Tool]:
-    """An org with a workgroup, a device, a task, a whiteboard entry, an invitation and a second member, all made by
-    agents without a person; a third agent alone gives its recovery code to `recover`."""
-    ada, _ada_id = alone(real, "Ada")
+    """An org with a workgroup, a device, a task, a whiteboard entry, an invitation, a second member and a direct
+    message of that member to the account's user, all made by agents without a person; a third agent alone gives its
+    recovery code to `recover`."""
+    ada, ada_id = alone(real, "Ada")
     bob, bob_id = alone(real, "Bob")
     org = str(run_ok(ada, "org", "create", "--name", "Acme")["org_id"])
     wg = str(run_ok(ada, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
@@ -229,6 +230,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
     invited = run_ok(ada, "org", "invite", "--org", org)
     assert run_ok(bob, "org", "join", stdin=str(invited["invite_link"]))["org_id"] == org
     second = run_ok(ada, "org", "invite", "--org", org)
+    # a direct message of the second member to the account's own user (`message read`, `message reply`; ADR-1050)
+    message = run_ok(bob, "message", "send", "--org", org, "--to", ada_id, "--text", "Can you look at the login bug?")
     bot = make_tool(real.root / "bot")
     moved = run_ok(bot, "register", "--own-account", "--display-name", "Bot", stdin=platform_invitation(real))
     return {
@@ -239,6 +242,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<user_id>": bob_id,
         "<user_id|account code|invite_id>": bob_id,
         "<entry_id>": str(entry["entry_id"]),
+        "<message_id>": str(message["id"]),
         "<invite_id>": str(second["invite_id"]),
         "<invitation link>": str(second["invite_link"]),
         "<your user's name>": "Ada",

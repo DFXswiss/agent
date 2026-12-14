@@ -284,6 +284,9 @@ WM02_AUDIT = (
     "workflow.put workflow.archive workflow.unarchive resolution.put resolution.archive resolution.unarchive"
     " topic.workflow"
 )
+# ADR-906 section 2 (contracts/changes/WM-03.md): an admin wrote, archived or restored an own issue type, changed the
+# types a topic offers or started the keys of a topic; the reads come from INDEX.json.
+WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types topic.keys_start"
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
@@ -293,6 +296,8 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
+MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
+MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
@@ -397,6 +402,9 @@ SPEC_EVENT_MATRIX = [
     # ADR-906 section 1 (contracts/changes/WM-02.md)
     ("workflow.profile", "org", "user", "org_admin"),
     ("resolution.profile", "org", "user", "org_admin"),
+    # ADR-906 section 2 (contracts/changes/WM-03.md)
+    ("type.profile", "org", "user", "org_admin"),
+    ("topic.key", "org", "user", "org_admin"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -457,6 +465,7 @@ SPEC_EVENT_KINDS = (
     " ci.check"  # ADR-691
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
+    " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
 )
 
 
@@ -522,10 +531,14 @@ def test_outbox_audit_actions() -> None:
 
 DEVICE_RETIRE_AUDIT = "device.retire"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
+DIRECT_MESSAGES_AUDIT = "direct_message.send"
+"""ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): a direct message between two members was stored."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 # ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
 ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+ADR1012_AUDIT = "task.handling org.task_handling"
+"""ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})

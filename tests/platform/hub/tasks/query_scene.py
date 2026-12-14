@@ -44,6 +44,13 @@ ROW_KEYS = (
     "status_id",
     "resolution_id",
     "status_at",
+    # the type, the parent, the colour, the epic and the key of a task (ADR-906 section 2, WM-03), likewise
+    "issue_type",
+    "type_id",
+    "parent_id",
+    "color",
+    "epic_id",
+    "key",
 )
 ATTENTION_KEYS = ("overview", "situation")
 
@@ -95,6 +102,10 @@ def _workflows(desk: Desk, scene: dict[str, Any]) -> None:
             _ok(admin.browser.put(f"/v1/orgs/{org}/topics/{topic}/workflow", json=put))
     for position, resolution in enumerate(scene.get("resolutions", [])):
         _ok(admin.browser.put(f"/v1/orgs/{org}/resolutions/{resolution}", json={"position": position}))
+    # the own issue types of the scene (ADR-906 section 2)
+    for kind in scene.get("issue_types", []):
+        body = {"level": kind["level"], "icon": kind["icon"]}
+        _ok(admin.browser.put(f"/v1/orgs/{org}/issue-types/{kind['type_id']}", json=body))
 
 
 def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
@@ -148,6 +159,9 @@ def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
             # statement sets itself)
             changed = datetime.fromisoformat(item["status_at"]) + timedelta(microseconds=item.get("status_micros", 0))
             desk.execute("UPDATE hub.task SET status_at = %s WHERE id = %s", changed, item["task_id"])
+    # the topics whose keys are started, once the tasks have their times: numbered by creation (ADR-906 section 2)
+    for topic in scene.get("keys", []):
+        _ok(desk.scene.admin.browser.post(f"/v1/orgs/{desk.org}/topics/{topic}/keys/start", json={}))
     listed = _ok(writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"limit": "200"}))
     return sorted(listed["tasks"], key=lambda row: int(row["number"]))
 
