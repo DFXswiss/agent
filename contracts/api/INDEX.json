@@ -1472,6 +1472,40 @@
     },
     {
       "method": "GET",
+      "path": "/v1/monitoring/capacity",
+      "name": "monitoring-capacity",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-capacity.request.json",
+      "response": "api/monitoring-capacity.response.json",
+      "read_resource": "monitoring.capacity",
+      "streaming": false,
+      "owner": "DEVICE-CAPACITY"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitoring/runner-usage",
+      "name": "monitoring-runner-usage",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitoring-runner-usage.request.json",
+      "response": "api/monitoring-runner-usage.response.json",
+      "read_resource": "monitoring.runner_usage",
+      "streaming": false,
+      "owner": "DEVICE-CAPACITY"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/audit",
       "name": "org-audit",
       "section": "4.11",

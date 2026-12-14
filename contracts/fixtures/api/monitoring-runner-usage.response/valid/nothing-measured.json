@@ -1,0 +1,15 @@
+{
+  "from": "2026-09-15T12:00:00.000Z",
+  "to": "2026-12-14T12:00:00.000Z",
+  "step": 21600,
+  "rollup": true,
+  "people": [],
+  "total": {
+    "people": 0,
+    "core_seconds": null,
+    "measured_seconds": 0,
+    "sessions": 0,
+    "workvms": 0,
+    "mean_cores": null
+  }
+}

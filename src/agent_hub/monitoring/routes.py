@@ -3,9 +3,15 @@
 rate metrics, and the window of the answer) and `GET /v1/monitoring/job?id=` (the memory timeline of a job or test run,
 the rights of its session's workgroup; JOB-TIMELINE). Semantics in `agent_hub.monitoring.read`.
 
+While the feature `device_capacity_charts` is on, also `GET /v1/monitoring/capacity?org=&range=` and
+`GET /v1/monitoring/runner-usage?org=&range=` (`org:member`; the device capacity charts, 08-monitoring.md section 6.3,
+semantics in `agent_hub.monitoring.capacity`): a missing or malformed `org` or `range` is `400 request_invalid` with
+its pointer, checked before the membership; an org the caller is no member of is `404 not_found`.
+
 Reads never reveal foreign objects: an unknown, malformed or invisible org, entity or job is `404 not_found`; a
 malformed query parameter of the series or the job is `400 request_invalid` with its pointer. The read log
-(`read.monitoring.overview`, `read.monitoring.series`, `read.monitoring.job`) is written by the pipeline.
+(`read.monitoring.overview`, `read.monitoring.series`, `read.monitoring.job`, `read.monitoring.capacity`,
+`read.monitoring.runner_usage`) is written by the pipeline.
 """
 
 from __future__ import annotations
@@ -16,13 +22,31 @@ from uuid import UUID
 
 from fastapi import Query
 
+from agent_hub import features
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.monitoring import read
+from agent_hub.monitoring import capacity, read
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
+
+
+def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:
+    now = context.clock()
+    org_id = capacity.parse_org(org)
+    window = capacity.parse_window(range_id, now)
+    with context.pool.connection() as connection:
+        return capacity.capacity(
+            connection, org_id, user, window, now=now, online_seconds=context.config.device_online_seconds
+        )
+
+
+def _runner_usage(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:
+    org_id = capacity.parse_org(org)
+    window = capacity.parse_window(range_id, context.clock())
+    with context.pool.connection() as connection:
+        return capacity.runner_usage(connection, org_id, user, window)
 
 
 def _overview(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
@@ -93,3 +117,37 @@ async def get_series(
 async def get_job(context: Context, principal: CurrentPrincipal, id: str | None = None) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_job, context, user, {"id": id})
+
+
+@router.get(
+    "/v1/monitoring/capacity",
+    auth="browser",
+    right="org:member",
+    read_resource="monitoring.capacity",
+    feature=features.DEVICE_CAPACITY_CHARTS,
+)
+async def get_capacity(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str | None = None,
+    range_id: str | None = Query(default=None, alias="range"),
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_capacity, context, user, org, range_id)
+
+
+@router.get(
+    "/v1/monitoring/runner-usage",
+    auth="browser",
+    right="org:member",
+    read_resource="monitoring.runner_usage",
+    feature=features.DEVICE_CAPACITY_CHARTS,
+)
+async def get_runner_usage(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str | None = None,
+    range_id: str | None = Query(default=None, alias="range"),
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_runner_usage, context, user, org, range_id)

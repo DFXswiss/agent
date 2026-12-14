@@ -806,6 +806,14 @@
       "group": "read"
     },
     {
+      "action": "read.monitoring.capacity",
+      "group": "read"
+    },
+    {
+      "action": "read.monitoring.runner_usage",
+      "group": "read"
+    },
+    {
       "action": "read.notifications",
       "group": "read"
     },
