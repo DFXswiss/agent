@@ -1,0 +1,221 @@
+// The device capacity charts of the monitoring page (08-monitoring.md section 6.3, 03-api.md section 4.11; feature
+// `device_capacity_charts`): `GET /v1/monitoring/capacity` answers the free device capacity of an organization over
+// time - the total in percent 0..100 per step, per step the number of devices counted in it and per device its own
+// free percent -, `GET /v1/monitoring/runner-usage` who used how much runner capacity in the same window, as measured
+// CPU in core-seconds per person with the total.
+//
+// The hub computes every figure (the product of the devices, the sums, the shares, the means); this module only reads
+// the answers and lays the points out for the chart, a null value stays a gap. Both routes take the ranges of the chart
+// "Net free over time" of "My subscriptions" by their IDs (`CAPACITY_RANGES`); their length and step are the hub's.
+// Nothing here keeps an answer: the page holds the newest one of its range while it is open (`useCapacity`).
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import type { RequestsContext } from '../requests/client';
+import { type ChartData, type HubWindow, parsePoints, parseSeries, type Point, type Range } from './series';
+
+/** The ranges of both charts: the IDs of `HISTORY_RANGES` of "My subscriptions" (`core/subscriptions/summary.ts`). */
+export const CAPACITY_RANGES: readonly Range[] = ['1h', '5h', '24h', '7d', '30d', '90d'].map((id) => ({ id }));
+
+export const DEFAULT_CAPACITY_RANGE = '24h';
+
+/** The range with `id` (the default range for an unknown one). */
+export const capacityRange = (id: string | null): Range =>
+  CAPACITY_RANGES.find((range) => range.id === id) ??
+  CAPACITY_RANGES.find((range) => range.id === DEFAULT_CAPACITY_RANGE)!;
+
+const query = (org: string, range: string): string => new URLSearchParams({ org, range }).toString();
+
+/** The request target of the free device capacity of `org` over `range`. */
+export const capacityTarget = (org: string, range: string): string => `/v1/monitoring/capacity?${query(org, range)}`;
+
+/** The request target of the runner capacity per person of `org` over `range`. */
+export const runnerUsageTarget = (org: string, range: string): string =>
+  `/v1/monitoring/runner-usage?${query(org, range)}`;
+
+/** One device of the capacity answer with its own free percent per step. */
+export interface CapacityDevice {
+  readonly deviceId: string;
+  /** The device's name as the hub knows it, null when it knows none. */
+  readonly nameHint: string | null;
+  /** The CPUs of its reported capacity, null when it reports none. */
+  readonly cpus: number | null;
+  readonly points: readonly Point[];
+}
+
+export interface Capacity {
+  readonly window: HubWindow;
+  /** The total free percent per step, null where the hub has no figure. */
+  readonly points: readonly Point[];
+  /** Per step the number of devices the hub counted in it. */
+  readonly available: readonly Point[];
+  readonly devices: readonly CapacityDevice[];
+  /** The hub cut the devices at the cap of its device list. */
+  readonly truncated: boolean;
+}
+
+const unavailable = (): never => {
+  throw new HubError('unavailable', 200);
+};
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const amountOrNull = (value: unknown): value is number | null => value === null || isAmount(value);
+
+function parseDevice(item: unknown): CapacityDevice {
+  if (
+    !isRecord(item) ||
+    !isText(item.device_id) ||
+    !(item.name_hint === undefined || item.name_hint === null || isText(item.name_hint)) ||
+    !(item.cpus === null || isCount(item.cpus))
+  )
+    return unavailable();
+  return {
+    deviceId: item.device_id,
+    nameHint: item.name_hint ?? null,
+    cpus: item.cpus,
+    points: parsePoints(item),
+  };
+}
+
+/** The body of `GET /v1/monitoring/capacity`; a malformed body is `unavailable`, malformed points are left out. */
+export function parseCapacity(body: unknown): Capacity {
+  const { points, window } = parseSeries(body);
+  const record = body as Record<string, unknown>;
+  if (
+    !Array.isArray(record.available) ||
+    !Array.isArray(record.devices) ||
+    typeof record.devices_truncated !== 'boolean'
+  )
+    return unavailable();
+  return {
+    window,
+    points,
+    available: parsePoints({ points: record.available }),
+    devices: record.devices.map(parseDevice),
+    truncated: record.devices_truncated,
+  };
+}
+
+/** The series name of the total line. */
+export const TOTAL_LINE = 'total';
+
+/** The most device lines the chart draws beside the total: with more devices it draws the total alone, the devices
+ *  stay a matter of the page "Devices" (a calm chart, 06-web.md section 12.3c). */
+export const DEVICE_LINES = 6;
+
+/** The chart of the capacity answer: x the steps of the total, the total line and - for at most `DEVICE_LINES`
+ *  devices - one line per device in the hub's order, each value at its step (a step a line does not name is a gap). */
+export function capacityChartData(capacity: Capacity): ChartData {
+  const x = capacity.points.map(([at]) => at);
+  const line = (metric: string, points: readonly Point[]) => {
+    const byTime = new Map(points);
+    return { metric, values: x.map((at) => byTime.get(at) ?? null) };
+  };
+  const devices = capacity.devices.length <= DEVICE_LINES ? capacity.devices : [];
+  return {
+    x: x.map((at) => at / 1000),
+    series: [line(TOTAL_LINE, capacity.points), ...devices.map((item) => line(item.deviceId, item.points))],
+  };
+}
+
+/** One person of the runner-usage answer: every figure the hub's. */
+export interface RunnerPerson {
+  readonly userId: string;
+  readonly coreSeconds: number;
+  readonly measuredSeconds: number;
+  /** Null where the person's sessions measured nothing. */
+  readonly sessionCoreSeconds: number | null;
+  /** Null where the person's work VMs measured nothing. */
+  readonly workvmCoreSeconds: number | null;
+  readonly sessions: number;
+  readonly workvms: number;
+  readonly meanCores: number;
+  /** Share 0..1 of everybody's core-seconds. */
+  readonly share: number;
+}
+
+export interface RunnerTotal {
+  readonly people: number;
+  /** Null when nothing was measured. */
+  readonly coreSeconds: number | null;
+  readonly measuredSeconds: number;
+  readonly sessions: number;
+  readonly workvms: number;
+  /** Null when nothing was measured. */
+  readonly meanCores: number | null;
+}
+
+export interface RunnerUsage {
+  readonly window: HubWindow;
+  /** In the hub's order (the most consumed first). */
+  readonly people: readonly RunnerPerson[];
+  readonly total: RunnerTotal;
+}
+
+function parsePerson(item: unknown): RunnerPerson {
+  if (
+    !isRecord(item) ||
+    !isText(item.user_id) ||
+    !isAmount(item.core_seconds) ||
+    !isCount(item.measured_seconds) ||
+    !amountOrNull(item.session_core_seconds) ||
+    !amountOrNull(item.workvm_core_seconds) ||
+    !isCount(item.sessions) ||
+    !isCount(item.workvms) ||
+    !isAmount(item.mean_cores) ||
+    !isAmount(item.share) ||
+    item.share > 1
+  )
+    return unavailable();
+  return {
+    userId: item.user_id,
+    coreSeconds: item.core_seconds,
+    measuredSeconds: item.measured_seconds,
+    sessionCoreSeconds: item.session_core_seconds,
+    workvmCoreSeconds: item.workvm_core_seconds,
+    sessions: item.sessions,
+    workvms: item.workvms,
+    meanCores: item.mean_cores,
+    share: item.share,
+  };
+}
+
+function parseTotal(item: unknown): RunnerTotal {
+  if (
+    !isRecord(item) ||
+    !isCount(item.people) ||
+    !amountOrNull(item.core_seconds) ||
+    !isCount(item.measured_seconds) ||
+    !isCount(item.sessions) ||
+    !isCount(item.workvms) ||
+    !amountOrNull(item.mean_cores)
+  )
+    return unavailable();
+  return {
+    people: item.people,
+    coreSeconds: item.core_seconds,
+    measuredSeconds: item.measured_seconds,
+    sessions: item.sessions,
+    workvms: item.workvms,
+    meanCores: item.mean_cores,
+  };
+}
+
+/** The body of `GET /v1/monitoring/runner-usage`; a malformed body, person or total is `unavailable`. */
+export function parseRunnerUsage(body: unknown): RunnerUsage {
+  // the window is read as the capacity's (`parseSeries` asks for `points`, which this answer does not carry)
+  if (!isRecord(body) || !Array.isArray(body.people)) return unavailable();
+  const { window } = parseSeries({ ...body, points: [] });
+  return { window, people: body.people.map(parsePerson), total: parseTotal(body.total) };
+}
+
+/** Reads the free device capacity of `org` over `range`. */
+export async function loadCapacity(context: RequestsContext, org: string, range: string): Promise<Capacity> {
+  return parseCapacity(await context.client.request('GET', capacityTarget(org, range)));
+}
+
+/** Reads the runner capacity per person of `org` over `range`. */
+export async function loadRunnerUsage(context: RequestsContext, org: string, range: string): Promise<RunnerUsage> {
+  return parseRunnerUsage(await context.client.request('GET', runnerUsageTarget(org, range)));
+}
