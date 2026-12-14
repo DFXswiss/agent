@@ -4,9 +4,10 @@ commit, no ref update; the merge commit is `github.commit` with `merge: true`.
 
 Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call prepares anew):
 
-1. `GET /repos/{r}` (access, write: `access.writable`); `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and
-   not merged (else `merge_unsupported`); the head in the same repository or in the fork the writes of the acting
-   identity go to (`fork.route`, HOT-33) with a head this task created (`results.own_commits`, the bound of
+1. `GET /repos/{r}` (access: `access.repository`, then where a write goes: `fork.route`, as `access.writable`);
+   `GET /repos/{r}/pulls/{n}` (`404` -> `not_found`): open and not merged (else `merge_unsupported`); the head in
+   the same repository or in the fork the writes of the acting identity go to (`fork.route`, HOT-33) with a head
+   this task created (`results.own_commits`, the bound of
    `github.rebase`): the merge commit of `github.commit` and the push then go to that fork branch, which the pull
    request is updated on; a head in any other repository (another account's fork, a deleted one) or a fork head the
    task did not write is `merge_unsupported` (`OTHER_FORK`, `NOT_OWN`); the head branch must not be protected by the
@@ -26,6 +27,18 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
    (`merge_prep.digest`). The message tells the session to replace changes only after the person agreed. The data
    notes whether the guest keeps file modes (`modes`, as for `github.checkout`).
+
+A failure of one of the four requests of steps 1 and 2 (the repository, the pull request, the base tip, the compare),
+including the checks of the shape of its answer, names that request and GitHub's answer instead of the general
+sentence of `access.client` (`request_failed`, as HOT-56 rule 3 does for the search of a fork): `upstream_error` with
+the method and path and `HTTP <status> (<kind>)`, for `unreachable` the transport error's class and the client's time
+limit, for an answer without a status "not a valid answer"; and one log line `runner.github merge_base_request_failed`
+with the operation, the request, the kind, the status and the cause (never a token or a body). The refusals of those
+requests keep their handling: a `404` the step names above, a `403` `access.client` names with the next step
+(`reach.forbidden`), `401`, an organisation's SSO requirement and `rate_limited` (held for GitHub's quota, HOT-52). A
+`5xx` or `unreachable` is named and logged as well and stays held by the pipeline for GitHub that did not answer
+(HOT-52), which answers with its own sentences (`pipeline.UNAVAILABLE_MESSAGE`, `UNAVAILABLE_TIMEOUT`): there the log
+line names the request.
 
 Executor (HOT-43; no slot, nothing waits for a place: everything before the import within `LIMIT_S` seconds, else
 `timeout` with the workspace unchanged - a started import is never cut off; one log line per phase, `Progress`): the
@@ -64,7 +77,8 @@ import json
 import os
 import tarfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -76,15 +90,17 @@ from agent_runner.github import (
     archives,
     artefacts,
     checkout,
+    fork,
     gitobj,
     merge3,
     merge_prep,
     ops,
     pullbatch,
+    reach,
     snapshot,
     tarsafe,
 )
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.client import TIMEOUT_S, GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations import results
 from agent_runner.operations.extensions import (
@@ -147,6 +163,63 @@ def _dirty(paths: list[str]) -> CheckFailed:
     )
 
 
+REQUEST_FAILED = "GitHub did not answer the pre-check of github.merge_base as expected: {request} failed: {answer}."
+NEXT_STEP = (
+    " Next step: request the operation again; if it fails the same way, report this message to the maintainers of the"
+    " platform."
+)
+NOT_VALID = "not a valid answer (a body that is not JSON, larger than the limit, or of an unexpected shape)"
+PASS_ON = frozenset({"rate_limited", "unauthorized"})
+"""Kinds that keep their own handling (`access.client`; `rate_limited` is held for GitHub's quota, HOT-52)."""
+
+
+def answer_of(error: GitHubError) -> str:
+    """GitHub's answer for a message (module docstring): the HTTP status and kind, the transport error of
+    `unreachable` with the client's time limit, or "not a valid answer"."""
+    if error.kind == "unreachable":
+        return f"no answer ({error.cause or 'no cause named'}; the time limit is {TIMEOUT_S:g} s)"
+    if error.status is None:
+        return NOT_VALID
+    return f"HTTP {error.status} ({error.kind})"
+
+
+def _printable(text: str) -> str:
+    return "".join(char if " " <= char <= "~" else "?" for char in text)
+
+
+def request_failed(request: str, error: GitHubError) -> str:
+    """The message of `upstream_error` for a failed request of the pre-check: printable ASCII, at most 1024
+    characters, always ending with the next step (a long request is cut, never the step)."""
+    answer = answer_of(error)
+    room = 1024 - len(REQUEST_FAILED.format(request="", answer=answer) + NEXT_STEP)
+    named = _printable(request)
+    if len(named) > room:
+        named = named[: room - 3] + "..."
+    return _printable(REQUEST_FAILED.format(request=named, answer=answer) + NEXT_STEP)
+
+
+@asynccontextmanager
+async def _named(request: PrecheckRequest, github: GitHubClient, method: str, path: str) -> AsyncIterator[None]:
+    """A request of the pre-check (with the checks of its answer) whose failure names the request (module
+    docstring); the failures with their own handling pass on to `access.client`."""
+    try:
+        yield
+    except GitHubError as error:
+        if error.kind in PASS_ON or error.sso or reach.forbidden(github, request.params.get("repo"), error) is not None:
+            raise
+        write = line_writer(request.context)
+        if write is not None:
+            write(
+                f"runner.github merge_base_request_failed operation_id={request.operation.id} method={method}"
+                f" path={_printable(path)} kind={error.kind} status={error.status or '-'} cause={error.cause or '-'}"
+            )
+        raise CheckFailed("upstream_error", message=request_failed(f"{method} {path}", error)) from None
+
+
+def _ref_path(repo: str, branch: str) -> str:
+    return f"/repos/{repo}/git/ref/heads/{quote(branch, safe='/')}"
+
+
 async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     try:
         answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
@@ -198,7 +271,7 @@ async def _tip(github: GitHubClient, repo: str, branch: str) -> str:
     if batched is not None:
         return batched
     try:
-        answer = await github.request("GET", f"/repos/{repo}/git/ref/heads/{quote(branch, safe='/')}")
+        answer = await github.request("GET", _ref_path(repo, branch))
     except GitHubError as error:
         if error.kind == "not_found":
             raise CheckFailed("not_found", message=MISSING_BASE) from None
@@ -400,14 +473,20 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
 async def check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     async with access.client(request) as github:
-        info, routed = await access.writable(github, repo)
-        pull = await _pull(github, repo, number)
+        # `access.writable` in two parts, so a failure of `GET /repos/{r}` names that request (module docstring)
+        async with _named(request, github, "GET", f"/repos/{repo}"):
+            info = await access.repository(github, repo)
+        routed = await fork.route(github, repo, info)
+        async with _named(request, github, "GET", f"/repos/{repo}/pulls/{number}"):
+            pull = await _pull(github, repo, number)
         if "fork" in pull:
             await _own_fork(request, routed, pull)
         if protected(pull["head_ref"], request.settings.protected_branches):
             raise CheckFailed("branch_protected", message="The head branch of the pull request is protected.")
-        tip = await _tip(github, repo, pull["base_ref"])
-        merge_base = await _merge_base(github, repo, tip, pull["head_sha"])
+        async with _named(request, github, "GET", _ref_path(repo, pull["base_ref"])):
+            tip = await _tip(github, repo, pull["base_ref"])
+        async with _named(request, github, "GET", f"/repos/{repo}/compare/{tip}...{pull['head_sha']}"):
+            merge_base = await _merge_base(github, repo, tip, pull["head_sha"])
         up_to_date = merge_base == tip
         if not up_to_date and not request.params.get("discard", False):
             try:
