@@ -249,10 +249,13 @@ def may_read(connection: Connection, device: UUID, root_key: bytes) -> bool:
     return row is not None and bool(row[0]) and central.is_executor(connection, device, root_key)
 
 
-def watched_wgs(connection: Connection) -> list[tuple[UUID, UUID]]:
-    """The organization and workgroup of every workgroup with an active watched entry, in order."""
+def watched_wgs(connection: Connection, device: UUID) -> list[tuple[UUID, UUID]]:
+    """The organization and workgroup of every workgroup with an active watched entry in an organization `device` is
+    an active member of (only there can it be the reader, `reader_of`), in order."""
     rows = connection.execute(
-        "SELECT DISTINCT org_id, wg_id FROM hub.repo_watch WHERE removed_at IS NULL ORDER BY org_id, wg_id"
+        "SELECT DISTINCT w.org_id, w.wg_id FROM hub.repo_watch w JOIN hub.org_member m ON m.org_id = w.org_id"
+        " AND m.principal_id = %s AND m.removed_seq IS NULL WHERE w.removed_at IS NULL ORDER BY w.org_id, w.wg_id",
+        (device,),
     ).fetchall()
     return [(cast(UUID, row[0]), cast(UUID, row[1])) for row in rows]
 

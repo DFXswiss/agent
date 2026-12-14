@@ -5,7 +5,10 @@ the overview read with counts, totals, pull requests, tasks and changes, and the
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -244,27 +247,73 @@ def _presence(device: str, online: int) -> None:
     repo_signals.wait()
 
 
+@contextmanager
+def _bound(context: Any) -> Iterator[None]:
+    """Bind `context` for the subscribers and restore the previous binding afterwards."""
+    previous = device_signals.bound()
+    device_signals.bind(context)
+    try:
+        yield
+    finally:
+        repo_signals.wait()
+        device_signals._context.pop("hub", None)
+        if previous is not None:
+            device_signals.bind(previous)
+
+
+def _config(*, on: bool = True) -> SimpleNamespace:
+    return SimpleNamespace(features=SimpleNamespace(enabled=lambda _name: on), platform_root_key=root_public())
+
+
 def test_a_reader_that_comes_or_goes_reloads_the_open_pages(desk: Desk, published: publish.MemoryPublisher) -> None:
     # `no_reader` depends on the presence of the central executors: every change of it (a connection, its end, the
     # expiry of a stopped heartbeat - all announced as `device.presence`) sends the frame of every watched workgroup
-    device_signals.bind(desk.hub.app.state.hub)
-    added(desk)
-    device = reader(desk)
-    other, _ = desk.fleet.platform_device()  # announced nothing and holds no certificate
-    published.clear()
-    _presence(device.id, 0)
-    assert [(item.audience.kind, item.data) for item in frames(published, "repo_overview")] == [
-        ("org", {"org_id": desk.scene.org, "wg_id": desk.scene.wg})
-    ]
-    published.clear()
-    _presence(device.id, 1)
-    assert len(frames(published, "repo_overview")) == 1
-    # a device that can be no reader changes nothing
-    published.clear()
-    _presence(other.id, 0)
-    _presence(desk.scene.device.id, 0)
-    assert frames(published, "repo_overview") == []
+    with _bound(desk.hub.app.state.hub):
+        added(desk)
+        device = reader(desk)
+        other, _ = desk.fleet.platform_device()  # announced nothing and holds no certificate
+        stranger, _ = desk.fleet.platform_device()  # a valid central executor, but no member of the organization
+        post(desk, certificate(desk, stranger))
+        features(desk, stranger, "central.repo_overview")
+        published.clear()
+        _presence(device.id, 0)
+        assert [(item.audience.kind, item.data) for item in frames(published, "repo_overview")] == [
+            ("org", {"org_id": desk.scene.org, "wg_id": desk.scene.wg})
+        ]
+        published.clear()
+        _presence(device.id, 1)
+        assert len(frames(published, "repo_overview")) == 1
+        # a device that can be no reader of the organization changes nothing
+        published.clear()
+        for found in (other.id, desk.scene.device.id, stranger.id):
+            _presence(found, 0)
+        assert frames(published, "repo_overview") == []
     assert list(dict(discover(SIGNAL_SUBSCRIBERS))["repos"]["device.presence"]) == [repo_signals.on_presence]
+
+
+def test_no_frames_without_a_usable_context(published: publish.MemoryPublisher) -> None:
+    # no bound context, the feature off, a closed pool: nothing is queued or sent
+    with _bound(None):
+        repo_signals.on_presence("device.presence", {"device_id": UUID(int=1), "online": 0})
+        assert repo_signals._pending == []
+    with _bound(SimpleNamespace(pool=SimpleNamespace(closed=False), config=_config(on=False))):
+        repo_signals.on_presence("device.presence", {"device_id": UUID(int=1), "online": 0})
+        assert repo_signals._pending == []
+    with _bound(SimpleNamespace(pool=SimpleNamespace(closed=True), config=_config())):
+        signals.emit("device.presence", device_id=UUID(int=1), online=0)
+        repo_signals.wait()
+    assert frames(published, "repo_overview") == []
+
+
+def test_a_failed_send_is_logged(caplog: pytest.LogCaptureFixture, published: publish.MemoryPublisher) -> None:
+    def broken() -> None:
+        raise RuntimeError("no connection")
+
+    with _bound(SimpleNamespace(pool=SimpleNamespace(closed=False, connection=broken), config=_config())):
+        repo_signals.on_presence("device.presence", {"device_id": UUID(int=1), "online": 0})
+        repo_signals.wait()
+    assert frames(published, "repo_overview") == []
+    assert "the repository overview frames of a presence change could not be sent" in caplog.text
 
 
 # -- the report --------------------------------------------------------------------------------------------------------

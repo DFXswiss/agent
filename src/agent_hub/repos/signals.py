@@ -5,9 +5,10 @@ watched list and the overview answer `read_error` `no_reader` while there is non
 change of a device's online state as the signal `device.presence` (`device_id`, `online`): a connection, the end of a
 connection and the job `stream.presence_expire`, which ends the presence of a device whose heartbeat stopped
 (`agent_hub.stream.presence`). When such a device is a valid central executor that announced `central.repo_overview`,
-the subscriber sends the frame `repo_overview` (`{org_id, wg_id}`) for every workgroup with an active watched entry, so
-an open page reads the list again without a reload. It is bounded: one frame per workgroup with an entry (at most
-`store.WATCH_MAX` entries per organization), only for such a device, and nothing while the feature is off.
+the subscriber sends the frame `repo_overview` (`{org_id, wg_id}`) for every workgroup with an active watched entry of
+an organization the device is a member of (only there can it be the reader), so an open page reads the list again
+without a reload. It is bounded: one frame per such workgroup (at most `store.WATCH_MAX` entries per organization),
+only for such a device, and nothing while the feature is off.
 
 Signals carry identifiers only and no app context: like the reconcile hints of the device area, the subscriber reads
 with the pool of the hub context bound there (`agent_hub.device.signals.bound`) and sends nothing before one is bound.
@@ -44,7 +45,7 @@ def frames(context: Any, device: UUID) -> None:
         with transaction(context.pool) as connection:
             if not store.may_read(connection, device, context.config.platform_root_key):
                 return
-            found = store.watched_wgs(connection)
+            found = store.watched_wgs(connection, device)
         for org, wg in found:
             publish(Audience("org", org), FRAME, {"org_id": str(org), "wg_id": str(wg)}, wg_id=wg)
     except Exception:

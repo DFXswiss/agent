@@ -75,7 +75,8 @@ device, so none is read or reported; the watched list and the overview then answ
 its entries (answered, not stored: the stored error of the newest report stays), so the page and the CLI show why an
 entry is not read (correction 2026-12-14: before, such an entry stayed `read_at` and `read_error` null without a cause).
 Whether there is a reader depends on the presence of the central executors, so every change of it sends the live frame
-`repo_overview` (section 7) for every workgroup with an active entry (`agent_hub.repos.signals`).
+`repo_overview` (section 7) for every workgroup with an active entry of an organization the executor is a member of
+(`agent_hub.repos.signals`).
 Such a change is every signal `device.presence` of a valid central executor that announced the feature: its
 connection, the end of its connection, and the expiry of its presence by the job `stream.presence_expire` once its
 heartbeat stopped for the online window (`AGENT_HUB_DEVICE_ONLINE_SECONDS`).
