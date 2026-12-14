@@ -807,7 +807,8 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `github_delivery`
   - Columns: `seq` bigint PK (one above the highest, under a transaction lock), `delivery_id` text UNIQUE (the replay guard), `hook_id`, `event`, `action`, `sent_at`, `received_at`, `epoch` NULL, `sealed` NULL (both or neither;
     hub migration `0102_github_delivery_sealed`, which dropped the plaintext columns `repo`, `head_sha`, `number`, `state` of `0100_github_webhooks` and rewrote the table, so its files keep none of their values); indexes (`hook_id`, `seq` DESC), (`received_at`)
-  - Notes: one verified GitHub delivery, never the payload: its routed fields (repository, head commit, pull request number, state) only sealed for the platform key of `epoch` (`04-crypto.md` §4.15; none kept before the first epoch is certified), so the hub stores no repository, commit or pull request in the clear; append-only (E-66);
+  - Notes: one verified GitHub delivery, never the payload: its routed fields (repository, head commit, pull request number, state) only sealed for the platform key of `epoch` (`04-crypto.md` §4.15; none kept before the first epoch is certified), so this table holds no repository, commit or pull request in the clear; append-only (E-66);
+    the pull requests of the core repositories the hub keeps in the clear in tables of their own (ADR-1137, rule E-83);
     read by the platform devices' feed `GET /v1/device/github-events`; not exported (no org's data)
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`), `reason`) PK, `count`

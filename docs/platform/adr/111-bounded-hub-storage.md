@@ -803,7 +803,7 @@ From then on the retention jobs that already exist delete again, each with its n
 
 - Table: `context_chunk_removed`
   - Size on 2026-12-14: 45 GB, 27 488 rows
-  - Retention of the live table, unchanged: one checkpoint per task at the commit of its successor (`AGENT_HUB_CONTEXT_KEEP` 1), closed tasks after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30 days), logs `AGENT_HUB_LOG_KEEP`, uploads without a chunk for 6 h
+  - Retention of the live table, unchanged: one checkpoint per task at the commit of its successor (`AGENT_HUB_CONTEXT_KEEP` 1), closed tasks after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30 days), no log since 2026-12-12 (ADR-080 addendum; logs stored before go with a closed task after `AGENT_HUB_CONTEXT_CLOSED_DAYS`), uploads without a chunk for 6 h
   - Why nothing needs it: a removed checkpoint stays `context_missing` for a session, as before; `context_object_removed` keeps what existed
 - Table: `attachment_chunk_removed`
   - Size on 2026-12-14: not among the ten largest tables (below 403 MB)
