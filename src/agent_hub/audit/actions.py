@@ -320,6 +320,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.billing",
         "read.org.market_prices",
         "read.org.usage.hours",
+        "read.org.costs",
+        "read.org.costs.person",
         "read.org.catch_up",
         "read.org.devices",
         "read.org.invites",

@@ -66,11 +66,25 @@ def test_a_relayed_family_takes_a_model_of_its_table_only(keys: Keys) -> None:
         allowed.check_task(catalog, "no-such-model")
 
 
-def test_the_state_entry_names_a_model_of_the_family_or_none() -> None:
+def test_every_named_family_default_is_on_the_familys_list() -> None:
+    assert set(programs.FAMILY_DEFAULTS) == set(programs.FAMILY_MODELS)
+    for family, default in programs.FAMILY_DEFAULTS.items():
+        assert default is None or programs.allows(family, default)
+    assert programs.FAMILY_DEFAULTS["openai"] == "gpt-5.2-codex"  # the second program never runs its own default
+
+
+def test_the_state_entry_names_a_model_of_the_family_or_its_default() -> None:
     entry = programs.state_entry("antigravity-cli", "google", "gemini-4-neon-high")
     assert entry["model_id"] == "gemini-4-neon-high"
     assert programs.state_entry("antigravity-cli", "google", "gpt-5.2-codex")["model_id"] is None
     assert programs.state_entry("antigravity-cli", "google", None)["model_id"] is None
+    # the second program: a task without a model, or with another family's, runs the family's named default
+    assert programs.state_entry("codex-app-server", "openai", None)["model_id"] == "gpt-5.2-codex"
+    assert programs.state_entry("codex-app-server", "openai", "gemini-4-neon-high")["model_id"] == "gpt-5.2-codex"
+    assert programs.state_entry("codex-app-server", "openai", "gpt-5.2-codex")["model_id"] == "gpt-5.2-codex"
+    assert programs.session_model("openai", None) == "gpt-5.2-codex"
+    assert programs.session_model("google", None) is None
+    assert programs.session_model("no-such-family", None) is None
     tools = programs.PROGRAM_TOOLS["antigravity-cli"]
     assert entry["permitted_kinds"] == list(tools.permitted_kinds)
     assert entry["disabled_tools"] == list(tools.disabled_tools)
@@ -107,15 +121,17 @@ def test_the_chain_from_the_hub_to_the_guest_carries_the_hubs_model_list_and_too
     # the hub
     [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
     assert entry["program"] == programs.state_entry(program, family, model)
-    assert entry["model_id_pref"] == model  # never the owner's default of the first program
-    assert entry.get("model_required", False) is (model is not None)
+    runs = programs.session_model(family, model)  # the family's named default for a task without a model
+    assert runs == (model if model is not None or family == "google" else "gpt-5.2-codex")
+    assert entry["model_id_pref"] == runs  # never the owner's default of the first program
+    assert entry.get("model_required", False) is (runs is not None)
     assert entry["access"]["kind"] == "api_key"
     # the runner: no catalog of the first program, no choice of its own
     found = runner_desired.parse(entry)
     assert found.program is not None
     order = orders.parse(entry["access"])
     choice = ordered._served(SimpleNamespace(catalog=None), found, order)
-    assert (choice.access, choice.model_id) == ("api_key", model)
+    assert (choice.access, choice.model_id) == ("api_key", programs.session_model(family, model))
     form = runner_relay.placeholder("api_key", {"models_allowed": ordered.models_allowed(None, found, "api_key")})
     assert form["models_allowed"] == entry["program"]["models_allowed"]
     assert runner_desired.program_fields(found) == {"agent_program": program, "tools": programs.state_tools(program)}

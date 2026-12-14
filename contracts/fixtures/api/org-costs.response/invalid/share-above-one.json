@@ -1,0 +1,217 @@
+{
+  "org_id": "0193000a-0000-7000-8000-00000000000a",
+  "currency": "USD",
+  "at": "2026-12-12T01:30:00.000Z",
+  "period": "today",
+  "from": "2026-12-12T00:00:00.000Z",
+  "to": "2026-12-12T01:30:00.000Z",
+  "bucket": "hour",
+  "time_zone": "UTC",
+  "recorded_since": "2026-12-12T00:00:00.000Z",
+  "egress_through": null,
+  "totals": {
+    "real_micro_usd": 1500,
+    "computed_micro_usd": 2500,
+    "real": {
+      "tokens_micro_usd": 1000,
+      "runtime_micro_usd": 500
+    },
+    "computed": {
+      "tokens_micro_usd": 2000,
+      "vcpu_micro_usd": 300,
+      "memory_micro_usd": 200,
+      "disk_micro_usd": 0,
+      "mac_micro_usd": 0,
+      "egress_micro_usd": 0,
+      "spread_micro_usd": 0
+    },
+    "held_ms": 3600000,
+    "tokens": 12000,
+    "unpriced": [
+      "disk"
+    ],
+    "tasks": 1,
+    "people": 1,
+    "without_task": {
+      "real_micro_usd": 100,
+      "charges": 1
+    }
+  },
+  "by_type": {
+    "computed": [
+      {
+        "type": "tokens",
+        "amount_micro_usd": 2000,
+        "share": 0.8,
+        "quantity": 12000,
+        "unit": "tokens",
+        "unpriced_quantity": 0
+      },
+      {
+        "type": "vcpu",
+        "amount_micro_usd": 300,
+        "share": 0.12,
+        "quantity": 4,
+        "unit": "vcpu_hour",
+        "unpriced_quantity": 0
+      },
+      {
+        "type": "memory",
+        "amount_micro_usd": 200,
+        "share": 0.08,
+        "quantity": 8,
+        "unit": "gib_hour",
+        "unpriced_quantity": 0
+      },
+      {
+        "type": "disk",
+        "amount_micro_usd": 0,
+        "share": 0,
+        "quantity": 0.07,
+        "unit": "gib_month",
+        "unpriced_quantity": 0.07
+      }
+    ],
+    "real": [
+      {
+        "type": "tokens",
+        "amount_micro_usd": 1000,
+        "share": 0.6667,
+        "quantity": 9000,
+        "unit": "tokens"
+      },
+      {
+        "type": "runtime",
+        "amount_micro_usd": 500,
+        "share": 0.3333,
+        "quantity": 1,
+        "unit": "hour"
+      }
+    ]
+  },
+  "models": [
+    {
+      "model_id": "deepseek/deepseek-v4.1-flash-1017",
+      "tokens": 12000,
+      "computed_micro_usd": 2000,
+      "share": 1,
+      "real_micro_usd": 1000
+    },
+    {
+      "model_id": null,
+      "tokens": 0,
+      "computed_micro_usd": 0,
+      "share": 0,
+      "real_micro_usd": 0
+    }
+  ],
+  "by_person": [
+    {
+      "user_id": "0193000b-0000-7000-8000-00000000000b",
+      "real_micro_usd": 1400,
+      "computed_micro_usd": 2500,
+      "real_share": 0.9333,
+      "computed_share": 1.5,
+      "tasks": 1,
+      "computed": {
+        "tokens": 2000,
+        "vcpu": 300,
+        "memory": 200,
+        "disk": 0,
+        "mac": 0,
+        "egress": 0
+      },
+      "real": {
+        "tokens": 900,
+        "runtime": 500
+      }
+    }
+  ],
+  "people_more": 0,
+  "series": {
+    "buckets": [
+      "2026-12-12T00:00:00.000Z",
+      "2026-12-12T01:00:00.000Z"
+    ],
+    "computed": {
+      "tokens": [
+        500,
+        1500
+      ],
+      "vcpu": [
+        0,
+        0
+      ],
+      "memory": [
+        0,
+        0
+      ],
+      "disk": [
+        0,
+        0
+      ],
+      "mac": [
+        0,
+        0
+      ],
+      "egress": [
+        0,
+        0
+      ]
+    },
+    "real": {
+      "tokens": [
+        0,
+        1000
+      ],
+      "runtime": [
+        0,
+        500
+      ]
+    }
+  },
+  "top_tasks": [
+    {
+      "task_id": "0193000d-0000-7000-8000-00000000000d",
+      "number": 7,
+      "wg_id": "0193000c-0000-7000-8000-00000000000c",
+      "readable": true,
+      "responsible_id": "0193000b-0000-7000-8000-00000000000b",
+      "real_micro_usd": 1400,
+      "computed_micro_usd": 2500
+    }
+  ],
+  "tasks_more": 0,
+  "rates": {
+    "market_prices": [
+      {
+        "price_id": 1,
+        "resource": "vcpu",
+        "unit": "vcpu_hour",
+        "price_usd": "0.04",
+        "source": {
+          "provider": "Example",
+          "product": "VM",
+          "region": "eu",
+          "url": "https://example.com/prices"
+        },
+        "read_on": "2026-12-01",
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "created_at": "2026-12-01T00:00:00.000Z"
+      }
+    ],
+    "token_bases": [
+      "list_price",
+      "provider"
+    ],
+    "price_list_versions": [
+      3
+    ]
+  },
+  "models_count": 2,
+  "limits": {
+    "people": 10,
+    "tasks": 10,
+    "models": 1000
+  }
+}

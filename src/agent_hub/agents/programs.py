@@ -5,18 +5,23 @@ Two tables, the only place of these facts:
 
 - `FAMILY_MODELS` - per relayed provider family (`openai`, `google`) the models a task may name and their context
   windows: the family's allow-list. A task's model (`combinations.model_allowed`, the pin's and the `subagent.request`'s
-  check) is one of them or none; none is the program's own default model (ADR-1027 section 12 e). The gateway of the
-  session's guest admits only a model of the list (`agent_guest.relay_gateway.through_relay`), so the program's own
-  default is one of them too.
+  check) is one of them or none. The gateway of the session's guest admits only a model of the list
+  (`agent_guest.relay_gateway.through_relay`). A task without a model runs the family's named default
+  (`FAMILY_DEFAULTS`, ADR-1027 amendment of 2026-12-13): the session always names a listed model, because a program's
+  own default need not be on the list (the second program's pinned version defaults to a model the list does not
+  hold). A family without a named default (`google`) leaves the choice to its program, whose own default is on the
+  list (ADR-1027 section 12 e).
 - `PROGRAM_TOOLS` - per agent program the tool kinds a session may be allowed (`permitted_kinds`: the guest answers a
   permission request of another kind with the program's reject option) and the program's built-in tools switched off
-  for the session (`disabled_tools`). The second program asks for nothing (its approval policy is `never` and its
-  sandbox mode is fixed by the guest): both lists are empty. The guest keeps only the check of each location of a
-  request against its policy (like GU-04 for the first program) and refuses a start without these lists
-  (`decision_missing`).
+  for the session (`disabled_tools`). The second program asks only for file changes (its approval policy is
+  `untrusted` and its own sandbox off, `danger-full-access`, both fixed by the guest; ADR-1027 amendment of
+  2026-12-13): the guest decides each of them by the session's path check, so both lists stay empty. The guest keeps
+  only the check of each location of a request against its policy (like GU-04 for the first program) and refuses a
+  start without these lists (`decision_missing`).
 
 `state_entry` is the `program` of a session in `GET /v1/device/state` (`agent_hub.sessions.device_state`): the model
-the session runs (`model_id`, null: the program's default), the family's allow-list and the two tool lists. The runner
+the session runs (`model_id`, `session_model`: null only for a family without a named default), the family's
+allow-list and the two tool lists. The runner
 carries the model and the list into the relay form of the session's provisioning and the tool lists into the guest's
 start, choosing nothing itself (`agent_runner.sessions.desired.Program`).
 """
@@ -49,6 +54,10 @@ FAMILY_MODELS: dict[str, tuple[FamilyModel, ...]] = {
 }
 """The models of each relayed family (module docstring). `gemini-4-neon-medium` is the third program's own default
 (ADR-1027 section 12 e); the context window of the family is up to 512K (ADR-1027, "Sources")."""
+
+FAMILY_DEFAULTS: dict[str, str | None] = {OPENAI: "gpt-5.2-codex", GOOGLE: None}
+"""The model a session of a family runs when its task names none (module docstring): one of `FAMILY_MODELS`, or None
+where the program's own default is on the family's list."""
 
 
 @dataclass(frozen=True)
@@ -95,11 +104,17 @@ def state_tools(program: str) -> dict[str, list[str]]:
     return {"permitted_kinds": list(tools.permitted_kinds), "disabled_tools": list(tools.disabled_tools)}
 
 
+def session_model(family: str, model: str | None) -> str | None:
+    """The model a session of `family` runs: the task's `model` when the family's list holds it, else the family's
+    named default (`FAMILY_DEFAULTS`; None only for a family that leaves the choice to its program)."""
+    return model if model is not None and allows(family, model) else FAMILY_DEFAULTS.get(family)
+
+
 def state_entry(program: str, family: str, model: str | None) -> dict[str, Any]:
     """`program` of a session of a further agent program (module docstring); `model` is the task's model, which the
-    pin allowed (`combinations.model_allowed`) - anything else names none, the program's default."""
+    pin allowed (`combinations.model_allowed`) - anything else runs the family's default (`session_model`)."""
     return {
-        "model_id": model if model is not None and allows(family, model) else None,
+        "model_id": session_model(family, model),
         "models_allowed": [
             {"model_id": item.model_id, "context_window": item.context_window} for item in FAMILY_MODELS[family]
         ],

@@ -15,10 +15,10 @@ that part for the two further families, as plug-ins the gateway's per-family int
   ``http://127.0.0.1:7700/model/google``), the only mode that can be pointed at a gateway; it sends the session token
   as ``x-goog-api-key``.
 
-On both wires the request may offer the model only tools the program itself executes (``RESPONSES_LOCAL_TOOLS``,
-``GEMINI_LOCAL_TOOLS``): a tool the provider runs - web search, code execution, a remote MCP server - would act outside
-the session sandbox and is refused (``_local_tools``; ATK-04/05/08 of the program's attack-suite gate,
-``agent_doubles.atk.programs``).
+On both wires the request may offer the model only tools the program itself executes (``RESPONSES_LOCAL_TOOLS``, also
+grouped in a ``namespace`` of them only, ``RESPONSES_NAMESPACE``; ``GEMINI_LOCAL_TOOLS``): a tool the provider runs -
+web search, code execution, a remote MCP server - would act outside the session sandbox and is refused
+(``_local_tools``; ATK-04/05/08 of the program's attack-suite gate, ``agent_doubles.atk.programs``).
 
 Interface:
 
@@ -75,7 +75,7 @@ class Wire:
                 raise WireRefused(400, "request_invalid")
             if body.get("store") is not False or body.get("stream") is not True:
                 raise WireRefused(400, "request_invalid")
-            _local_tools(body, _responses_tool)
+            _local_tools(body, _responses_offer)
             return WireRequest(model, frozenset())
         match = GEMINI_PATH_RE.fullmatch(path)
         if match is None:
@@ -96,10 +96,31 @@ GEMINI_LOCAL_TOOLS = frozenset({"functionDeclarations", "function_declarations"}
 """Gemini tool fields the program itself executes (function declarations); every other field (``googleSearch``,
 ``urlContext``, ``codeExecution``, ``computerUse`` and the like) runs at the provider, outside the session sandbox."""
 RESPONSES_LOCAL_CHOICES = frozenset({"none", "auto", "required"})
+RESPONSES_NAMESPACE = "namespace"
+"""A group of tools under one name, as the second program's pinned version offers the platform's MCP tools
+(``mcp__platform``, ADR-1027 amendment of 2026-12-13): it is local only when it has a name and at least one tool and
+every tool in it is of ``RESPONSES_LOCAL_TOOLS`` - a namespace inside a namespace, a provider-run tool or a malformed
+entry in it refuses the request."""
 
 
 def _responses_tool(tool: object) -> bool:
     return isinstance(tool, dict) and tool.get("type") in RESPONSES_LOCAL_TOOLS
+
+
+def _responses_offer(tool: object) -> bool:
+    """A tool the request offers: a local tool, or a namespace of local tools only (``RESPONSES_NAMESPACE``)."""
+    if _responses_tool(tool):
+        return True
+    if not isinstance(tool, dict) or tool.get("type") != RESPONSES_NAMESPACE:
+        return False
+    name, inner = tool.get("name"), tool.get("tools")
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and isinstance(inner, list)
+        and bool(inner)
+        and all(_responses_tool(item) for item in inner)
+    )
 
 
 def _gemini_tool(tool: object) -> bool:

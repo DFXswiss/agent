@@ -153,6 +153,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   Chart: {
     modules: [
+      // the course of the cost monitoring (ADR-1010)
+      'src/ui/screens/costs/parts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
@@ -164,6 +166,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
   OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
+  ResponsiveTable: { modules: [], reason: 'the bounded table of a landing page that never scrolls sideways (ADR-796)' },
   ActionGroup: { modules: [], reason: 'the actions of a row, the destructive ones apart (ADR-796)' },
   ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
@@ -311,6 +314,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the way back of its sub-pages while the subscriptions are read
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the cost monitoring: subscription quotas are shares of a flat fee, not costs (ADR-1010 section 2)
+    'src/ui/screens/costs/CostsScreen.tsx',
   ],
   // the full list of the people of "Who used how much" (ADR-796): from its landing page and from the people above the
   // bars of a workspace (ADR-896 section 8)
@@ -341,14 +346,21 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
-  '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
+  '/o/:org/billing': [
+    'src/ui/shell/header/billing.tsx',
+    'src/ui/subscriptions/UsageOverview.tsx',
+    // the cost monitoring links an admin to the market prices of the span in the section "Credit and usage", their one
+    // place with its sources (ADR-1010, ADR-477 section 7)
+    'src/ui/screens/costs/parts.tsx',
+  ],
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
-  '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
+  '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
 };
@@ -383,6 +395,15 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // the cost monitoring (ADR-1010): every person, one person's tasks, every task of the period
+  '/o/:org/costs/people': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPeopleScreen.tsx' },
+  '/o/:org/costs/people/:user': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPersonScreen.tsx' },
+  '/o/:org/costs/tasks': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsTasksScreen.tsx' },
+  '/o/:org/costs/models': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsModelsScreen.tsx' },
+  '/o/:org/costs/people/:user/models': {
+    landing: '/o/:org/costs',
+    module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
   },
   '/platform/fleet/all': {
     landing: '/platform/fleet',

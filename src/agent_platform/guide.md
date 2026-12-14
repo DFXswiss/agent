@@ -1249,7 +1249,7 @@ agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only f
 agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
 ```
 
-**The laptop bridge** (ADR-904 section 4, stage S4a; only on your own computer, only if you want it)
+**The laptop bridge** (ADR-904 section 4, stages S4a and S4b; only on your own computer, only if you want it)
 
 ```sh
 agent-platform host release --wg <wg_id>        # release the bridge to a workgroup of your private organization
@@ -1272,7 +1272,7 @@ output. The hub never sees them; it audits type, time, outcome and duration only
 Before anything runs, this computer asks you (on macOS a dialog with the command and Allow/Deny, which denies after
 3 minutes without an answer; elsewhere the program named in `AGENT_PLATFORM_HOST_CONFIRMER`, which gets the question
 on standard input and allows with exit code 0 - without one every operation is denied). A standing permission per task
-and category (`shell`, `files`) for at most 8 hours skips the question. These settings live only on this computer, on
+and category (`shell`, `files`, `applescript`, `browser`) for at most 8 hours skips the question. These settings live only on this computer, on
 purpose: nobody else - not the hub, not the platform - can open your computer. There is no keychain and no hardware-key
 category. The bridge refuses the credential tools it knows (the GitHub CLI, `git push`, the model CLIs, `ssh`,
 `security`, the password manager CLI, this tool) and their stores below your home directory - a best-effort list: a
@@ -1301,6 +1301,99 @@ and one whose request the session's device signed more than 15 minutes earlier i
 environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.file` never touches this tool's state
 directory, so a session cannot change these settings through it; a command you allow runs as you and could still write
 them, like any file of your account - allow only what you would type yourself.
+
+**AppleScript and your Chrome through the bridge** (stage S4b). `host.applescript` runs one AppleScript in your
+account (`{script, timeout_seconds?, wait_seconds?}`; the answer of `host.exec`): `osascript` reads it from its standard
+input in your home directory. The question shows the whole script, line by line, each line after `  | ` with every
+invisible character written out, so a line of the script can never pose as part of the question. A script that names
+the keychain, the Security framework, your password manager or a hardware security key, or a credential tool or store
+of the list above, is refused before you are asked - best effort as well: a script can build such a name while it runs,
+which is why you see the whole script. macOS asks once whether the agent tool may control an app (Automation in System
+Settings, Privacy & Security); that is your decision there.
+
+`host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` drive your own Chrome with the
+shape of the platform browser's tools: every answer is the page after the action (address, title and a snapshot whose
+lines name elements as `[ref=e12]`), and a failed action is `ok: false` with the reason. The bridge works in a tab of
+its own - a window of its own, opened in the background on first use and never brought to the front, kept in
+`host-browser.json` of this tool's state directory - and never drives or reads your other tabs. While an operation
+runs, Chrome treats that window as shown and focused, so a click or a typed Enter reaches the page; if one does not
+reach it all the same, the operation says so (`the click did not reach the page...`, `the Enter did not reach the
+page...`) instead of answering `ok`; so does an Enter in a one-line field whose form it should have sent and did not
+(`the form was not sent although the Enter arrived`). An Enter in a multi-line field or an editable area adds a line
+and is `ok`, and so is an Enter the page takes over itself (its key or the click on the form's button handled by the
+page's own script); a form Chrome does not send - a required field empty, an invalid value, a disabled button - is
+refused. That tab has your sign-ins - it acts as you, which is its purpose; the question per
+operation (or a standing permission of the category `browser`) is your gate. The bridge never reads Chrome's cookie or
+password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
+`HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
+field's value. The tab never reaches this computer: an address of it (also a name that resolves to one, or Chrome's
+own developer port) is refused and its requests are failed while an operation runs; an answer whose name Chrome
+resolved otherwise than the system - to this computer, or to your local network while the system found only public
+addresses - is refused when it arrives, before the page gets it, and the operation ends and closes the tab; so does any
+other answer that comes from this computer all the same. If your Chrome uses a proxy, Chrome connects to the proxy and
+that first check does not apply; a proxy on this computer itself ends every operation. While an operation runs Chrome
+hands every one of its requests to the bridge first; those of your other tabs go on at once, untouched, and nothing of
+them is kept. They wait only for the bridge to read Chrome's messages, which it does without pause while an operation
+runs (it resolves the names of its own tab's requests apart, at most 2 s each, and fails a request whose name does
+not resolve by then, and it looks up this computer's own addresses before it holds any request - at most 10 s, or
+the operation answers `this computer's own addresses could not be found:` with the reason and the next one looks
+again). So the bridge's lookups and waits do not hold your tabs: measured, a tab you open during an operation made its
+first request within about 0.03 s of the same page opened with nothing held (on the test machine 0.018-0.045 s against
+0.015-0.025 s; the figures depend on the computer), and a tab already open paused 0.06 s at most. The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
+before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there, and a picture-in-picture window
+(`documentPictureInPicture.requestWindow`) is refused. And no request of a
+page outlives it: a request kept alive beyond the page (`keepalive`, a beacon, a link's ping, `fetchLater`, a prefetch,
+and the page's icon, which Chrome would fetch on past the page) is refused, the report addresses a site names (`NEL`,
+`Report-To`) are removed, and a frame Chrome starts before the bridge can check it (a sandboxed `srcdoc` frame) shows
+but reaches nothing; a checked frame that moves to a site the tab already shows loads with every check. At the end of an operation the bridge waits until every `fetch` of the page was answered; if one
+is not - a late answer, a long poll - it closes the tab, keeps the address and opens the page again with the next
+operation. What stays possible: such a request from a page the bridge's refusals did not reach that is still open then
+is no longer watched. Operations wait for the load of the page itself, never only of a frame in it. Between operations the tab shows an empty page of the
+bridge's own - nothing of the site runs there, also when you switch to that tab: at the end of an operation the bridge
+stops every navigation of the tab, closes the page's peer connections and media streams, keeps the page's address in
+its memory and empties the tab (if a navigation cannot be stopped in time it closes the tab instead); the next
+operation opens the address again (the question says so and names the address). What a page held only in itself - text
+typed but not sent, the scroll position, a page that answered a form - is gone between operations; your sign-ins stay.
+A click or typed text after such a reopen goes on only when the whole page - its markup and the state of every form
+field - is exactly the one the session saw, and the element is the one the session saw; otherwise it is refused and
+the session gets the page as it is now. A click first waits until the target holds still on the page (at most 1.5
+s) and is refused when another element covers the target's middle; with the pointer on the target the bridge looks
+again right before it presses - the same point, the target there, the same page - and the press itself is stopped if
+it would reach another element. A page that changes with every load (a varying order, a token of each load) is therefore refused more
+often; a session drives it with `evaluate`, which you see in full. What stays possible: a page whose behaviour depends
+on nothing in its markup or form state (for example a choice at random) can still act differently on the reopened
+page. No camera, microphone or
+screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), the page takes no
+fullscreen, picture-in-picture window, keyboard lock or pointer lock (the same policy, and the bridge's script refuses
+them), and the tab saves no
+file: a download is refused or cancelled, also into `~/Downloads`; your own downloads are not touched. A window the tab
+opens during an operation (a link or form with `target=_blank`, `window.open`) is closed
+before it loads anything, while windows you open yourself are left alone, and `host off` (also the bridge's start and
+end) closes the tab and its popups. A page larger than 8 MiB does not open in the bridge's tab, and if the bridge loses
+its connection to Chrome during an operation, it connects again at once and closes its tab. The bridge's tab starts no
+worker: every page it loads gets the policy `worker-src 'none'`, so
+Chrome refuses dedicated, shared and service workers there (a site that needs one does not work in that tab), frames of
+other sites in the tab get the same checks, and the tab's requests never go through a site's service worker. Your own
+workers in your other tabs are never closed. One side effect: a service worker registration that appears in one of
+your tabs while an operation runs, for a site the bridge's tab loaded, is removed after the operation (the site
+registers it again on your next visit).
+
+One-time setup of Chrome: open `chrome://inspect/#remote-debugging` and switch on "Allow remote debugging for this
+browser instance" (Chrome writes its port into `DevToolsActivePort` of your profile, where the bridge finds it; Chrome
+may ask you to allow a new connection). Or start a Chrome of its own profile with `--remote-debugging-port=<port>
+--user-data-dir=<a directory of its own>` and set `AGENT_PLATFORM_HOST_CHROME_PORT=<port>` in the LaunchAgent's
+`EnvironmentVariables` - Chrome does not open the port for your default profile itself. The bridge connects only to
+`127.0.0.1` of that port, never to another address, and without such a Chrome an operation answers `no_browser`.
+
+```sh
+agent-platform host allow --task <task_id> --category applescript --minutes 30   # no question for its AppleScripts
+agent-platform host allow --task <task_id> --category browser --minutes 30       # ... for its Chrome operations
+```
+
+While a session waits for this computer (`wait_seconds`), you get the notification "a session wants your laptop" in
+the app and, where you allowed push notifications, on your phone - without the command or any other content; it opens
+the task. The menu bar switch of ADR-904 section 4 has no app of its own in this tool (it has no macOS app build): the
+switch is `host off` and `host on` - in a terminal, or as a menu entry of any launcher you use.
 
 **Your Telegram account** (ADR-904 stage S2b): sessions read your own chats (`telegram.find`) and send plain-text
 messages as you (`telegram.send`) with your Telegram account from the vault, which they never see. Register an app once
@@ -1521,6 +1614,12 @@ agent-platform subscriptions remove --id <subscription_id>
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
+agent-platform costs overview --org <org_id> --period 7d         # real and computed costs by type, model, person, course
+agent-platform costs overview --org <org_id> --period range --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --bucket hour --tz Europe/Zurich --all-people --all-tasks
+agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one person's tasks, 50 per page
+agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
+agent-platform costs overview --org <org_id> --period 30d --all-people --people-sort real_desc --all-tasks --tasks-sort number_asc
+agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
@@ -1635,6 +1734,28 @@ Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
+
+`costs overview` and `costs person` are the cost monitoring of an organization (ADR-1010), for every member: the
+**real costs** (`real_micro_usd`: the charges booked to the credit, `tokens` and `runtime`) and the **computed costs**
+(`computed_micro_usd`: the USD equivalent at market prices of `tokens`, `vcpu`, `memory`, `disk`, `mac`, `egress` -
+a comparison value, never money spent) side by side; never add them. `labels` names both kinds and `headline` shows
+both totals as USD text (display only); every amount is the hub's, in micro-USD. The overview has `totals` (with
+`without_task`: charges no task is known for, which belong to no person), `by_type`, `models` (up to 1000;
+`models_truncated: true` when the period has more; `models_count` all of them), `limits` (the caps the answer cut its
+lists at), `by_person` (each with
+the `name` of the member list; top 10, `--all-people` every person), `series` (the course per `bucket`, stacked by
+type), `top_tasks` (`--all-tasks`: up to 1000) and `rates` (the token bases and price list versions of the period;
+`market_prices` with their sources only for an admin, as `market-prices --org`). `costs person` lists one person's tasks (the assignee's,
+else the opener's) with their figures, 50 per page; `--before <next_before>` gives the next page. A task you cannot
+read has `readable: false` and its figures only. `--period` is `today` (default), `7d`, `30d` or `range` with
+`--from`/`--to` (at most 92 days; any ISO-8601 instant with a time zone, sent as UTC with milliseconds; `--to` is
+excluded); `--bucket hour` only for at most 7 days; `--tz` the zone of today and the days. The hub orders every list:
+`--people-sort` (`computed`, `real` or `tasks`), `--tasks-sort` and `--sort` (`computed`, `real` or `number`),
+`--models-sort` (`computed`, `real` or `tokens`; a model that is not known stays last), each
+`_desc` or `_asc`, default `computed_desc`; a `--before` cursor belongs to the `--sort` it came with. There is no
+search by name or title on the hub (it reads neither): filter the printed rows.
+Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet. While
+the hub has the feature off the commands end with `hub_refused`, `reason` `cost_monitoring_off`.
 
 A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
