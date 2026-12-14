@@ -1,7 +1,9 @@
 """The class of this device (owner decision of 2026-12-14, ADR-1085; `agent_runner.vm_size`).
 
-The hub keeps the class of every device and names it in the device state (`vm_class`, absent from an older hub); the
-runner never chooses it (rule E-76). The class decides the RAM and disk per core of every VM the runner creates -
+The hub keeps the class of every device - the class of the chip its runner reports, or the one a platform operator
+chose - and names it in the device state (`vm_class`, absent from an older hub, null for a chip no class names: the hub
+then places no new VM on the device, and the runner keeps the class it has, `runner.vm_class unknown`, once); the
+runner never chooses it (rule E-76). The class decides the size table of every VM the runner creates -
 workgroup VMs and their warm pool, work, test, browser, login and CI VMs and the work VM pool - so the daemon reads it
 once at its start (`read`, into `Config.vm_class`, `cli.CommandContext.config`) and every area sizes its VMs from it.
 
@@ -56,9 +58,10 @@ def write(home: Path, vm_class: str) -> None:
 
 
 def named(desired: Mapping[str, Any] | None) -> str | None:
-    """The class a device state names (`M6` without one: an older hub); None without a device state yet or for a
-    malformed class (it changes nothing)."""
-    if desired is None:
+    """The class a device state names (`M6` without one: an older hub); None without a device state yet, for a
+    malformed class and for `null` - a device of a chip no class names, on which the hub places no new VM (ADR-1085
+    D16): it changes nothing."""
+    if desired is None or ("vm_class" in desired and desired["vm_class"] is None):
         return None
     try:
         return vm_size.vm_class(desired.get("vm_class"))
@@ -93,7 +96,7 @@ async def run(
         found = named(desired)
         if desired is not None and found is None and not warned:
             warned = True
-            _line(context, "invalid")
+            _line(context, "unknown" if desired.get("vm_class", "") is None else "invalid")
         if found is not None and found != current:
             if await asyncio.to_thread(read, context.config.home) != found:
                 await asyncio.to_thread(write, context.config.home, found)

@@ -12,11 +12,15 @@ the checks run on the head's code, and the merge gate requires each of them (ste
   `agent/<name>`.
 - `command`: 1-4096 characters, run with `bash -lc` as root in a fresh VM, in `/workspace/<cwd>` (the repository at
   the head of the pull request; `cwd` a relative path without `..`, default the root).
-- `cpus` (required, owner rule of 2026-12-14): the CPU cores of the check's VM, one of the sizes of the package
-  catalogue (`agent_runner.vm_size`, `contracts/vm/packages.json`), which also gives its RAM and disk. There is no
-  default, neither here nor in the controller's configuration. A check without `cpus`, with a value out of range, or
-  with the former key `size` makes the document invalid with the code `vm_size_invalid` (`DefinitionError.code`, its
-  message `DefinitionError.message` as `vm_size` words it).
+- `cpus` (required, owner rule of 2026-12-14): the CPU cores of the check's VM, a size of the table of the device's
+  class (`agent_runner.vm_size`, `contracts/vm/packages.json`), which also gives its RAM and disk. There is no
+  default, neither here nor in the controller's configuration. A check without `cpus` or with a value that is no size
+  of the class makes the document invalid with the code `vm_size_invalid` (`DefinitionError.code`, its message
+  `DefinitionError.message` as `vm_size` words it). During the transition (ADR-1085 D10) a check may still name a
+  former size `size` (`standard`, `large`, `xlarge`) instead: it is read by the `legacy_names` of the device's class
+  (on M6 xlarge is 12 cores, on M5 16; the controller hands the name to the runner, `Check.size`) and the controller
+  logs a deprecation notice for it (`deprecated`, `ci.definition_deprecated`); `size` next to `cpus`, or another name,
+  is `vm_size_invalid`.
 - `timeout_seconds`: 60-21600 (default 3600), measured on the host.
 - `kind`: `light` or `heavy` (default `heavy`, the safe choice; the CI start rule of ADR-889). Light is format, lint,
   types, build and unit tests without a service, database, browser or Docker build, normally under about five
@@ -38,6 +42,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner import vm_size
 from agent_runner.ci.repos import CpusInvalid, cpus_of, names_gone
 
 PATH = ".agent/ci.json"
@@ -78,6 +83,10 @@ class Check:
     timeout_seconds: int
     cwd: str = "."
     kind: str = HEAVY
+    size: str | None = None
+    """The former size name the check names instead of `cpus` during the transition (`deprecated`): the controller
+    hands the name to the runner, which reads it by the `legacy_names` of its device's class; `cpus` is its reading in
+    the class sold."""
 
     @property
     def context(self) -> str:
@@ -90,17 +99,23 @@ class Check:
         return self.kind != LIGHT
 
 
-def _cpus(data: dict[str, Any], pointer: str) -> int:
-    """The `cpus` of a check (module docstring): no default; the former `size` is refused, also next to `cpus`."""
+def _cpus(data: dict[str, Any], pointer: str, vm_class: str) -> int:
+    """The `cpus` of a check (module docstring): no default; during the transition a former `size` alone is read by the
+    `legacy_names` of the device's class (`deprecated` names it), next to `cpus` it is refused."""
     if "size" in data:
-        raise DefinitionError(f"{pointer}/size", names_gone(data["size"]))
+        if "cpus" in data or not isinstance(data["size"], str):
+            raise DefinitionError(f"{pointer}/size", names_gone(data["size"]))
+        try:
+            return vm_size.from_old_name(data["size"], vm_class)
+        except CpusInvalid as refused:
+            raise DefinitionError(f"{pointer}/size", refused) from None
     try:
-        return cpus_of(data.get("cpus"))
+        return cpus_of(data.get("cpus"), vm_class)
     except CpusInvalid as refused:
         raise DefinitionError(f"{pointer}/cpus", refused) from None
 
 
-def _check(data: object, pointer: str) -> Check:
+def _check(data: object, pointer: str, vm_class: str = vm_size.DEFAULT_CLASS) -> Check:
     if not isinstance(data, dict) or set(data) - {"name", "command", "cpus", "size", "timeout_seconds", "cwd", "kind"}:
         raise DefinitionError(pointer)
     name, command = data.get("name"), data.get("command")
@@ -108,7 +123,7 @@ def _check(data: object, pointer: str) -> Check:
         raise DefinitionError(f"{pointer}/name")
     if not isinstance(command, str) or not 0 < len(command) <= COMMAND_MAX or "\x00" in command:
         raise DefinitionError(f"{pointer}/command")
-    cpus = _cpus(data, pointer)
+    cpus = _cpus(data, pointer, vm_class)
     timeout = data.get("timeout_seconds", TIMEOUT_DEFAULT)
     if not isinstance(timeout, int) or isinstance(timeout, bool) or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
         raise DefinitionError(f"{pointer}/timeout_seconds")
@@ -118,7 +133,7 @@ def _check(data: object, pointer: str) -> Check:
     kind = data.get("kind", HEAVY)
     if kind not in KINDS:
         raise DefinitionError(f"{pointer}/kind")
-    return Check(name, command, cpus, timeout, cwd, str(kind))
+    return Check(name, command, cpus, timeout, cwd, str(kind), data.get("size"))
 
 
 def version_of(raw: bytes | None) -> str:
@@ -142,8 +157,7 @@ def version_in(description: str) -> str | None:
     return None if found is None else found.group(1)
 
 
-def parse(raw: bytes) -> tuple[Check, ...]:
-    """The checks of the document `raw` (module docstring)."""
+def _items(raw: bytes) -> list[Any]:
     if len(raw) > MAX_BYTES:
         raise DefinitionError("")
     try:
@@ -153,7 +167,23 @@ def parse(raw: bytes) -> tuple[Check, ...]:
     checks = data.get("checks") if isinstance(data, dict) else None
     if not isinstance(checks, list) or not 0 < len(checks) <= MAX_CHECKS:
         raise DefinitionError("/checks")
-    found = tuple(_check(item, f"/checks/{index}") for index, item in enumerate(checks))
+    return checks
+
+
+def deprecated(checks: tuple[Check, ...]) -> tuple[str, ...]:
+    """The deprecation notices of the checks: one for each check that names a former size instead of `cpus` (module
+    docstring); the runner reads it by the `legacy_names` of its device's class."""
+    return tuple(
+        f"{PATH}: check {check.name} names the former size {check.size}; size names are deprecated, name cpus"
+        for check in checks
+        if check.size is not None
+    )
+
+
+def parse(raw: bytes, vm_class: str = vm_size.DEFAULT_CLASS) -> tuple[Check, ...]:
+    """The checks of the document `raw` (module docstring); a former size is read by the device's class."""
+    checks = _items(raw)
+    found = tuple(_check(item, f"/checks/{index}", vm_class) for index, item in enumerate(checks))
     for index, check in enumerate(found):
         if any(other.name == check.name for other in found[:index]):
             raise DefinitionError(f"/checks/{index}/name")

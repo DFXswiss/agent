@@ -3969,9 +3969,31 @@
                 {
                   "type": "string",
                   "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "M6": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "M6"
+                  ],
+                  "additionalProperties": false
                 }
               ],
-              "description": "USD per package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (package form)"
+              "description": "USD per package (1 CPU core and the RAM and disk of its class's size) and hour (package form), keyed by device class (ADR-1085 D16): only a class sold has a price, today M6; a bare number is the price of M6 (a list written before the classes)"
             },
             "mac_packages": {
               "type": "integer",

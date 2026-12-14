@@ -1,7 +1,7 @@
-"""The size of a VM in the requests of a session: packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (owner rules of
-2026-12-14).
+"""The size of a VM in the requests of a session: a number of CPU cores (owner rules of 2026-12-14, ADR-1085).
 
-A VM is N packages, N one of the sizes on offer (``SIZES``): N CPU cores with the RAM and disk of its device class.
+A VM has N cores, N a size of the table of its device's class (``SIZES``, every class's sizes): RAM and disk follow
+from that row of the table.
 The only size input is the integer ``cpus``; the size names ``standard``, ``large`` and ``xlarge`` are gone from every
 input. The guest checks what it can see before it forwards a call, so the session gets the one error
 ``vm_size_invalid`` with the fixed sentence ``SENTENCE`` and one short reason at once:
@@ -24,9 +24,10 @@ from collections.abc import Mapping
 # `tests/platform/guest/mcp_tools/test_vmsize.py` (the vector pattern of `contracts/tasks/agent-name.json`).
 CODE = "vm_size_invalid"
 MIN_CPUS = 1
-MAX_CPUS = 12
-SIZES = frozenset({1, 2, 4, 8, 12})
-"""The sizes on offer in cores (``sizes`` of the catalogue, owner decision of 2026-12-14): only these are taken."""
+MAX_CPUS = 16
+SIZES = frozenset({1, 2, 4, 8, 12, 16})
+"""The sizes of every class's table in cores (``classes.*.sizes`` of the catalogue, ADR-1085 D15): only these are
+taken here; whether the device's class offers one (12 only on M6, 16 only on M5) the runner decides."""
 MIB_PER_CPU = 2048
 SENTENCE = (
     "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 "

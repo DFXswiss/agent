@@ -1,21 +1,33 @@
 {
-  "description": "The one catalogue of the VM packages (rule E-84, ADR-1085 D14) per device class: a Lima VM is N packages, N = cores_min to cores_max; cpus is the only size input, memory_mib is memory_mib_per_core x cpus and disk_gib disk_gib_per_core x cpus of the class of the device the VM runs on (hub.device.vm_class). The ratio of a class is this one configured value. M6 is the class sold to every organization (sold true); M5 devices are the operator's own workspace devices, never sold and never charged, only for the workgroups of the device's own organization and never on the public page. A class with interim true has a ratio set for the time being (owner decision of 2026-12-14: M5 runs with the ratio of M6 until its own is decided); the hub and the runner use it like any other. error_code and message are the code and the fixed first sentence of every refused size (D2); its RAM figures are those of the class sold, M6. No price: the price per package and hour of class M6 comes from the price list in force (D11).",
-  "cores_min": 1,
-  "cores_max": 12,
+  "description": "The one catalogue of the VM sizes (rule E-84, ADR-1085 D1, D3, D14, D15, D16): one size table per device class, the only configured list of what can be ordered on every path. A VM request names only cpus, one of the cpus of the sizes of the class of the device the VM runs on; its memory_mib and disk_gib follow from that row of the table (owner decision of 2026-12-14: \"sowas wie 11 CPU oder 9 wird eh niemand kaufen\"; the owner changes the offer here, in one place). memory_mib \"device_budget\" is all the memory the device makes available to VMs (its reported vm_memory_budget_mib; owner decision of 2026-12-14, \"wer 12 Kerne kauft bekommt allen RAM\"): such a VM is to occupy the whole device, its price stays its cpus in packages (ADR-1085 \"What stays open\": the runner gives it 2 GiB per core until that is built). sold: the class is sold to every organization and charged by the price list (keyed by class); a class that is not sold is the operator's own workspace devices, never charged, but its consumption is computed in USD all the same. overcommit false: the disks of the VMs a device hands out must fit on the device together (ADR-1085 D3); true: handed out several times over, as before the packages. chips: the chip families of the devices of the class (the hub derives a device's class from the chip of the hardware name its runner reports unless a platform operator chose one; a device whose chip is in no class gets no new VM). legacy_names: the cores of the former size names of the class, read from the CI file of a repository (.agent/ci.json) during the transition and from stored history; never a request. error_code and message are the code and the fixed first sentence of every refused size (D2); the sentence names the sizes of the class sold, M6.",
   "classes": {
     "M6": {
-      "memory_mib_per_core": 2048,
-      "disk_gib_per_core": 15,
       "sold": true,
-      "interim": false
+      "overcommit": false,
+      "chips": ["M6"],
+      "sizes": [
+        { "cpus": 1, "memory_mib": 2048, "disk_gib": 15 },
+        { "cpus": 2, "memory_mib": 4096, "disk_gib": 30 },
+        { "cpus": 4, "memory_mib": 8192, "disk_gib": 60 },
+        { "cpus": 8, "memory_mib": 16384, "disk_gib": 120 },
+        { "cpus": 12, "memory_mib": "device_budget", "disk_gib": 180 }
+      ],
+      "legacy_names": { "standard": 4, "large": 8, "xlarge": 12 }
     },
     "M5": {
-      "memory_mib_per_core": 2048,
-      "disk_gib_per_core": 15,
       "sold": false,
-      "interim": true
+      "overcommit": true,
+      "chips": ["M5"],
+      "sizes": [
+        { "cpus": 1, "memory_mib": 2048, "disk_gib": 25 },
+        { "cpus": 2, "memory_mib": 4096, "disk_gib": 25 },
+        { "cpus": 4, "memory_mib": 8192, "disk_gib": 50 },
+        { "cpus": 8, "memory_mib": 16384, "disk_gib": 100 },
+        { "cpus": 16, "memory_mib": 49152, "disk_gib": 200 }
+      ],
+      "legacy_names": { "standard": 4, "large": 8, "xlarge": 16 }
     }
   },
   "error_code": "vm_size_invalid",
-  "message": "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
+  "message": "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 cores get all the VM memory of the device."
 }

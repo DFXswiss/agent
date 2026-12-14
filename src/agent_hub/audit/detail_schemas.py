@@ -328,7 +328,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
             "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
-            "cpus": [{"type": "integer", "minimum": 1, "maximum": 12}],
+            "cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
         },
         "required": ["stage", "event", "basis", "reason", "result", "duration_ms", "workvm_id"],
     },
@@ -531,7 +531,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "device.vm_class": {
         "properties": {
             "vm_class": [{"type": "string", "enum": ["M6", "M5"]}],
-            "previous": [{"type": "string", "enum": ["M6", "M5"]}],
+            "previous": [{"type": "string", "enum": ["M6", "M5"]}, {"type": "null"}],
         },
         "required": ["vm_class", "previous"],
     },
@@ -4160,7 +4160,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
             "vm_per_task": [{"type": "boolean"}],
-            "session_vm_cpus": [{"type": "integer", "minimum": 1, "maximum": 12}],
+            "session_vm_cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
         },
         "required": ["device_id", "vm_id"],
     },

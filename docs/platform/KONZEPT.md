@@ -3786,8 +3786,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: der Katalog `contracts/vm/packages.json`, die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen,
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /v1/public/vm-offers` mit den angebotenen Grössen, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
+  Die Klasse eines Geräts folgt seinem Chip (oder der Wahl eines Plattform-Operators); ein Gerät mit einem Chip, den keine Klasse nennt, bekommt keine neue VM.
   Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB und der 25 GiB der Klasse M5 (Punkt 11 d und e),
-  die Beschränkung der Geräte der Klasse M5 auf den Workspace des Betreibers (Punkt 11, eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  die 12-Kern-VM der Klasse M6 bekommt noch nicht allen RAM des Geräts und belegt es noch nicht allein (der Runner gibt ihr 24 GiB; Punkt 12, ADR-1085 „What stays open“),
+  das Entfernen der Zuweisungen anderer Organisationen an die Geräte der Klasse M5, die der Scheduler dort nicht mehr bedient (eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-85"></a>
 
@@ -4288,12 +4290,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
-  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16), jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
+  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16), jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt noch die früheren Grössennamen, die der Runner nach der Klasse seines Geräts liest (Pull Request #1173 stellt sie auf `cpus` um).
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).
-    Die beiden Mac Studio der Klasse M5 bedienen heute auch andere Organisationen, obwohl die Klasse M5 nur dem Workspace des Betreibers gehört (E-84 Punkt 11).
+    Die 12-Kern-VM der Klasse M6 bekommt 24 GiB statt allen RAM des Geräts und belegt es nicht allein (E-84 Punkt 12).
+    Die beiden Mac Studio der Klasse M5 sind auch anderen Organisationen zugewiesen; seit dieser Änderung bedient der Scheduler dort nur noch die Workgroups der Organisation, der sie gehören (E-84 Punkt 11).
     Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 und die 25 GiB Festplatte der kleinen Grössen werden noch geprüft
-  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers; Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber
+  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers; 12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt

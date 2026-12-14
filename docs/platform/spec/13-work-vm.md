@@ -63,13 +63,13 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 > What follows
 > is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
-- Sizes (rule E-84, ADR-1085, `agent_runner.vm_size`, the catalogue `contracts/vm/packages.json`): a VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 <= N <= 12, so exactly 12 sizes, 1 CPU / 2048 MiB / 15 GiB up to 12 CPU / 24576 MiB / 180 GiB.
-  The number of cores N is the only size input; RAM is `2048 * N` MiB and the disk `15 * N` GiB, never chosen on its own.
-  These are the figures of the device class `M6`, sold to every organization; a device of the class `M5` (an operator's own workspace device, never sold and never charged) gives every VM the RAM and disk per core of its class for the same N - for the time being the ratio of `M6` (`interim` in the `classes` of the catalogue, owner decision of 2026-12-14).
-  The class is the device's, as the hub names it (05-runner.md §1.3, `VM_POOL_CPUS`); a request names only cores, and a declaration (§2.1) keeps the package's figures on every device.
+- Sizes (rule E-84, ADR-1085, `agent_runner.vm_size`, the catalogue `contracts/vm/packages.json`): a VM has N CPU cores, N a size of the table of its device's class; RAM and disk follow from that row and are never chosen on their own.
+  Class `M6`, sold to every organization: 1/2048 MiB/15 GiB, 2/4096/30, 4/8192/60, 8/16384/120 and 12 cores with all the VM memory of the device and 180 GiB (the runner gives the 12-core VM 24576 MiB today, ADR-1085 "What stays open").
+  Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/25, 2/4096/25, 4/8192/50, 8/16384/100 and 16/49152/200.
+  The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
-  Every invalid or missing size is `vm_size_invalid`, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing`, `cores out of range: <v>`, `RAM <v> is not twice the cores`, `size names are gone: <name>`).
-  More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-12, default 8) is `limit_exceeded`.
+  Every invalid or missing size is `vm_size_invalid`, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing`, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`).
+  More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
   The cores a job needs may come from the script itself (§2.1, ADR-390): `workvm.request` gives the larger of `cpus` and what the declaration of `command` needs; neither is `vm_size_invalid`, there is no default size.
   An existing VM of the scope that is smaller is replaced (`workvm.state` `deleted`, reason `resized`), unless a call
   or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
@@ -215,8 +215,9 @@ A file that exists only in the VM has no declaration.
 > no longer reads the script or the command.
 > Until then this section describes today's state.
 
-**Format of the size** – `cpus` (1-12) is required; `memory` is optional and, when given, exactly twice the cores in GiB (`memory=16GiB` with `cpus=8`); `disk` is optional and, when given, exactly 15 GiB per core (`disk=120GiB` with `cpus=8`).
-Cores outside 1-12, a declaration without `cpus`, a RAM that is not twice the cores and a disk that is not 15 GiB per core are `vm_size_invalid` of the operations naming the file and line; every other format error, and every refused size of a tool call (whose closed error list has no `vm_size_invalid`), is `params_invalid` with the same sentence.
+**Format of the size** – `cpus` (a size of a class's table) is required; `memory` is optional and, when given, exactly the RAM of that size (`memory=16GiB` with `cpus=8`); `disk` is optional and, when given, exactly the disk of that size (`disk=120GiB` with `cpus=8` on M6, `disk=100GiB` on M5).
+The file is read before the device's class is applied, so the format accepts the RAM and disk of any class that offers the size, and the choice (below) checks them against the device's class.
+Cores of no table, a declaration without `cpus`, and a RAM or disk that does not follow from the cores are `vm_size_invalid` of the operations naming the file and line; every other format error, and every refused size of a tool call (whose closed error list has no `vm_size_invalid`), is `params_invalid` with the same sentence.
 
 **Choice** – the larger of the declared cores and the cores the request or the call names (`cpus`), recorded `declared` when the declaration chose them (also when both name the same) and `requested` when the request's cores did; `not_declared` is history only.
 Neither is `vm_size_invalid` when a VM must start: there is no default size.

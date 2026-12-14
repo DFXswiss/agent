@@ -181,7 +181,8 @@ from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
 
 SIZES: Mapping[int, tuple[int, int, int]] = vm_size.CATALOGUE
-"""The 12 sizes of a work VM: cores -> `(cores, memory_mib, disk_gib)` (`agent_runner.vm_size`)."""
+"""The sizes of a work VM in the class sold: cores -> `(cores, memory_mib, disk_gib)` (`agent_runner.vm_size`; a
+device sizes by its own class, `Settings.sizes`)."""
 READY_TIMEOUT = 60.0
 POOL_CPUS = 4
 """The cores of a work VM pool entry (spec 11 section 7); a request of other cores is cloned on demand."""
@@ -189,7 +190,7 @@ LOGIN_CPUS = 4
 """The cores of a login VM (`obtain_login`)."""
 TOOL_SIZE_ERROR = "params_invalid"
 """The tool error of a call whose size is refused (no `cpus` and no declaration for a VM it must obtain, invalid
-cores, a size name, RAM that is not twice the cores): the closed code list of `mcp/objects.json#/$defs/tool_error`
+cores, a size name, RAM or disk that does not follow from the cores): the closed code list of `mcp/objects.json#/$defs/tool_error`
 has no `vm_size_invalid`, so the call answers `params_invalid` with the fixed sentence and the reason of `vm_size`
 (the guest refuses an out-of-range `cpus` itself, journal record `platform.refused` `vm_size_invalid`)."""
 POOL_HEALTH_TIMEOUT = 5.0
@@ -1283,6 +1284,9 @@ class WorkVms:
             return resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
         except resources.TooLarge as error:
             raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
+        except vm_size.VmSizeInvalid as error:
+            # a size, RAM or disk that is not one of the table of the device's class (ADR-1085 D15)
+            raise OperationFailed(error.code, message=error.message) from None
 
     def _ran(self, need: Need | None, vm: WorkVm, previous: int | None, command: Any = True) -> Choice | None:
         """What a job (or a request with a `command`; None without one) records: the declaration, the cores of the VM
@@ -1352,12 +1356,12 @@ class WorkVms:
             raise OperationFailed("credit_exhausted", message=NO_CREDIT)
 
     async def check_new(self, session: LocalSession, *, cpus: int, wait: bool = True) -> str:
-        """The formal checks of a new VM (credit, its cores - 1 to 12, `vm_size_invalid`, and at most the device's
-        `WORKVM_MAX_CPUS`, `limit_exceeded` -, availability); returns the ready image. There is no number of VMs per
-        task, organization or owner: the free resources decide (`_fits`, ADR-075 addendum 2). `wait`: see
-        `_ready_image` (False inside a tool call)."""
+        """The formal checks of a new VM (credit, its cores - a size of the table of the device's class,
+        `vm_size_invalid`, and at most the device's `WORKVM_MAX_CPUS`, `limit_exceeded` -, availability); returns the
+        ready image. There is no number of VMs per task, organization or owner: the free resources decide (`_fits`,
+        ADR-075 addendum 2). `wait`: see `_ready_image` (False inside a tool call)."""
         self._check_credit(session)
-        _cores(cpus)
+        _cores(cpus, self.deps.settings.vm_class)
         if cpus > self.deps.settings.max_cpus:
             raise OperationFailed("limit_exceeded", message=SIZE_LIMIT)
         return await self._ready_image(wait=wait)
@@ -1506,7 +1510,7 @@ class WorkVms:
                 triggered_by=triggered_by,
             )
 
-        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus)]
+        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
@@ -1931,7 +1935,7 @@ class WorkVms:
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
         """Whether a new VM of `cpus` cores would start now as `kind` (a ready image and boundary, a free slot, the
         device's admission, the disk quota) - a look, no reservation; the CI controller acquires a job only then."""
-        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus)]
+        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
         if await self.available() is None:
             return False
         async with self.slot_lock:
@@ -2002,7 +2006,7 @@ class WorkVms:
     ) -> WorkVm:
         """The row of a new VM of `cpus` cores: RAM and disk follow (`vm_size`); it names no size name (migration
         `20261214120000_vm_size_cores`)."""
-        cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus)]
+        cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
         now = self.deps.now()
         return WorkVm(
             id=workvm_id or new_workvm_id(),
@@ -2235,7 +2239,7 @@ class WorkVms:
         settings = self.deps.settings
         if settings.disk_quota_gib == 0:
             return True
-        if vm_size.sold(settings.vm_class):
+        if not vm_size.overcommit(settings.vm_class):
             used, need = await records.disk_in_use(self.deps.db, settings.sizes[POOL_CPUS][2]), disk_gib
         else:
             used, need = await records.former_disk_in_use(self.deps.db), count * vm_size.former_disk_gib(cpus)
@@ -3825,7 +3829,10 @@ class WorkVms:
         try:
             return need, self.size_for(need, requested)
         except OperationFailed as failed:
-            raise CallFailed("params_invalid", str(failed.message)) from None
+            # a size the device's class does not offer is the size error of the tools, anything else (a size above
+            # `WORKVM_MAX_CPUS`) `params_invalid`
+            code = TOOL_SIZE_ERROR if failed.code == vm_size.CODE else "params_invalid"
+            raise CallFailed(code, str(failed.message)) from None
 
     async def _public_a38(self, session: LocalSession, command: str, cwd: str) -> None:
         """An A38 local CI report of a public repository is refused before any VM is used (`public_ci`, ADR-552), and
@@ -4856,9 +4863,10 @@ def _guest_text(code: str) -> str:
     return texts.get(code, "The workspace could not be accessed. Try again.")
 
 
-def sizes_fit(max_cpus: int) -> list[int]:
-    """The cores a work VM of the device may have (for the harness context): 1 to `WORKVM_MAX_CPUS`."""
-    return [cpus for cpus in SIZES if cpus <= max_cpus]
+def sizes_fit(max_cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> list[int]:
+    """The cores a work VM of the device may have (for the harness context): the sizes of its class up to
+    `WORKVM_MAX_CPUS`."""
+    return [cpus for cpus in vm_size.offered(vm_class) if cpus <= max_cpus]
 
 
 def requested_cpus(params: Mapping[str, Any]) -> int | None:
@@ -4870,9 +4878,10 @@ def requested_cpus(params: Mapping[str, Any]) -> int | None:
         raise OperationFailed(error.code, message=error.message) from None
 
 
-def _cores(cpus: int) -> int:
-    """`cpus` checked as the cores of a new VM (1 to 12); `OperationFailed` `vm_size_invalid` otherwise."""
+def _cores(cpus: int, vm_class: str | None = None) -> int:
+    """`cpus` checked as the cores of a new VM, a size of the table of the device's class (any class for None);
+    `OperationFailed` `vm_size_invalid` otherwise."""
     try:
-        return vm_size.cpus(cpus)
+        return vm_size.cpus(cpus, vm_class)
     except vm_size.VmSizeInvalid as error:
         raise OperationFailed(error.code, message=error.message) from None

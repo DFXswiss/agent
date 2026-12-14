@@ -1,7 +1,7 @@
-"""The one catalogue of the VM packages `contracts/vm/packages.json` (rule E-84, ADR-1085 D2, D3, D14; the device
-classes of the owner decision of 2026-12-14): the bounds 1 to 12, per class the RAM and disk per core and whether it
-is sold, the code and sentence of `vm_size_invalid`; the same as the hub's copy (`agent_hub.vm_size`), as the contract
-types `vm_cpus` and `vm_class` and as the closed error lists."""
+"""The one catalogue of the VM sizes `contracts/vm/packages.json` (rule E-84, ADR-1085 D2, D3, D14, D15, D16): one
+size table per device class with whether it is sold and handed out several times over, its chips and the former size
+names of its CI files, the code and sentence of `vm_size_invalid`; the same as the hub's copy (`agent_hub.vm_size`), as
+the contract types `vm_cpus` and `vm_class` and as the closed error lists."""
 
 from __future__ import annotations
 
@@ -11,54 +11,76 @@ from agent_hub import vm_size
 from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
 CATALOGUE = CONTRACTS / "vm" / "packages.json"
-KEYS = {"description", "sizes", "classes", "error_code", "message"}
+KEYS = {"description", "classes", "error_code", "message"}
+CLASS_KEYS = {"sold", "overcommit", "chips", "sizes", "legacy_names"}
 
 
-def test_the_catalogue_names_the_offered_sizes_and_the_two_classes() -> None:
+def test_the_catalogue_names_the_size_table_of_each_class() -> None:
     document = load_json(CATALOGUE)
     assert set(document) == KEYS
     assert "$schema" not in document  # a data file, no schema (test_ctr02.test_data_files_are_not_schemas)
-    # owner decision of 2026-12-14: only the sizes that make sense, one list the owner changes in one place
-    assert document["sizes"] == [1, 2, 4, 8, 12]
-    assert document["classes"] == {
-        # owner decision of 2026-12-14: whoever buys 12 cores of M6 gets all the VM memory of the device
-        "M6": {
-            "memory_mib_per_core": 2048,
-            "disk_gib_per_core": 15,
-            "sold": True,
-            "interim": False,
-            "top_size_memory": "device_budget",
-        },
-        # owner decision of 2026-12-14: the interim ratio of M5 is that of M6, also for 12 cores
-        "M5": {
-            "memory_mib_per_core": 2048,
-            "disk_gib_per_core": 15,
-            "sold": False,
-            "interim": True,
-            "top_size_memory": "per_core",
-        },
+    assert all(set(item) == CLASS_KEYS for item in document["classes"].values())
+    # owner decisions of 2026-12-14: M6 is sold and never handed out more than once; 12 cores get all the VM memory
+    assert document["classes"]["M6"] == {
+        "sold": True,
+        "overcommit": False,
+        "chips": ["M6"],
+        "sizes": [
+            {"cpus": 1, "memory_mib": 2048, "disk_gib": 15},
+            {"cpus": 2, "memory_mib": 4096, "disk_gib": 30},
+            {"cpus": 4, "memory_mib": 8192, "disk_gib": 60},
+            {"cpus": 8, "memory_mib": 16384, "disk_gib": 120},
+            {"cpus": 12, "memory_mib": "device_budget", "disk_gib": 180},
+        ],
+        "legacy_names": {"standard": 4, "large": 8, "xlarge": 12},
     }
-    # only M6 is sold; the fixed sentence names the five sizes with the RAM of M6 (all the device's VM memory at 12)
+    # the operator's own devices: never charged, handed out several times over as before the packages
+    assert document["classes"]["M5"] == {
+        "sold": False,
+        "overcommit": True,
+        "chips": ["M5"],
+        "sizes": [
+            {"cpus": 1, "memory_mib": 2048, "disk_gib": 25},
+            {"cpus": 2, "memory_mib": 4096, "disk_gib": 25},
+            {"cpus": 4, "memory_mib": 8192, "disk_gib": 50},
+            {"cpus": 8, "memory_mib": 16384, "disk_gib": 100},
+            {"cpus": 16, "memory_mib": 49152, "disk_gib": 200},
+        ],
+        "legacy_names": {"standard": 4, "large": 8, "xlarge": 16},
+    }
+    # only M6 is sold; the fixed sentence names the five sizes of M6 (all the device's VM memory at 12)
     assert [name for name, item in document["classes"].items() if item["sold"]] == [vm_size.SOLD]
     assert "1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 cores get all the VM memory of the device." in document["message"]
-    assert "3/6" not in document["message"]
+    # a chip belongs to one class at most, and a former name maps to a size of its class
+    chips = [chip for item in document["classes"].values() for chip in item["chips"]]
+    assert len(chips) == len(set(chips))
+    for item in document["classes"].values():
+        assert set(item["legacy_names"].values()) <= {size["cpus"] for size in item["sizes"]}
 
 
 def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
     document = load_json(CATALOGUE)
-    assert tuple(document["sizes"]) == vm_size.SIZES
     found = {
         name: (
-            item["memory_mib_per_core"],
-            item["disk_gib_per_core"],
             item["sold"],
-            item["interim"],
-            item["top_size_memory"],
+            item["overcommit"],
+            tuple(item["chips"]),
+            tuple(
+                (size["cpus"], None if size["memory_mib"] == vm_size.DEVICE_BUDGET else size["memory_mib"], size["disk_gib"])
+                for size in item["sizes"]
+            ),
+            item["legacy_names"],
         )
         for name, item in document["classes"].items()
     }
     kept = {
-        name: (item.memory_mib_per_core, item.disk_gib_per_core, item.sold, item.interim, item.top_size_memory)
+        name: (
+            item.sold,
+            item.overcommit,
+            item.chips,
+            tuple((size.cpus, size.memory_mib, size.disk_gib) for size in item.sizes),
+            dict(item.legacy_names),
+        )
         for name, item in vm_size.CLASSES.items()
     }
     assert found == kept
@@ -66,28 +88,21 @@ def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
     assert document["error_code"] == "vm_size_invalid"
 
 
-@pytest.mark.parametrize(
-    ("vm_class", "cpus", "memory", "disk"),
-    [
-        ("M6", 1, 2048, 15),
-        ("M6", 4, 8192, 60),
-        ("M6", 12, 24576, 180),
-        ("M5", 1, 2048, 15),
-        ("M5", 4, 8192, 60),
-        ("M5", 12, 24576, 180),
-    ],
-)
-def test_ram_and_disk_follow_the_cores_per_class(vm_class: str, cpus: int, memory: int, disk: int) -> None:
-    item = load_json(CATALOGUE)["classes"][vm_class]
-    assert (item["memory_mib_per_core"] * cpus, item["disk_gib_per_core"] * cpus) == (memory, disk)
-    assert (vm_size.memory_mib(cpus, vm_class), vm_size.disk_gib(cpus, vm_class)) == (memory, disk)
-    assert (cpus, memory, disk) in vm_size.catalogue(vm_class)
+@pytest.mark.parametrize("vm_class", ["M6", "M5"])
+def test_ram_and_disk_follow_the_table_per_class(vm_class: str) -> None:
+    for size in load_json(CATALOGUE)["classes"][vm_class]["sizes"]:
+        memory = size["memory_mib"] if isinstance(size["memory_mib"], int) else 2048 * size["cpus"]
+        assert (vm_size.memory_mib(size["cpus"], vm_class), vm_size.disk_gib(size["cpus"], vm_class)) == (
+            memory,
+            size["disk_gib"],
+        )
 
 
 def test_the_contracts_take_exactly_the_catalogue(contracts: Contracts) -> None:
     document = load_json(CATALOGUE)
     common = contracts.schemas["common.json"]["$defs"]
-    assert common["vm_cpus"]["enum"] == document["sizes"]
+    every = sorted({size["cpus"] for item in document["classes"].values() for size in item["sizes"]})
+    assert common["vm_cpus"]["enum"] == every
     assert common["vm_class"]["enum"] == list(document["classes"])
     codes = {row["code"] for row in load_json(CONTRACTS / "enums" / "error-codes.json")["codes"]}
     assert document["error_code"] in codes

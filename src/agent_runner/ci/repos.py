@@ -143,9 +143,10 @@ CpusInvalid = vm_size.VmSizeInvalid
 reason) and `reason`; the CI words neither the sentence nor the sizes itself."""
 
 
-def cpus_of(value: object) -> int:
-    """`value` as the cores of a CI VM (D1): one of the sizes of `vm_size`; else `CpusInvalid`."""
-    return vm_size.cpus(value)
+def cpus_of(value: object, vm_class: str | None = None) -> int:
+    """`value` as the cores of a CI VM (D1): a size of the table of the device's class (any class for None); else
+    `CpusInvalid`."""
+    return vm_size.cpus(value, vm_class)
 
 
 def names_gone(name: object) -> CpusInvalid:
@@ -153,12 +154,12 @@ def names_gone(name: object) -> CpusInvalid:
     return CpusInvalid(vm_size.name_gone(name))
 
 
-def old_cpus(name: object) -> int | None:
-    """The cores of an old size name of a device file (D4, `vm_size.from_old_name`), None for any other value."""
+def old_cpus(name: object, vm_class: str = vm_size.DEFAULT_CLASS) -> int | None:
+    """The cores of an old size name in the device's class (D4, `vm_size.from_old_name`), None for any other value."""
     if not isinstance(name, str):
         return None
     try:
-        return vm_size.from_old_name(name)
+        return vm_size.from_old_name(name, vm_class)
     except CpusInvalid:
         return None
 

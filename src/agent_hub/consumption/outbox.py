@@ -10,7 +10,8 @@ device (an org device is own hardware: it has an equivalent all the same), what 
   the sessions on it, a task's work VM or Mac among the task's sessions; a session's own work VM, a test run's VM or a
   CI VM is borne by its session. So the parts add up to the VM's time and nothing counts twice.
 - `vcpu`, `memory`, `disk`: the share times the VM's capacity the item names (`cpus`, `memory_mib`, `disk_gib`; a
-  part it leaves out follows from the cores and the class of the pushing device, `agent_hub.vm_size.CLASSES`; an item
+  part it leaves out follows from the cores and the size table of the class of the pushing device,
+  `agent_hub.vm_size.CLASSES`; an item
   of an older runner without any capacity counts the capacity of its former work VM size - an unknown one the
   largest - or, for a workgroup VM, the former device default `SESSION_CAPACITY`);
 - `mac`: the share of a dedicated Mac (`vm_kind` `mac`), priced per hour.
@@ -75,10 +76,13 @@ def capacity(body: RuntimeBody, vm_class: str = vm_size.SOLD) -> dict[str, int]:
     return {"vcpu": cpus, "memory": memory, "disk": disk}
 
 
-def device_class(item: ItemContext) -> str:
-    """The class of the pushing device (`hub.device.vm_class`; its row exists: the signature gate admitted it)."""
-    query = "SELECT vm_class FROM hub.device WHERE id = %s"
-    return str(cast(tuple[str], item.connection.execute(query, (item.device,)).fetchone())[0])
+def device_class(item: ItemContext, body: RuntimeBody) -> str:
+    """The class of the pushing device (`agent_hub.vm_size.class_sql`; its row exists: the signature gate admitted it).
+    A device of a chip no class names gets no new VM, but a VM it still runs is computed all the same: with the class
+    its runner reports, else the class sold - the market prices are the same in every class."""
+    query = f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s"
+    found = cast(tuple[str | None], item.connection.execute(query, (item.device,)).fetchone())[0]
+    return found or body.vm_class or vm_size.SOLD
 
 
 def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
@@ -86,7 +90,7 @@ def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
     the interval in `hub.cost_hour` (ADR-1010 section 4, `agent_hub.costs.record.reserved`): each quantity over the
     part of `[from, to)` its price was in force."""
     start, end = parse_time(body.from_), parse_time(body.to)
-    vm_class = device_class(item)
+    vm_class = device_class(item, body)
     rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
     for resource, amount in capacity(body, vm_class).items():
         periods = prices.in_force(item.connection, resource, start, end)

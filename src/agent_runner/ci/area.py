@@ -21,10 +21,12 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
-  from `agent_runner.vm_size`, which reads the package catalogue `contracts/vm/packages.json`; a value outside them is
-  refused `vm_size_invalid`. The controller of an earlier version names `size` instead: its old names are read as
-  cores (`vm_size.from_old_name`), so a device keeps running while its controller is not updated yet; any other `size`
-  is refused `vm_size_invalid` (`cpus_in`).
+  from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
+  device's class; a value outside it is refused `vm_size_invalid`. The controller of an earlier version, and the
+  controller for a check of `.agent/ci.json` that still names a former size during the transition (ADR-1085 D10),
+  names `size` instead: its old names are read as cores by the `legacy_names` of the device's class
+  (`vm_size.from_old_name`: xlarge is 12 cores on M6, 16 on M5), so a device keeps running; any other `size` is refused
+  `vm_size_invalid` (`cpus_in`).
 
 - **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
   handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
@@ -269,18 +271,19 @@ def bearer(owner: Owner, at: datetime) -> LocalSession:
     )
 
 
-def cpus_in(value: Mapping[str, Any]) -> int:
-    """The cores a body names (module docstring, **cpus**): `cpus`, else the `size` of an earlier version read as cores;
-    `vm_size_invalid` otherwise (also for a body with neither, and for one with both: which one counts would be a
-    guess)."""
+def cpus_in(value: Mapping[str, Any], vm_class: str | None = None) -> int:
+    """The cores a body names (module docstring, **cpus**): `cpus`, a size of the table of the device's class (any
+    class for None), else a former `size` name read by the class's `legacy_names` (an earlier controller, or a check of
+    `.agent/ci.json` that still names one during the transition); `vm_size_invalid` otherwise (also for a body with
+    neither, and for one with both: which one counts would be a guess)."""
     if "cpus" in value and "size" in value:
         raise LinkRefused(SIZE_CODE)
     if "cpus" in value:
         try:
-            return cpus_of(value["cpus"])
+            return cpus_of(value["cpus"], vm_class)
         except CpusInvalid:
             raise LinkRefused(SIZE_CODE) from None
-    cpus = old_cpus(value.get("size"))
+    cpus = old_cpus(value.get("size"), vm_class or vm_size.DEFAULT_CLASS)
     if cpus is None:
         raise LinkRefused(SIZE_CODE)
     return cpus
@@ -289,7 +292,13 @@ def cpus_in(value: Mapping[str, Any]) -> int:
 def memory_mib(cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> int:
     """The RAM in MiB of a CI VM of `cpus` cores on a device of the class, as the catalogue of `vm_size` gives it (the
     area asks with the class of its device, `WorkVms.deps.settings.vm_class`)."""
-    return vm_size.catalogue(vm_class)[cpus][1]
+    return vm_size.memory_mib(cpus, vm_class)
+
+
+def class_of(workvms: object) -> str | None:
+    """The class of the device (`WorkVms.deps.settings.vm_class`), None without one (a test double)."""
+    found = getattr(getattr(getattr(workvms, "deps", None), "settings", None), "vm_class", None)
+    return found if isinstance(found, str) and found in vm_size.CLASSES else None
 
 
 @dataclass(frozen=True)
@@ -303,11 +312,11 @@ class Spec:
     timeout_seconds: int
 
 
-def spec_of(value: object) -> Spec:
+def spec_of(value: object, vm_class: str | None = None) -> Spec:
     if not isinstance(value, dict):
         raise LinkRefused("request_invalid")
     name, command, cwd, timeout = (value.get(key) for key in ("name", "command", "cwd", "timeout_seconds"))
-    cpus = cpus_in(value)
+    cpus = cpus_in(value, vm_class)
     if (
         not isinstance(name, str)
         or NAME.fullmatch(name) is None
@@ -573,7 +582,7 @@ class Area:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        cpus = cpus_in(body)
+        cpus = cpus_in(body, class_of(self.workvms))
         return {"fits": await self.workvms.can_start(cpus, kind=CI)}
 
     async def app(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -617,7 +626,8 @@ class Area:
         return found
 
     async def check(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        owner, spec, archive = owner_of(body.get("owner")), spec_of(body.get("check")), body.get("archive")
+        owner, archive = owner_of(body.get("owner")), body.get("archive")
+        spec = spec_of(body.get("check"), class_of(self.workvms))
         head = body.get("head")
         head_env(head)  # refused before anything else; a head it takes is a dict with every key of `HEAD_KEYS`
         facts = {name: head[name] for name in HEAD_KEYS} if isinstance(head, dict) else None
@@ -658,7 +668,7 @@ class Area:
         repo, branch, sha, timeout, limit = (
             spec.get(name) for name in ("repo", "branch", "sha", "timeout_seconds", "max_bytes")
         )
-        cpus = cpus_in(spec)
+        cpus = cpus_in(spec, class_of(self.workvms))
         if (
             repo_name(repo) is None
             or not isinstance(branch, str)

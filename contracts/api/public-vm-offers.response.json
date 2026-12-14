@@ -59,7 +59,7 @@
         "type": "object",
         "properties": {
           "cores": {
-            "$ref": "../common.json#/$defs/vm_cpus"
+            "$ref": "../common.json#/$defs/vm_cpus_sold"
           },
           "memory_gib": {
             "anyOf": [
@@ -111,10 +111,10 @@
           "description": "true when packages_per_agent, the next offered size, is larger than requested_packages"
         },
         "packages_per_agent": {
-          "$ref": "../common.json#/$defs/vm_cpus"
+          "$ref": "../common.json#/$defs/vm_cpus_sold"
         },
         "cores": {
-          "$ref": "../common.json#/$defs/vm_cpus"
+          "$ref": "../common.json#/$defs/vm_cpus_sold"
         },
         "memory_gib": {
           "anyOf": [

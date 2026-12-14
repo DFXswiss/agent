@@ -20,30 +20,35 @@ import {
 } from '../../src/core/vmsize';
 import { WEB_DIR } from '../helpers';
 
+interface Size {
+  readonly cpus: number;
+  readonly memory_mib: number | 'device_budget';
+  readonly disk_gib: number;
+}
+
 interface PackageClass {
-  readonly memory_mib_per_core: number;
-  readonly disk_gib_per_core: number;
+  readonly sizes: readonly Size[];
   readonly sold: boolean;
 }
 
 interface Catalogue {
-  readonly sizes: readonly number[];
   readonly classes: Readonly<Record<string, PackageClass>>;
   readonly error_code: string;
   readonly message: string;
 }
 
 const catalogue = JSON.parse(readFileSync(join(WEB_DIR, '../contracts/vm/packages.json'), 'utf8')) as Catalogue;
-// the figures the web shows and checks are those of the class sold to every organization (`sold` true)
+// the sizes and figures the web shows and checks are the table of the class sold to every organization (`sold` true)
 const sold = Object.values(catalogue.classes).filter((found) => found.sold);
 if (sold.length !== 1) throw new Error('the catalogue names not exactly one class sold');
-const LOW = Math.min(...catalogue.sizes);
-const HIGH = Math.max(...catalogue.sizes);
-const MIB = sold[0]!.memory_mib_per_core;
+const table = sold[0]!.sizes;
+const SIZES = table.map((size) => size.cpus);
+const LOW = Math.min(...SIZES);
+const HIGH = Math.max(...SIZES);
+const MIB = (table[0]!.memory_mib as number) / table[0]!.cpus;
 const GIB = MIB / 1024;
-const DISK = sold[0]!.disk_gib_per_core;
+const DISK = table[0]!.disk_gib / table[0]!.cpus;
 const SENTENCE = catalogue.message;
-const SIZES = [...catalogue.sizes];
 const NOT_OFFERED = Array.from({ length: HIGH - LOW + 1 }, (_, index) => LOW + index).filter(
   (cpus) => !SIZES.includes(cpus),
 );
@@ -54,6 +59,11 @@ describe('VM packages', () => {
     expect(VM_SIZE_INVALID).toBe(catalogue.error_code);
     expect(VM_SIZE_SENTENCE).toBe(SENTENCE);
     expect(VM_CPUS).toEqual(SIZES);
+    // every row of the table: its disk, and its RAM unless it gets all the VM memory of the device
+    for (const size of table) {
+      expect(diskGib(size.cpus)).toBe(size.disk_gib);
+      if (size.memory_mib !== 'device_budget') expect(memoryMib(size.cpus)).toBe(size.memory_mib);
+    }
   });
 
   it("takes 12 cores and refuses 3 (the owner's list of sizes)", () => {
@@ -85,7 +95,7 @@ describe('VM packages', () => {
     [HIGH, DISK * LOW],
   ])('refuses %i cores with %j GiB disk', (cpus, disk) => {
     const found = checkVmSize(cpus, undefined, disk);
-    const reason = `disk ${disk} is not ${DISK} GiB per core`;
+    const reason = `disk ${disk} does not follow from the cores`;
     expect(found).toEqual({ ok: false, code: catalogue.error_code, reason, message: `${SENTENCE} ${reason}` });
   });
 
@@ -118,7 +128,7 @@ describe('VM packages', () => {
     [HIGH, LOW],
   ])('refuses %i cores with %j GiB RAM', (cpus, memory) => {
     const found = checkVmSize(cpus, memory);
-    expect(!found.ok && found.reason).toBe(`RAM ${memory} is not twice the cores`);
+    expect(!found.ok && found.reason).toBe(`RAM ${memory} does not follow from the cores`);
   });
 
   it('reads the cores of a record, of an old size name as history', () => {

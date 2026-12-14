@@ -16,7 +16,7 @@
     "default": { "input": 8.0, "output": 40.0, "cache_read": 0.2, "cache_write": 10.0 }
   },
   "runtime": {
-    "per_package_hour": 0.072,
+    "per_package_hour": { "M6": 0.072 },
     "mac_packages": 12,
     "mac_minimum_hours": 24
   },

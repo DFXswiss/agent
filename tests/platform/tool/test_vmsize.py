@@ -17,15 +17,15 @@ from agent_platform.errors import CODES, PlatformError
 CATALOGUE: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[3] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
-LOW, HIGH = min(CATALOGUE["sizes"]), max(CATALOGUE["sizes"])
-SIZES = tuple(int(cpus) for cpus in CATALOGUE["sizes"])
+# the sizes and figures the tool shows and checks are the table of the class sold to every organization (`sold` true)
+[SOLD] = [found for found in CATALOGUE["classes"].values() if found["sold"]]
+SIZES = tuple(int(size["cpus"]) for size in SOLD["sizes"])
+LOW, HIGH = min(SIZES), max(SIZES)
 NOT_OFFERED = tuple(cpus for cpus in range(LOW, HIGH + 1) if cpus not in SIZES)
 """The cores within the bounds that are no size on offer (owner decision of 2026-12-14: 3 among them)."""
-# the figures the tool shows and checks are those of the class sold to every organization (`sold` true)
-[SOLD] = [found for found in CATALOGUE["classes"].values() if found["sold"]]
-MIB = int(SOLD["memory_mib_per_core"])
+MIB = int(SOLD["sizes"][0]["memory_mib"]) // int(SOLD["sizes"][0]["cpus"])
 GIB = MIB // 1024
-DISK = int(SOLD["disk_gib_per_core"])
+DISK = int(SOLD["sizes"][0]["disk_gib"]) // int(SOLD["sizes"][0]["cpus"])
 SENTENCE = str(CATALOGUE["message"])
 
 
@@ -42,6 +42,13 @@ def refusal(value: object, memory: object = None) -> dict[str, object]:
 
 def test_the_tool_is_the_catalogue() -> None:
     assert (vmsize.MIN_CPUS, vmsize.MAX_CPUS) == (LOW, HIGH)
+    every = [size["cpus"] for found in CATALOGUE["classes"].values() for size in found["sizes"]]
+    assert vmsize.MAX_STORED_CPUS == max(every)
+    # every row of the table of the class sold: 2 GiB RAM and 15 GiB disk per core, the largest size's RAM is the
+    # device's VM budget (at least 2 GiB per core)
+    for size in SOLD["sizes"]:
+        assert size["disk_gib"] == vmsize.disk_gib(size["cpus"])
+        assert size["memory_mib"] in (vmsize.memory_mib(size["cpus"]), "device_budget")
     expected = (MIB, DISK, CATALOGUE["error_code"])
     assert expected == (vmsize.MIB_PER_CPU, vmsize.DISK_GIB_PER_CPU, vmsize.CODE)
     assert vmsize.SENTENCE == SENTENCE
@@ -81,7 +88,7 @@ def test_every_size_of_the_catalogue(cpus: int) -> None:
 def test_a_disk_that_is_not_the_disk_per_core(cpus: int, disk: object) -> None:
     with pytest.raises(PlatformError) as caught:
         vmsize.disk_of(cpus, disk)
-    reason = f"disk {disk} is not {DISK} GiB per core"
+    reason = f"disk {disk} does not follow from the cores"
     assert caught.value.fields == {"reason": reason, "message": f"{SENTENCE} {reason}"}
 
 
@@ -110,8 +117,8 @@ def test_a_refused_size(value: object, reason: str) -> None:
 @pytest.mark.parametrize(
     ("cpus", "memory"), [(LOW, GIB * LOW + 1), (HIGH, f"{GIB * HIGH - 1}GiB"), (HIGH, LOW), (LOW, "x")]
 )
-def test_a_ram_that_is_not_twice_the_cores(cpus: int, memory: object) -> None:
-    assert refusal(cpus, memory)["reason"] == f"RAM {memory} is not twice the cores"
+def test_a_ram_that_does_not_follow_from_the_cores(cpus: int, memory: object) -> None:
+    assert refusal(cpus, memory)["reason"] == f"RAM {memory} does not follow from the cores"
 
 
 def test_records_name_their_cores_or_their_old_size() -> None:

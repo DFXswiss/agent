@@ -281,7 +281,16 @@ from agent_runner.ci.area import (
 )
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
-from agent_runner.ci.definition import NAME, PATH, Check, DefinitionError, parse, stamped, version_of
+from agent_runner.ci.definition import (
+    NAME,
+    PATH,
+    Check,
+    DefinitionError,
+    deprecated,
+    parse,
+    stamped,
+    version_of,
+)
 from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
@@ -1177,7 +1186,6 @@ class Controller:
     schedule_known: bool = False
     """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
     (no device state since its start) or is away: the retry decision of an `error` end then waits (`Run.awaiting`)."""
-
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
             self.metrics.started_at = self.clock()
@@ -2075,6 +2083,9 @@ class Controller:
             return
         try:
             checks = parse(raw)
+            for notice in deprecated(checks):
+                # ADR-1085 D10: a former size name is read during the transition, visibly
+                self.log(f"ci.definition_deprecated number={pull.number} notice={notice}")
         except DefinitionError as error:
             self.metrics.invalid += 1
             head.extra.append((DEFINITION_CONTEXT, "error", stamped(head.version, str(error))))
@@ -2350,9 +2361,11 @@ class Controller:
         """Start the check when a VM of its cores fits; False when it waits for room (`advance` then starts no check of
         a later head in this tick)."""
         cpus = run.check.cpus
+        # a former size name goes to the runner as it is: it reads it by its device's class (ADR-1085 D10)
+        size: dict[str, Any] = {"cpus": cpus} if run.check.size is None else {"size": run.check.size}
         if cpus not in fits:
             try:
-                fits[cpus] = (await self.link.call("capacity", cpus=cpus)).get("fits") is True
+                fits[cpus] = (await self.link.call("capacity", **size)).get("fits") is True
             except (LinkDown, LinkRefused):
                 fits[cpus] = False
         if not fits[cpus]:
@@ -2374,7 +2387,7 @@ class Controller:
                     "name": check.name,
                     "command": check.command,
                     "cwd": check.cwd,
-                    "cpus": check.cpus,
+                    **size,
                     "timeout_seconds": check.timeout_seconds,
                 },
             )

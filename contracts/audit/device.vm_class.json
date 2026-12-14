@@ -9,7 +9,15 @@
       "$ref": "../common.json#/$defs/vm_class"
     },
     "previous": {
-      "$ref": "../common.json#/$defs/vm_class"
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/vm_class"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the class the device had before: the operator's earlier choice, else the class of its chip; null for a device of a chip no class names"
     }
   },
   "required": [

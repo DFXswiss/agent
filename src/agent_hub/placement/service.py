@@ -21,8 +21,8 @@ longer holds.
   `device.state = active`, named in no central certificate): else `403 placement_forbidden`. A device a central
   certificate names (`hub.central_certificate`, any row; rule E-62, ADR-538 section 1) is no candidate, as for the
   scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM. A device of class M5 is no candidate
-  of a workgroup of another organization than its own (`load.CLASS_ALLOWS`, owner decision of 2026-12-14): `403
-  placement_forbidden`, whoever chooses it. A device a platform operator closed
+  of a workgroup of another organization than its own, nor a device whose class does not offer the workgroup's session
+  VM size or that has no class (`load.CLASS_ALLOWS`, ADR-1085 D15): `403 placement_forbidden`, whoever chooses it. A device a platform operator closed
   for new sessions (`device.placement_paused_at`, ADR-075 addendum 11) cannot be chosen: `409 placement_invalid` with
   the pointer of `device_id`. A chosen VM must be a live VM (`hub.vm`, state not `deleted`) of that workgroup on that
   device: else `409 placement_invalid` with the pointer of `vm_id`.

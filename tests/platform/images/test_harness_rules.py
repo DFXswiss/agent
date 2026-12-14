@@ -612,9 +612,11 @@ def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str)
 
 
 def test_the_vm_sizes_are_those_of_the_catalogue(text: str) -> None:
-    """The sizes the rules name are `sizes` of `contracts/vm/packages.json` (owner decision of 2026-12-14)."""
+    """The sizes the rules name are the size table of the class sold in `contracts/vm/packages.json` (owner decision of
+    2026-12-14)."""
     catalogue = json.loads((REPO_ROOT / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8"))
-    sizes = [str(cpus) for cpus in catalogue["sizes"]]
+    [sold] = [found for found in catalogue["classes"].values() if found["sold"]]
+    sizes = [str(size["cpus"]) for size in sold["sizes"]]
     listed = f"{', '.join(sizes[:-1])} or {sizes[-1]}"
     flat = " ".join(text.split())
     assert flat.count(listed) >= 4, listed

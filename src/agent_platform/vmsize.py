@@ -21,12 +21,16 @@ from typing import Any
 
 from agent_platform.errors import PlatformError
 
-# The package catalogue is `contracts/vm/packages.json` (the single source); these constants are its values (the
-# figures of the class sold, M6), kept equal to it by `tests/platform/tool/test_vmsize.py` (the vector pattern of
-# `contracts/tasks/agent-name.json`), so the installed tool needs no contract file.
+# The catalogue is `contracts/vm/packages.json` (the single source); these constants are the size table of the class
+# sold, M6 - the sizes every organization can order, which the tool offers -, kept equal to it by
+# `tests/platform/tool/test_vmsize.py` (the vector pattern of `contracts/tasks/agent-name.json`), so the installed tool
+# needs no contract file. A size of another class (16 cores of M5, the operator's own devices) is set through the API
+# (`PUT /v1/workgroups/{wg}/placement`), whose hub checks it against the organization's devices.
 CODE = "vm_size_invalid"
 MIN_CPUS = 1
 MAX_CPUS = 12
+MAX_STORED_CPUS = 16
+"""The largest size of any class (16 cores of class M5): the bound of the cores a record of the platform names."""
 SIZES = (1, 2, 4, 8, 12)
 """The sizes on offer in cores (`sizes` of the catalogue, owner decision of 2026-12-14): only these are taken."""
 ALLOWED = SIZES
@@ -88,28 +92,29 @@ def cpus_of(value: object) -> int:
 
 
 def memory_of(cpus: int, memory_gib: object) -> int:
-    """The RAM in MiB of `cpus` cores; a RAM given in GiB (an integer or its text, `16` or `16GiB`) must be exactly
-    twice the cores (`RAM <v> is not twice the cores`)."""
+    """The RAM in MiB of `cpus` cores (12 cores: the least, 2 GiB per core - they get all the VM memory of their
+    device); a RAM given in GiB (an integer or its text, `16` or `16GiB`) must be exactly twice the cores
+    (`RAM <v> does not follow from the cores`)."""
     if memory_gib is None:
         return memory_mib(cpus)
     text = str(memory_gib).strip()
     if text.lower().endswith("gib"):
         text = text[:-3].strip()
     if _integer(text) != GIB_PER_CPU * cpus:
-        raise refused(f"RAM {shown(memory_gib)} is not twice the cores")
+        raise refused(f"RAM {shown(memory_gib)} does not follow from the cores")
     return memory_mib(cpus)
 
 
 def disk_of(cpus: int, disk: object) -> int:
     """The disk in GiB of `cpus` cores; a disk given in GiB (an integer or its text, `30` or `30GiB`) must be exactly
-    `DISK_GIB_PER_CPU` per core (`disk <v> is not 15 GiB per core`)."""
+    `DISK_GIB_PER_CPU` per core in the class sold (`disk <v> does not follow from the cores`)."""
     if disk is None:
         return disk_gib(cpus)
     text = str(disk).strip()
     if text.lower().endswith("gib"):
         text = text[:-3].strip()
     if _integer(text) != disk_gib(cpus):
-        raise refused(f"disk {shown(disk)} is not {DISK_GIB_PER_CPU} GiB per core")
+        raise refused(f"disk {shown(disk)} does not follow from the cores")
     return disk_gib(cpus)
 
 

@@ -1174,8 +1174,9 @@ class CiJob(Strict):
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
     job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
     """The check's job in its work VM (JOB-TIMELINE: its timeline); absent from older runners."""
-    cpus: Annotated[int, Field(ge=1, le=12)] | None = None
-    """The VM packages of the check (13-work-vm.md section 2); absent from older runners and where `size` is null for
+    cpus: Annotated[int, Field(ge=1, le=16)] | None = None
+    """The cores of the check's VM, a size of its device's class (16 on M5; 13-work-vm.md section 2); absent from older
+    runners and where `size` is null for
     another reason (no VM yet), never null."""
 
     @model_validator(mode="after")

@@ -7,9 +7,10 @@
 // it sends it and shows that message. The size names `standard`, `large` and `xlarge` are gone from every input;
 // records written before keep them as history and every reader still shows them (`OLD_SIZES`).
 
-// The values below are those of the package catalogue `contracts/vm/packages.json` (the single source), kept equal to
-// it by `tests/core/vmsize.test.ts` (the vector pattern of `contracts/tasks/agent-name.json`); the figures per core are
-// those of the class sold (M6).
+// The values below are the size table of the class sold (M6) of the catalogue `contracts/vm/packages.json` (the single
+// source), kept equal to it by `tests/core/vmsize.test.ts` (the vector pattern of `contracts/tasks/agent-name.json`):
+// the sizes every organization can order. A size of another class (16 cores of M5, the operator's own devices) is set
+// through the API; the hub checks it against the organization's devices.
 export const VM_SIZE_INVALID = 'vm_size_invalid';
 export const MIN_CPUS = 1;
 export const MAX_CPUS = 12;
@@ -62,7 +63,7 @@ const refused = (reason: string): VmSize => ({
 
 /** The size of an input of cores (a number or the text of a form field) and, when given, of RAM and disk in GiB: the
  *  12 sizes pass, anything else is `vm_size_invalid` (`cores missing`, `size names are gone: <name>`,
- *  `cores not offered: <v>`, `RAM <v> is not twice the cores`, `disk <v> is not 15 GiB per core`). */
+ *  `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`). */
 export function checkVmSize(cores: unknown, memoryGib?: unknown, disk?: unknown): VmSize {
   if (cores === undefined || cores === null || (typeof cores === 'string' && cores.trim() === ''))
     return refused('cores missing');
@@ -71,9 +72,9 @@ export function checkVmSize(cores: unknown, memoryGib?: unknown, disk?: unknown)
   const cpus = typeof cores === 'string' && /^\s*-?[0-9]+\s*$/.test(cores) ? Number(cores.trim()) : cores;
   if (!isVmCpus(cpus)) return refused(`cores not offered: ${shown(cores)}`);
   if (memoryGib !== undefined && memoryGib !== null && gibOf(memoryGib) !== GIB_PER_CPU * cpus)
-    return refused(`RAM ${shown(memoryGib)} is not twice the cores`);
+    return refused(`RAM ${shown(memoryGib)} does not follow from the cores`);
   if (disk !== undefined && disk !== null && gibOf(disk) !== diskGib(cpus))
-    return refused(`disk ${shown(disk)} is not ${DISK_GIB_PER_CPU} GiB per core`);
+    return refused(`disk ${shown(disk)} does not follow from the cores`);
   return { ok: true, cpus, memory_mib: memoryMib(cpus), disk_gib: diskGib(cpus) };
 }
 

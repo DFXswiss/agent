@@ -80,8 +80,15 @@
             "description": "null while the device is open for new sessions; else since when, which platform operator and why it is closed (PUT /v1/platform/devices/{device}/pause). online stays the presence: the scheduler counts a closed device as offline. Absent from an older hub"
           },
           "vm_class": {
-            "$ref": "../common.json#/$defs/vm_class",
-            "description": "the class of the device, set by a platform operator; absent from an older hub"
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/vm_class"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the class of the device: the one a platform operator chose, else the class of the chip of its hardware name; null for a device of a chip no class names, which gets no new VM; absent from an older hub"
           },
           "capacity": {
             "$ref": "../common.json#/$defs/capacity"

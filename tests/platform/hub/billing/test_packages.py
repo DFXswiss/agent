@@ -110,6 +110,10 @@ def _runtime(**runtime: Any) -> dict[str, Any]:
         (_runtime(per_package_hour=0.072, mac_packages=12, mac_minimum_hours=745), "mac_minimum_hours must be an"),
         (_runtime(per_package_hour=0.072, mac_packages=12, mac_minimum_hours=1.5), "mac_minimum_hours must be an"),
         (_runtime(per_package_hour=0.072, mac_packages=12, mac_minimum_hours=True), "mac_minimum_hours must be an"),
+        # keyed by class (ADR-1085 D16): only a class sold has a price, the class sold is required
+        (_runtime(per_package_hour={"M5": 0.01}, mac_packages=12), "runtime.per_package_hour has the unknown key M5"),
+        (_runtime(per_package_hour={}, mac_packages=12), "runtime.per_package_hour.M6 is missing"),
+        (_runtime(per_package_hour={"M6": -1}, mac_packages=12), "runtime.per_package_hour.M6 must be a number"),
         (_runtime(per_hour={}), "runtime.per_hour.default is missing"),
         (_runtime(per_hour=[]), "runtime.per_hour must be an object"),
         (price_list(runtime=[]), "runtime must be an object"),
@@ -118,6 +122,14 @@ def _runtime(**runtime: Any) -> dict[str, Any]:
 def test_a_list_with_both_or_neither_form_is_refused(document: dict[str, Any], message: str) -> None:
     with pytest.raises(prices.PriceListInvalid, match=message):
         prices.parse(document)
+
+
+def test_the_package_price_is_keyed_by_the_class_sold() -> None:
+    """ADR-1085 D16: `per_package_hour` keyed by class; a bare number is the price of M6 (a list before the classes)."""
+    keyed = prices.parse(_runtime(per_package_hour={"M6": 0.072}, mac_packages=12))
+    bare = prices.parse(_runtime(per_package_hour=0.072, mac_packages=12))
+    assert keyed.per_package_hour == bare.per_package_hour == PRICE
+    assert prices.SOLD_CLASSES == ("M6",)
 
 
 def test_customer_prices_of_the_package_form() -> None:

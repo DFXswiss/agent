@@ -67,9 +67,10 @@ Reason: the owner's words („immer angegeben werden wieviel cpu man will, der r
 ### D2 - One error code with one fixed sentence
 
 Every refused size answers `vm_size_invalid` with one fixed sentence that names the offered sizes, followed by exactly one reason (a missing size, a number of cores that is not offered, RAM or disk that does not belong to the size, or a size name).
-The sentence and the reasons are the `message` of the catalogue `contracts/vm/packages.json` and the `SENTENCE` of hub, runner, guest, CLI and web, word for word the same in all of them; the sentence is derived from the size table of class M6, the class sold, so it changes with it.
+The sentence is the `message` of the catalogue `contracts/vm/packages.json` and the `SENTENCE` of hub, runner, guest, CLI and web, word for word the same in all of them; it names the size table of class M6, the class sold.
+The reasons are `cores missing`, `cores not offered: <value>`, `RAM <value> does not follow from the cores`, `disk <value> does not follow from the cores` and `size names are gone: <name>`; the hub's API names them as `detail.reason` `cores_missing`, `cores_not_offered` and `size_name` (it takes no RAM or disk as an input).
 Until 2026-12-14 the sentence was „A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).“
-with the reasons `cores missing`, `cores out of range: <value>`, `RAM <value> is not twice the cores`, `size names are gone: <name>` and `disk <value> is not 15 GiB per core`; it lists sizes that are no longer offered and must change with D1.
+with the reasons `cores out of range: <value>`, `RAM <value> is not twice the cores` and `disk <value> is not 15 GiB per core`, which no longer fit the size tables of D15.
 It names no disk on purpose: the disk is never an input of its own (D3), so only a declaration that names a disk other than that of its size can be wrong about it, and a reason says so.
 Reason: the same mistake gives the same answer in API, tools, CLI, web and CI, and the sentence lists the whole offer, so the caller corrects the request in one step.
 
@@ -110,7 +111,8 @@ Reason: stored records and device files written before this change must stay rea
 
 ### D5 - The session VM takes the cores of its workgroup
 
-The hub keeps the workgroup field `session_vm_cpus`, one of the offered sizes.
+The hub keeps the workgroup field `session_vm_cpus`, a size its organization may order: one of the class sold (M6) for every organization, and for an organization that owns devices of another class (the operator's workspace) also that class's sizes (D15).
+The scheduler places the workgroup only on a device whose class offers that size.
 The migration sets 4 for every existing workgroup (today's device default 4 / 8); creating a workgroup requires it, the web form is prefilled with 4, and a workgroup admin can change it.
 The hub sends `vm_cpus` with each session placement, and the runner creates a new workgroup VM with exactly that size.
 A running workgroup VM keeps its size until it is replaced.
@@ -146,14 +148,16 @@ Reason: they are requested by the platform for itself, and naming N there makes 
 
 ### D10 - CI names the cores of every check
 
-Every check of `.agent/ci.json` names `cpus`: `platform` 12, `legacy` 8, `static` 4, `web` 8.
+Every check of `.agent/ci.json` names `cpus`, a size of the table of the class of the device that runs it.
+During the transition a check may still name a former size `size`: the runner reads it by the `legacy_names` of its device's class (class M6: `standard` 4, `large` 8, `xlarge` 12; class M5: `standard` 4, `large` 8, `xlarge` 16), and the controller logs a deprecation notice for it (`ci.definition_deprecated`).
+This repository's own `.agent/ci.json` keeps its former names in this pull request; pull request #1173 switches it to `platform` 12, `legacy` 8, `static` 4, `web` 8.
 The CI controller's keys are `cpus` and `build_cpus`; old names in a device's controller file are translated with a warning (D4).
 The RAM of a handover is 2048·N MiB, and the hub's memory hint `HINT_MIB` is 24576 (the largest package).
 Reason: a CI run is treated like every other VM („CI Läufe für Github wird alles identisch behandelt“).
 
 ### D11 - Price per package and hour
 
-The price list format gets `runtime` = `{"per_package_hour": 0.072, "mac_packages": 12}`.
+The price list format gets `runtime` = `{"per_package_hour": {"M6": 0.072}, "mac_packages": 12, "mac_minimum_hours": 24}`: the package price is keyed by device class and names only a class sold (D16); a bare number is read as the price of M6.
 The dedicated Mac ([ADR-325](325-dedicated-mac.md)), a whole Mac mini, costs per hour exactly what a VM of 12 packages costs: `mac_packages` × `per_package_hour` = 12 × 0.072 = 0.864 USD.
 Its price is derived from the package price and is never a second number in the list; the former 1.44 USD per hour is gone.
 A charge is packages × hours × `per_package_hour`, with packages = `cpus` of the VM.
@@ -186,16 +190,18 @@ Reason: a switch that cannot reach the device would leave hub and device with di
 ### D13 - Records and database
 
 Records carry `cpus`, `memory_mib` and `disk_gib`; stored history keeps its old names.
-The database changes in five migrations, all additive:
+The database changes in seven migrations, all additive:
 
 - series `runner` (`src/agent_runner/store/migrations`):
   - `20261214120000_vm_size_cores`: `runner.workvm.size` may be NULL, and a row without a size name must have 1 to 12 `cpus`; `runner.test_run` gets `cpus`, and a new run names no size name; rows from before keep their names;
   - `20261214120001_vm_disk`: `runner.vm.disk_gib`, the disk of every workgroup VM, so the disk-sum check of D3 can add up the disks of a device (a row from before counts with the former 20 GiB);
+  - `20261214163001_vm_size_class_tables`: the CHECKs of `20261214120000_vm_size_cores` become the outer bound 1 to 16, so a 16-core VM of class M5 can be recorded (D15);
 - series `hub` (`src/agent_hub/db/migrations`):
-  - `20261214082227_session_vm_cpus`: `hub.wg.session_vm_cpus` with a CHECK of 1 to 12, 4 for every existing workgroup (D5);
-  - the CHECKs of 1 to 12 in these migrations are only the outer bound of a value; whether a value is an offered size is checked against the list `sizes` (D1), so a change of the list needs no migration;
-  - `20261214092727_device_vm_class`: `hub.device.vm_class`, `M6` or `M5`, `M6` for every existing and new device until an operator marks a device `M5` (D15);
-  - `20261214122510_unheld_cost_hour`: `hub.unheld_cost_hour`, the consumption of VMs no session held (an idle workgroup VM, a pool VM, a dedicated Mac between tasks) per hour, device, bearer and VM with its market price, so every consumption is computed (D15); no row is a charge.
+  - `20261214082227_session_vm_cpus`: `hub.wg.session_vm_cpus`, 4 for every existing workgroup (D5);
+  - `20261214092727_device_vm_class`: `hub.device.vm_class`, `M6` or `M5` (D15);
+  - `20261214122510_unheld_cost_hour`: `hub.unheld_cost_hour`, the consumption of VMs no session held (an idle workgroup VM, a pool VM, a dedicated Mac between tasks) per hour, device, bearer and VM with its market price, so every consumption is computed (D15); no row is a charge;
+  - `20261214163000_device_class_from_chip`: `hub.device.vm_class` becomes the operator's choice and may be NULL (the device then has the class of its chip, D16); every existing device whose hardware name names M6 or M5 follows its chip, every other existing device keeps M6 as the operator's choice, so no device loses its VMs; the CHECK of `hub.wg.session_vm_cpus` becomes the outer bound 1 to 16;
+  - the CHECKs of these migrations are only the outer bound of a value; whether a value is a size of a class is checked against the tables (D1, D15), so a change of a table needs no migration.
 
 Reason: a record must say what was handed out in the unit that is billed; history is not rewritten ([E-66](../KONZEPT.md#e-66)).
 
@@ -287,15 +293,19 @@ Side by side, per package and hour, before disk and egress: 1 vCPU + 2 GiB is co
 Real costs (charged against the credit, class M6 only) and computed costs (the USD equivalent) stay apart, as [ADR-1010](1010-cost-monitoring.md) shows them.
 Reason: the owner's correction quoted in the context; choosing the stored market prices adds no second price list for a class that is never sold.
 
-The class is a property of the device, kept on the hub and set by the operator.
-The hub derives the class of a VM from the device the work runs on, and sends the RAM and disk that follow with the order; no member names a class, and no input other than the cores exists.
+The class is a property of the device, kept on the hub: the class whose `chips` (catalogue) name the chip family of the hardware name the device's runner reports (`name_hint`, "Mac mini M6" → M6, "Mac Studio M5 Ultra" → M5), unless a platform operator chose another (`PUT /v1/platform/devices/{device}/vm-class`).
+A device of a chip no class names has no class: the hub places no new VM on it (fail closed, never a fallback class), its running VMs are untouched.
+The migration keeps M6 as the operator's choice of every existing device whose hardware name names no known chip, so no device loses its VMs with this change.
+The hub derives the class of a VM from the device the work runs on and names it with every order; the runner sizes the VM by its class's table.
+No member names a class, and no input other than the cores exists.
 Reason: the owner's wording ties the class to the devices („die M5er bleiben dfx workspace geräte“), and a device decides nothing ([E-76](../KONZEPT.md#e-76)): the device does not choose its own ratio, the hub sends it.
 
 Consequences for [E-79](../KONZEPT.md#e-79): class M5 runs only on the operator's own devices, and its largest size (16 cores, 48 GiB) does not fit the minimum hardware (point 3); capacity is now tied to a class (point 4).
 The catalogue `contracts/vm/packages.json` (D14) carries the classes and their size tables; the price list prices class M6 only.
 
-Open, and not done in this task: the two Mac Studios also serve other organizations today.
-Restricting the devices of class M5 to the operator's workspace is a change on the live hub and an operation of the owner.
+The two Mac Studios are assigned to other organizations too today.
+Once the hub knows them as class M5 (by their chip), the scheduler takes for them only the workgroups of the organization that owns them; the assignments of other organizations stay as they are and are simply no longer served there, and a platform device of class M5 serves no organization.
+Removing those assignments, or choosing M6 for a device that is to serve other organizations for a while (`PUT /v1/platform/devices/{device}/vm-class`), is an operation of the owner.
 
 ### D16 - A class is a configured entry; new classes need no code
 
@@ -339,9 +349,22 @@ The guest tools change with the runner, because the guest is part of the runner'
 
 ## What stays open
 
+What this pull request builds: the catalogue with one size table per class (`sold`, `overcommit`, `chips`, `sizes`, `legacy_names`) and its copies in hub, runner, guest, CLI and web, each compared with it by a test; the refusal `vm_size_invalid` with the fixed sentence and its reasons; the class of a device from its chip or the operator's choice; the sizes an organization may order and the placement only on a device whose class offers the size; the session VM size per workgroup, `VM_POOL_CPUS` and `WORKVM_MAX_CPUS`; the disk-sum check on M6 only; the price list keyed by class; every consumption computed; the public route; the former size names of `.agent/ci.json` read by the class with a deprecation notice.
+Not built, each a follow-up:
+
+- **The 12-core VM of class M6 does not yet get all the VM memory of its device, nor the device to itself.**
+  The runner creates it with 2 GiB per core (24 GiB) and admits it like every other VM (RAM admission and disk-sum check), so it can start next to other VMs and others can start next to it.
+  Giving it the whole VM budget needs an admission of its own - the real-room floor of `vm.capacity` counts the host's measured use and its reserve, so a VM of the whole budget would never be admitted - and a rule that nothing else starts beside it; both change the device's admission, which this change leaves as it is (D7).
+  The public route `GET /v1/public/vm-offers` already names the budget of the M6 devices for 12 cores, the promise of D3; the page that shows it (D14) must not go live before the runner delivers it.
+- **The runner itself does not refuse a new VM on a device without a class.**
+  The hub names such a device `vm_class` null and places no session on it; the runner keeps the class it had (`runner.vm_class unknown`), so a work VM, test run or CI check that a session already on it asks for, or a CI check of its own controller, is still sized by that class.
+- **The CLI and the web offer only the sizes of the class sold.**
+  An organization that owns M5 devices sets a 16-core session VM through `PUT /v1/workgroups/{wg}/placement`; the hub checks it against the organization's devices.
+- **A runner of class M5 must name its settings in the package form before it is updated.**
+  `VM_CPUS` and `VM_MEMORY_MIB` that are no package (for example the 12 cores with 8 GiB of the Mac Studios today) make the runner refuse to start (D6); the operator sets `VM_POOL_CPUS` instead.
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
 - The public page itself: a separate pull request (D14).
-- Restricting the devices of class M5 (the two Mac Studios also serve other organizations today) to the operator's workspace: a change on the live hub, an operation of the owner (D15).
+- Removing the assignments of other organizations from the devices of class M5, which the scheduler no longer serves there (D15): an operation of the owner on the live hub.
 - The table of class M5 was decided by the local session on the owner's behalf; the 48 GiB of its 16-core size and its 25 GiB disks are being verified, and the owner can change the table (D15).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).

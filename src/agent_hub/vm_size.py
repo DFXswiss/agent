@@ -1,19 +1,24 @@
-"""The VM packages of the hub (rule E-84, ADR-1085; 13-work-vm.md section 2).
+"""The VM sizes of the hub (rule E-84, ADR-1085; 13-work-vm.md section 2).
 
-A Lima VM has `N` packages, `N` one of `SIZES` (1, 2, 4, 8 and 12; owner decision of 2026-12-14: "sowas wie 11 CPU
-oder 9 wird eh niemand kaufen"), the one list of what can be ordered, for every class. The number of cores `N` is the
-only size input; RAM and disk follow from it and from the class of the device the VM runs on (`hub.device.vm_class`,
-owner decision of 2026-12-14):
+A Lima VM has `N` cores, `N` one of the sizes of the class of the device it runs on; the number of cores is the only
+size input, RAM and disk follow from that row of the class's size table (`CLASSES`, a copy of the one catalogue
+`contracts/vm/packages.json`, ADR-1085 D14; the contracts directory is not installed with the package, and a test
+compares the two):
 
-- class M6, the class sold to every organization: 2 GiB RAM and 15 GiB disk per core (ADR-1085 D3), except that its
-  largest size, 12 cores, gets all the memory the device makes available to VMs (`top_size_memory`
-  `device_budget`, owner decision of 2026-12-14), still billed as 12 packages with 180 GiB disk;
-- class M5, the operator's own workspace devices: never sold and never charged, only for the workgroups of the
-  device's own organization; for the time being (`interim`) with the ratio of M6, 2 GiB RAM and 15 GiB disk per core;
+- class M6, the class sold to every organization (`sold`, not `overcommit`): 1, 2, 4, 8 and 12 cores with 2 GiB RAM
+  per core and 15 GiB disk per core, except that 12 cores get all the memory the device makes available to VMs
+  (`DEVICE_BUDGET`, owner decision of 2026-12-14), still billed as 12 packages with 180 GiB disk;
+- class M5, the operator's own workspace devices: never sold and never charged, handed out several times over as
+  before the packages (`overcommit`): 1, 2, 4, 8 and 16 cores (16 with 48 GiB RAM), disk 25 to 200 GiB;
 - `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the tuples `(N, memory_mib, disk_gib)` of the
-  offered sizes; `SIZES` and `CLASSES` are a copy of the one catalogue `contracts/vm/packages.json` (ADR-1085 D14; the
-  contracts directory is not installed with the package, and a test compares the two), like `SENTENCE`, whose RAM
-  figures are those of M6; `next_size(n)` is the smallest offered size of at least `n` packages.
+  sizes of a class; `SIZES` are the sizes of the class sold, the offer of every organization (ADR-1085 D1);
+  `ALL_SIZES` every size of any class; `next_size(n)` is the smallest size sold of at least `n` packages.
+
+The class of a device (ADR-1085 D15, D16): a platform operator's choice (`hub.device.vm_class`) or, without one, the
+class whose `chips` name the chip family of the hardware name its runner reports (`hub.device.name_hint`, for example
+"Mac Studio M5 Ultra"; `chip_family`, `class_of_chip`); a device of a chip no class names has no class and gets no new
+VM (`CLASS_SQL`, fail closed - never a fallback class). `OFFERED_SQL` is the condition that the class of a device
+offers a size, which the scheduler asks for every placement.
 
 `check_cpus` takes a requested size and answers `N` or raises `VmSizeInvalid`, whose message starts with the fixed
 sentence `SENTENCE` and ends with one short reason (missing, not offered - any other value, also a text that is no
@@ -21,67 +26,112 @@ former size name -, or a size name; the hub takes no RAM as an input); `invalid`
 `400 vm_size_invalid` with the pointer of the field and the reason code (`detail.reason`).
 
 `OLD_NAMES` maps the size names of the time before the packages (`standard`, `large`, `xlarge`) to their number of
-cores for history and device configuration only (ADR-1085 D4); no request takes a size name. `HISTORY_CAPACITY` is
-what a VM of an old size name really had, so a record or an item of an older runner that names only its size is
-billed and recorded as it was started (ADR-1085, "Running VMs"). `packages(cpus, memory_mib)` is the number of packages
-a VM is billed for: its cores, or more where an older VM had more RAM than twice its cores.
+cores in the class sold, for history and device configuration only (ADR-1085 D4); no request takes a size name.
+`HISTORY_CAPACITY` is what a VM of an old size name really had, so a record or an item of an older runner that names
+only its size is billed and recorded as it was started (ADR-1085, "Running VMs"). `packages(cpus, memory_mib)` is the
+number of packages a VM is billed for: its cores, or more where an older VM had more RAM than twice its cores.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from agent_hub.errors import HubError
 
-SIZES: tuple[int, ...] = (1, 2, 4, 8, 12)
-"""The offered sizes in cores (`sizes` of `contracts/vm/packages.json`): nothing else can be ordered."""
-MIN_CPUS = SIZES[0]
-MAX_CPUS = SIZES[-1]
+DEVICE_BUDGET = "device_budget"
+"""`memory_mib` of a size that gets all the memory the device makes available to VMs (`vm_memory_budget_mib` of its
+capacity report, `agent_hub.scheduler.core.CAPACITY_KEYS`): such a VM occupies the whole device."""
 MIB_PER_CPU = 2048
-"""The RAM of one package of the class sold (M6) in MiB (2 GiB)."""
+"""The RAM of one package of the class sold (M6) in MiB (2 GiB); also the RAM per core of a size the table of a class
+does not hold (an older VM of history)."""
 DISK_GIB_PER_CPU = 15
 """The disk of one package of the class sold (M6) in GiB (ADR-1085 D3)."""
 
 
 @dataclass(frozen=True)
+class Size:
+    """One row of the size table of a class: its cores, its RAM in MiB (None: `DEVICE_BUDGET`) and its disk in GiB."""
+
+    cpus: int
+    memory_mib: int | None
+    disk_gib: int
+
+
+@dataclass(frozen=True)
 class VmClass:
-    """A device class (owner decision of 2026-12-14): the RAM and disk per core of its VMs and whether it is sold."""
+    """A device class of the catalogue (owner decision of 2026-12-14)."""
 
-    memory_mib_per_core: int
-    disk_gib_per_core: int
     sold: bool
-    interim: bool = False
-    """The ratio is set for the time being (owner decision of 2026-12-14); it is used like any other."""
-    top_size_memory: str = "per_core"
-    """The RAM of the largest size (`MAX_CPUS`): `PER_CORE` like every other size, or `DEVICE_BUDGET` - all the memory
-    the device makes available to VMs (owner decision of 2026-12-14: "wer 12 Kerne kauft bekommt allen RAM")."""
+    """Sold to every organization and charged by the price list; else the operator's own workspace devices."""
+    overcommit: bool
+    """Handed out several times over (as before the packages); false: the disks of a device's VMs fit on it (D3)."""
+    chips: tuple[str, ...]
+    """The chip families of the devices of the class."""
+    sizes: tuple[Size, ...]
+    legacy_names: Mapping[str, int]
+    """The cores of the former size names in this class (the CI files of a repository during the transition)."""
+
+    @property
+    def cpus(self) -> tuple[int, ...]:
+        """The offered sizes of the class in cores."""
+        return tuple(size.cpus for size in self.sizes)
+
+    def size(self, cpus: int) -> Size | None:
+        """The row of `cpus` cores, None when the class offers no such size."""
+        return next((size for size in self.sizes if size.cpus == cpus), None)
 
 
-PER_CORE = "per_core"
-DEVICE_BUDGET = "device_budget"
-"""`top_size_memory` of a class whose largest size gets the device's whole VM memory budget (`vm_memory_budget_mib` of
-its capacity report, `agent_hub.scheduler.core.CAPACITY_KEYS`)."""
 SOLD = "M6"
 """The class sold to every organization, charged by the price list."""
 WORKSPACE = "M5"
-"""The operator's own workspace devices: never sold, never charged, only for the workgroups of the device's own
-organization (`agent_hub.scheduler.load`)."""
+"""The operator's own workspace devices: never sold, never charged."""
 CLASSES: Mapping[str, VmClass] = {
     SOLD: VmClass(
-        memory_mib_per_core=MIB_PER_CPU, disk_gib_per_core=DISK_GIB_PER_CPU, sold=True, top_size_memory=DEVICE_BUDGET
+        sold=True,
+        overcommit=False,
+        chips=("M6",),
+        sizes=(
+            Size(1, 2048, 15),
+            Size(2, 4096, 30),
+            Size(4, 8192, 60),
+            Size(8, 16384, 120),
+            Size(12, None, 180),
+        ),
+        legacy_names={"standard": 4, "large": 8, "xlarge": 12},
     ),
-    WORKSPACE: VmClass(memory_mib_per_core=2048, disk_gib_per_core=15, sold=False, interim=True),
+    WORKSPACE: VmClass(
+        sold=False,
+        overcommit=True,
+        chips=("M5",),
+        sizes=(
+            Size(1, 2048, 25),
+            Size(2, 4096, 25),
+            Size(4, 8192, 50),
+            Size(8, 16384, 100),
+            Size(16, 49152, 200),
+        ),
+        legacy_names={"standard": 4, "large": 8, "xlarge": 16},
+    ),
 }
 """The classes of `contracts/vm/packages.json`."""
+SIZES: tuple[int, ...] = CLASSES[SOLD].cpus
+"""The sizes of the class sold in cores (1, 2, 4, 8 and 12): what every organization can order."""
+ALL_SIZES: tuple[int, ...] = tuple(sorted({cpus for found in CLASSES.values() for cpus in found.cpus}))
+"""Every size of any class (1, 2, 4, 8, 12 and 16): the outer bound of a stored size."""
+MIN_CPUS = SIZES[0]
+MAX_CPUS = SIZES[-1]
+"""The largest size of the class sold (12)."""
 SENTENCE = (
     "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), "
     "and 12 cores get all the VM memory of the device."
 )
 """The fixed first sentence of every refusal `vm_size_invalid` (hub, runner, guest, CLI and web; ADR-1085 D2)."""
-OLD_NAMES: Mapping[str, int] = {"standard": 4, "large": 8, "xlarge": 12}
-"""The cores of the size names before the packages: history and device configuration only, never a request."""
+OLD_NAMES: Mapping[str, int] = CLASSES[SOLD].legacy_names
+"""The cores of the size names before the packages in the class sold: history and configuration only, never a
+request."""
 SESSION_NAME = "session"
 """The former size name of a session VM in the price lists of the size form; refused as a size like the others."""
 HISTORY_CAPACITY: Mapping[str, tuple[int, int, int]] = {
@@ -95,10 +145,11 @@ DEFAULT_SESSION_CPUS = 4
 """The session VM of every workgroup that existed before the packages (the device default of 4 cores / 8 GiB, set by
 the migration `20261214082227_session_vm_cpus`), and the packages of a session VM of a runtime item of an older runner
 that names no capacity."""
+_CHIP_RE = re.compile(r"\b(M[0-9]+)\b")
 
 
 class VmSizeInvalid(ValueError):
-    """A requested size that is no package size; `code` is the reason code of `detail.reason`, `reason` the short
+    """A requested size that is no offered size; `code` is the reason code of `detail.reason`, `reason` the short
     reason of the message."""
 
     def __init__(self, code: str, reason: str) -> None:
@@ -108,47 +159,91 @@ class VmSizeInvalid(ValueError):
 
 
 def memory_mib(cpus: int, vm_class: str = SOLD, budget_mib: int | None = None) -> int:
-    """The RAM of a VM of `cpus` packages of the class in MiB: per core, except the largest size of a class with
-    `top_size_memory` `device_budget`, which gets `budget_mib`, the device's VM memory budget (per core while it is
-    unknown, the least the device promises)."""
-    found = CLASSES[vm_class]
-    if cpus == MAX_CPUS and found.top_size_memory == DEVICE_BUDGET and budget_mib:
-        return max(budget_mib, found.memory_mib_per_core * cpus)
-    return found.memory_mib_per_core * cpus
+    """The RAM of a VM of `cpus` cores of the class in MiB: its row of the size table; a `DEVICE_BUDGET` size gets
+    `budget_mib`, the device's VM memory budget (2 GiB per core while it is unknown, the least the device promises); a
+    size the class does not hold (history) 2 GiB per core."""
+    found = CLASSES[vm_class].size(cpus)
+    if found is None:
+        return MIB_PER_CPU * cpus
+    if found.memory_mib is None:
+        return max(budget_mib or 0, MIB_PER_CPU * cpus)
+    return found.memory_mib
+
+
+def takes_budget(cpus: int, vm_class: str = SOLD) -> bool:
+    """Whether a VM of `cpus` cores of the class gets all the device's VM memory and occupies the whole device."""
+    found = CLASSES[vm_class].size(cpus)
+    return found is not None and found.memory_mib is None
 
 
 def top_size_takes_budget(vm_class: str = SOLD) -> bool:
     """Whether the largest size of the class gets the device's whole VM memory budget."""
-    return CLASSES[vm_class].top_size_memory == DEVICE_BUDGET
+    return takes_budget(CLASSES[vm_class].cpus[-1], vm_class)
 
 
 def disk_gib(cpus: int, vm_class: str = SOLD) -> int:
-    """The disk of a VM of `cpus` packages of the class in GiB."""
-    return CLASSES[vm_class].disk_gib_per_core * cpus
+    """The disk of a VM of `cpus` cores of the class in GiB (15 GiB per core for a size the class does not hold)."""
+    found = CLASSES[vm_class].size(cpus)
+    return DISK_GIB_PER_CPU * cpus if found is None else found.disk_gib
 
 
 def catalogue(vm_class: str = SOLD) -> tuple[tuple[int, int, int], ...]:
-    """The offered sizes `(cores, MiB, disk GiB)` of the class (`SIZES`)."""
-    return tuple((cpus, memory_mib(cpus, vm_class), disk_gib(cpus, vm_class)) for cpus in SIZES)
+    """The sizes `(cores, MiB, disk GiB)` of the class (a `DEVICE_BUDGET` size with its least RAM, 2 GiB per core)."""
+    return tuple((cpus, memory_mib(cpus, vm_class), disk_gib(cpus, vm_class)) for cpus in CLASSES[vm_class].cpus)
 
 
 CATALOGUE: tuple[tuple[int, int, int], ...] = catalogue(SOLD)
 """The offered sizes of the class sold (M6)."""
 
 
+def offered(classes: Iterable[str]) -> tuple[int, ...]:
+    """The sizes the classes offer together, ascending."""
+    return tuple(sorted({cpus for name in classes if name in CLASSES for cpus in CLASSES[name].cpus}))
+
+
+def chip_family(name: str | None) -> str | None:
+    """The chip family a device's hardware name names (`M5` of "Mac Studio M5 Ultra"), None without one."""
+    found = None if name is None else _CHIP_RE.search(name)
+    return None if found is None else found.group(1)
+
+
+def class_of_chip(chip: str | None) -> str | None:
+    """The class whose `chips` name the chip family, None for a chip no class names (no new VM, never a fallback)."""
+    return next((name for name, found in CLASSES.items() if chip is not None and chip in found.chips), None)
+
+
+def class_of(chosen: str | None, name_hint: str | None) -> str | None:
+    """The class of a device: the operator's choice, else the class of the chip its hardware name names."""
+    return chosen if chosen is not None else class_of_chip(chip_family(name_hint))
+
+
+def class_sql(alias: str = "d") -> str:
+    """SQL of the class of the device `alias` (`class_of`): NULL for a device of a chip no class names."""
+    whens = " ".join(f"WHEN '{chip}' THEN '{name}'" for name, found in CLASSES.items() for chip in found.chips)
+    return (
+        f"COALESCE({alias}.vm_class, CASE substring({alias}.name_hint FROM '\\m(M[0-9]+)\\M') {whens} END)"
+    )
+
+
+def offered_sql(alias: str, cpus: str) -> str:
+    """SQL: the class of the device `alias` offers a VM of `cpus` (an SQL expression) cores (false without a class)."""
+    rows = ", ".join(f"('{name}', {size})" for name, found in CLASSES.items() for size in found.cpus)
+    return f"(({class_sql(alias)}), ({cpus})) IN (VALUES {rows})"
+
+
 def next_size(packages_needed: int) -> int | None:
-    """The smallest offered size of at least `packages_needed` packages, None beyond the largest."""
+    """The smallest size sold of at least `packages_needed` packages, None beyond the largest."""
     return next((cpus for cpus in SIZES if cpus >= packages_needed), None)
 
 
-def check_cpus(value: object) -> int:
+def check_cpus(value: object, allowed: Iterable[int] = SIZES) -> int:
     """The number of cores of a requested size, or `VmSizeInvalid` (module docstring): no rounding, no default; a
-    number that is not one of `SIZES` is `cores_not_offered`."""
+    number that is not one of `allowed` (the sizes sold unless the requester may order more) is `cores_not_offered`."""
     if value is None:
         raise VmSizeInvalid("cores_missing", "cores missing")
     if isinstance(value, str) and (value in OLD_NAMES or value == SESSION_NAME):
         raise VmSizeInvalid("size_name", f"size names are gone: {value}")
-    if isinstance(value, bool) or not isinstance(value, int) or value not in SIZES:
+    if isinstance(value, bool) or not isinstance(value, int) or value not in tuple(allowed):
         raise VmSizeInvalid("cores_not_offered", f"cores not offered: {str(value)[:32]}")
     return value
 
@@ -159,9 +254,11 @@ def invalid(error: VmSizeInvalid, pointer: str) -> HubError:
 
 
 def packages(cpus: int, memory: int) -> int:
-    """The packages a VM of `cpus` cores and `memory` MiB is billed for: its cores, or the RAM in whole packages where
-    a VM of an older size had more (12-billing.md section 2). The largest size is always `MAX_CPUS` packages, also
-    with all the device's VM memory (owner decision of 2026-12-14: the price stays 12 packages)."""
-    if cpus == MAX_CPUS:
-        return MAX_CPUS
+    """The packages a VM of `cpus` cores and `memory` MiB is billed for: its cores for a size of a class table (also a
+    `DEVICE_BUDGET` size with all the device's VM memory: the price stays its cores), else the RAM in whole packages
+    where a VM of an older size had more (12-billing.md section 2)."""
+    for found in CLASSES.values():
+        size = found.size(cpus)
+        if size is not None and (size.memory_mib is None or size.memory_mib == memory):
+            return cpus
     return max(cpus, math.ceil(memory / MIB_PER_CPU))

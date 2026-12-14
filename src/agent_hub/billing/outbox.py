@@ -15,8 +15,9 @@
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
   item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
   recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. Neither is a Lima VM of a device
-  of class M5 charged (`hub.device.vm_class`, owner decision of 2026-12-14: the operator's own workspace devices are
-  never sold); the price per package and hour is the price of class M6, and a dedicated Mac is charged as before -
+  of a class that is not sold charged (class M5, or a device of a chip no class names; `agent_hub.vm_size.class_sql`,
+  owner decision of 2026-12-14: the operator's own workspace devices are never sold); the price per package and hour
+  is the price of class M6, and a dedicated Mac is charged as before -
   under a list with `mac_minimum_hours` at least those hours per assignment (`mac_minimum`).
   An item whose bearer is no session (`bearer_kind` workgroup, device or mac: a VM no session held) is checked - the
   workgroup belongs to an org the device serves, the device is the pushing one - and books no charge: only a session
@@ -184,10 +185,14 @@ def platform_device(item: ItemContext) -> bool:
     return row is not None and row[0] == "platform"
 
 
-def device_class(item: ItemContext) -> str:
-    """The class of the pushing device (`hub.device.vm_class`; its row exists, `platform_device` read it)."""
+def device_class(item: ItemContext) -> str | None:
+    """The class of the pushing device (`agent_hub.vm_size.class_sql`: the operator's choice, else the class of its
+    chip; None for a chip no class names, which is never charged; its row exists, `platform_device` read it)."""
     row = cast(
-        tuple[str], item.connection.execute("SELECT vm_class FROM hub.device WHERE id = %s", (item.device,)).fetchone()
+        tuple[str | None],
+        item.connection.execute(
+            f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s", (item.device,)
+        ).fetchone(),
     )
     return row[0]
 

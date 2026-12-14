@@ -465,8 +465,8 @@ class VmManager:
         cpus: int | None = None,
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); a new VM has
-        `cpus` cores - the hub's `vm_cpus` of the placement (`sessions.desired`, 1-12, else `vm_start_failed`
-        `vm_size_invalid`); None only for a session the hub does not list: the pool's `VM_POOL_CPUS`. With
+        `cpus` cores - the hub's `vm_cpus` of the placement (`sessions.desired`, a size of the table of the device's
+        class, else `vm_start_failed` `vm_size_invalid`); None only for a session the hub does not list: the pool's `VM_POOL_CPUS`. With
         `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says what ties the
         session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
         failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
@@ -481,7 +481,8 @@ class VmManager:
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
         try:
-            cores = self.env.settings.cpus if cpus is None else vm_size.cpus(cpus)
+            # a size of the table of the device's class (12 cores only on M6, 16 only on M5)
+            cores = self.env.settings.cpus if cpus is None else vm_size.cpus(cpus, self.env.settings.vm_class)
         except vm_size.VmSizeInvalid:
             raise RunnerError("vm_start_failed", vm_size.CODE) from None
         logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
@@ -1097,8 +1098,9 @@ class VmManager:
 
     def _kept_cpus(self, old: VmRow) -> int:
         """The cores of the successor of `old` made without a placement (the golden switch, the rebuild of a lost VM):
-        those of `old` when they are a package size (1-12, `agent_runner.vm_size`), else the pool's `VM_POOL_CPUS`."""
-        return old.cpus if vm_size.MIN_CPUS <= old.cpus <= vm_size.MAX_CPUS else self.env.settings.cpus
+        those of `old` when they are a size of the device's class (`agent_runner.vm_size`), else the pool's
+        `VM_POOL_CPUS`."""
+        return old.cpus if old.cpus in vm_size.offered(self.env.settings.vm_class) else self.env.settings.cpus
 
     async def restart_for_switch(self, row: VmRow) -> VmRow:
         """Start a stopped VM so its checkpoints can be taken (no other workgroup's VM is stopped for it)."""
@@ -1365,7 +1367,7 @@ class VmManager:
         disk = env.disk_free_mib()
         # the free disk a new VM needs: its disk on the sold class; on another class (M5) the former 20 GiB, so such a
         # device takes as many VMs as before the packages
-        free_need_gib = env.settings.disk_gib if vm_size.sold(env.settings.vm_class) else LEGACY_VM_DISK_GIB
+        free_need_gib = LEGACY_VM_DISK_GIB if vm_size.overcommit(env.settings.vm_class) else env.settings.disk_gib
         if disk is not None and disk < free_need_gib * 1024:
             self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=free_need_gib * 1024)
         if disk_gib:

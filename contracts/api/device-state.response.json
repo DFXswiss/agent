@@ -30,8 +30,15 @@
           "const": "active"
         },
         "vm_class": {
-          "$ref": "../common.json#/$defs/vm_class",
-          "description": "the class of this device (owner decision of 2026-12-14): the RAM and disk per core of every new VM it creates (the catalogue vm/packages.json); set by a platform operator; absent from an older hub"
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/vm_class"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the class of this device (ADR-1085 D15): the size table of every new VM it creates (the catalogue vm/packages.json); the class a platform operator chose, else the class whose chips name the chip of the hardware name its runner reports; null for a device of a chip no class names, which gets no new VM; absent from an older hub"
         },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
@@ -310,8 +317,15 @@
                 "description": "the size of the session VM of the session's workgroup in packages of 1 CPU core and 2 GiB RAM (workgroup field session_vm_cpus, 13-work-vm.md section 2): the runner creates a new workgroup VM with exactly this many cores and 2048 MiB per core; a running workgroup VM of another size keeps its size and its sessions until it is replaced"
               },
               "vm_class": {
-                "$ref": "../common.json#/$defs/vm_class",
-                "description": "the class of the device the session runs on, next to vm_cpus: a new workgroup VM gets vm_cpus cores with the RAM and disk per core of this class"
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/vm_class"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the class of the device the session runs on, next to vm_cpus: a new workgroup VM gets vm_cpus cores with the RAM and disk of that size in the table of this class; null for a device of a chip no class names"
               },
               "release": {
                 "$ref": "../common.json#/$defs/release_request",

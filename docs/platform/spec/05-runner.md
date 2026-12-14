@@ -232,15 +232,15 @@ CPU and disk.
   - Notes: b64u Ed25519 public key
 - Name: `VM_POOL_CPUS`
   - Default: 4
-  - Notes: the cores of the session-VM warm pool and of the golden image, 1-12, with the RAM and disk per core of the device's class (the sizes in cores, `agent_runner.vm_size`).
-    The class is no setting: the hub keeps it per device and names it in the device state (`vm_class`: `M6` 2 GiB RAM and 15 GiB disk per core, `M5` for the time being the ratio of `M6`, `interim` in the catalogue; absent from an older hub, which means `M6`).
+  - Notes: the cores of the session-VM warm pool and of the golden image, 1-16, with the RAM and disk of that size in the table of the device's class (the sizes in cores, `agent_runner.vm_size`).
+    The class is no setting: the hub keeps it per device - the class of the chip of the device's hardware name, or the one a platform operator chose - and names it in the device state (`vm_class`: `M6` or `M5`, each with its size table in the catalogue; absent from an older hub, which means `M6`; null for a chip no class names: the hub places no new VM there and the runner keeps its class, `runner.vm_class unknown`).
     The runner keeps the named class in the file `vm_class` of its home, reads it at the start (`Config.vm_class`, `vm.device_class`) and sizes every VM it creates with it; when the hub names another class, the task `vm-class` writes it and the daemon restarts itself (`runner.vm_class changed`, self-restart reason `vm_class`, bounded like every self-restart).
     VMs that exist keep their size; the warm pools replace their VMs of the other class.
     The size of a new workgroup VM is the hub's `vm_cpus` of its placement (the workgroup's `session_vm_cpus`, §3.3.2); a placement of another size than the pool's clones a fresh VM.
     It replaces the former `VM_CPUS` / `VM_MEMORY_MIB`: set in an older device configuration, they are taken as `VM_POOL_CPUS` with the warning `runner.config_translated` when the RAM is exactly twice the cores in GiB and the cores are 1-12, else the runner refuses to start with `config_invalid` `VM_CPUS:vm_size_invalid`.
 - Name: `WORKVM_MAX_CPUS`
   - Default: 8
-  - Notes: the cores of the largest work VM of the device, 1-12; more is `limit_exceeded`.
+  - Notes: the cores of the largest work VM of the device, 1-16 (a size above it, or one the device's class does not offer, is no work VM of the device); more is `limit_exceeded`.
     It replaces the former `WORKVM_MAX_SIZE`, which is translated by its name (`standard` 4, `large` 8, `xlarge` 12) with the warning `runner.config_translated`; another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`.
 - Name: `VM_DISK_GIB`
   - Default: retired

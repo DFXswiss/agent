@@ -633,7 +633,7 @@ def disk_room_of(vm_class: str, db: Any, home: Callable[[], str]) -> Callable[[]
     never overbooks the disk, so such a device holds as many VMs as before the packages."""
 
     async def disk_room_gib_now() -> int | None:
-        if not vm_size.sold(vm_class):
+        if vm_size.overcommit(vm_class):
             return None
         total = await asyncio.to_thread(disk_total_gib, home())
         pool_disk = vm_size.disk_gib(POOL_CPUS, vm_class)

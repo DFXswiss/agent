@@ -5,9 +5,11 @@ A price list is configuration (a JSON document the operator adds as a new versio
 - `parse(document)` checks a document and returns a `PriceList`; anything unexpected - an unknown key, a negative or
   oversized price, a currency other than USD, a missing `default` - is `PriceListInvalid` naming the place, so a typo
   never prices something at 0.
-- `runtime` has one of two forms. The package form (rule E-84, ADR-1085 D11) is
-  `{"per_package_hour": p, "mac_packages": m}`: a Lima VM costs its packages (`agent_hub.vm_size.packages`: one
-  package is 1 core, 2 GiB RAM and 15 GiB disk) times `p` per hour, and a dedicated Mac, a whole Mac mini, costs `m`
+- `runtime` has one of two forms. The package form (rule E-84, ADR-1085 D11, D16) is
+  `{"per_package_hour": {"M6": p}, "mac_packages": m}` (`p` keyed by the device class sold; a bare number `p` is the
+  price of M6, as written before the classes): a Lima VM of class M6 costs its packages (`agent_hub.vm_size.packages`:
+  its cores) times `p` per hour - a class that is not sold (M5) has no price and is never charged, its consumption is
+  computed at market prices (`agent_hub.consumption`) -, and a dedicated Mac, a whole Mac mini, costs `m`
   packages per hour - its price is derived from `p`, never a second number; the optional `mac_minimum_hours` (0 when
   absent) names the hours a Mac costs at least, whose charge is derived the same way. The size form of the lists
   stored before (`{"per_hour": {<size>: price, ..., "default": price}}`) stays valid and is charged as before, by the
@@ -259,6 +261,22 @@ def _whole(value: object, where: str, low: int, high: int) -> int:
     return value
 
 
+SOLD_CLASSES = tuple(name for name, found in vm_size.CLASSES.items() if found.sold)
+"""The device classes a price list prices (`per_package_hour` keyed by class, ADR-1085 D16): only those sold."""
+
+
+def _package_price(value: object) -> Decimal:
+    """The price of one package hour of the class sold: `per_package_hour` keyed by class (`{"M6": 0.072}`, every key a
+    class sold, the class sold required), or a bare number - the price of M6 in a list written before the classes. A
+    class that is not sold (M5) is never charged and has no price."""
+    if not isinstance(value, dict):
+        return _amount(value, "runtime.per_package_hour", MAX_PRICE)
+    prices = _object(value, "runtime.per_package_hour", frozenset(SOLD_CLASSES))
+    if vm_size.SOLD not in prices:
+        raise PriceListInvalid(f"runtime.per_package_hour.{vm_size.SOLD} is missing")
+    return _amount(prices[vm_size.SOLD], f"runtime.per_package_hour.{vm_size.SOLD}", MAX_PRICE)
+
+
 def _runtime(value: object) -> _Runtime:
     """The prices of `runtime`, of exactly one of its two forms (module docstring)."""
     runtime = _object(value, "runtime", frozenset({"per_hour", *PACKAGE_KEYS, MAC_MINIMUM_HOURS}))
@@ -273,8 +291,7 @@ def _runtime(value: object) -> _Runtime:
             raise PriceListInvalid(f"runtime.{missing[0]} is missing")
         found = _whole(runtime["mac_packages"], "runtime.mac_packages", 1, MAX_MAC_PACKAGES)
         minimum = _whole(runtime.get(MAC_MINIMUM_HOURS, 0), "runtime.mac_minimum_hours", 0, MAX_MAC_MINIMUM_HOURS)
-        price = _amount(runtime["per_package_hour"], "runtime.per_package_hour", MAX_PRICE)
-        return _Runtime({}, price, found, minimum)
+        return _Runtime({}, _package_price(runtime["per_package_hour"]), found, minimum)
     hours_in = _object(runtime["per_hour"], "runtime.per_hour", frozenset((*SIZES, DEFAULT)))
     if DEFAULT not in hours_in:
         raise PriceListInvalid("runtime.per_hour.default is missing")

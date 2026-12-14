@@ -151,9 +151,10 @@ a context export."""
 
 # name: (default, minimum, maximum)
 _INTEGERS: dict[str, tuple[int, int, int]] = {
-    # the cores of the session-VM warm pool and of the golden image (RAM twice the cores in GiB, `vm_size`); the size
-    # of a new workgroup VM is the hub's `vm_cpus` of its placement, a running VM keeps its size
-    "VM_POOL_CPUS": (4, 1, 12),
+    # the cores of the session-VM warm pool and of the golden image (RAM and disk of that size in the table of the
+    # device's class, `vm_size`); the size of a new workgroup VM is the hub's `vm_cpus` of its placement, a running VM
+    # keeps its size; 1 to the largest size of any class (16, class M5)
+    "VM_POOL_CPUS": (4, 1, 16),
     # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
     "VM_LOAD_MAX_PERCENT": (85, 10, 100),
     # ... and while its guest's root file system has at least this free (`vm.room`, ADR-539)
@@ -163,8 +164,8 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # ADR-059 addendum 4: an idle work VM is stopped (slot and RAM free, disk kept), a stopped one deleted later.
     "WORKVM_IDLE_SECONDS": (600, 60, 604_800),
     "WORKVM_KEEP_STOPPED_SECONDS": (86_400, 600, 2_592_000),
-    # the cores of the largest work VM of the device (`agent_runner.vm_size`)
-    "WORKVM_MAX_CPUS": (8, 1, 12),
+    # the cores of the largest work VM of the device (`agent_runner.vm_size`; 16 only on class M5)
+    "WORKVM_MAX_CPUS": (8, 1, 16),
     "WORKVM_POOL_SIZE": (1, 0, 16),
     "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),

@@ -27,8 +27,10 @@ Runner = Callable[..., FakeRunner]
 CATALOGUE: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
-LOW, HIGH = min(CATALOGUE["sizes"]), max(CATALOGUE["sizes"])
-SIZES = tuple(int(cpus) for cpus in CATALOGUE["sizes"])
+SIZES = tuple(
+    sorted({int(size["cpus"]) for found in CATALOGUE["classes"].values() for size in found["sizes"]})
+)
+LOW, HIGH = min(SIZES), max(SIZES)
 NOT_OFFERED = tuple(cpus for cpus in range(LOW, HIGH + 1) if cpus not in SIZES)
 SENTENCE = str(CATALOGUE["message"])
 TEST_RUN = {"kind": "unit", "command": "pytest tests/test_x.py"}
@@ -60,13 +62,13 @@ def tool_json(result: dict[str, Any]) -> Any:
 def test_the_guest_is_the_catalogue() -> None:
     assert (vmsize.MIN_CPUS, vmsize.MAX_CPUS) == (LOW, HIGH)
     [sold] = [found for found in CATALOGUE["classes"].values() if found["sold"]]
-    expected = (sold["memory_mib_per_core"], CATALOGUE["error_code"])
+    expected = (sold["sizes"][0]["memory_mib"] // sold["sizes"][0]["cpus"], CATALOGUE["error_code"])
     assert expected == (vmsize.MIB_PER_CPU, vmsize.CODE)
     assert vmsize.SENTENCE == SENTENCE
     assert vmsize.message("cores missing") == f"{SENTENCE} cores missing"
     assert set(SIZES) == vmsize.SIZES
     assert 3 in NOT_OFFERED
-    assert 12 in SIZES
+    assert {12, 16} <= set(SIZES)  # 12 of class M6, 16 of class M5: the runner judges the device's class
 
 
 @pytest.mark.parametrize("cpus", SIZES)

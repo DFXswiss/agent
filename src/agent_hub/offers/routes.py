@@ -4,7 +4,7 @@ Without sign-in the route answers what the public page shows; the hub computes e
 none (rule E-58):
 
 - `offers`: the offered sizes of the class sold, M6 (`agent_hub.vm_size.catalogue`: 1, 2, 4, 8 and 12 cores, the
-  list `sizes` of `contracts/vm/packages.json`), each with its cores, RAM, disk and
+  size table of M6 in `contracts/vm/packages.json`), each with its cores, RAM, disk and
   price per hour - its packages times the package price; class M5, the operator's own workspace devices, is never
   offered (owner decision of 2026-12-14). The largest size, 12 cores, gets all the VM memory of its device ("wer 12
   Kerne kauft bekommt allen RAM", owner decision of 2026-12-14): its RAM is the smallest VM memory budget an online
@@ -59,7 +59,7 @@ GRANULARITY = "millisecond"
 TOP_MEMORY = (
     "SELECT min((d.capacity->>'vm_memory_budget_mib')::bigint) FROM hub.device d"
     " JOIN hub.device_presence p ON p.device_id = d.id"
-    " WHERE d.state = 'active' AND d.kind = 'platform' AND d.vm_class = %s"
+    f" WHERE d.state = 'active' AND d.kind = 'platform' AND {vm_size.class_sql('d')} = %s"
     " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
     " AND (d.capacity->>'vm_memory_budget_mib')::bigint > 0"
 )
@@ -106,7 +106,7 @@ def terms(version: prices.Version | None) -> Terms:
 def memory_gib(cpus: int, top_mib: int | None) -> int | None:
     """The RAM in whole GiB of a VM of the class sold: per core, the largest size the device budget `top_mib` (None
     while no device reports one; module docstring)."""
-    if cpus == vm_size.MAX_CPUS and vm_size.top_size_takes_budget(vm_size.SOLD):
+    if vm_size.takes_budget(cpus, vm_size.SOLD):
         return None if top_mib is None else vm_size.memory_mib(cpus, vm_size.SOLD, top_mib) // 1024
     return vm_size.memory_mib(cpus, vm_size.SOLD) // 1024
 
@@ -119,7 +119,7 @@ def top_memory_mib(connection: Any, now: datetime, online_seconds: int) -> int |
 
 def estimate(terms_: Terms, agent_ram_gib: int, agents: int, top_mib: int | None = None) -> dict[str, Any]:
     """The cost of `agents` agents of `agent_ram_gib` GiB each, every one in a VM of its own (module docstring)."""
-    per_gib = vm_size.CLASSES[vm_size.SOLD].memory_mib_per_core // 1024
+    per_gib = vm_size.MIB_PER_CPU // 1024
     requested = max(1, math.ceil(agent_ram_gib / per_gib))
     # rounded up to the next offered size (`vm_size.SIZES`); the largest size holds every RAM the query admits
     per_agent = vm_size.next_size(requested) or vm_size.MAX_CPUS

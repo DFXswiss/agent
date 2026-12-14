@@ -2625,11 +2625,12 @@ Follow-up requests
     CLI: `agent-platform device pause --device <id> --reason <text>`, `agent-platform device resume --device <id>`
 - Endpoint: `PUT /v1/platform/devices/{device}/vm-class`
   - Right: platform:operator
-  - Request → Response: `{vm_class}` (`M6` or `M5`) → `{device_id,changed,vm_class}`: the class of the device (owner decision of 2026-12-14, `contracts/vm/packages.json`; `agent_hub.platform.vm_class`).
-    M6 is the class sold to every organization (2 GiB RAM and 15 GiB disk per core); M5 marks the operator's own workspace devices, never sold and never charged, for the time being with the ratio of M6 (`interim` in `contracts/vm/packages.json`).
-    Every device that existed before has M6, and so has a new device until an operator sets another class.
-    Idempotent: the same class again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` and re-runs the scheduler for the device's workgroups.
-    The class reaches the runner in the device state (§6.1, `vm_class`), and an M5 device takes work only of the workgroups of the organization that owns it: the scheduler passes it over for any other workgroup and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device marked M5 takes none.
+  - Request → Response: `{vm_class}` (`M6` or `M5`) → `{device_id,changed,vm_class}`: the operator's choice of the class of the device (ADR-1085 D15, D16, `contracts/vm/packages.json`; `agent_hub.platform.vm_class`), which wins over the class of its chip.
+    M6 is the class sold to every organization (sizes 1, 2, 4, 8 and 12 cores, never handed out twice); M5 marks the operator's own workspace devices, never sold and never charged, handed out several times over as before (sizes 1, 2, 4, 8 and 16 cores).
+    Without a choice a device has the class whose `chips` name the chip family of the hardware name its runner reports (`name_hint`, "Mac mini M6" → M6, "Mac Studio M5 Ultra" → M5); a device of a chip no class names has no class and gets no new VM until an operator chooses one (`agent_hub.vm_size.class_sql`).
+    The migration `20261214163000_device_class_from_chip` let every existing device whose hardware name names M6 or M5 follow its chip and kept M6 as the choice of every other existing device, so none of them lost its VMs.
+    Idempotent: the same choice again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` (`previous` the class the device had, null for none) and re-runs the scheduler for the device's workgroups.
+    The class reaches the runner in the device state (§6.1, `vm_class`); an M5 device takes work only of the workgroups of the organization that owns it, a device takes a workgroup only when its class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none: the scheduler passes it over and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
     `400 request_invalid` for another value, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
   - Right: platform:operator
@@ -5248,7 +5249,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 `size_exceeded`, `github_not_connected`, `not_found`, `limit_exceeded`, `budget_exceeded`, `rights_denied`,
 `hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `combination_unavailable` (a `subagent.request` of a task pinned to a further agent program, detail `subagents`, ADR-1027 §13), `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected;
 the host operations of ADR-904 stages S4a and S4b), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983).
-`vm_size_invalid` (a `workvm.request`, `test.run` or a work VM tool that must obtain a VM names no number of packages from 1 to 12 and its command no declaration with `cpus`, names another value, a size name or a RAM that is not twice the cores; the runner refuses it before any other check, `13-work-vm.md` §2).
+`vm_size_invalid` (a `workvm.request`, `test.run` or a work VM tool that must obtain a VM names no cores and its command no declaration with `cpus`, names cores that are no size of the table of the device's class, a size name, or a RAM or disk that does not follow from the cores; the runner refuses it before any other check, `13-work-vm.md` §2).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

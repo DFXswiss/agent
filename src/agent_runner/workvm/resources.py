@@ -164,7 +164,8 @@ _PYTEST_CONFIGS = (
 
 class DeclarationError(Exception):
     """A declaration that does not follow the format: the file and the line are named. `code` is `vm_size_invalid`
-    for a size that is no package (cores outside 1-12, RAM not twice the cores), else `params_invalid`."""
+    for a size that is in no class's table (cores not offered, RAM or disk that does not follow from the cores), else
+    `params_invalid`."""
 
     def __init__(self, path: str, line: int, detail: str, *, code: str = "params_invalid") -> None:
         self.path, self.line, self.detail, self.code = path, line, detail, code
@@ -187,13 +188,25 @@ class Need:
     memory_mib: int
     disk_gib: int | None
     sources: tuple[str, ...]
+    declared_memory_mib: int | None = None
+    """The RAM the declaration names itself (None without `memory=`): `choose` checks it against the table of the
+    device's class."""
 
     def merge(self, other: Need) -> Need:
-        """The largest value of each (a job runs every command it names)."""
-        disks = [disk for disk in (self.disk_gib, other.disk_gib) if disk is not None]
+        """The larger declaration (a job runs every command it names): its cores, RAM and disk - the disk and a declared
+        RAM follow the cores, so they are those of the declaration with the most cores, or of either when both name the
+        same cores."""
         sources = tuple(dict.fromkeys(self.sources + other.sources))[:MAX_SOURCES]
+        larger, smaller = (self, other) if self.cpus >= other.cpus else (other, self)
+        same = larger.cpus == smaller.cpus
         return Need(
-            max(self.cpus, other.cpus), max(self.memory_mib, other.memory_mib), max(disks, default=None), sources
+            larger.cpus,
+            max(self.memory_mib, other.memory_mib),
+            larger.disk_gib if larger.disk_gib is not None or not same else smaller.disk_gib,
+            sources,
+            larger.declared_memory_mib
+            if larger.declared_memory_mib is not None or not same
+            else smaller.declared_memory_mib,
         )
 
     def text(self) -> str:
@@ -274,14 +287,13 @@ def parse(text: str, path: str, line: int) -> Need:
     if "cpus" not in values:
         raise DeclarationError(path, line, vm_size.CORES_MISSING, code=vm_size.CODE)
     cpus = _cpus(*values["cpus"], path, line)
-    if "memory" in values:
-        _memory(cpus, *values["memory"], path, line)
+    memory = None if "memory" not in values else _memory(cpus, *values["memory"], path, line)
     disk = None if "disk" not in values else _disk(cpus, *values["disk"], path, line)
-    return Need(cpus, vm_size.memory_mib(cpus), disk, (f"{path}:{line}",))
+    return Need(cpus, vm_size.memory_mib(cpus), disk, (f"{path}:{line}",), memory)
 
 
 def _cpus(number: int, unit: str, path: str, line: int) -> int:
-    """The cores: a whole number from 1 to 12, else `vm_size_invalid`."""
+    """The cores: a size of some class's table (`choose` checks the device's class), else `vm_size_invalid`."""
     if unit:
         raise DeclarationError(path, line, "cpus is a whole number without a unit (cpus=8)")
     try:
@@ -290,23 +302,25 @@ def _cpus(number: int, unit: str, path: str, line: int) -> int:
         raise DeclarationError(path, line, error.reason, code=vm_size.CODE) from None
 
 
-def _memory(cpus: int, number: int, unit: str, path: str, line: int) -> None:
-    """A declared RAM: exactly twice the cores in GiB, else `vm_size_invalid`."""
+def _memory(cpus: int, number: int, unit: str, path: str, line: int) -> int:
+    """A declared RAM in MiB: exactly the RAM of that size in the table of a class that offers it (`choose` checks the
+    device's class), else `vm_size_invalid`."""
     if unit not in ("MiB", "GiB"):
         raise DeclarationError(path, line, "memory needs the unit MiB or GiB (memory=16GiB)")
     try:
-        vm_size.memory_of(cpus, number * 1024 if unit == "GiB" else number, f"{number}{unit}")
+        return vm_size.memory_of(cpus, number * 1024 if unit == "GiB" else number, f"{number}{unit}", None)
     except vm_size.VmSizeInvalid as error:
         raise DeclarationError(path, line, error.reason, code=vm_size.CODE) from None
 
 
 def _disk(cpus: int, number: int, unit: str, path: str, line: int) -> int:
-    """A declared disk in GiB: exactly the disk of a VM of `cpus` cores, 15 GiB per core (ADR-1085 D1 and D3: the
-    disk follows the cores and is never chosen on its own), else `vm_size_invalid`."""
+    """A declared disk in GiB: exactly the disk of that size in the table of a class that offers it (ADR-1085 D1 and
+    D3: the disk follows the cores and is never chosen on its own; `choose` checks the device's class), else
+    `vm_size_invalid`."""
     if unit != "GiB":
         raise DeclarationError(path, line, "disk needs the unit GiB (disk=120GiB)")
     try:
-        return vm_size.disk_of(cpus, number, f"{number}{unit}")
+        return vm_size.disk_of(cpus, number, f"{number}{unit}", None)
     except vm_size.VmSizeInvalid as error:
         raise DeclarationError(path, line, error.reason, code=vm_size.CODE) from None
 
@@ -948,13 +962,23 @@ async def declared(command: str, cwd: str, read: Read) -> Need | None:
 def choose(
     need: Need | None, requested: int | None, *, max_cpus: int, vm_class: str = vm_size.DEFAULT_CLASS
 ) -> Choice | None:
-    """The cores for `need` and the cores a request names (`requested`, already checked 1-12): the larger of both,
-    `declared` when the declaration chose them (also when both name the same), else `requested`; None when neither
-    names any. The VM's RAM is the one of those cores on the device's class (`vm_class`). `TooLarge` above `max_cpus`,
-    the largest work VM of the device."""
+    """The cores for `need` and the cores a request names (`requested`, already checked as a size of some class): the
+    larger of both, `declared` when the declaration chose them (also when both name the same), else `requested`; None
+    when neither names any. The VM's RAM is the one of those cores on the device's class (`vm_class`).
+    `vm_size.VmSizeInvalid` for cores, or a declared RAM or disk, that the table of the device's class does not hold;
+    `TooLarge` above `max_cpus`, the largest work VM of the device."""
     if need is None and requested is None:
         return None
     cpus = max(need.cpus if need is not None else 0, requested or 0)
+    # the size, and a declared RAM or disk, must be those of the table of the device's class (ADR-1085 D15):
+    # `VmSizeInvalid` (12 cores only on M6, 16 only on M5)
+    vm_size.cpus(cpus, vm_class)
+    if need is not None:
+        vm_size.cpus(need.cpus, vm_class)
+        if need.declared_memory_mib is not None:
+            vm_size.memory_of(need.cpus, need.declared_memory_mib, f"{need.declared_memory_mib}MiB", vm_class)
+        if need.disk_gib is not None:
+            vm_size.disk_of(need.cpus, need.disk_gib, f"{need.disk_gib}GiB", vm_class)
     if cpus > max_cpus:
         asked = f"The resource declaration {', '.join(need.sources)} ({need.text()})" if need is not None else "It"
         raise TooLarge(

@@ -1,8 +1,11 @@
 """The size of a workgroup's session VM (13-work-vm.md section 2, 03-api.md section 4.5; owner rule of 2026-12-14).
 
-The hub owns the number: `hub.wg.session_vm_cpus`, 1 to 12 packages of 1 CPU core and 2 GiB RAM, sent with every
-session of the device state as `vm_cpus` (`agent_hub.sessions.device_state`). A runner creates a new workgroup VM of
-exactly that size; a running one keeps its size and its sessions until it is replaced.
+The hub owns the number: `hub.wg.session_vm_cpus`, the cores of a size of a class table (`agent_hub.vm_size`), sent
+with every session of the device state as `vm_cpus` (`agent_hub.sessions.device_state`). A runner creates a new
+workgroup VM of exactly that size with the RAM and disk of its device's class; a running one keeps its size and its
+sessions until it is replaced. An organization may order the sizes of the class sold and those of the classes of the
+devices it owns (`allowed`, ADR-1085 D15); the scheduler places the workgroup only on a device whose class offers the
+size (`agent_hub.scheduler.load`).
 
 - Creating a workgroup names it: `POST /v1/orgs` for the default workgroup of the genesis and `POST /v1/orgs/{org}/log`
   for every `wg_create` of the batch take `session_vm_cpus`, checked before anything is stored (`requested`) and
@@ -31,11 +34,26 @@ POINTER = "/session_vm_cpus"
 
 
 def requested(value: object) -> int:
-    """The size a request names (module docstring), or `400 vm_size_invalid`."""
+    """The size a request names (module docstring), or `400 vm_size_invalid`: one of the sizes of any class
+    (`vm_size.ALL_SIZES`); whether the workgroup's organization may order it, `store` decides."""
     try:
-        return vm_size.check_cpus(value)
+        return vm_size.check_cpus(value, vm_size.ALL_SIZES)
     except vm_size.VmSizeInvalid as error:
         raise vm_size.invalid(error, POINTER) from None
+
+
+OWN_CLASSES = (
+    f"SELECT DISTINCT {vm_size.class_sql('d')} FROM hub.device d"
+    " WHERE d.kind = 'org' AND d.owner_org = %s AND d.state <> 'removed'"
+)
+"""The classes of the devices an organization owns (its own workspace devices)."""
+
+
+def allowed(connection: Connection, org_id: UUID | str) -> tuple[int, ...]:
+    """The sizes the organization may order (ADR-1085 D15): those of the class sold, and the sizes of the classes of
+    the devices it owns (the operator's workspace devices of class M5); another organization only those sold."""
+    own = [row[0] for row in connection.execute(OWN_CLASSES, (org_id,)).fetchall() if row[0] is not None]
+    return vm_size.offered([vm_size.SOLD, *own])
 
 
 def created(entries: Iterable[Mapping[str, Any]]) -> list[str]:
@@ -55,7 +73,16 @@ def for_batch(entries: Sequence[Mapping[str, Any]], value: object, present: bool
 
 
 def store(connection: Connection, wg_ids: Sequence[UUID | str], cpus: int) -> None:
-    """Write the size of the workgroups (their rows exist: the projection of the same transaction inserted them)."""
+    """Write the size of the workgroups (their rows exist: the projection of the same transaction inserted them), or
+    `400 vm_size_invalid` (`cores_not_offered`) when the organization of one of them may not order it (`allowed`)."""
+    orgs = connection.execute(
+        "SELECT DISTINCT org_id FROM hub.wg WHERE id = ANY(%s::uuid[])", ([str(wg) for wg in wg_ids],)
+    ).fetchall()
+    for (org_id,) in orgs:
+        try:
+            vm_size.check_cpus(cpus, allowed(connection, org_id))
+        except vm_size.VmSizeInvalid as error:
+            raise vm_size.invalid(error, POINTER) from None
     connection.execute(
         "UPDATE hub.wg SET session_vm_cpus = %s WHERE id = ANY(%s::uuid[])", (cpus, [str(wg) for wg in wg_ids])
     )

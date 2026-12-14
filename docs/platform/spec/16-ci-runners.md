@@ -690,15 +690,21 @@ The sizes, the RAM and disk of each and the old size names have one source, the 
 this section repeats its numbers.
 The same sizes hold for every VM of the platform: session, work, test, browser, subagent and warm-pool VMs and the CI
 runs for GitHub.
-There are no size names: every check of `.agent/ci.json` names its `cpus` (section 18.1), and the former names are read
-as cores only in history and in a device's own configuration (section 18.7).
-A request without `cpus`, with a size the catalogue does not have, with a RAM that does not belong to the cores or with
-a size name is refused with the code `vm_size_invalid`.
-Its message is the fixed sentence of `vm_size`, which lists the catalogue's sizes, followed by the short reason
-(`cores missing`, `cores out of range: <v>`, `RAM <v> is not twice the cores`, `size names are gone: <name>`).
+Every check of `.agent/ci.json` names its `cpus` (section 18.1), a size of the table of the class of the device that
+runs it (class M6: 1, 2, 4, 8, 12; class M5: 1, 2, 4, 8, 16).
+During the transition (ADR-1085 D10) a check may still name a former size `size` instead: the runner reads it by the
+`legacy_names` of its device's class (`standard` 4, `large` 8, `xlarge` 12 on M6 and 16 on M5), and the controller logs
+the deprecation notice `ci.definition_deprecated` for it; otherwise the former names are read as cores only in history
+and in a device's own configuration (section 18.7).
+A request without `cpus`, with a size the device's class does not have, with a RAM or disk that does not follow from
+the cores, or with a size name next to `cpus` is refused with the code `vm_size_invalid`.
+Its message is the fixed sentence of `vm_size`, which lists the sizes of the class sold, followed by the short reason
+(`cores missing`, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from
+the cores`, `size names are gone: <name>`).
 
-The checks of this repository name `platform` 12 cores, `legacy` 8, `static` 4 and `web` 8; by the catalogue the
-`platform` check, the largest size, gets 24 GiB of RAM and 180 GiB of disk.
+The checks of this repository still name their former sizes in this change (`platform` `xlarge`, `legacy` `large`,
+`static` `standard`, `web` `large`; a separate pull request, #1173, switches them to `cpus`): on a device of class M5
+the `platform` check gets 16 cores, 48 GiB RAM and 200 GiB disk, on M6 12 cores and 180 GiB.
 
 - The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest
   worker - measured [OPS] (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with

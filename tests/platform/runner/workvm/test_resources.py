@@ -90,19 +90,20 @@ def test_an_invalid_declaration_names_the_file_and_the_line(text: str, detail: s
     [
         ("memory=8GiB", "cores missing"),
         ("disk=60GiB", "cores missing"),
-        ("cpus=0", "cores out of range: 0"),
-        ("cpus=0 memory=0GiB", "cores out of range: 0"),
-        ("cpus=13", "cores out of range: 13"),
-        ("cpus=13 memory=26GiB", "cores out of range: 13"),
-        ("cpus=16 memory=32GiB", "cores out of range: 16"),
-        ("cpus=8 memory=8GiB", "RAM 8GiB is not twice the cores"),
-        ("cpus=4 memory=16GiB", "RAM 16GiB is not twice the cores"),
-        ("cpus=1 memory=1GiB", "RAM 1GiB is not twice the cores"),
-        ("cpus=2 memory=4095MiB", "RAM 4095MiB is not twice the cores"),
-        ("cpus=8 disk=0GiB", "disk 0GiB is not 15 GiB per core"),
-        ("cpus=4 disk=50GiB", "disk 50GiB is not 15 GiB per core"),
-        ("cpus=4 disk=61GiB", "disk 61GiB is not 15 GiB per core"),
-        ("cpus=1 memory=2GiB disk=20GiB", "disk 20GiB is not 15 GiB per core"),
+        ("cpus=0", "cores not offered: 0"),
+        ("cpus=0 memory=0GiB", "cores not offered: 0"),
+        ("cpus=3", "cores not offered: 3"),
+        ("cpus=13", "cores not offered: 13"),
+        ("cpus=13 memory=26GiB", "cores not offered: 13"),
+        ("cpus=16 memory=32GiB", "RAM 32GiB does not follow from the cores"),  # M5's 16 cores have 48 GiB
+        ("cpus=8 memory=8GiB", "RAM 8GiB does not follow from the cores"),
+        ("cpus=4 memory=16GiB", "RAM 16GiB does not follow from the cores"),
+        ("cpus=1 memory=1GiB", "RAM 1GiB does not follow from the cores"),
+        ("cpus=2 memory=4095MiB", "RAM 4095MiB does not follow from the cores"),
+        ("cpus=8 disk=0GiB", "disk 0GiB does not follow from the cores"),
+        ("cpus=4 disk=55GiB", "disk 55GiB does not follow from the cores"),
+        ("cpus=4 disk=61GiB", "disk 61GiB does not follow from the cores"),
+        ("cpus=1 memory=2GiB disk=20GiB", "disk 20GiB does not follow from the cores"),
         ("memory=24GiB cpus=12 disk=180GiB memory=24GiB", ""),
     ],
 )
@@ -225,7 +226,7 @@ def test_invalid_package_json_entries_are_errors() -> None:
     with pytest.raises(DeclarationError, match=r"p:3: the entry \"test\" must be a text"):
         resources.package("p", package_json(**{"agent-resources": {"test": 8}}), "test")
     # every entry is checked, also one of another script
-    with pytest.raises(DeclarationError, match=r"RAM 4GiB is not twice the cores\. Resource declaration p:4\."):
+    with pytest.raises(DeclarationError, match=r"RAM 4GiB does not follow from the cores\. Resource declaration p:4\."):
         resources.package(
             "p",
             package_json(**{"agent-resources": {"test": "cpus=1 memory=2GiB", "e2e": "cpus=4 memory=4GiB"}}),

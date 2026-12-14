@@ -1166,16 +1166,28 @@ def test_every_one_of_the_twelve_sizes_is_taken_by_the_area(cpus: int) -> None:
     assert cpus_in({"cpus": cpus}) == cpus
     assert spec_of(check(cpus=cpus)).cpus == cpus
     assert memory_mib(cpus) == vm_size.catalogue()[cpus][1]  # the catalogue's RAM, never a number of the CI
-    assert memory_mib(cpus, vm_size.M5) == vm_size.catalogue(vm_size.M5)[cpus][1]  # on an M5 device: its class's RAM
 
 
-@pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
-def test_the_size_of_an_earlier_controller_is_read_as_cores(name: str, cpus: int) -> None:
-    """D4: a controller not updated yet (or a check an earlier device handed over) names `size`: its three names are
-    read as cores, so the device keeps running until the controller is installed anew."""
+def test_the_area_takes_the_sizes_of_its_device_class() -> None:
+    """ADR-1085 D15: 12 cores only on M6, 16 only on M5; the RAM of the class's table."""
+    assert cpus_in({"cpus": 16}, vm_size.M5) == 16
+    assert memory_mib(16, vm_size.M5) == 49152
+    for body, vm_class in (({"cpus": 12}, vm_size.M5), ({"cpus": 16}, vm_size.M6)):
+        with pytest.raises(LinkRefused, match="vm_size_invalid"):
+            cpus_in(body, vm_class)
+
+
+@pytest.mark.parametrize(
+    ("name", "vm_class", "cpus"),
+    [("standard", "M6", 4), ("large", "M6", 8), ("xlarge", "M6", 12), ("xlarge", "M5", 16)],
+)
+def test_the_size_of_an_earlier_controller_is_read_as_cores(name: str, vm_class: str, cpus: int) -> None:
+    """D4, D10: a controller not updated yet, or a check of `.agent/ci.json` that still names a former size during the
+    transition, names `size`: its three names are read by the `legacy_names` of the device's class, so the device keeps
+    running."""
     unsized = {key: value for key, value in check().items() if key != "cpus"}
-    assert spec_of({**unsized, "size": name}).cpus == cpus
-    assert cpus_in({"size": name}) == cpus
+    assert spec_of({**unsized, "size": name}, vm_class).cpus == cpus
+    assert cpus_in({"size": name}, vm_class) == cpus
 
 
 @pytest.mark.parametrize("body", [{}, {"cpus": 0}, {"cpus": 13}, {"cpus": None}, {"size": "huge"}, {"size": 4}])

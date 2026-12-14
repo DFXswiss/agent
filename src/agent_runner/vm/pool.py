@@ -208,8 +208,8 @@ class VmSettings:
     """`Config.guest_operator_root`: the value of `OPERATOR_ROOT_PARAM` at every start (`guest_params`); off unless
     the device says on (ADR-465 addendum)."""
     vm_class: str = vm_size.DEFAULT_CLASS
-    """`Config.vm_class`: the class of the device (`vm.device_class`), the RAM and disk per core of every workgroup VM
-    and pool VM it creates (`memory_of`, `disk_of`)."""
+    """`Config.vm_class`: the class of the device (`vm.device_class`), the size table of every workgroup VM and pool VM
+    it creates (`memory_of`, `disk_of`)."""
 
     @classmethod
     def from_config(cls, config: Config) -> VmSettings:
@@ -225,7 +225,8 @@ class VmSettings:
         )
 
     def memory_of(self, cpus: int) -> int:
-        """The RAM of a new VM of `cpus` cores on this device (its class)."""
+        """The RAM of a new VM of `cpus` cores on this device (its class's table; a size that is to get all the device's
+        VM memory, 12 cores on M6, gets 2 GiB per core until that is built - ADR-1085 "What stays open")."""
         return vm_size.memory_mib(cpus, self.vm_class)
 
     def disk_of(self, cpus: int) -> int:
@@ -238,7 +239,7 @@ class VmSettings:
 
 
 def has_size(row: VmRow, cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> bool:
-    """True when the VM has `cpus` cores and the RAM of that many cores on a device of the class
+    """True when the VM has `cpus` cores and the RAM of that size in the table of the device's class
     (`agent_runner.vm_size`): the size a new workgroup VM of a placement with `vm_cpus` = `cpus` gets (HOT-32: a VM of
     another size - also one of another class - keeps its sessions and takes no new task)."""
     return (row.cpus, row.memory_mib) == (cpus, vm_size.memory_mib(cpus, vm_class))
@@ -697,7 +698,7 @@ class Pool:
         pool VMs being filled). None: no bound - a device of a class that is not sold (M5: the owner's rule that only
         the sold class never overbooks the disk, so such a device holds as many VMs as before) or a volume of unknown
         size. Call it under `slot_lock`."""
-        if not vm_size.sold(self.env.settings.vm_class):
+        if vm_size.overcommit(self.env.settings.vm_class):
             return None
         total = self.env.disk_total_gib()
         if total is None:

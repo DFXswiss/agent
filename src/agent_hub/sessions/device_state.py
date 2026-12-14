@@ -2,9 +2,10 @@
 `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
-- `vm_class`: the class of the requesting device (`hub.device.vm_class`, set by a platform operator,
-  `agent_hub.platform.vm_class`): the RAM and disk per core of the VMs it creates (`contracts/vm/packages.json`); every
-  session also names it next to `vm_cpus`.
+- `vm_class`: the class of the requesting device (`agent_hub.vm_size.class_sql`: the class a platform operator chose,
+  `agent_hub.platform.vm_class`, else the class of the chip its runner reports): the size table of the VMs it creates
+  (`contracts/vm/packages.json`); null for a device of a chip no class names, which gets no new VM; every session also
+  names it next to `vm_cpus`.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -113,6 +114,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
+from agent_hub import vm_size
 from agent_hub.agents import hosted, programs
 from agent_hub.capacity import marks
 from agent_hub.central import relay
@@ -308,7 +310,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
         " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id,"
         " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
-        " (SELECT dv.vm_class FROM hub.device dv WHERE dv.id = s.device_id)"
+        f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -348,8 +350,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
     # the requesting device's row exists: the signature gate admitted it
     device_class = cast(
-        tuple[str],
-        request.connection.execute("SELECT vm_class FROM hub.device WHERE id = %s", (request.device_id,)).fetchone(),
+        tuple[str | None],
+        request.connection.execute(
+            f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s", (request.device_id,)
+        ).fetchone(),
     )
     return {
         "vm_class": device_class[0],
