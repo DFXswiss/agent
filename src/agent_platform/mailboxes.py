@@ -653,8 +653,8 @@ def register(tree: Tree) -> None:
         signin,
         "sign in to a mailbox at its provider in the browser (no IMAP password), with your own client at the provider",
         writes=True,
-        example="agent-platform mailbox signin --provider microsoft --client-id <your client id> --name work "
-        "--email you@example.com --wg <wg_id>",
+        example="agent-platform mailbox signin --provider microsoft --client-id <your client id> --client-secret-stdin "
+        "--name work --email you@example.com --wg <wg_id>",
         words="postfach anmelden anbieter oauth microsoft google refresh token signin sign in provider mailbox",
     )
     sub.add_argument("--id", help="sign in again to this mailbox (its password, if any, is removed)")
@@ -692,7 +692,7 @@ def _register_writing(tree: Tree, group: Any) -> None:
         write,
         "how sessions may write with a mailbox: business or personal, and a confirmation per sent mail (optional)",
         writes=True,
-        example="agent-platform mailbox write --id <mailbox_id> --confirm",
+        example="agent-platform mailbox write --id <mailbox_id> --business --confirm",
         words="postfach schreiben senden geschäftlich persönlich bestätigen mailbox send business personal confirm",
     )
     sub.add_argument("--id", required=True)

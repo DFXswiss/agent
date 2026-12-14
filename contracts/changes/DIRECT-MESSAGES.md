@@ -12,7 +12,7 @@ section 2.6.
   `readers` (the readers the hub expects) and the reason `readers_changed` of `409 conflict`.
 - `api/objects.json`: `$defs/direct_message_row`; the notification kind `message.direct` with its `ref`
   (`<sender>:<message>`), its `detail` `{from, message}` and the target kind `messages` with `with`.
-- `api/config.response.json`: optional `features.direct_messages` (on in `dev` and `local`, off in `stg` and `prd`);
+- `api/config.response.json`: optional `features.direct_messages` (`src/agent_hub/features.json`);
   the hub always sends it, a hub older than the feature does not (a client reads its absence as off).
 - `ws/INDEX.json`, `ws/sse/direct_message.json`, `ws/sse/objects.json`: the frame `direct_message` `{org, id, with}`.
 - `audit/direct_message.send.json` (`{ct_bytes, reply}`), `audit/read.direct_messages.{conversations,list,message}.json`,
@@ -28,7 +28,7 @@ section 2.6.
 - Fixtures: `fixtures/api/direct-messages-*/{valid,invalid}/…`, `fixtures/audit/direct_message.send`,
   `fixtures/audit/read.direct_messages.*`, `fixtures/ws/sse/direct_message`, `fixtures/ws/sse/frame/valid/direct-message.json`.
 
-Rollout: the hub migration `20261212154500_direct_messages`, then the hub (feature on in `dev`, `local`), then the agent
+Rollout: the hub migration `20261212154500_direct_messages`, then the hub (behind its switch), then the agent
 tool (`agent-platform message …`) and the web.
 An older hub answers every route `404`; an older client lists a
 `message.direct` notification with the target kind it does not know.

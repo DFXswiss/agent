@@ -1325,6 +1325,8 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
+agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
 agent-platform profile set --wg <wg_id> --name triage --operation github.get_issue --reads task
 agent-platform profile delete --wg <wg_id> --name triage         # --org <org_id> for an organization's profile
@@ -1365,6 +1367,10 @@ printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host ima
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
+agent-platform credentials provider list                            # OpenAI and Gemini access: version, usable (ADR-1027)
+printf '%s' "$KEY" | agent-platform credentials provider set --kind openai_api_key  # sealed to the central executors only
+agent-platform credentials provider check --kind openai_api_key     # the central executor tests it; --request <id>
+agent-platform credentials provider remove --kind openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync

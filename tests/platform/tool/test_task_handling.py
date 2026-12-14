@@ -35,7 +35,7 @@ OFF = {
 
 @pytest.fixture
 def on(hub: HubFake) -> HubFake:
-    """The hub with task handling switched on (as `dev` and `local`)."""
+    """The hub with task handling switched on, set by the test."""
     hub.features = {"work_management": True, "task_handling": True}
     return hub
 
