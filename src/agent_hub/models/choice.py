@@ -385,18 +385,20 @@ def _catalog_family(catalog: ModelCatalog, model: str) -> str:
     return combinations.CLAUDE if claude else combinations.OPENROUTER
 
 
-def _relayed(family: str, item: programs.FamilyModel, *, usable: bool) -> dict[str, Any]:
-    """A model of a relayed family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model: its only access
-    is the caller's own API key of the family (`api_key`, a record sealed to the central executor), the others are
-    `not_offered` (the subscription kinds wait for the owner's decision); the family's table names no output limit
-    and no price (null)."""
+def _relayed(family: str, item: programs.FamilyModel, *, usable: dict[str, bool]) -> dict[str, Any]:
+    """A model of a further program's family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model: its
+    accesses are the caller's own records of the family (`usable`, by access kind) - for `openai` the API key and the
+    subscription under `CK` like the first program's, for the relayed `google` the API key sealed to the central
+    executor (its subscription waits for the owner's decision) -, every other access is `not_offered`; the family's
+    table names no output limit and no price (null)."""
     found = [
-        _entry(kind, available=usable, reason=NO_ACCESS)
-        if kind == "api_key"
+        _entry(kind, available=usable[kind], reason=NO_ACCESS)
+        if kind in usable
         else _entry(kind, available=False, reason=NOT_OFFERED)
         for kind in ACCESSES
     ]
-    state = AVAILABLE if usable else NO_ACCESS
+    available = any(usable.values())
+    state = AVAILABLE if available else NO_ACCESS
     return {
         "provider_family": family,
         "model_id": item.model_id,
@@ -405,21 +407,32 @@ def _relayed(family: str, item: programs.FamilyModel, *, usable: bool) -> dict[s
         "context_window": item.context_window,
         "max_output": None,
         "price_per_mtok": None,
-        "available": usable,
+        "available": available,
         "state": state,
         "until": None,
-        "selectable": usable,
+        "selectable": available,
         "access": found,
     }
 
 
+def _family_access(connection: Connection, user: UUID, family: str, root_key: bytes) -> dict[str, bool]:
+    """The caller's own accesses of a further program's family, by access kind: for a family that is not relayed
+    (`openai`) the own records of both kinds under `CK` (`access.has_record`, the first program's check of an own
+    record); for the relayed family (`google`) only the API key record sealed to a central executor
+    (`agent_hub.agents.relay.has_record`)."""
+    rows = [row for row in combinations.ALLOWED if row.family == family]
+    if not any(row.relayed for row in rows):
+        return {row.kind: access.has_record(connection, user, row.credential_kind) for row in rows}
+    pinned = next(row for row in rows if row.kind == combinations.API_KEY)
+    return {combinations.API_KEY: relay.has_record(connection, user, pinned, root_key)}
+
+
 def _family_models(connection: Connection, user: UUID, root_key: bytes) -> list[dict[str, Any]]:
-    """The models of every relayed family (`programs.FAMILY_MODELS`), in the order of the table, each available while
-    the caller holds a usable API key record of the family (`agent_hub.agents.relay.has_record`)."""
+    """The models of every further program's family (`programs.FAMILY_MODELS`), in the order of the table, each
+    available while the caller holds a usable own access of the family (`_family_access`)."""
     listed: list[dict[str, Any]] = []
     for family, items in programs.FAMILY_MODELS.items():
-        pinned = next(row for row in combinations.ALLOWED if row.family == family and row.kind == combinations.API_KEY)
-        usable = relay.has_record(connection, user, pinned, root_key)
+        usable = _family_access(connection, user, family, root_key)
         listed.extend(_relayed(family, item, usable=usable) for item in items)
     return listed
 

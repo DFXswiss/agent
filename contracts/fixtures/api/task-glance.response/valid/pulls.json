@@ -1,0 +1,220 @@
+{
+  "glance": {
+    "task": {
+      "task_id": "01930003-0000-7000-8000-000000000003",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "state": "working",
+      "state_reason": null,
+      "created_at": "2026-11-21T12:00:00.000Z",
+      "state_at": "2026-11-21T12:00:00.000Z",
+      "last_activity_at": "2026-11-21T12:30:00.000Z",
+      "closed_at": null,
+      "main_session_id": "01930004-0000-7000-8000-000000000004",
+      "title_event_id": "01930029-0000-7000-8000-000000000029",
+      "pr_links": 3,
+      "pr_open": 1
+    },
+    "attention": null,
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "cache_tokens": 0,
+      "value_micro_usd": 0,
+      "value_bases": [],
+      "context_share": null,
+      "updated_at": null
+    },
+    "state": "working",
+    "state_since": "2026-11-21T12:00:00.000Z",
+    "last_step": null,
+    "waiting": null,
+    "model_id": null,
+    "subagents": {
+      "active": 0,
+      "total": 0
+    },
+    "pulls": [
+      {
+        "repo": "dfxswiss/agent",
+        "alias": null,
+        "number": 12,
+        "title": "01930003 - Draft of the change",
+        "url": "https://github.com/dfxswiss/agent/pull/12",
+        "author": "someone",
+        "state": "draft",
+        "base": "develop",
+        "head": "feature/change",
+        "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "link": "operation",
+        "created_at": "2026-11-21T12:10:00.000Z",
+        "merged_at": null,
+        "closed_at": null,
+        "review1": {
+          "count": 1,
+          "result": "no_defect",
+          "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+          "on_head": true,
+          "done": true
+        },
+        "review2": {
+          "count": 0,
+          "result": null,
+          "head_sha": null,
+          "on_head": false,
+          "done": false
+        },
+        "ci": "pending",
+        "mergeable": "conflict",
+        "merge_ready": false,
+        "read_at": "2026-11-21T12:30:00.000Z",
+        "reverted_by": null,
+        "stages": []
+      },
+      {
+        "repo": "dfxswiss/agent",
+        "alias": null,
+        "number": 10,
+        "title": "01930003 - The merged change",
+        "url": "https://github.com/dfxswiss/agent/pull/10",
+        "author": "someone",
+        "state": "merged",
+        "base": "develop",
+        "head": "feature/merged",
+        "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "link": "title",
+        "created_at": "2026-11-21T12:01:00.000Z",
+        "merged_at": "2026-11-21T12:20:00.000Z",
+        "closed_at": "2026-11-21T12:20:00.000Z",
+        "review1": {
+          "count": 1,
+          "result": "no_defect",
+          "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "on_head": true,
+          "done": true
+        },
+        "review2": {
+          "count": 1,
+          "result": "no_defect",
+          "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "on_head": true,
+          "done": true
+        },
+        "ci": "success",
+        "mergeable": "unknown",
+        "merge_ready": false,
+        "read_at": "2026-11-21T12:30:00.000Z",
+        "reverted_by": null,
+        "stages": [
+          {
+            "branch": "develop",
+            "state": "reached",
+            "via": "merge",
+            "at": "2026-11-21T12:20:00.000Z",
+            "reason": null,
+            "release_pull": null,
+            "checked_at": null
+          },
+          {
+            "branch": "staging",
+            "state": "reached",
+            "via": "release_pull",
+            "at": "2026-11-21T12:25:00.000Z",
+            "reason": null,
+            "release_pull": {
+              "number": 11,
+              "url": "https://github.com/dfxswiss/agent/pull/11",
+              "state": "merged",
+              "merged_at": "2026-11-21T12:25:00.000Z"
+            },
+            "checked_at": "2026-11-21T12:26:00.000Z"
+          },
+          {
+            "branch": "main",
+            "state": "outstanding",
+            "via": null,
+            "at": null,
+            "reason": null,
+            "release_pull": {
+              "number": 13,
+              "url": "https://github.com/dfxswiss/agent/pull/13",
+              "state": "open",
+              "merged_at": null
+            },
+            "checked_at": "2026-11-21T12:26:00.000Z"
+          }
+        ]
+      },
+      {
+        "repo": "dfxswiss/app",
+        "alias": null,
+        "number": 4,
+        "title": "01930003 - A reverted change",
+        "url": "https://github.com/dfxswiss/app/pull/4",
+        "author": "someone",
+        "state": "merged",
+        "base": "develop",
+        "head": "feature/other",
+        "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "link": "operation",
+        "created_at": "2026-11-21T12:02:00.000Z",
+        "merged_at": "2026-11-21T12:03:00.000Z",
+        "closed_at": "2026-11-21T12:03:00.000Z",
+        "review1": {
+          "count": 0,
+          "result": null,
+          "head_sha": null,
+          "on_head": false,
+          "done": false
+        },
+        "review2": {
+          "count": 0,
+          "result": null,
+          "head_sha": null,
+          "on_head": false,
+          "done": false
+        },
+        "ci": "none",
+        "mergeable": "clean",
+        "merge_ready": false,
+        "read_at": "2026-11-21T12:30:00.000Z",
+        "reverted_by": {
+          "number": 5,
+          "url": "https://github.com/dfxswiss/app/pull/5",
+          "merged_at": "2026-11-21T12:04:00.000Z"
+        },
+        "stages": [
+          {
+            "branch": "develop",
+            "state": "reached",
+            "via": "merge",
+            "at": "2026-11-21T12:03:00.000Z",
+            "reason": null,
+            "release_pull": null,
+            "checked_at": null
+          },
+          {
+            "branch": "staging",
+            "state": "unknown",
+            "via": null,
+            "at": null,
+            "reason": "reader_not_configured",
+            "release_pull": null,
+            "checked_at": null
+          },
+          {
+            "branch": "main",
+            "state": "unknown",
+            "via": null,
+            "at": null,
+            "reason": "reader_not_configured",
+            "release_pull": null,
+            "checked_at": null
+          }
+        ]
+      }
+    ],
+    "pulls_total": 3
+  }
+}

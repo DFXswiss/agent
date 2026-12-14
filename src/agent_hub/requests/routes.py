@@ -173,6 +173,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             sender=UUID(sender.id),
             slot=slot,
             root_key=context.config.platform_root_key,
+            kinds=store.request_kinds(context.config.features),
         )
         if created.replayed:
             return created, []
