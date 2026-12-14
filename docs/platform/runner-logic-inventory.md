@@ -2918,8 +2918,8 @@ covers that.
   - Risk: medium
   - Verdict: removed
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (40), `ORCHESTRATION_WRITES` (22), `AGENT_ROUTES` (37); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
-  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, nine named writes); anything else is answered `refused` on the device.
+  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (43), `ORCHESTRATION_WRITES` (24), `AGENT_ROUTES` (40); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
+  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, ten named writes); anything else is answered `refused` on the device.
   - Package: WP-13
 - ID: MI-39
   - Risk: medium
