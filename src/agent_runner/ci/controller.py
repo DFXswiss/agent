@@ -1557,8 +1557,9 @@ class Controller:
     def _save_ledger(self) -> None:
         """Write the ledger when it changed: every followed head with an open check, every orphan not decided yet,
         every cancel the runner has not taken and the manual commands, handled and pending (atomically, mode 0600; a
-        failed write is logged and tried again)."""
-        heads = [self._entry(head) for head in self.heads.values() if head.runs and not head.done]
+        failed write is logged and tried again). A head whose runs all ended - also one whose only unfinished run is an
+        `error` end with a waiting retry decision, which `ended` keeps - has no entry (Review 1 round 12 of #1061)."""
+        heads = [self._entry(head) for head in self.heads.values() if any(run.state not in FINAL for run in head.runs)]
         heads += [orphan.entry() for orphan in self.orphans]
         orders = [
             {"id": ident, "repo": repo, "number": number, "sha": sha, "names": list(names)}
@@ -2291,7 +2292,7 @@ class Controller:
         deferred = False
         for run in head.runs:
             if run.awaiting is not None:
-                self._judge(head, run)
+                self._judge(head, run, run.awaiting)
                 continue
             if head.held(run):
                 run.want = ("pending", HELD)
@@ -2425,13 +2426,10 @@ class Controller:
         run.awaiting = Awaiting(since, wall, found if found is not None else ("error", "error"))
         run.want = ("pending", f"ended ({run.reason or 'unknown'}), waiting for the retry schedule")
 
-    def _judge(self, head: Head, run: Run) -> None:
-        """Judge a waiting retry decision (`Run.awaiting`) once the hub's schedule, or its definite absence, is known,
-        or once it waited `UNJUDGED_KEEP_S` (then as without a schedule: the check stays `error`, a person's command
-        runs it again). The end was audited when it came; judging it audits nothing."""
-        awaiting = run.awaiting
-        if awaiting is None:
-            return
+    def _judge(self, head: Head, run: Run, awaiting: Awaiting) -> None:
+        """Judge the waiting retry decision of the run (`awaiting`, its `Run.awaiting`) once the hub's schedule, or its
+        definite absence, is known, or once it waited `UNJUDGED_KEEP_S` (then as without a schedule: the check stays
+        `error`, a person's command runs it again). The end was audited when it came; judging it audits nothing."""
         late = self.clock() - awaiting.since >= UNJUDGED_KEEP_S
         if not (self.schedule_known or late):
             return
@@ -2482,9 +2480,7 @@ class Controller:
         schedule = self.schedule
         if run.state != "error":
             return
-        if run.final:  # judged for good before a restart of the controller (`ended`): never again by the schedule
-            self._name_attempts(run)
-            return
+        # a run judged for good before a restart (`Run.final`) is restored as ended and never ends here again
         if schedule is None or run.reason not in schedule["reasons"]:
             run.final = True
             return
