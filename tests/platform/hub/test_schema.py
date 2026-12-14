@@ -1156,9 +1156,6 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reader", T),
         ("reader_reset_at", TS),
         ("reconcile_seconds", INT),
-        # the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration
-        # 20261214143218_core_repo_one_review)
-        ("one_review_authors", A),
     ],
     "core_branch": [
         ("id", U),
@@ -2360,9 +2357,6 @@ PLAINTEXT_ALLOWED = {
     # 20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at
     # most) and the newest comment's ID, author and time - never a comment's text
     ("core_repo", "default_branch"),
-    # the GitHub logins of `one_review_authors` of the repository's `.github/pr-guard.json` (ADR-1137 sections 4, 5
-    # and 8, migration 20261214143218_core_repo_one_review)
-    ("core_repo", "one_review_authors"),
     ("core_branch", "repo_id"),
     ("core_pull", "repo_id"),
     ("core_pull", "title"),
