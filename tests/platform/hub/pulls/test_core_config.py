@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from agent_hub import config
@@ -45,3 +47,22 @@ def test_an_alias_list_out_of_form_stops_the_start_without_naming_a_value(value:
 def test_an_alias_named_twice_stops_the_start() -> None:
     with pytest.raises(ConfigError, match="names an alias twice"):
         load_config(hub_environ(AGENT_HUB_CORE_REPO_ALIASES="api=a/b,api=c/d"))
+
+
+def test_two_aliases_mapped_to_one_repository_stop_the_start() -> None:
+    with pytest.raises(ConfigError, match="AGENT_HUB_CORE_REPO_ALIASES maps two aliases to the same repository"):
+        load_config(hub_environ(AGENT_HUB_CORE_REPO_ALIASES="api=DFXswiss/one,internal=dfxswiss/ONE"))
+
+
+def test_an_alias_mapped_to_a_repository_the_file_names_stops_the_start() -> None:
+    with pytest.raises(
+        ConfigError, match=r"AGENT_HUB_CORE_REPO_ALIASES maps an alias to a repository core_repos\.json"
+    ):
+        load_config(hub_environ(AGENT_HUB_CORE_REPO_ALIASES="api=dfxswiss/AGENT"))
+
+
+def test_a_core_repository_file_out_of_form_stops_the_start(tmp_path: Path) -> None:
+    path = tmp_path / "core_repos.json"
+    path.write_text("{}", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"core_repos\.json: the file is one object"):
+        load_config(hub_environ(), core_repos_path=path)

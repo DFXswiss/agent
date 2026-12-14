@@ -26,6 +26,7 @@ from agent_core.signing import SEED_RE, HubSigner, b64url_decode, ed25519_public
 from agent_hub import features as feature_file
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
+from agent_hub.pulls import core_repos
 
 PREFIX = "AGENT_HUB_"
 PUBLIC_URL = "AGENT_HUB_PUBLIC_URL"
@@ -783,9 +784,10 @@ def parse_core_repos_org(value: str | None) -> str | None:
     return value
 
 
-def parse_core_repo_aliases(value: str | None) -> Mapping[str, str]:
-    """`AGENT_HUB_CORE_REPO_ALIASES` (ADR-1137 section 1): comma-separated `alias=owner/name`, each alias once; the
-    repository in lower case. The message names the variable and the rule, never a value (a private name)."""
+def parse_core_repo_aliases(value: str | None, named: frozenset[str] = frozenset()) -> Mapping[str, str]:
+    """`AGENT_HUB_CORE_REPO_ALIASES` (ADR-1137 section 1): comma-separated `alias=owner/name`, each alias once and each
+    repository once, none of `named` (the lower-case names `core_repos.json` lists itself: one repository has one row);
+    the repository in lower case. The message names the variable and the rule, never a value (a private name)."""
     if value is None:
         return MappingProxyType({})
     found: dict[str, str] = {}
@@ -795,11 +797,26 @@ def parse_core_repo_aliases(value: str | None) -> Mapping[str, str]:
             raise ConfigError(f"{CORE_REPO_ALIASES} must be comma-separated alias=owner/name")
         if alias in found:
             raise ConfigError(f"{CORE_REPO_ALIASES} names an alias twice")
+        if repo.lower() in found.values():
+            raise ConfigError(f"{CORE_REPO_ALIASES} maps two aliases to the same repository")
+        if repo.lower() in named:
+            raise ConfigError(f"{CORE_REPO_ALIASES} maps an alias to a repository core_repos.json names itself")
         found[alias] = repo.lower()
     return MappingProxyType(found)
 
 
-def load_config(environ: Mapping[str, str], *, features_path: Path = feature_file.PATH) -> HubConfig:
+def _core_repo_names(path: Path) -> frozenset[str]:
+    """The lower-case names `core_repos.json` lists itself; a file out of form stops the start."""
+    try:
+        entries = core_repos.load(path)
+    except core_repos.CoreReposInvalid as error:
+        raise ConfigError(f"{path.name}: {error}") from None
+    return frozenset(str(entry.repo).lower() for entry in entries if entry.repo is not None)
+
+
+def load_config(
+    environ: Mapping[str, str], *, features_path: Path = feature_file.PATH, core_repos_path: Path = core_repos.PATH
+) -> HubConfig:
     """The configuration of the hub process from the environment; raises `ConfigError` on the first problem.
 
     An unknown `AGENT_HUB_*` variable is refused (a misspelt optional setting must not silently fall back to its
@@ -899,5 +916,7 @@ def load_config(environ: Mapping[str, str], *, features_path: Path = feature_fil
         features=_features(public, features_path),
         commit=parse_commit(environ.get(COMMIT)),
         core_repos_org=parse_core_repos_org(_value(environ, CORE_REPOS_ORG)),
-        core_repo_aliases=parse_core_repo_aliases(_value(environ, CORE_REPO_ALIASES)),
+        core_repo_aliases=parse_core_repo_aliases(
+            _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
+        ),
     )

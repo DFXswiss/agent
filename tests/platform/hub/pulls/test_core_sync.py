@@ -24,6 +24,7 @@ OTHER_ORG = "01a2742e-0000-7000-8000-0000000000bb"
 AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"), ("test",))
 DOCS = CoreRepo("DFXswiss/docs", None, ("develop", "main"), ())
 API = CoreRepo(None, "api", ("develop", "staging", "main"), ())
+INTERNAL = CoreRepo(None, "internal", ("main",), ())
 NO_ALIASES: Mapping[str, str] = MappingProxyType({})
 
 
@@ -57,6 +58,14 @@ def branches(connection: psycopg.Connection[Any], full_name: str) -> list[tuple[
 
 def repo_id(connection: psycopg.Connection[Any], full_name: str) -> Any:
     row = connection.execute("SELECT id FROM hub.core_repo WHERE full_name = %s", (full_name,)).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def repo_id_listed(connection: psycopg.Connection[Any], full_name: str) -> Any:
+    row = connection.execute(
+        "SELECT id FROM hub.core_repo WHERE full_name = %s AND unlisted_at IS NULL", (full_name,)
+    ).fetchone()
     assert row is not None
     return row[0]
 
@@ -109,12 +118,12 @@ def test_a_removed_entry_and_branch_are_unlisted_and_listed_again_on_their_rows(
     assert listed == (FIXED_NOW + timedelta(seconds=1200),)
 
 
-def test_an_alias_mapped_later_takes_its_name_on_its_row(writer: psycopg.Connection[Any]) -> None:
+def test_an_alias_mapped_later_is_a_new_pair_beside_its_unmapped_row(writer: psycopg.Connection[Any]) -> None:
     write(writer, (API,))
-    [(api,)] = writer.execute("SELECT id FROM hub.core_repo").fetchall()
-    assert write(writer, (API,), {"api": "dfxswiss/backend"}, at=600) == sync.SyncResult()
-    assert repos(writer) == [("dfxswiss/backend", "api", None, True)]
-    assert repo_id(writer, "dfxswiss/backend") == api
+    assert write(writer, (API,), {"api": "dfxswiss/backend"}, at=600) == sync.SyncResult(
+        listed=("alias:api",), unlisted=("alias:api",)
+    )
+    assert repos(writer) == [("dfxswiss/backend", "api", None, True), (None, "api", "alias_unmapped", False)]
 
 
 def test_an_alias_moved_to_another_repository_gets_a_new_row_and_back_its_old_one(
@@ -122,27 +131,89 @@ def test_an_alias_moved_to_another_repository_gets_a_new_row_and_back_its_old_on
 ) -> None:
     write(writer, (API,), {"api": "dfxswiss/backend"})
     first = repo_id(writer, "dfxswiss/backend")
-    assert write(writer, (API,), {"api": "dfxswiss/backend-two"}, at=600) == sync.SyncResult(listed=("alias:api",))
+    moved = sync.SyncResult(listed=("alias:api",), unlisted=("alias:api",))
+    assert write(writer, (API,), {"api": "dfxswiss/backend-two"}, at=600) == moved
     assert repos(writer) == [("dfxswiss/backend", "api", None, False), ("dfxswiss/backend-two", "api", None, True)]
-    assert write(writer, (API,), {"api": "dfxswiss/backend"}, at=1200) == sync.SyncResult(relisted=("alias:api",))
+    back = sync.SyncResult(relisted=("alias:api",), unlisted=("alias:api",))
+    assert write(writer, (API,), {"api": "dfxswiss/backend"}, at=1200) == back
     assert repo_id(writer, "dfxswiss/backend") == first
 
 
 def test_an_alias_that_loses_its_mapping_is_kept_unmapped_beside_its_old_row(writer: psycopg.Connection[Any]) -> None:
     write(writer, (API,), {"api": "dfxswiss/backend"})
     result = write(writer, (API,), at=600)
-    assert result == sync.SyncResult(listed=("alias:api",), unmapped=("alias:api",))
+    assert result == sync.SyncResult(listed=("alias:api",), unlisted=("alias:api",), unmapped=("alias:api",))
     assert repos(writer) == [("dfxswiss/backend", "api", None, False), (None, "api", "alias_unmapped", True)]
 
 
-def test_an_alias_mapped_to_a_repository_of_the_list_stays_unmapped(
+def test_an_alias_mapped_to_a_repository_another_entry_takes_stays_unmapped(
     writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
-        result = write(writer, (AGENT, API), {"api": "dfxswiss/agent"})
+        result = write(writer, (AGENT, API, INTERNAL), {"api": "dfxswiss/agent", "internal": "dfxswiss/notes"})
+        twice = write(writer, (AGENT, API, INTERNAL), {"api": "dfxswiss/notes", "internal": "dfxswiss/notes"}, at=1)
     assert result.unmapped == ("alias:api",)
-    assert repos(writer) == [("dfxswiss/agent", None, None, True), (None, "api", "alias_unmapped", True)]
-    assert "maps to a repository the list names itself" in caplog.text
+    assert twice.unmapped == ("alias:internal",)
+    assert "maps to a repository another entry takes" in caplog.text
+    assert repos(writer) == [
+        ("dfxswiss/agent", None, None, True),
+        ("dfxswiss/notes", "api", None, True),
+        ("dfxswiss/notes", "internal", None, False),
+        (None, "api", "alias_unmapped", False),
+        (None, "internal", "alias_unmapped", True),
+    ]
+
+
+# The passes that broke the unique index core_repo_listed_name (Review 1 of #1139, defect 4): every one is valid input
+# of the sync, which runs at start, so a failure stopped the hub.
+
+
+def test_two_aliases_swap_their_repositories(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (API, INTERNAL), {"api": "dfxswiss/one", "internal": "dfxswiss/two"})
+    first = {name: repo_id(writer, name) for name in ("dfxswiss/one", "dfxswiss/two")}
+    swapped = write(writer, (API, INTERNAL), {"api": "dfxswiss/two", "internal": "dfxswiss/one"}, at=600)
+    assert swapped == sync.SyncResult(listed=("alias:api", "alias:internal"), unlisted=("alias:api", "alias:internal"))
+    listed = writer.execute(
+        "SELECT alias, full_name FROM hub.core_repo WHERE unlisted_at IS NULL ORDER BY alias"
+    ).fetchall()
+    assert listed == [("api", "dfxswiss/two"), ("internal", "dfxswiss/one")]
+    back = write(writer, (API, INTERNAL), {"api": "dfxswiss/one", "internal": "dfxswiss/two"}, at=1200)
+    assert back.relisted == ("alias:api", "alias:internal")
+    assert {name: repo_id_listed(writer, name) for name in first} == first
+
+
+def test_two_aliases_mapped_to_one_repository_keep_one_row(writer: psycopg.Connection[Any]) -> None:
+    result = write(writer, (API, INTERNAL), {"api": "dfxswiss/one", "internal": "dfxswiss/one"})
+    assert result.unmapped == ("alias:internal",)
+    assert repos(writer) == [("dfxswiss/one", "api", None, True), (None, "internal", "alias_unmapped", True)]
+
+
+def test_a_named_entry_removed_while_an_alias_maps_to_its_repository(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (AGENT, API), {"api": "dfxswiss/agent"})
+    result = write(writer, (API,), {"api": "dfxswiss/agent"}, at=600)
+    assert result == sync.SyncResult(listed=("alias:api",), unlisted=("dfxswiss/agent", "alias:api"))
+    listed = writer.execute("SELECT alias, full_name FROM hub.core_repo WHERE unlisted_at IS NULL").fetchall()
+    assert listed == [("api", "dfxswiss/agent")]
+
+
+def test_a_named_entry_added_while_an_alias_maps_to_its_repository(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (API,), {"api": "dfxswiss/agent"})
+    result = write(writer, (AGENT, API), {"api": "dfxswiss/agent"}, at=600)
+    assert result == sync.SyncResult(
+        listed=("dfxswiss/agent", "alias:api"), unlisted=("alias:api",), unmapped=("alias:api",)
+    )
+    listed = writer.execute(
+        "SELECT alias, full_name FROM hub.core_repo WHERE unlisted_at IS NULL ORDER BY alias NULLS FIRST"
+    ).fetchall()
+    assert listed == [(None, "dfxswiss/agent"), ("api", None)]
+
+
+def test_the_reader_state_is_one_of_section_2(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (AGENT,))
+    for state in ("ok", "throttled", "not_configured"):
+        writer.execute("UPDATE hub.core_repo SET reader = %s", (state,))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        writer.execute("UPDATE hub.core_repo SET reader = 'reading'")
 
 
 def test_each_organization_has_its_own_rows(writer: psycopg.Connection[Any]) -> None:

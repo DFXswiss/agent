@@ -410,21 +410,22 @@ class Estate:
                 (new_id(), org, core_repo, now, "a" * 40),
             ),
             (
-                "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
-                " head_sha, created_at, updated_at, mergeable, mergeable_head_sha, class, counted, ready, release,"
-                " read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone', false, 'open', 'develop',"
-                " 'fix-typo', %s, %s, %s, 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
+                "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
+                " head, head_sha, created_at, updated_at, review_decision, mergeable, mergeable_head_sha, class,"
+                " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
+                " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
+                " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
                 (new_id(), org, core_repo, "b" * 40, now, now, "b" * 40, now),
             ),
             (
                 "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-                " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'platform-static', 'lint', 'completed',"
-                " 'success', 11, %s)",
-                (new_id(), org, core_repo, "b" * 40, now),
+                " github_id, updated_at, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'platform-static', 'lint',"
+                " 'completed', 'success', 11, %s, %s)",
+                (new_id(), org, core_repo, "b" * 40, now, now),
             ),
             (
-                "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, author,"
-                " at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 'someone', %s, %s)",
+                "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
+                " author, at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 0, 'someone', %s, %s)",
                 (new_id(), org, core_repo, "b" * 40, now, now),
             ),
             (

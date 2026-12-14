@@ -27,8 +27,8 @@ CREATE TABLE hub.core_repo (
   read_at         timestamptz,
   read_error      text        CHECK (read_error IN ('alias_unmapped', 'not_installed', 'forbidden')),
   open_issues     integer     CHECK (open_issues >= 0),
-  reader          text        NOT NULL DEFAULT 'not_configured' CHECK (reader IN ('not_configured', 'reading', 'throttled')),
-  reset_at        timestamptz,
+  -- the reader's state of section 2; a repository it cannot read carries `read_error` instead
+  reader          text        NOT NULL DEFAULT 'not_configured' CHECK (reader IN ('ok', 'throttled', 'not_configured')),
   CHECK (full_name IS NOT NULL OR alias IS NOT NULL),
   CHECK ((read_error IS NOT DISTINCT FROM 'alias_unmapped') = (full_name IS NULL))
 );
@@ -62,22 +62,24 @@ CREATE TABLE hub.core_pull (
   title                    text        NOT NULL CHECK (char_length(title) <= 300),
   author                   text        NOT NULL CHECK (octet_length(author) BETWEEN 1 AND 100),
   draft                    boolean     NOT NULL,
+  labels                   text[]      NOT NULL DEFAULT '{{}}',
   state                    text        NOT NULL CHECK (state IN ('open', 'merged', 'closed')),
   base                     text        NOT NULL CHECK (octet_length(base) BETWEEN 1 AND 255),
   head                     text        NOT NULL CHECK (octet_length(head) BETWEEN 1 AND 255),
   head_sha                 text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
-  base_sha                 text        CHECK (base_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   merged_by                text        CHECK (octet_length(merged_by) BETWEEN 1 AND 100),
   created_at               timestamptz NOT NULL,
   updated_at               timestamptz NOT NULL,
   merged_at                timestamptz,
   closed_at                timestamptz,
-  -- the merge state (section 3): never GitHub's UNKNOWN; the last known answer with the SHAs it was computed for
+  -- GitHub's `reviewDecision`, for display only: no rule and no class reads it (section 5)
+  review_decision          text        CHECK (review_decision IN ('APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED')),
+  -- the merge state (section 3): never GitHub's UNKNOWN; the last known answer with the head and base SHA it was
+  -- computed for (`mergeable_for`), whether those are the current ones, and since when GitHub computes a new one
   mergeable                text        CHECK (mergeable IN ('clean', 'conflict')),
   mergeable_head_sha       text        CHECK (mergeable_head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   mergeable_base_sha       text        CHECK (mergeable_base_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   mergeable_current        boolean     NOT NULL DEFAULT false,
-  mergeable_stale          boolean     NOT NULL DEFAULT false,
   mergeable_pending_since  timestamptz,
   -- the CI of the head
   ci                       text        NOT NULL DEFAULT 'none' CHECK (ci IN ('success', 'failure', 'pending', 'none')),
@@ -96,11 +98,12 @@ CREATE TABLE hub.core_pull (
   comment_id               bigint      CHECK (comment_id > 0),
   comment_author           text        CHECK (octet_length(comment_author) BETWEEN 1 AND 100),
   comment_at               timestamptz,
-  -- computed at write time: the class and `counted` of ADR-1035 section 6, `ready`, `release`
+  -- computed at write time (section 5): the class of ADR-1035 section 6 with `merge_ready` for its class 6,
+  -- `counted`, `merge_ready`, `release`
   class                    text        NOT NULL
-                           CHECK (class IN ('release', 'superseded', 'draft', 'conflict', 'red', 'ready', 'waiting')),
+                           CHECK (class IN ('release', 'superseded', 'draft', 'conflict', 'red', 'merge_ready', 'waiting')),
   counted                  boolean     NOT NULL,
-  ready                    boolean     NOT NULL,
+  merge_ready              boolean     NOT NULL,
   release                  boolean     NOT NULL,
   -- when and by what the row was written: a delivery (its `github_delivery.seq`), a read on an event or the
   -- reconciliation
@@ -120,15 +123,17 @@ CREATE TABLE hub.core_check (
   org_id        uuid        NOT NULL,
   repo_id       uuid        NOT NULL REFERENCES hub.core_repo (id),
   head_sha      text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
-  kind          text        NOT NULL CHECK (kind IN ('check_run', 'status')),
-  -- the workflow of a check run's suite; '' for a commit status and a check run without a workflow
+  kind          text        NOT NULL CHECK (kind IN ('check_suite', 'check_run', 'status')),
+  -- the workflow of a check suite or run; '' for a commit status and one without a workflow
   workflow      text        NOT NULL DEFAULT '' CHECK (octet_length(workflow) <= 1024),
+  -- the suite's app or workflow name, the run's name, the status's context
   name          text        NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 1024),
   status        text        NOT NULL CHECK (status ~ '^[a-z_]{{1,32}}$'),
   conclusion    text        CHECK (conclusion ~ '^[a-z_]{{1,32}}$'),
   github_id     bigint      NOT NULL CHECK (github_id > 0),
   started_at    timestamptz,
   completed_at  timestamptz,
+  updated_at    timestamptz,
   heavy         boolean     NOT NULL DEFAULT false,
   read_at       timestamptz NOT NULL,
   UNIQUE (repo_id, head_sha, kind, workflow, name)
@@ -143,9 +148,13 @@ CREATE TABLE hub.core_review (
   run         smallint    NOT NULL CHECK (run IN (1, 2)),
   head_sha    text        CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   result      text        NOT NULL CHECK (result IN ('no_defect', 'defects', 'invalid')),
+  -- the number of defects the record reports; none for an `invalid` record
+  defects     integer     CHECK (defects >= 0),
   author      text        NOT NULL CHECK (octet_length(author) BETWEEN 1 AND 100),
   at          timestamptz NOT NULL,
   read_at     timestamptz NOT NULL,
+  CHECK ((result = 'invalid') = (defects IS NULL)),
+  CHECK ((result = 'defects') = (defects > 0)),
   UNIQUE (repo_id, comment_id)
 );
 
