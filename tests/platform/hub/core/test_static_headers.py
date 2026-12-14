@@ -221,8 +221,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # overview, the full list, new, one milestone, its edit and its three full lists); cost monitoring (ADR-1010,
     # 06-web.md section 9.3): its six routes; the organization's task handling (ADR-1012, 06-web.md section 8.6); the
     # full lists of the pull requests of the default and of a workgroup (calm pages WP-6); and the page "Monitors" and
-    # its full list (ADR-940, 06-web.md section 5.1d)
-    assert len(SPA_ROUTES) == 81
+    # its full list (ADR-940, 06-web.md section 5.1d); the AI value overview (ADR-1164 section 7): its six routes
+    assert len(SPA_ROUTES) == 87
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/settings/task-handling" in SPA_ROUTES
@@ -233,6 +233,12 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/costs/people/{user}/models",
         "/o/{org}/costs/tasks",
         "/o/{org}/costs/models",
+        "/o/{org}/costs/value",
+        "/o/{org}/costs/value/tasks",
+        "/o/{org}/costs/value/people",
+        "/o/{org}/costs/value/models",
+        "/o/{org}/costs/value/assumptions",
+        "/o/{org}/costs/value/subscriptions",
     } <= set(SPA_ROUTES)
     # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
     # start page by person, every task of every readable workgroup and of one workgroup

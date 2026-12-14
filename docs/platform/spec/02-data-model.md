@@ -981,6 +981,13 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     The migration back-filled the existing session totals evenly over each session's lifetime (`spread` true).
     The same `usage` item also writes `token_usage` (ADR-896 §8), a different job: per five-minute slot and person by access kind, its slot clamped to the receive time only, its history before its migration only the subscription-served requests without value - so `cost_hour` keeps its own token rows (ADR-1010, Alternatives considered).
     Read by the cost monitoring (03-api.md §4.11b)
+- Table: `subscription_tier_price` [AO]
+  - Columns: (`org_id`,`tier`,`valid_from`) PK; `tier` CHECK in (`pro`,`max_5x`,`max_20x`,`team_standard`,`team_premium`,`enterprise`), `monthly_price_micro_usd` bigint NULL (0–10¹²; null: no price from then on), `set_by` uuid
+  - Notes: an organization's monthly price of one subscription of a tier (ADR-1164 §4, hub migration `20261214135959_ai_value_settings`), written by an admin with `PUT /v1/orgs/{org}/costs/value/settings`; a tier's price at a time is its row with the latest `valid_from` at or before it, before its first row the first row.
+    Read by the AI value overview (03-api.md §4.11b)
+- Table: `subscription_tier_assignment` [AO]
+  - Columns: (`org_id`,`credential_id`,`set_at`) PK; `credential_id` uuid (no foreign key: the assignment outlives its record), `tier` NULL (the list of `subscription_tier_price`; null: no tier), `set_by` uuid
+  - Notes: the tier an organization's admin gives a subscription record, whose plan the hub cannot read (ADR-1164 §3); the newest row is the tier (same migration)
 - Table: `quota_snapshot`
   - Columns: (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id`
   - Notes: windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05)
@@ -991,6 +998,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     which other users see the subscription under `shared` of `GET /v1/me/subscriptions` and its history (ADR-703 §1) and which devices hear of it, each row with the organizations it is released for (`device/state` `subscriptions.shared`); the runner uses it only for those and only while the sealed use allows them as well
 - Table: `subscription_usage`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `slot`, `user_id`, `session_id`) PK, `owner_id`, `org_id`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); indexes (`user_id`, `slot`), (`owner_id`), (`session_id`) (hub migration `0078_subscription_usage_session`)
+    and (`org_id`, `slot`, `credential_id`) for the AI value overview (hub migration `20261214135959_ai_value_settings`)
   - Notes: the tokens of each person on each Claude subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session; the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content.
     Read per session as well (ADR-103 §5): `GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption` and `by_session` of `GET /v1/me/subscriptions/usage` sum the rows of a session per record;
     the runner names the record of a pool session also after its binding was dropped (the stored `model_label`/`model_key`, runner migration `0068_session_model_label`), so its last requests are kept too

@@ -1,6 +1,12 @@
 """Routes of the cost monitoring (ADR-1010 section 5, 03-api.md section 4.11b), only while the feature
 `cost_monitoring` is on (ADR-906 section 11: off, the app is built without them and their paths answer like unknown
-paths).
+paths), and of the AI value overview (ADR-1164), only while the feature `ai_value` is on.
+
+- `GET /v1/orgs/{org}/costs/value` (`org:member`): the tokens of a span as API value and subscription value
+  (`agent_hub.costs.value.overview`). Read-logged (`read.org.costs.value`).
+- `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`): the monthly prices per tier and the tiers of subscriptions
+  (`agent_hub.costs.value.put_settings`); the form and `value.check` before the right, a caller who is no admin of a
+  known organization `403 forbidden`. Audited (`org.ai_value_settings`).
 
 - `GET /v1/orgs/{org}/costs` (`org:member`): the organization's real and computed costs of a span
   (`agent_hub.costs.read.overview`); `people=all` and `tasks=all` list every person and up to 1000 tasks.
@@ -18,14 +24,17 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from typing import Any, cast
+from typing import Annotated, Any, cast
 from uuid import UUID
 
 from fastapi import Query
+from pydantic import Field
 
 from agent_hub import features
-from agent_hub.costs import read
+from agent_hub.auth.fields import Strict, Uuid7
+from agent_hub.costs import read, value
 from agent_hub.costs.periods import Span, invalid, span
+from agent_hub.db.pool import transaction
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -33,6 +42,10 @@ from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 ALL = "all"
+PRICE_MAX = 1_000_000_000_000
+"""The highest monthly price of a tier in micro-USD (1 000 000 USD; the contract and the table's CHECK)."""
+ASSIGNMENTS_MAX = 1000
+"""Assignments in one write (the contract)."""
 
 
 def _all(value: str | None, pointer: str) -> bool:
@@ -127,3 +140,90 @@ async def get_person_costs(
     }
     caller = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(functools.partial(_person, context, caller, org_id, person, **choices))
+
+
+# --- the AI value overview (ADR-1164) ---
+
+
+def _value(context: HubContext, user: UUID, org: UUID, found: Span, **choices: Any) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return value.overview(connection, org, user, found, context.clock(), **choices)
+
+
+@router.get(
+    "/v1/orgs/{org}/costs/value",
+    auth="browser",
+    right="org:member",
+    read_resource="org.costs.value",
+    feature=features.AI_VALUE,
+)
+async def get_value(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    period: str | None = None,
+    start: str | None = Query(default=None, alias="from"),
+    end: str | None = Query(default=None, alias="to"),
+    bucket: str | None = None,
+    tz: str | None = None,
+    people: str | None = None,
+    tasks: str | None = None,
+    tasks_sort: str | None = None,
+    people_sort: str | None = None,
+    models_sort: str | None = None,
+) -> dict[str, Any]:
+    """The AI value overview (`agent_hub.costs.value.overview`); read-logged (`read.org.costs.value`)."""
+    org_id = path_id(org)
+    found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
+    choices = {
+        "all_people": _all(people, "/people"),
+        "all_tasks": _all(tasks, "/tasks"),
+        "tasks_sort": value.parse_sort(tasks_sort, value.TASK_SORTS, "/tasks_sort"),
+        "people_sort": value.parse_sort(people_sort, value.PEOPLE_SORTS, "/people_sort"),
+        "models_sort": value.parse_sort(models_sort, value.MODEL_SORTS, "/models_sort"),
+    }
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(functools.partial(_value, context, user, org_id, found, **choices))
+
+
+class PriceEntry(Strict):
+    """One monthly price of `PUT /v1/orgs/{org}/costs/value/settings`."""
+
+    tier: value.Tier
+    monthly_price_micro_usd: Annotated[int, Field(ge=0, le=PRICE_MAX)] | None
+
+
+class AssignmentEntry(Strict):
+    """One tier of a subscription of `PUT /v1/orgs/{org}/costs/value/settings`."""
+
+    subscription_id: Uuid7
+    tier: value.Tier | None
+
+
+class SettingsBody(Strict):
+    """Body of `PUT /v1/orgs/{org}/costs/value/settings` (`contracts/api/org-costs-value-settings-put.request.json`)."""
+
+    prices: Annotated[list[PriceEntry], Field(min_length=1, max_length=len(value.TIERS))] | None = None
+    assignments: Annotated[list[AssignmentEntry], Field(min_length=1, max_length=ASSIGNMENTS_MAX)] | None = None
+
+
+def _put_value_settings(context: HubContext, user: UUID, org: UUID, body: SettingsBody) -> dict[str, Any]:
+    prices = [(entry.tier, entry.monthly_price_micro_usd) for entry in body.prices or ()]
+    assignments = [(UUID(entry.subscription_id), entry.tier) for entry in body.assignments or ()]
+    value.check(prices, assignments)
+    with transaction(context.pool) as connection:
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        return value.put_settings(connection, org, user, prices, assignments, now=context.clock())
+
+
+@router.put("/v1/orgs/{org}/costs/value/settings", auth="browser", right="org:admin", feature=features.AI_VALUE)
+async def put_value_settings(
+    context: Context, principal: CurrentPrincipal, org: str, body: SettingsBody
+) -> dict[str, Any]:
+    """The monthly prices per tier and the tiers of subscriptions (`agent_hub.costs.value.put_settings`); audited."""
+    org_id = path_id(org)
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_put_value_settings, context, user, org_id, body)

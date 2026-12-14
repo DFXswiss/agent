@@ -91,12 +91,15 @@ The clients translate the keys; the hub sends no plan name.
 
 ### 4. The settings of the organization
 
-Two append-only tables (a new hub migration of the ID series, `python scripts/new_migration.py hub ai_value_settings`); the writer may select and insert, never update or delete (E-66), as `hub.market_price` keeps every price with its `valid_from`:
+Two append-only tables of hub migration `20261214135959_ai_value_settings`; both refuse every update and delete (`hub.refuse_change()`, E-66), the writer may select and insert, as `hub.market_price` keeps every price with its `valid_from`:
 
-- `hub.subscription_tier_price`: `id` (identity), `org_id`, `tier` (CHECK the closed list), `monthly_price_micro_usd` (bigint, null: no price from then on, ≥ 0 otherwise), `valid_from` (the hub's clock of the write), `set_by` (the admin's user ID).
+- `hub.subscription_tier_price`: primary key (`org_id`, `tier`, `valid_from`), `monthly_price_micro_usd` (bigint, null: no price from then on, 0 to 10^12 otherwise), `set_by` (the admin's user ID).
+  `valid_from` is the hub's clock of the write, or one microsecond after the tier's newest row when the clock has not passed it, so the key stays unique without a sequence.
   The price of a tier at a time is the row of that tier with the latest `valid_from` at or before it; before the first row of a tier, its first row applies (`price_before_first_set`), so a price entered today also values the past days of a period.
-- `hub.subscription_tier_assignment`: `id` (identity), `org_id`, `credential_id` (no foreign key, so the assignment outlives its record), `tier` (the closed list, null: no tier), `set_at`, `set_by`.
+- `hub.subscription_tier_assignment`: primary key (`org_id`, `credential_id`, `set_at`), `tier` (the closed list, null: no tier), `set_by`; no foreign key, so the assignment outlives its record; `set_at` as `valid_from` above.
   The tier of a subscription is its newest row.
+
+The same migration adds the index (`org_id`, `slot`, `credential_id`) on `hub.subscription_usage`, so the subscriptions that served an organization in a span are found without a scan of the table.
 
 `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`) takes `prices` (per tier a monthly price or null) and `assignments` (per subscription a tier or null), at least one entry, each tier and each subscription at most once.
 An assignment names a subscription the organization counts in some span: a live `claude_subscription` record whose use mirror names the organization or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.

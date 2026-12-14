@@ -2096,6 +2096,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "org.ai_value_settings": {
+        "properties": {
+            "prices": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "assignments": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "tiers": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise)(,(pro|max_5x|max_20x"
+                        "|team_standard|team_premium|enterprise)){0,5}$"
+                    ),
+                }
+            ],
+        },
+        "required": ["prices", "assignments"],
+    },
     "org.task_handling": {
         "properties": {
             "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
@@ -2571,6 +2587,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.catch_up": {"properties": {}, "required": []},
     "read.org.costs": {"properties": {}, "required": []},
     "read.org.costs.person": {"properties": {}, "required": []},
+    "read.org.costs.value": {"properties": {}, "required": []},
     "read.org.devices": {"properties": {}, "required": []},
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},
@@ -3744,8 +3761,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],

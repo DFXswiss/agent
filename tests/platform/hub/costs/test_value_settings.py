@@ -1,0 +1,163 @@
+"""U-HUB-costs-value-settings (ADR-1164 section 4; 03-api.md section 4.11b): the monthly prices per subscription tier
+and the tiers of subscriptions an organization admin writes.
+
+- every entry that changes the newest stored value adds a row, nothing is updated or deleted, a repeat adds nothing;
+- two writes at the same clock keep their order (the second one a microsecond later);
+- the audit row names the rows written and the tiers whose price changed;
+- the refusals: the form (unknown fields, tiers, negative prices, empty lists, a tier or subscription twice), a
+  subscription the organization does not count, a caller who is no admin (`403`) or no member.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.costs.support import Costs
+from tests.platform.hub.costs.value_support import Value
+from tests.platform.hub.orgs.support import new_id
+
+H = timedelta(hours=1)
+
+
+@pytest.fixture
+def ai(bill: Bill) -> Value:
+    return Value(Costs(bill))
+
+
+@pytest.fixture
+def records(ai: Value) -> tuple[str, str, str]:
+    """A subscription named by the use mirror, one that served a session of the organization, and one of another
+    organization."""
+    top = ai.hour()
+    named = ai.subscription(top - 10 * H)
+    ai.use(named, ai.org)
+    serving = ai.subscription(top - 10 * H)
+    _task, session = ai.costs.session()
+    ai.served(serving, session, top - 2 * H)
+    foreign = ai.subscription(top - 10 * H)
+    ai.use(foreign, new_id())
+    ai.served(foreign, session, top - 2 * H, org=new_id())
+    return named, serving, foreign
+
+
+def _audit(ai: Value) -> list[Any]:
+    return [
+        row[0]
+        for row in ai.costs.rows("SELECT detail FROM hub.audit WHERE action = 'org.ai_value_settings' ORDER BY seq")
+    ]
+
+
+def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str]) -> None:
+    named, serving, _foreign = records
+    now = ai.costs.now()
+    first = ai.settings(
+        {
+            "prices": [{"tier": "max_20x", "monthly_price_micro_usd": 200_000_000}],
+            "assignments": [{"subscription_id": named, "tier": "max_20x"}, {"subscription_id": serving, "tier": None}],
+        }
+    )
+    # no assignment before and none asked for: nothing to write for `serving`
+    assert first["written"] == {"prices": 1, "assignments": 1}
+    assert first["prices"] == [
+        {
+            "tier": "max_20x",
+            "monthly_price_micro_usd": 200_000_000,
+            "valid_from": format_time(now),
+            "set_by": ai.scene.admin.id,
+        }
+    ]
+    assert first["assignments"] == [
+        {"subscription_id": named, "tier": "max_20x", "set_at": format_time(now), "set_by": ai.scene.admin.id}
+    ]
+    assert _audit(ai) == [{"prices": 1, "assignments": 1, "tiers": "max_20x"}]
+    # the same again: nothing written, no audit row
+    again = ai.settings({"prices": [{"tier": "max_20x", "monthly_price_micro_usd": 200_000_000}]})
+    assert again["written"] == {"prices": 0, "assignments": 0}
+    assert len(_audit(ai)) == 1
+    # a change at the same clock: one microsecond after the newest row; the tier list's order in the answer
+    changed = ai.settings(
+        {
+            "prices": [
+                {"tier": "max_20x", "monthly_price_micro_usd": None},
+                {"tier": "pro", "monthly_price_micro_usd": 20_000_000},
+            ],
+            "assignments": [{"subscription_id": named, "tier": None}, {"subscription_id": serving, "tier": "pro"}],
+        }
+    )
+    assert changed["written"] == {"prices": 2, "assignments": 2}
+    assert [(row["tier"], row["monthly_price_micro_usd"]) for row in changed["prices"]] == [
+        ("pro", 20_000_000),
+        ("max_20x", None),
+    ]
+    later = format_time(now + timedelta(microseconds=1))
+    assert changed["prices"][1]["valid_from"] == later
+    tiers = {row["subscription_id"]: (row["tier"], row["set_at"]) for row in changed["assignments"]}
+    assert tiers == {named: (None, later), serving: ("pro", format_time(now))}
+    assert _audit(ai)[-1] == {"prices": 2, "assignments": 2, "tiers": "pro,max_20x"}
+    assignments_only = ai.settings({"assignments": [{"subscription_id": named, "tier": "enterprise"}]})
+    assert assignments_only["written"] == {"prices": 0, "assignments": 1}
+    assert _audit(ai)[-1] == {"prices": 0, "assignments": 1}
+    rows = ai.costs.rows("SELECT count(*) FROM hub.subscription_tier_price WHERE org_id = %s", ai.org)
+    assert rows[0][0] == 3
+    with pytest.raises(psycopg.Error):
+        ai.costs.execute("DELETE FROM hub.subscription_tier_price WHERE org_id = %s", ai.org)
+
+
+@pytest.mark.parametrize(
+    ("body", "pointer"),
+    [
+        ({}, "/prices"),
+        ({"prices": [{"tier": "pro", "monthly_price_micro_usd": 1}, {"tier": "pro", "monthly_price_micro_usd": 2}]},
+         "/prices/1/tier"),
+    ],
+)  # fmt: skip
+def test_the_rules_a_schema_cannot_state(ai: Value, body: dict[str, Any], pointer: str) -> None:
+    response = ai.put(body, contract=False)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+    )
+
+
+def test_refusals(ai: Value, records: tuple[str, str, str]) -> None:
+    named, _serving, foreign = records
+    refused: tuple[dict[str, Any], ...] = (
+        {"prices": []},
+        {"prices": [{"tier": "basic", "monthly_price_micro_usd": 1}]},
+        {"prices": [{"tier": "pro", "monthly_price_micro_usd": -1}]},
+        {"prices": [{"tier": "pro", "monthly_price_micro_usd": 1.5}]},
+        {"prices": [{"tier": "pro", "monthly_price_micro_usd": 1}], "valid_from": "x"},
+        {"assignments": [{"subscription_id": "not-an-id", "tier": "pro"}]},
+    )
+    for body in refused:
+        response = ai.put(body, contract=False)
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), body
+    twice = ai.put(
+        {"assignments": [{"subscription_id": named, "tier": "pro"}, {"subscription_id": named, "tier": None}]},
+        contract=False,
+    )
+    assert twice.json() == {"error": "request_invalid", "detail": {"pointers": ["/assignments/1/subscription_id"]}}
+    for record in (foreign, new_id()):
+        response = ai.put(
+            {"assignments": [{"subscription_id": named, "tier": "pro"}, {"subscription_id": record, "tier": "pro"}]},
+            contract=False,
+        )
+        assert response.json() == {
+            "error": "request_invalid",
+            "detail": {"pointers": ["/assignments/1/subscription_id"]},
+        }
+    body = {"prices": [{"tier": "pro", "monthly_price_micro_usd": 1}]}
+    response = ai.put(body, ai.scene.writer, contract=False)
+    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+    response = ai.scene.admin.browser.put(
+        f"/v1/orgs/{new_id()}/costs/value/settings", json=body, extensions={"contract": False}
+    )
+    assert response.status_code == 404
+    assert ai.costs.rows("SELECT count(*) FROM hub.subscription_tier_price")[0][0] == 0
+    assert _audit(ai) == []
