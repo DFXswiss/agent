@@ -147,7 +147,7 @@ After this rule is anchored, only a decision of the owner adds a call to section
 Nothing else is an open call, also not a call that a place of section 9 names or that passes through such a place.
 
 A pull request that touches an open call shows the call's figures before and after, must not make it slower, and repairs it, so that it holds the bound, where the pull request's topic is that call.
-The property for which section 5 lists the call (its hold, its stream, its large transfer, its call to another system) is no defect of such a pull request.
+The property for which section 5 lists the call (its hold, its stream, its large transfer, its call to another system) is no defect of such a pull request whose topic is not that call; where its topic is that call, the repair above is required.
 Everything the pull request itself adds to or changes in that call is judged like a change of any other call.
 
 Every other call has the full duty: a pull request that adds or changes it, or a statement behind it, shows that it holds the bound at a volume like production's (the number of rows of the tables it reads, as production has them); a measurement on an empty or small database is no proof.

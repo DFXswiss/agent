@@ -353,7 +353,7 @@ Which calls are open and what a pull request that touches a call must show is st
 Each of these is a defect of a change:
 
 - The change adds or changes a hub route or a database statement without the figures ADR-1191 section 6 asks for, measured that way at a volume like production's.
-- The change adds or changes a route or a database statement so that the call or the statement takes longer than 100 ms, measured that way at a volume like production's; in an open call this counts for what the change adds or changes, not for the property for which ADR-1191 section 5 lists the call.
+- The change adds or changes a route or a database statement so that the call or the statement takes longer than 100 ms, measured that way at a volume like production's; in an open call this counts for what the change adds or changes, and for the property for which ADR-1191 section 5 lists the call only where the change's topic is that call.
 - The change makes an open call slower, or its topic is an open call and it does not repair that call so that it holds the bound.
 - The change adds a call of a kind ADR-1191 section 5 names (a live channel, a held request or long poll, a large transfer, a call to another system inside the request) that the owner did not decide on, or adds an entry to ADR-1191 section 5 or 9 without a decision of the owner.
 - The change adds or changes a statement that reads a large table without an index that fits its filter and order, or that computes per request a figure that grows with the data.
@@ -363,7 +363,7 @@ Each of these is a defect of a change:
 - The change adds an exemption the owner did not decide: an entry of an exemption list, a route left out of a check, or a text that grants a call more time.
 - The change repairs a call over the bound without its figures before and after, or together with other work in the same pull request.
 
-Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after.
+Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
 ## Test coverage
 
