@@ -453,6 +453,8 @@ describe('My subscriptions: the landing page', () => {
     expect(address(router)).toBe('/subscriptions?waiting=1');
     const closed = keys('subscriptions.acting.rest');
     expect(closed).toHaveLength(2);
+    // two behind the line, fewer than its ten: no way to a list of all of them
+    expect(screen.queryByTestId('subscriptions.acting.show-all')).toBeNull();
     expect(new Set([...open, ...closed])).toEqual(new Set(numbers.map(id)));
     for (const key of closed) expect(within(row(key!)).getByTestId('subscriptions.row.login')).toBeInTheDocument();
   });

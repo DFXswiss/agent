@@ -279,7 +279,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   the hub delivers – the `need` of a record, except one that does not verify, and the `readable` of a token file –
   and, from an older hub, from an unreadable reading of a record holding a token) – never a threshold, a
   level or a sum the client makes up; sorting by a value of the hub is presentation.
-  From a hub that sends `owner_requests` with its summary that figure is the number of the subscriptions it names there that the page lists, a value the hub delivers.
+  From a hub that sends `owner_requests` with its summary that figure is the number of the page's rows whose key the hub names in `owner_requests`.
   *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
 
@@ -515,7 +515,9 @@ For this page only, therefore:
    device), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
    further subscription that holds no token yet among them, with its "Log in now"), so
    no row is shown twice.
-   A fourth one that asks and every later one stand behind a closed line of their own below the first three, "Show the other waiting ones (n)" (`?waiting=1`), so the list "Waiting for your login or check" holds exactly the subscriptions the figure "Action needed" counts (owner, 2026-12-14).
+   The next ten that ask stand behind a closed line of their own below the first three, "Show the other waiting ones (n)" (`?waiting=1`), at most ten as every list of a landing page (C3).
+   When more ask than these thirteen, "Show all {n}" beside that line leads to the full list of exactly them, `/subscriptions/all?waiting=1` (no further sub-page: the full list shows only the waiting ones, windowed, in place of its three levels).
+   So the list "Waiting for your login or check" – its open rows, the rows behind its line and, beyond them, that full list – holds exactly the subscriptions the figure "Action needed" counts (owner, 2026-12-14).
    Three, not ten: the two open charts take most of the height of C2 (point 6).
 4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the
    charts are always open, so an older link shows the page as it is.

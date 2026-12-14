@@ -10,8 +10,9 @@
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
 //   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
 //   else `HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
-//   owner for a login or a check (exactly the ones "Action needed" counts, the hub's `owner_requests`: the first three
-//   in the open, the others of them behind a closed line of their own), and the list itself closed behind
+//   owner for a login or a check (exactly the ones "Action needed" counts, the page's rows whose key the hub names in
+//   `owner_requests`: the first three in the open, the next ten behind a closed line of their own and, for more,
+//   "Show all {n}" to `/subscriptions/all?waiting=1`, the full list of exactly them), and the list itself closed behind
 //   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
 //   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
 //   the way to the full list beside it. `?charts=1` of older links is ignored.
@@ -24,7 +25,9 @@
 //   nutzbar … und natürlich noch eine Version alphabetisch") orders the subscriptions inside every category and
 //   provider – alphabetical (the default: the own subscription first, then by name), least free or usable now first,
 //   then the soonest usable again (the hub's orders); it sorts, it never leaves one out. Every figure has its (i): how
-//   it is computed, with the numbers of its line (`Why`).
+//   it is computed, with the numbers of its line (`Why`). With `?waiting=1` it is the full list of exactly the waiting
+//   ones instead (`WaitingBody`: titled "Waiting for your login or check", in the hub's order, windowed, without search
+//   and order).
 //
 // On both: every figure is the hub's, computed once and shown as it is (`useSummary`, `core/subscriptions/summary.ts`,
 // ADR-091 sections 3b-3d as of 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir,
@@ -67,6 +70,7 @@ import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { useNow } from '../../countdown/useNow';
+import { WindowedList } from '../../lists/WindowedList';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
@@ -87,6 +91,9 @@ const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underli
 const ACTING_LIMIT = 3;
 /** The key of the switch "Fable" in the address. */
 const FABLE_KEY = 'fable';
+/** The key of the waiting ones in the address: on `/subscriptions` the closed line of the waiting list opened, on
+ *  `/subscriptions/all` the full list of exactly the waiting ones (`waiting`). */
+const WAITING_KEY = 'waiting';
 
 /** What both pages share: the user's subscriptions with the hub's figures in the variant of the switch "Fable", and
  *  the login that runs on the page. `rangeId`: the range of the chart the summary is read with (null: no course). */
@@ -300,8 +307,10 @@ function Figures({
 
 /** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
  *  verstecken"): first the list "Waiting for your login or check", exactly the subscriptions the figure "Action needed"
- *  counts (`waiting`, the hub's `owner_requests`), the first three in the open, so the action is not hunted for, the
- *  others of them behind its own closed line "Show the other waiting ones (n)" (`?waiting=1` opens it); then the ten
+ *  counts (`waiting`, the rows whose key the hub names in `owner_requests`), the first three in the open, so the action
+ *  is not hunted for, the next ten of them behind its own closed line "Show the other waiting ones (n)" (`?waiting=1`
+ *  opens it) and, for more, beside it "Show all {n}" to the full list of exactly the waiting ones
+ *  (`/subscriptions/all?waiting=1`, `WaitingList`); then the ten
  *  least free of the other subscriptions behind one closed line "Show subscriptions (n)" ("Show the other subscriptions
  *  (n)" below the waiting ones; `?list=1` opens it), with the way to the full list beside it. */
 function Rows({
@@ -367,21 +376,34 @@ function Rows({
             testId="subscriptions.acting.list"
           />
           {acting.length > ACTING_LIMIT && (
-            <Disclosure
-              summary={t('subscriptions.acting.more', { n: formatNumber(acting.length - ACTING_LIMIT, locale) })}
-              urlKey="waiting"
-              testId="subscriptions.acting.more"
-            >
-              <OverviewList
-                items={acting.slice(ACTING_LIMIT)}
-                getKey={overviewKey}
-                Row={OverviewRow}
-                label={t('subscriptions.acting')}
-                limit={acting.length - ACTING_LIMIT}
-                rowAttributes={overviewAttributes}
-                testId="subscriptions.acting.rest"
-              />
-            </Disclosure>
+            // the closed line and, for more than ten behind it, the way to all of them on one row (ADR-796 C3)
+            <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.acting.others">
+              <Disclosure
+                summary={t('subscriptions.acting.more', { n: formatNumber(acting.length - ACTING_LIMIT, locale) })}
+                urlKey={WAITING_KEY}
+                inline
+                testId="subscriptions.acting.more"
+              >
+                <OverviewList
+                  items={acting.slice(ACTING_LIMIT)}
+                  getKey={overviewKey}
+                  Row={OverviewRow}
+                  label={t('subscriptions.acting')}
+                  rowAttributes={overviewAttributes}
+                  testId="subscriptions.acting.rest"
+                />
+              </Disclosure>
+              {acting.length - ACTING_LIMIT > OVERVIEW_LIMIT && (
+                <Link
+                  className={`${LINK} text-sm`}
+                  to={`/subscriptions/all?${WAITING_KEY}=1${fable ? `&${FABLE_KEY}=1` : ''}`}
+                  data-testid="subscriptions.acting.show-all"
+                  data-total={acting.length}
+                >
+                  {t('calm.overview.show-all', { count: formatNumber(acting.length, locale) })}
+                </Link>
+              )}
+            </div>
           )}
         </section>
       )}
@@ -570,28 +592,87 @@ function AllBody({ state, view }: { readonly state: PageState; readonly view: Li
   );
 }
 
+/** The rows a move of the window of the waiting ones adds, and the most it renders (as `FullListPage` does). */
+const WAITING_PAGE = 25;
+const WAITING_MAX_ROWS = 200;
+
+/** The full list of exactly the waiting ones (`/subscriptions/all?waiting=1`, ADR-796 C3): every subscription the
+ *  figure "Action needed" counts (`waiting`: the page's rows whose key the hub names in `owner_requests`), the least
+ *  free first (the hub's order), windowed (`WindowedList`), each with its action. The way to it is "Show all {n}"
+ *  beside the closed line of the waiting list of `/subscriptions`, shown when more wait than that line holds. */
+function WaitingBody({ state }: { readonly state: PageState }) {
+  const { t, locale } = useTexts();
+  const { page, now, onLogin } = state;
+  const items = useMemo(
+    () =>
+      page === null
+        ? []
+        : waiting(page.entries, page.variant, page.asking).map((entry): OverviewEntry => ({ entry, now, onLogin })),
+    [page, now, onLogin],
+  );
+  const owners = useOwnerNames(useMemo(() => items.map((item) => item.entry.row), [items]));
+  return (
+    <>
+      <SubscriptionsLoadState {...state.load} />
+      {state.listed && <LoginSection state={state} />}
+      {page !== null && (
+        <OwnerNames.Provider value={owners}>
+          <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.waiting.count">
+            {items.length === 1
+              ? t('calm.list.count.one')
+              : t('calm.list.count', { count: formatNumber(items.length, locale) })}
+          </p>
+          <WindowedList
+            listId="subscriptions.waiting"
+            items={items}
+            getKey={overviewKey}
+            Row={OverviewRow}
+            rowAttributes={overviewAttributes}
+            newest="start"
+            page={WAITING_PAGE}
+            maxRows={WAITING_MAX_ROWS}
+            testId="subscriptions.waiting.list"
+            className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+            rowClassName="min-w-0 px-3 py-2"
+            empty={
+              <p className="text-sm text-gray-600" data-testid="subscriptions.waiting.none">
+                {t('subscriptions.waiting.none')}
+              </p>
+            }
+          />
+        </OwnerNames.Provider>
+      )}
+    </>
+  );
+}
+
 export function SubscriptionsAllScreen() {
   const { t } = useTexts();
   // the full list shows no chart: its figures are read without a course
   const state = useSubscriptionsPage(null);
   const { fable } = state;
+  // `?waiting=1`: the full list of exactly the waiting ones (`WaitingBody`) in place of the three levels
+  const [waitingValue] = useQueryParam(WAITING_KEY);
+  const only = waitingValue === '1';
   const sorts = useMemo<readonly SortChoice[]>(
     () => SORT_ORDERS.map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
     [t],
   );
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
-  // the search, the order and the switch "Fable" only once there is something to search, order and switch
+  // the search, the order and the switch "Fable" only once there is something to search, order and switch; the list of
+  // the waiting ones is in the hub's order and searches nothing
   const { listed } = state;
   return (
     // the shell of every full list (ADR-796: way back, heading, marker, search and order in the address) around a
     // body of its own – the three levels are no flat list of rows
     <FullListPage
-      title={t('subscriptions.all.title')}
+      title={t(only ? 'subscriptions.acting' : 'subscriptions.all.title')}
       back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
-      search={listed}
+      search={listed && !only}
       searchLabel={t('subscriptions.all.search')}
-      {...(listed && { sorts, intro: <FableSwitch state={state} /> })}
-      body={(view) => <AllBody state={state} view={view} />}
+      {...(listed && { intro: <FableSwitch state={state} /> })}
+      {...(listed && !only && { sorts })}
+      body={(view) => (only ? <WaitingBody state={state} /> : <AllBody state={state} view={view} />)}
       testId="subscriptions.all"
     />
   );

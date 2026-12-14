@@ -64,7 +64,8 @@ transaction (`read`) and computes afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
-its list "Waiting for your login or check"; the tile "Needs a decision" counts by the same rule (`owner_requests`).
+its list "Waiting for your login or check"; the tile "Needs a decision" counts by the same rule (`owner_requests`),
+without the keys of the sealed names, so there a token file is never taken for the record of its name.
 
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
 left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is computed and the other one is null: the
@@ -1403,9 +1404,12 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
 
 
 def owner_keys(rows: Sequence[Row]) -> list[str]:
-    """The keys of the subscriptions that ask the caller to act (`Row.asks`), in the order of the rows: the one set
+    """The keys of the subscriptions that ask the caller to act (`Row.asks`), in the order of the rows: the one rule
     behind the figure "Action needed" and the list "Waiting for your login or check" of the page (`owner_requests` of
-    `GET /v1/me/subscriptions/summary`) and behind the tile "Needs a decision" (`owner_requests`)."""
+    `GET /v1/me/subscriptions/summary`) and behind the tile "Needs a decision" (`owner_requests`). The rows of the page
+    fold a token file named like one of the caller's records into that record (`subscription_rows` with the keys of the
+    sealed names); the tile's rows have no names, so there such a file is a row of its own and the numbers can
+    differ."""
     return [row.key for row in rows if row.asks]
 
 
@@ -1413,8 +1417,9 @@ def owner_requests(connection: Connection, user: UUID, platform: PlatformState |
     """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
     /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): `owner_keys`
     of the caller's records and, for the holder of the role `operator`, the token files of the granted organizations.
-    Without the keys of the sealed names no token file is matched to a record, and the subscriptions of other owners
-    are not read: they never ask the caller."""
+    Without the keys of the sealed names no token file is matched to a record - an unreadable token file named like
+    one of the caller's records counts on its own here, while the page folds it into that record (`owner_keys`) - and
+    the subscriptions of other owners are not read: they never ask the caller."""
     records = _records(connection, user, Query({}, None), now, platform)
     return len(owner_keys(subscription_rows(records, _files(connection, _granted(connection, user, platform), now))))
 
