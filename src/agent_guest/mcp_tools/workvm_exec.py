@@ -28,7 +28,7 @@ TOOL = _forward.workvm_tool(
     "the job with the tail of its output (stdout and stderr together); if it is still running after wait_seconds "
     "(default and at most 30), continue with workvm_output. Use wait_seconds 0 for long or background work; files "
     "the command creates come back with workvm_sync direction from_vm. A VM is N packages of 1 CPU core, 2 GiB RAM "
-    "and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores gets all the VM memory of its device): its size is "
+    "and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores has 24 GiB RAM): its size is "
     "the number of cores, from the script the command runs (a comment line 'agent-resources: cpus=8' in its first 20 "
     "lines, optionally memory=16GiB and disk=120GiB, exactly what the cores give; in a package.json the key "
     '"agent-resources" next to "scripts", in a Makefile the comment above the target) or from cpus; with both the '

@@ -29,5 +29,5 @@
     }
   },
   "error_code": "vm_size_invalid",
-  "message": "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 cores get all the VM memory of the device."
+  "message": "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
 }

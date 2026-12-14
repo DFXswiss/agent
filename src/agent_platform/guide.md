@@ -382,7 +382,7 @@ agent-platform github connect                           # opens GitHub for your 
 
 **The session VM of a workgroup.**
 Every workgroup states the cores of its session VM, `session_vm_cpus`: one of the sizes on offer, 1, 2, 4, 8 or 12
-packages of 1 CPU core with its RAM and disk (12 cores get all the VM memory of their device).
+packages of 1 CPU core with its RAM and disk (2 GiB RAM per core, so 12 cores have 24 GiB).
 `org create` (for the default workgroup) and `wg create` need `--session-vm-cpus`; ask your user, and offer 4 when
 they have no wish.
 Without it, or with another number, the tool refuses with `vm_size_invalid` and sends nothing.
@@ -2246,8 +2246,8 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores gets all
-the VM memory of its device): a run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores has 24 GiB
+RAM): a run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.
 `total.cache_tokens` (cache

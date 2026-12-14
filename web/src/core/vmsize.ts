@@ -25,8 +25,7 @@ export const DISK_GIB_PER_CPU = 15;
 export const SESSION_VM_CPUS_DEFAULT = 4;
 /** The fixed sentence of `vm_size_invalid`: `message` of the catalogue, word for word. */
 export const VM_SIZE_SENTENCE =
-  'A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and ' +
-  '12 cores get all the VM memory of the device.';
+  'A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB).';
 /** The size names of records written before the packages, with their cores (history only). */
 export const OLD_SIZES = { standard: 4, large: 8, xlarge: 12 } as const;
 export type OldSize = keyof typeof OLD_SIZES;

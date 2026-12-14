@@ -144,8 +144,7 @@ starting services and containers are allowed there without asking.
    Neither is recorded nor watched by the user; for what a person would do in a
    browser use the platform browser (below).
 4. A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of
-   1, 2, 4, 8 or 12; RAM (2 x N GiB) and disk (15 x N GiB) come with the cores, and a VM of 12 cores gets all the VM
-   memory of its device.
+   1, 2, 4, 8 or 12; RAM (2 x N GiB) and disk (15 x N GiB) come with the cores, so a VM of 12 cores has 24 GiB RAM.
    There are no size names any more.
    Every script you write that runs in a work VM or a test run
    states what it needs in a comment line within its first 20 lines, `agent-resources: cpus=8` (optionally

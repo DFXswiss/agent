@@ -2,7 +2,7 @@
 `web/src/core/vmsize.ts`).
 
 A VM is N packages, N one of the sizes on offer (`SIZES`, from the catalogue): N CPU cores, 2*N GiB RAM
-(`memory_mib` 2048*N; a VM of 12 cores gets all the VM memory of its device) and N*`DISK_GIB_PER_CPU` GiB disk; RAM
+(`memory_mib` 2048*N, also for 12 cores: 24 GiB) and N*`DISK_GIB_PER_CPU` GiB disk; RAM
 and disk come free with the cores („der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“), the
 price is per package and hour. The only size input is the number of cores (the workgroup's `session_vm_cpus`); a RAM
 or disk given as well must be exactly what the cores give. There is no rounding, no fallback and no default for a
@@ -39,8 +39,7 @@ GIB_PER_CPU = MIB_PER_CPU // 1024
 DISK_GIB_PER_CPU = 15
 """The disk of one package in GiB (owner decision of 2026-12-14)."""
 SENTENCE = (
-    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 "
-    "cores get all the VM memory of the device."
+    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
 )
 """The fixed sentence of `vm_size_invalid`: `message` of the catalogue, word for word."""
 OLD_SIZES: Mapping[str, int] = {"standard": 4, "large": 8, "xlarge": 12}
@@ -92,9 +91,8 @@ def cpus_of(value: object) -> int:
 
 
 def memory_of(cpus: int, memory_gib: object) -> int:
-    """The RAM in MiB of `cpus` cores (12 cores: the least, 2 GiB per core - they get all the VM memory of their
-    device); a RAM given in GiB (an integer or its text, `16` or `16GiB`) must be exactly twice the cores
-    (`RAM <v> does not follow from the cores`)."""
+    """The RAM in MiB of `cpus` cores (2 GiB per core, 12 cores included); a RAM given in GiB (an integer or its
+    text, `16` or `16GiB`) must be exactly twice the cores (`RAM <v> does not follow from the cores`)."""
     if memory_gib is None:
         return memory_mib(cpus)
     text = str(memory_gib).strip()

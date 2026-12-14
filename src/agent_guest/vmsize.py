@@ -30,8 +30,7 @@ SIZES = frozenset({1, 2, 4, 8, 12, 16})
 taken here; whether the device's class offers one (12 only on M6, 16 only on M5) the runner decides."""
 MIB_PER_CPU = 2048
 SENTENCE = (
-    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 "
-    "cores get all the VM memory of the device."
+    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
 )
 """The fixed sentence of ``vm_size_invalid``: ``message`` of the catalogue, word for word."""
 SIZED_OPERATIONS = frozenset({"workvm.request", "test.run"})

@@ -125,8 +125,7 @@ MIN_CPUS = SIZES[0]
 MAX_CPUS = SIZES[-1]
 """The largest size of the class sold (12)."""
 SENTENCE = (
-    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), "
-    "and 12 cores get all the VM memory of the device."
+    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
 )
 """The fixed first sentence of every refusal `vm_size_invalid` (hub, runner, guest, CLI and web; ADR-1085 D2)."""
 OLD_NAMES: Mapping[str, int] = CLASSES[SOLD].legacy_names

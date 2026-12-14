@@ -14,8 +14,7 @@ from agent_runner.vm_size import VmSizeInvalid
 ROOT = Path(__file__).resolve().parents[3]
 
 SENTENCE = (
-    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12"
-    " cores get all the VM memory of the device."
+    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
 )
 
 

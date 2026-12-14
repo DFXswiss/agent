@@ -48,9 +48,11 @@ def test_the_catalogue_names_the_size_table_of_each_class() -> None:
         ],
         "legacy_names": {"standard": 4, "large": 8, "xlarge": 16},
     }
-    # only M6 is sold; the fixed sentence names the five sizes of M6 (all the device's VM memory at 12)
+    # only M6 is sold; the fixed sentence names the five sizes of M6 with the RAM a VM gets today (24 GiB at 12: all
+    # the device's VM memory is not built, ADR-1085 "What stays open", and the sentence promises nothing more)
     assert [name for name, item in document["classes"].items() if item["sold"]] == [vm_size.SOLD]
-    assert "1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 cores get all the VM memory of the device." in document["message"]
+    assert document["message"].endswith("1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB).")
+    assert "all the VM memory" not in document["message"]
     # a chip belongs to one class at most, and a former name maps to a size of its class
     chips = [chip for item in document["classes"].values() for chip in item["chips"]]
     assert len(chips) == len(set(chips))
