@@ -49,10 +49,10 @@ of the figure by the model it runs on a subscription; the verified platform stat
 `decide_again(raised_from=...)`). A held order keeps the walk's access (kind, source, key) and waits until the hub's
 next look (`urgency.rule.HOLD_NEXT`, kept while it lies ahead, `recheck`) without the choice of DFX access, with the
 reason `urgency_hold`: a hold never moves a session to another access, and the runner carries it out as every wait. A
-decision whose verdict begins or ends a hold is recorded (`Judged.changed`), and the hold is written in the transaction that
-records the order, under the task's row lock and before the wait of the session (`_held`, `urgency.store.record`). The
-look of the periodic review (`changes`) judges the same, without a lock. While the feature is off nothing is held and
-every order is the walk's (an open hold ends at the next decision, cause `switch_off`).
+decision whose verdict begins or ends a hold is recorded (`Judged.changed`), and the hold is written in the transaction
+that records the order, under the task's row lock and before the wait of the session (`_held`,
+`urgency.store.record`). The look of the periodic review (`changes`) judges the same, without a lock. While the feature
+is off nothing is held and every order is the walk's (an open hold ends at the next decision, cause `switch_off`).
 
 **The order between the kinds** (ADR-818 section 2; moved from `agent_runner.model.access.plan`, `_steps` and
 `selection.order`, unchanged): `plan(preference)` - `auto` walks the own subscription, the own API key, the
