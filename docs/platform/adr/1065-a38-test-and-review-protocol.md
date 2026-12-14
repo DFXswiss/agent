@@ -133,7 +133,9 @@ checks was one failed status of the gate, because a suite was still running; the
 name of the standard on a release pull request.
 So, in every core repository with a release gate:
 
-- No check, status, job or workflow name of the gate contains `A38`, and the gate's workflow and job are `release gate`.
+- No check, status, job or workflow name of the gate contains `A38`; the gate's workflow is `release gate`, and its job
+  is named apart from every status context (`release gate run`), since a skipped check run of a status context's name
+  would count for that required status.
 - Each item is a commit status of its own on the head, linked to its deciding run: `release gate / <suite>` per heavy
   suite (`pending` while not started, with the command that starts it, `pending` while running, `success` when its
   newest run and every job of it succeeded, `failure` otherwise), `release gate / release review` and

@@ -379,7 +379,8 @@ def test_no_name_on_a_release_pull_request_contains_the_standard() -> None:
     data = yaml.safe_load(GATE.read_text(encoding="utf-8"))
     assert data["name"] == "release gate"
     [job] = data["jobs"].values()
-    assert job["name"] == "release gate"
+    assert job["name"] == "release gate run"
+    assert "a38" not in job["name"].lower()
     assert "a38" not in job["steps"][0]["name"].lower()
     for context in ALL_CONTEXTS:
         assert "a38" not in context.lower()
@@ -1095,12 +1096,35 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
             assert not (isinstance(scope, dict) and scope.get("statuses") == "write"), name
 
 
+def job_name_breaches(all_workflows: dict[str, dict[Any, Any]]) -> list[str]:
+    """Every job, the gate's own included, whose check run carries the name of a release gate status: a required status
+    is satisfied by a check run of the same name, and a skipped job's check run counts as passed (the gate's job is
+    skipped on every pull request into main that is no release pull request)."""
+    return [
+        f"{name}/{job_id}"
+        for name, data in all_workflows.items()
+        for job_id, job in data["jobs"].items()
+        if str(job.get("name") or job_id) in ALL_CONTEXTS
+    ]
+
+
 def test_no_job_carries_the_name_of_a_release_gate_status() -> None:
-    for name, data in workflows().items():
-        for job_id, job in data["jobs"].items():
-            if name == "platform-release-gate.yml":
-                continue
-            assert str(job.get("name") or job_id) not in ALL_CONTEXTS, f"{name}/{job_id}"
+    assert job_name_breaches(workflows()) == []
+
+
+@pytest.mark.parametrize("renamed", sorted(ALL_CONTEXTS))
+def test_the_gate_s_job_named_like_a_status_is_caught(renamed: str) -> None:
+    """The mutation of the job name: the gate's job renamed back to `release gate` (or any status context) is a
+    breach."""
+    all_workflows = workflows()
+    all_workflows["platform-release-gate.yml"]["jobs"]["gate"]["name"] = renamed
+    assert job_name_breaches(all_workflows) == ["platform-release-gate.yml/gate"]
+
+
+def test_a_job_without_a_name_named_by_its_id_is_checked_too() -> None:
+    all_workflows = workflows()
+    all_workflows["platform-release-gate.yml"]["jobs"] = {"release gate": {}}
+    assert job_name_breaches(all_workflows) == ["platform-release-gate.yml/release gate"]
 
 
 def test_the_gate_runs_on_every_event_that_can_change_an_item() -> None:

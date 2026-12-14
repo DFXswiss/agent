@@ -140,7 +140,10 @@ concurrency:
 
 jobs:
   gate:
-    name: release gate
+    # The job's check run is named `release gate run`, never `release gate` or `release gate / <item>`: a check run
+    # of a status context's name would count for that required status, and this job is skipped (a skipped check run
+    # counts as passed) on every pull request into main that is no release pull request.
+    name: release gate run
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
