@@ -140,6 +140,9 @@ By the state of the task's newest main session:
 
 The device also writes the chat entry of point 8 (section 10) with the hand-over.
 While an order of the link is open, the device hands neither the keeper's nor the watch's conflict notice for it, and the keeper's candidate of that link carries no conflict notice (`watch.extra`): one prompt per conflict.
+The first report of a conflict on a link with auto-fix in effect waits for the hub's answer before the watch tells it.
+If the answer orders the fix, the order is the only prompt; otherwise the next round tells the conflict as ADR-608 says, one tick later.
+The order's ID is a UUIDv7, from which the prompt ID is derived.
 A taken order counts as told for ADR-608 (`told_session_id`, the hub's `told_key`), so `untold` and `blocked/conflict_untold` see it.
 
 #### 6a. Wake (point 5)

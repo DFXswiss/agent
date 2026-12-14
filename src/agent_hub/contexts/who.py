@@ -109,9 +109,18 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any, online_seconds: int) -> dict[str, Any]:
+def lookup(
+    connection: Connection,
+    user: UUID,
+    places: list[Place],
+    *,
+    now: Any,
+    online_seconds: int,
+    auto_fix: bool = False,
+) -> dict[str, Any]:
     """The answer of the route for the named places (module docstring); `now` is the hub's time of the links'
-    `watch` and `untold` (with the devices' `online_seconds`, ADR-608)."""
+    `watch` and `untold` (with the devices' `online_seconds`, ADR-608); with `auto_fix` (the feature
+    `auto_fix_conflicts` on, ADR-1088 section 10) each place's link carries `auto_fix`, as the involvement read does."""
     wgs = list(dict.fromkeys(place[0] for place in places))
     readable = _readable(connection, user, wgs)
     wanted = [place for place in dict.fromkeys(places) if place[0] in readable]
@@ -119,7 +128,7 @@ def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any,
     found: list[dict[str, Any]] = []
     order: list[str] = []
     for wg, epoch, tag in (place for place in wanted if place in named):
-        answer = involvement.read(connection, wg, epoch, tag, now=now, online_seconds=online_seconds)
+        answer = involvement.read(connection, wg, epoch, tag, now=now, online_seconds=online_seconds, auto_fix=auto_fix)
         found.append({"wg_id": str(wg), "org_id": str(readable[wg]), "epoch": epoch, "tag": tag, "answer": answer})
         order.extend(task["task_id"] for task in answer["tasks"])
     ids = list(dict.fromkeys(order))

@@ -708,7 +708,12 @@ def _places(at: list[str] | None) -> list[who.Place]:
 def _who(context: HubContext, user: UUID, places: list[who.Place]) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return who.lookup(
-            connection, user, places, now=context.clock(), online_seconds=context.config.device_online_seconds
+            connection,
+            user,
+            places,
+            now=context.clock(),
+            online_seconds=context.config.device_online_seconds,
+            auto_fix=autofix.enabled(context.config.features),  # ADR-1088 section 10: `pr show` reads this route
         )
 
 

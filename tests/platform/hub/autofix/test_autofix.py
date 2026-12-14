@@ -13,7 +13,7 @@ from agent_hub.autofix import jobs, notification_kinds
 from agent_hub.autofix import store as autofix
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context as crypto_context
-from agent_hub.crypto.ids import uuid7
+from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.features import AUTO_FIX_CONFLICTS
 from agent_hub.sessions import prompts
 from agent_hub.stream import publish
@@ -163,6 +163,7 @@ def test_only_a_confirmed_conflict_orders_and_an_unknown_state_is_read_again(che
     assert fixed(checkpoints, fix(found=None))[0]["order"] is None
     [answer] = fixed(checkpoints, fix(key=NEWER))
     order = answer["order"]
+    assert is_uuid7(order["id"])  # the device derives the prompt ID from it (ADR-1088 section 6)
     assert (answer["state"], order["conflict_key"], order["head_key"], order["priority"], order["state"]) == (
         "ordered",
         NEWER,
@@ -301,7 +302,8 @@ def test_a_closed_tasks_link_without_a_responsible_task_is_read_for_reading_only
     assert (entry["task_id"], entry["session_id"], entry["tell"]) == (task, session, False)
     assert entry["auto_fix"] == {"in_effect": False, "read_only": True, "responsible": "none", "order": None}
     failed(checkpoints, session, "guest_unreachable")
-    [answer] = fixed(checkpoints, fix(notice="D" * 400))
+    # the device reports the conflict without a reason: the hub takes `no_task` from its own rows
+    [answer] = fixed(checkpoints, fix(notice="D" * 400, reason=None))
     assert (answer["state"], answer["reason"], answer["order"]) == ("blocked", "no_task", None)
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
@@ -609,6 +611,26 @@ def test_the_link_reads_and_the_frame_carry_auto_fix(
     assert one[1]["auto_fix"]["state"] == "handed"
 
 
+def my_involvement(checkpoints: Checkpoints) -> dict[str, Any]:
+    """The link of `GET /v1/me/pr-involvement` for the scene's pull request (the read of `pr show`, ADR-930)."""
+    place = f"{checkpoints.outbox.desk.wg}.1.{TAG}"
+    status, body = error(checkpoints.scene.reader.browser.get("/v1/me/pr-involvement", params=[("at", place)]))
+    assert status == 200, body
+    contracts_registry().validate("api/me-pr-involvement.response.json", body)
+    [found] = body["places"]
+    return cast(dict[str, Any], found["answer"]["link"])
+
+
+def test_the_persons_involvement_read_carries_auto_fix(checkpoints: Checkpoints) -> None:
+    """Section 10: `pr show` reads a link through `GET /v1/me/pr-involvement`; its link carries `auto_fix` as the
+    workgroup's reads do (defect found by part C: the route left it out)."""
+    scene(checkpoints)
+    order = fixed(checkpoints, fix())[0]["order"]
+    link = my_involvement(checkpoints)
+    assert link["auto_fix"] == links(checkpoints)[0]["auto_fix"]
+    assert (link["auto_fix"]["state"], link["auto_fix"]["order"]["id"]) == ("ordered", order["id"])
+
+
 # ------------------------------------------------------------------------------------------------- switched off
 
 
@@ -630,6 +652,7 @@ def test_while_the_feature_is_off_nothing_of_it_exists(
     assert (status, "auto_fix" in body["items"][0]) == (200, False)
     assert orders(checkpoints) == []
     assert "auto_fix" not in links(checkpoints)[0]
+    assert "auto_fix" not in my_involvement(checkpoints)
     assert setting(checkpoints, "off")[0] == 404
     assert recheck(checkpoints)[0] == 404
     # a closed task's link is not read (no read-only assignment)
