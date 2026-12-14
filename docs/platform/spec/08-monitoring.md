@@ -174,6 +174,8 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
    metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
    restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
    with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
+   The task `vm-class` asks the same way when the hub names another class of the device (reason `vm_class`,
+   `runner.vm_class changed`); that restart is planned and raises no alert.
    While that
    bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
    most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
@@ -340,7 +342,7 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
   - Type: counter
   - Labels: –
 - Metric: `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1;
-  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled` and `metrics_stuck` (§2), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
+  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled`, `metrics_stuck` (§2) and `vm_class` (planned), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
   - Type: counter
   - Labels: `reason`
 - Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
@@ -563,6 +565,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 - Rule: `agent-hub-database-per-task` (HOT-37, ADR-111 §4)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`)
   - For: 30m
+- Rule: `agent-hub-database-growth` (warning, task 01a2699c)
+  - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
+  - For: 60m
 - Rule: `agent-hub-data-volume-warning` (ADR-111 addendum 2026-12-07)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_used_ratio) > 0.8` - `statvfs` of `AGENT_HUB_DATA_VOLUME_DIR`, in `agent_hub.prom`
   - For: 10m
@@ -600,7 +605,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - Expression (sketch): `sum by (server)(increase(agent_runner_workvm_step_failures_total[10m])) > 100` (one VM whose every step fails makes about 50; log lines `runner.workvm step_failed` name step, VM, error type and place)
   - For: 0m
 - Rule: `agent-runner-self-check-failed` (critical)
-  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason)
+  - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason; a restart for a new class of the device, reason `vm_class`, is planned and left out)
   - For: 0m
 - Rule: `agent-runner-agent-start-timeout` (HOT-42)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session)

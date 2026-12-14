@@ -24,6 +24,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 
 COLUMNS = (
@@ -52,7 +53,9 @@ class WorkVm:
     org_id: str
     wg_id: str
     owner_id: str | None
-    size: str
+    size: str | None
+    """The former size name of a row from before the sizes in cores (`standard`, `large`, `xlarge`); None for every
+    new row: `cpus`, `memory_mib` and `disk_gib` are the VM's size (`agent_runner.vm_size`)."""
     cpus: int
     memory_mib: int
     disk_gib: int
@@ -192,7 +195,7 @@ async def parked(db: Any) -> dict[int, int]:
 
 
 async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
-    """GiB of disk allocated to live work VMs plus `pool_disk_gib` per pool entry (pool entries are standard VMs)."""
+    """GiB of disk allocated to live work VMs plus `pool_disk_gib` per pool entry (all pool entries have one size)."""
     rows = await _rows(
         db,
         "SELECT (SELECT coalesce(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"
@@ -200,6 +203,18 @@ async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
         (pool_disk_gib,),
     )
     return int(rows[0]["gib"])
+
+
+async def former_disk_in_use(db: Any, pool_cpus: int = 4) -> int:
+    """GiB of disk the live work VMs and the pool entries held before the packages: each VM with the disk of its former
+    size (a stored size name, else the smallest former size with its cores, `vm_size.former_disk_gib`) - the work VM
+    quota of a device of a class that is not sold (`WorkVms._disk_fits`)."""
+    rows = await _rows(db, "SELECT size, cpus FROM runner.workvm WHERE state <> 'deleted'")
+    pooled = await _rows(db, "SELECT count(*) AS n FROM runner.workvm_pool")
+    found = sum(
+        vm_size.FORMER_DISK_GIB.get(str(row["size"])) or vm_size.former_disk_gib(int(row["cpus"])) for row in rows
+    )
+    return found + int(pooled[0]["n"]) * vm_size.former_disk_gib(pool_cpus)
 
 
 async def memory_in_use(db: Any) -> int:

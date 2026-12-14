@@ -77,7 +77,8 @@ class Setup:
         self.spool.mkdir(parents=True, exist_ok=True)
         self.images.mkdir(exist_ok=True)
         data = config_data(spool=str(self.spool), task_url=TASK_URL, images=str(self.images))
-        data["repositories"][0].update(builds=rules if rules is not None else RULES[:1], **changes)
+        data["repositories"][0].update(builds=rules if rules is not None else RULES[:1], build_cpus=8)
+        data["repositories"][0].update(changes)
         data["registries"] = {REGISTRY: {"credential_file": str(tmp_path / "registry.json")}}
         self.config = parse(data)
         self.clock = [100.0]
@@ -164,7 +165,7 @@ def test_a_new_head_is_built_published_and_its_channel_tag_moved(tmp_path: Path)
                 "repo": REPO,
                 "branch": "develop",
                 "sha": SHA,
-                "size": "large",
+                "cpus": 8,
                 "timeout_seconds": 3600,
                 "max_bytes": 8 * 1024**3,
             },
@@ -194,7 +195,7 @@ def test_a_new_head_is_built_published_and_its_channel_tag_moved(tmp_path: Path)
         "basis": "repository_task",
         "reason": None,
         "result": None,
-        "size": "large",
+        "cpus": 8,
         "duration_ms": None,
         "workvm_id": None,
     }
@@ -320,7 +321,7 @@ def test_a_retag_that_fails_ends_the_head_error(tmp_path: Path) -> None:
 def test_a_newer_head_replaces_a_waiting_one_and_never_a_running_one(tmp_path: Path) -> None:
     setup = Setup(tmp_path)
     control, link, github = setup.control, setup.link, setup.github
-    link.fits["large"] = False
+    link.fits[8] = False
     asyncio.run(tick(control, poll=True))
     asyncio.run(control.advance())  # to build, but no room: it waits
     assert setup.rule.active is not None
@@ -335,7 +336,7 @@ def test_a_newer_head_replaces_a_waiting_one_and_never_a_running_one(tmp_path: P
     assert active_of(setup.rule) is None  # through a call: no narrowing, the ticks below change it
     assert setup.rule.queued is not None
     assert setup.rule.queued.sha == NEW
-    link.fits["large"] = True
+    link.fits[8] = True
     asyncio.run(tick(control))
     asyncio.run(tick(control))
     assert setup.rule.active is not None
@@ -481,8 +482,8 @@ def test_a_build_takes_room_first_and_waits_for_it(tmp_path: Path) -> None:
     setup.github.heads["staging"] = NEW
     control, link = setup.control, setup.link
     asyncio.run(tick(control, poll=True))
-    link.fits["large"] = False
-    check = Run(Check("unit", "pytest", "standard", 600), 100.0)
+    link.fits[8] = False
+    check = Run(Check("unit", "pytest", 4, 600), 100.0)
     head = Head(control.config.repositories[0], 7, "f" * 40, None, runs=[check], reviewed=True, reviewed_at=500.0)
     head.archive = setup.spool / "x.tar.gz"
     control.heads[(REPO.lower(), 7)] = head

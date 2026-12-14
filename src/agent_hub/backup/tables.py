@@ -310,6 +310,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
     # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
     TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
+    # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
+    # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
+    # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
+    TableRule("mac_booking", ORG_ROWS),
+    TableRule("mac_booking_holder", TASK_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -389,6 +394,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
     TableRule("cost_hour", SESSION_ROWS),
+    # the computed consumption of the org's VMs no session held per UTC hour (ADR-1085 D15): the rows of its
+    # workgroups; a pool VM or a Mac between tasks names no organization and is no org's row
+    TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)

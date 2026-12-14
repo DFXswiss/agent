@@ -821,6 +821,14 @@
       ],
       "origin": "hub",
       "source": "ADR-1027 §8"
+    },
+    {
+      "code": "vm_size_invalid",
+      "statuses": [
+        400
+      ],
+      "origin": "hub",
+      "source": "13-work-vm §2 (VM packages)"
     }
   ]
 }

@@ -41,7 +41,7 @@ def states(world: World) -> list[str]:
 
 def test_a_stopped_vm_whose_start_failed_under_load_keeps_its_disk(world: World) -> None:
     async def body(vms: WorkVms) -> list[Any]:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None
         await vms.stop(vm, reason="session_paused")
@@ -74,7 +74,7 @@ def test_a_stopped_vm_whose_start_failed_under_load_keeps_its_disk(world: World)
 
 def test_a_kept_vm_starts_again_once_the_device_is_calm(world: World) -> None:
     async def body(vms: WorkVms) -> Any:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None
         await vms.stop(vm, reason="session_paused")
@@ -97,7 +97,7 @@ def test_a_new_vm_that_did_not_start_names_the_reason(world: World) -> None:
 
     async def body(vms: WorkVms) -> Any:
         with pytest.raises(OperationFailed) as failed:
-            await vms.request(session(), {})
+            await vms.request(session(), {"cpus": 4})
         return failed.value.message, vms.start_times.failures
 
     message, failures = world.run(body)

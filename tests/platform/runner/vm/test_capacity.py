@@ -383,3 +383,37 @@ def test_own_usage_and_disk_free() -> None:
     assert capacity.disk_free_mib("/lima", usage) == 3
     assert capacity.disk_free_mib("/missing", usage) is None
     assert isinstance(capacity.disk_free_mib("/"), int)
+
+
+def test_the_disks_a_device_hands_out_fit_its_volume_less_the_host_reserve() -> None:
+    """ADR-1085 D3: the disks of every VM that is not deleted never add up to more than the VM volume less
+    `HOST_DISK_RESERVE_GIB`; the room is what a new VM may still be promised."""
+
+    def usage(path: str) -> SimpleNamespace:
+        if path == "/missing":
+            raise FileNotFoundError(path)
+        return SimpleNamespace(total=228 * capacity.GIB + 5)
+
+    assert capacity.disk_total_gib("/lima", usage) == 228
+    assert capacity.disk_total_gib("/missing", usage) is None
+    assert isinstance(capacity.disk_total_gib("/"), int)
+    assert capacity.disk_room_gib(None, 500) is None  # an unknown volume holds nothing back
+    assert capacity.disk_room_gib(300, 100) == 300 - capacity.HOST_DISK_RESERVE_GIB - 100
+    assert capacity.disk_room_gib(100, 100) == -capacity.HOST_DISK_RESERVE_GIB  # more promised than there is
+
+
+def test_the_smallest_sold_device_always_holds_its_twelve_packages() -> None:
+    """The reserve's reason (`HOST_DISK_RESERVE_GIB`): a Mac mini M6 with a 256 GB SSD (an APFS container of about
+    245 GB, 228 GiB) holds 12 packages of 15 GiB; an M5 Mac Studio with 1 TB (931 GiB) its 36 cores of 24 GiB."""
+    mini = capacity.disk_room_gib(245_000_000_000 // capacity.GIB, 0)
+    studio = capacity.disk_room_gib(1_000_000_000_000 // capacity.GIB, 0)
+    assert mini is not None
+    assert studio is not None
+    assert mini >= 12 * 15
+    assert studio >= 36 * 24
+
+
+def test_the_disks_of_the_areas_add_up() -> None:
+    total = capacity.Usage(vms=1, memory_mib=2048, disk_gib=15) + capacity.Usage(vms=2, memory_mib=4096, disk_gib=30)
+    assert (total.vms, total.memory_mib, total.disk_gib) == (3, 6144, 45)
+    assert capacity.NO_USAGE.disk_gib == 0

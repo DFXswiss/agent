@@ -47,9 +47,9 @@ def test_an_ended_command_and_a_lost_one_report_their_timelines(world: World) ->
     world.scripts["serve"] = (b"", "running", None)
 
     async def body(vms: WorkVms) -> tuple[str, str]:
-        await vms.request(session(), {})
-        made = await vms.call(None, session(), "workvm_exec", {"command": "make", "sync": "none"})
-        served = await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+        await vms.request(session(), {"cpus": 4})
+        made = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make", "sync": "none"})
+        served = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "serve", "sync": "none"})
         job = world.helper.jobs[made["job_id"]]
         job.state, job.exit_code = "exited", 0
         await vms.call(None, session(), "workvm_output", {"job_id": made["job_id"]})
@@ -69,8 +69,8 @@ def test_without_a_reporter_no_timeline_is_read(world: World) -> None:
     world.scripts["make"] = (b"ok\n", "exited", 0)
 
     async def body(vms: WorkVms) -> None:
-        await vms.request(session(), {})
-        made = await vms.call(None, session(), "workvm_exec", {"command": "make", "sync": "none"})
+        await vms.request(session(), {"cpus": 4})
+        made = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make", "sync": "none"})
         await vms.call(None, session(), "workvm_output", {"job_id": made["job_id"]})
         await vms.release(session(), {})
 
@@ -127,8 +127,8 @@ def test_a_job_whose_vm_did_not_answer_at_teardown_is_not_asked_for_its_timeline
     world.scripts["serve"] = (b"", "running", None)
 
     async def body(vms: WorkVms) -> str:
-        await vms.request(session(), {})
-        served = await vms.call(None, session(), "workvm_exec", {"command": "serve", "sync": "none"})
+        await vms.request(session(), {"cpus": 4})
+        served = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "serve", "sync": "none"})
 
         async def silent(vm: Any, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
             raise WorkVmError("workvm_timeout")
