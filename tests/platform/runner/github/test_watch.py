@@ -1076,8 +1076,10 @@ def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
         ),
         # the rule: the repository's CONTRIBUTING.md answers 503
         ({"route": "GET /repos/{owner}/{repo}/contents/{path}", "kind": "error", "status": 503, "times": 100},),
+        # the changed files of the pull request (Markdown-only or not) answer 504
+        ({"route": "GET /repos/{owner}/{repo}/pulls/{number}/files", "kind": "error", "status": 504, "times": 100},),
     ],
-    ids=["base_tip", "rule"],
+    ids=["base_tip", "rule", "files"],
 )
 def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
     store_dsn: str,
@@ -1086,8 +1088,10 @@ def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
     monkeypatch: pytest.MonkeyPatch,
     unread: tuple[dict[str, Any], ...],
 ) -> None:
-    """Review 1 of #1156: when the base branch's tip or the rule does not read, the round does not judge the text: its
-    report item carries no `text` (the hub keeps the codes it stored) and no notice is handed for the new text."""
+    """Review 1 of #1156: when the base branch's tip, the rule or the changed files do not read, the round does not
+    judge the text: its report item carries no `text` (the hub keeps the codes it stored) and no notice is handed for
+    the new text. The base moves first, so its rule is read again (it is read once per base and tip,
+    `watch._rule_of`)."""
     github = start_github(world=world())
     advance(github, "main", {"CONTRIBUTING.md": RULES})
     hub = Hub()
@@ -1101,6 +1105,7 @@ def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
         assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]  # judged and told once
         assert len(files.prompts) == 1
         repo(github).pulls[1].body = "EN:\nAn edit on GitHub."  # a new text: judged and told again once it reads
+        advance(github, "main", {"docs/later.md": "later\n"})  # the base moves: its rule is read again
         github.faults(*unread)
         assert await watch.run_once(deliverer) == 1
         report = hub.reports[-1]
@@ -1110,6 +1115,7 @@ def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
         failed = {
             "GET /repos/{owner}/{repo}/git/ref/{ref}": "/git/ref/heads/main",
             "GET /repos/{owner}/{repo}/contents/{path}": "/contents/",
+            "GET /repos/{owner}/{repo}/pulls/{number}/files": "/pulls/1/files",
         }
         route = unread[-1]["route"]
         assert any(failed[route] in path for path in github.paths())
@@ -1181,5 +1187,62 @@ def test_a_pull_request_read_without_its_base_or_its_text_is_not_judged(monkeypa
     assert asyncio.run(judged({"title": "T", "body": None, "base": {}})) is None
     assert tips == []  # no base branch: no read at all
     assert asyncio.run(judged({"base": {"ref": "main"}, "head": {"sha": "b" * 40}})) is None
-    assert tips == ["main"]  # the tip is read, but a read without title and text is not judged
+    assert tips == []  # a read without title and text: not judged, and neither the tip nor the rule is read
     assert watch.memory(context).texts == {}
+
+
+async def also_assign(r: R10, hub: Hub, sid: str, number: int) -> None:
+    """The hub assigns pull request `number` to the session too (a person's link), next to the items `assign` set."""
+    key = await wg_key(r)
+    origin = "user:01930005-0000-7000-8000-0000000000aa"
+    tag = crypto.pr_link_tag(crypto.pr_link_key(key), REPO, number)
+    sealed = crypto.seal_pr_link(
+        crypto.pr_link_body_key(key), wg_id=WG, epoch=1, tag=tag, task_id=TASK, origin=origin, repo=REPO, number=number
+    )
+    hub.items.append({**hub.items[0], "tag": tag, "sealed": sealed, "origin": origin, "state": None, "told_key": None})
+
+
+def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tells_nothing_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1156: commits on the base that leave the rule alone neither tell a text again (once per text and
+    verdict) nor cost a read per pull request: the rule is read once per base and tip for all its pull requests, and
+    no pull request's changed files are read again (ADR-809 section 3); the reports keep the codes."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    codes = ["summary_missing", "title_prefix"]
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await also_assign(r, hub, sid, 2)
+        assert await watch.run_once(deliverer) == 2
+        assert [report["text"] for report in hub.reports[-2:]] == [codes, codes]
+        # both notices go to one session: one round may find its lock held by the other's hand-over, so the second
+        # is handed in the next round (`_hand` False, covered above); then each text is told once
+        assert await watch.run_once(deliverer) == 2
+        assert len(files.prompts) == 2  # each pull request's text told once
+        for n in range(3):  # three commits on the base that leave the rule alone
+            advance(github, "main", {f"docs/unrelated{n}.md": f"{n}\n"})
+            seen = len(github.paths())
+            assert await watch.run_once(deliverer) == 2
+            paths = github.paths()[seen:]
+            assert [report["text"] for report in hub.reports[-2:]] == [codes, codes]
+            assert len(files.prompts) == 2  # nothing told again
+            contents = [path for path in paths if "/contents/" in path]
+            assert sorted(contents) == [
+                f"GET /repos/{REPO}/contents/.github/CONTRIBUTING.md",
+                f"GET /repos/{REPO}/contents/CONTRIBUTING.md",
+            ]  # the rule: one read for the base, shared by both pull requests
+            assert not [path for path in paths if path.endswith("/files")]  # no pull request's files
+        await watch.run_once(deliverer)  # the base did not move: not even the rule is read
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

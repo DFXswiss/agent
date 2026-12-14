@@ -16,7 +16,7 @@ import pytest
 
 from agent_doubles.github.objects import EXEC_MODE
 from agent_doubles.github.repos import SeedError, World
-from agent_runner.github import pullbatch
+from agent_runner.github import pullbatch, pullquery
 
 REPO = "/repos/octo-org/hello"
 PULL_ROUTE = "GET /repos/{owner}/{repo}/pulls/{number}"
@@ -322,8 +322,20 @@ def test_base_sha_is_the_base_of_the_opening_or_the_last_head_push(start_github:
     moved = advance(gh, "main", {"docs/b.md": "b\n"})
     assert gh.get(f"{REPO}/pulls/1")["base"]["sha"] == opened != moved
     assert background(gh)["baseRefOid"] == opened
+    assert brief(gh)["baseRefOid"] == opened  # the brief read of one pull request (`query BriefPull`) alike
     advance(gh, "feature", {"docs/c.md": "c\n"})  # the head moves: the base of now is recorded
     assert gh.get(f"{REPO}/pulls/1")["base"]["sha"] == moved
     assert background(gh)["baseRefOid"] == moved
+    assert brief(gh)["baseRefOid"] == moved
     advance(gh, "main", {"docs/d.md": "d\n"})
     assert gh.get(f"{REPO}/pulls/1")["base"]["sha"] == moved
+    assert brief(gh)["baseRefOid"] == moved
+
+
+def brief(gh: Any) -> dict[str, Any]:
+    """Pull request #1 as the brief read of one pull request answers it (`agent_runner.github.pullquery`)."""
+    variables = {"owner": "octo-org", "name": "hello", "number": 1}
+    answer = gh.api("POST", "/graphql", {"query": pullquery.QUERY, "variables": variables})
+    assert answer.status == 200, answer.body
+    node: dict[str, Any] = answer.json()["data"]["repository"]["pullRequest"]
+    return node

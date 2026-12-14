@@ -132,14 +132,18 @@ differently on the same tip was never told.
 
 9. **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended;
    `_text_round`): the round judges the title and text of every open pull request it read under the binding rule of
-   its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base, the title
-   or the text changed or the base branch's tip moved (`Memory.texts`, `_text_key`; the tip as `_deliver` reads it,
-   `merge_base._tip`, never the pull request's `base.sha`, which GitHub does not move with the branch), so a text edited
-   on GitHub outside the platform and a rule changed on the base are judged in the next round -
-   and reports the codes with the link (`text`, empty when the text keeps the rule; absent when the rule or the
-   changed files did not read). The hub keeps them in its pull request state. A text that breaks the rule is handed to
-   the link's live session as a notice of the platform (`TEXT_NOTICE`, `_hand`), once per text and session
-   (`Memory.text_told`; a restart of the daemon may tell it once more); an ended session is not told, its next main
+   its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base branch, the
+   title, the text or the rule's content changed (`Memory.texts`, `_text_key`), so a text edited on GitHub outside the
+   platform and a rule changed on the base are judged in the next round. The rule is read once per base branch and tip
+   for all pull requests of that base (`_rule_of`, `Memory.rules`; the tip as `_deliver` reads it, `merge_base._tip`,
+   from the round's batch, never the pull request's `base.sha`, which GitHub does not move with the branch): a move of
+   the base costs that one shared read per base (`CONTRIBUTING.md` in GitHub's order), and the changed files of a pull
+   request are read again only when the rule or the pull request changed (ADR-809 section 3). The round reports the
+   codes with the link (`text`, empty when the text keeps the rule; absent when the tip, the rule or the changed files
+   did not read). The hub keeps them in its pull request state. A text that breaks the rule is handed to the link's
+   live session as a notice of the platform (`TEXT_NOTICE`, `_hand`), once per text and verdict (the pull request's own
+   key and the codes, never the base's tip; `Memory.text_told`; a restart of the daemon may tell it once more), also
+   when the session could not take it in an earlier round; an ended session is not told, its next main
    session is. A local link (step 1a) is judged and told, never reported. A failure of this step ends only this step.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
@@ -305,11 +309,15 @@ class Memory:
     texts: dict[tuple[str, str, int], tuple[str, list[text_rules.Broken] | None, datetime]] = field(
         default_factory=dict
     )
-    """Candidate key -> (the text key: head, base, title and text; the broken rules, None in a repository that states
-    no rule; when this daemon judged it) of the pull request's title and text (step 9): judged again only when the key
-    changes."""
+    """Candidate key -> (the text key: head, base branch, the rule's content, title, text and author's kind; the broken
+    rules, None in a repository that states no rule; when this daemon judged it) of the pull request's title and text
+    (step 9): judged again only when the key changes."""
     text_told: dict[tuple[str, str, int], str] = field(default_factory=dict)
-    """Candidate key -> the text key whose notice was handed to the session (step 9): told once per text."""
+    """Candidate key -> the pull request's own text key and the codes whose notice was handed to the session (step 9):
+    told once per text and verdict."""
+    rules: dict[tuple[str, str], tuple[str, asyncio.Future[tuple[Any, str]]]] = field(default_factory=dict)
+    """(repository in lower case, base branch) -> (the base's tip, the read of its rule and digest) (`_rule_of`): one
+    read per base and tip for all its pull requests; only the newest tip per base is kept."""
 
 
 def memory(context: Any) -> Memory:
@@ -1174,22 +1182,44 @@ TEXT_NOTICE = (
 """The notice of a pull request text that breaks the rule (step 9)."""
 
 
-def _text_key(pull: dict[str, Any], base_tip: str) -> str | None:
-    """What a judgement of the pull request's title and text depends on (step 9): the head, the base branch and its
-    current tip `base_tip` (the rule is read there: a `CONTRIBUTING.md` changed on the base moves the tip; the pull
-    request's own `base.sha` does not follow the branch), the title, the text and the author's kind; None when the read
-    carries no title or text (a batch answer without them)."""
-    if not isinstance(pull.get("title"), str) or "body" not in pull:
-        return None
+def _text_key(pull: dict[str, Any], rule_digest: str) -> str:
+    """What a judgement of the pull request's title and text depends on (step 9): the head, the base branch, the
+    content of the rule read on the base (`rule_digest`, `pull_text.rule_with_digest`: a `CONTRIBUTING.md` changed on
+    the base changes it, a commit on the base that leaves it alone does not), the title, the text and the author's
+    kind."""
     seen = {
         "head": pulls.ref_of(pull.get("head")).get("sha"),
         "base": pull["base"].get("ref") if isinstance(pull.get("base"), dict) else None,
-        "base_tip": base_tip,
+        "rule": rule_digest,
         "title": pull.get("title"),
         "body": pull.get("body"),
         "user": ops.obj(pull.get("user")).get("type") if isinstance(pull.get("user"), dict) else None,
     }
     return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()
+
+
+async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str, tip: str) -> tuple[Any, str]:
+    """The rule of `repo` on `base_ref` and its digest (`pull_text.rule_with_digest`), read once per base branch and
+    tip and shared by every pull request of that base the rounds judge (`Memory.rules`; the rounds run at the same time,
+    so the others wait for the one read): a move of the base costs the rule's read once per base, never a read per pull
+    request. Only the newest tip per base is kept; a read that fails is dropped, so the next round reads again, and is
+    raised to every round that waits for it (`GitHubError`). The read acts with the identity of the round that asked
+    first: every pull request of a base reads the same file."""
+    key = (repo.lower(), base_ref)
+    known = kept.rules.get(key)
+    if known is not None and known[0] == tip:
+        return await asyncio.shield(known[1])
+    reading: asyncio.Future[tuple[Any, str]] = asyncio.get_running_loop().create_future()
+    kept.rules[key] = (tip, reading)
+    try:
+        found = await pull_text.rule_with_digest(client, repo, base_ref)
+    except GitHubError as error:
+        kept.rules.pop(key, None)  # the next round reads again (a newer read in flight is then only read once more)
+        reading.set_exception(error)
+        reading.exception()  # every round that waits gets it raised; nobody must retrieve it
+        raise
+    reading.set_result(found)
+    return found
 
 
 async def _text_round(
@@ -1202,22 +1232,24 @@ async def _text_round(
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     base_ref = pull["base"].get("ref") if isinstance(pull.get("base"), dict) else None
-    if not branch_valid(base_ref):
-        return  # no base branch to read the rule at
+    if not branch_valid(base_ref) or not isinstance(pull.get("title"), str) or "body" not in pull:
+        return  # no base branch to read the rule at, or a read without title and text (a batch answer without them)
     try:
         # the base branch's current tip, as `_deliver` reads it (from the round's batch, no request of its own); the
-        # pull request's `base.sha` stays where its head was last pushed and never shows a rule changed on the base
+        # pull request's `base.sha` stays where its head was last pushed and never shows a rule changed on the base.
+        # The rule is read once per base and tip for every pull request of that base (`_rule_of`), and the kept
+        # judgement is keyed on the rule's content, not the tip: a base that moves without changing the rule costs that
+        # one shared read per base and no read per pull request (no changed files, ADR-809 section 3)
         base_tip = await merge_base._tip(client, link.repo, str(base_ref))
+        rule, digest = await _rule_of(kept, client, link.repo, str(base_ref), base_tip)
     except GitHubError:
         return  # not judged this round: the hub keeps what it has
-    key = _text_key(pull, base_tip)
-    if key is None:
-        return
+    key = _text_key(pull, digest)
     judged = kept.texts.get(link.candidate_key)
     now = datetime.now(UTC)
     if judged is None or judged[0] != key:
         try:
-            facts = await pull_text.facts_of(client, link.repo, link.number, pull)
+            facts = await pull_text.facts_of(client, link.repo, link.number, pull, rule=rule)
         except GitHubError:
             return  # not judged this round: the hub keeps what it has, and the merge reads it itself
         # a repository that states no rule: nothing to judge or report (None), kept so it is not read again
@@ -1227,8 +1259,10 @@ async def _text_round(
     if broken is None:
         return
     found.text_codes = sorted({item.code for item in broken}, key=text_rules.CODES.index)
-    # told once per text and verdict: a rule that changed on the base and judges the same text otherwise is told anew
-    told = f"{key}:{','.join(found.text_codes)}"
+    # told once per text and verdict: the pull request's own key (head, base branch, title, text, author's kind - never
+    # the base's tip or the rule's content) and the codes; a rule changed on the base that judges the same text
+    # otherwise is told anew, a base that only moved is not
+    told = f"{_text_key(pull, '')}:{','.join(found.text_codes)}"
     if not broken or kept.text_told.get(link.candidate_key) == told or session.state in ENDED:
         return
     text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=text_rules.message(broken)))
