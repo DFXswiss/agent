@@ -119,8 +119,6 @@ class Memory:
     """Order -> the guest's code of a refused hand-over: never handed again while the hub lists the order."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
-    pulls: frozenset[tuple[str, str, int]] = frozenset()
-    """`(session, repository in lower case, number)` of every order the hub listed in the last fetch (`fixes`)."""
 
 
 def memory(context: Any) -> Memory:
@@ -204,16 +202,7 @@ async def fetch(env: SessionEnv) -> list[Order] | None:
             _line(env, f"order_invalid order_id={named}")
             continue
         orders.append(order)
-    memory(env.context).pulls = frozenset(
-        (order.session_id, order.chat.repo.lower(), order.chat.number) for order in orders
-    )
     return orders
-
-
-def fixes(context: Any, session_id: str, repo: str, number: int) -> bool:
-    """An order the hub listed in the last fetch is for this session's pull request `repo#number` (its `chat`): the
-    conflict watch hands no notice of that pull request beside it (`watch.Link.fixing`), and only of that one."""
-    return (session_id, repo.lower(), number) in memory(context).pulls
 
 
 # -- the hand-over ---------------------------------------------------------------------------------------------------

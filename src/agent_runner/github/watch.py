@@ -129,12 +129,12 @@ differently on the same tip was never told.
    longer awaits - it took their outcomes although the report's answer was lost, or no link waits for them any more,
    so no report would ever carry them again - are marked reported (`automerge.settle`), and the wipe of a closed task
    is held by them no more (`taskwipe.wipe`, gate `auto_merge`).
-9. **Auto-fix** (ADR-1088 section 6): an assignment item whose `auto_fix {open}` is true belongs to a task with an
-   open order "fix merge conflicts" of the hub, which the device hands by itself (`github.autofix`, no GitHub read).
-   The hub marks it per task, so the order counts only for the link whose pull request it names: the device reads the
-   hub's orders right then (`autofix.fetch`) and a link is `fixing` only while an order the hub lists for its session
-   has `chat {repo, number}` of the link's pull request (`autofix.fixes`). Such a link's conflict is read and reported
-   as before, with `handed`, but neither the watch, a relayed notice nor the keeper hands a notice of it, and nothing is
+9. **Auto-fix** (ADR-1088 section 6): every assignment item carries `auto_fix {open, fixing}` while the hub's feature
+   is on: whether the link's watching task has an open order "fix merge conflicts" (the device hands it by itself,
+   `github.autofix`, no GitHub read), and `fixing`, the pull requests (`<owner>/<name>#<number>`) those orders fix. The
+   hub cannot read a sealed link, so it names no link: a link is `fixing` only while its own pull request, opened here,
+   is in `fixing` (`_fixing`, the repository compared without case). Such a link's conflict is read and reported as
+   before, with `handed`, but neither the watch, a relayed notice nor the keeper hands a notice of it, and nothing is
    sealed for a start (`extra` takes the link out of the keeper's candidates): one prompt per conflict. Another
    conflicting pull request of the same task is told as before, and so is an item without `auto_fix`.
 
@@ -179,7 +179,6 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.github import (
-    autofix,
     automerge,
     keeper,
     merge_base,
@@ -264,8 +263,8 @@ class Link:
     """The hub orders this link's conflict told by the watch itself (`tell` of the assignment item, ADR-608 amendment
     2026-12-12): also an idle or suspended session gets the round's notice, not only the keeper's (step 4)."""
     fixing: bool = False
-    """The hub's open order "fix merge conflicts" is for this link's pull request (`auto_fix.open` and an order of the
-    session naming it, `autofix.fixes`), so its conflict gets no notice of the watch, a relay or the keeper (step 9)."""
+    """The hub's open order "fix merge conflicts" is for this link's pull request (it is in the item's
+    `auto_fix.fixing`, `_fixing`), so its conflict gets no notice of the watch, a relay or the keeper (step 9)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -423,13 +422,20 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         auto_merge=item.get("auto_merge"),
         merge_keys=automerge.keys_of(workgroup_key) if merging else None,
         tell=item.get("tell") is True,
-        fixing=_fixing(item) and autofix.fixes(env.context, session, repo, number),
+        fixing=(repo.lower(), number) in _fixing(item),
     )
 
 
-def _fixing(item: dict[str, Any]) -> bool:
-    """The item's `auto_fix.open`: the hub has an open order "fix merge conflicts" for the link's task (step 9)."""
-    return _field(item.get("auto_fix"), "open") is True
+def _fixing(item: dict[str, Any]) -> frozenset[tuple[str, int]]:
+    """The pull requests of the item's `auto_fix.fixing` (`<owner>/<name>#<number>`, the repository in lower case):
+    those the open orders of the link's watching task fix (step 9); an entry of another form names none."""
+    named = _field(item.get("auto_fix"), "fixing")
+    found: set[tuple[str, int]] = set()
+    for entry in named if isinstance(named, list) else []:
+        repo, mark, number = entry.rpartition("#") if isinstance(entry, str) else ("", "", "")
+        if mark and "/" in repo and number.isascii() and number.isdigit() and int(number) > 0:
+            found.add((repo.lower(), int(number)))
+    return frozenset(found)
 
 
 def _time(value: object) -> datetime | None:
@@ -522,11 +528,7 @@ async def assignment(deliverer: Any) -> tuple[list[Link], list[dict[str, Any]], 
     notices = answer.get("notices") if isinstance(answer, dict) else None
     links: list[Link] = []
     unopened: list[dict[str, Any]] = []
-    listed = [item for item in (items if isinstance(items, list) else []) if isinstance(item, dict)]
-    if any(_fixing(item) for item in listed):
-        # which pull request an open order is for: the hub's orders of this device, read now (step 9, no GitHub read)
-        await autofix.fetch(env)
-    for item in listed:
+    for item in [item for item in (items if isinstance(items, list) else []) if isinstance(item, dict)]:
         link = await _open(env, item)
         if link is None:
             unopened.append(item)

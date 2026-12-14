@@ -592,26 +592,23 @@ def test_the_hint_and_the_task_fetch_the_orders(monkeypatch: pytest.MonkeyPatch)
 def test_while_an_order_is_open_neither_the_watch_nor_the_keeper_tells_the_conflict(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One prompt per conflict: an assignment item with `auto_fix {open: true}` whose pull request an order of the hub
-    names (`chat {repo, number}`, read from the hub's orders, no GitHub) is read and reported as a conflict with
-    `handed`, but the watch hands no notice (also not to a working session it would tell itself), the keeper holds no
-    candidate of it, and nothing is sealed for an ended session; once no order names it the conflict is told as
+    """One prompt per conflict: an assignment item whose `auto_fix.fixing` names the link's pull request (the hub's
+    `<owner>/<name>#<number>`, the repository compared without case) is read and reported as a conflict with `handed`,
+    but the watch hands no notice (also not to a working session it would tell itself), the keeper holds no candidate
+    of it, and nothing is sealed for an ended session; once `fixing` no longer names it the conflict is told as
     ADR-608 says."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
-    orders = OrderHub()
-    with_orders(monkeypatch, orders)
     files = guest_of(tmp_path)
     conflicting(github)
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
-        orders.orders = [order(sid)]
         for session_state in ("working", "idle", "stopped"):
             await state(r, sid, session_state)
             await assign(r, hub, sid, state_name=session_state)
-            hub.items[0]["auto_fix"] = {"open": True}
+            hub.items[0]["auto_fix"] = {"open": True, "fixing": [f"{REPO.upper()}#1"]}
             await watch.run_once(deliverer)
             await keeper.run_once(deliverer)
             report = hub.reports[-1]
@@ -623,7 +620,7 @@ def test_while_an_order_is_open_neither_the_watch_nor_the_keeper_tells_the_confl
         assert local == []
         await state(r, sid, "working")
         await assign(r, hub, sid, state_name="working")
-        hub.items[0]["auto_fix"] = {"open": False}
+        hub.items[0]["auto_fix"] = {"open": False, "fixing": []}
         await watch.run_once(deliverer)
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
@@ -635,9 +632,9 @@ def test_while_an_order_is_open_neither_the_watch_nor_the_keeper_tells_the_confl
 def test_an_open_order_holds_back_only_the_notice_of_its_own_pull_request(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 defect 2: the hub marks `auto_fix.open` on every link of the task with an open order, so the device
-    holds back only the notice of the link whose pull request the order names (`chat {repo, number}`): a second
-    conflicting pull request of the same task is still told, and the first is told once no order names it any more."""
+    """Review 1 defect 2: the hub sends every link of the task with an open order `auto_fix {open: true, fixing}`, so
+    the device holds back only the notice of the link whose pull request `fixing` names: a second conflicting pull
+    request of the same task is still told, and the first is told once `fixing` no longer names it."""
     found = world()
     found["repositories"][0]["pulls"].append(
         {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
@@ -645,8 +642,6 @@ def test_an_open_order_holds_back_only_the_notice_of_its_own_pull_request(
     github = start_github(world=found)
     hub = Hub()
     with_hub(monkeypatch, hub)
-    orders = OrderHub()
-    with_orders(monkeypatch, orders)
     files = guest_of(tmp_path)
     conflicting(github)
     advance(github, "topic", {APP: "x = 4\n"})  # the second pull request changes the same line: a conflict too
@@ -654,11 +649,10 @@ def test_an_open_order_holds_back_only_the_notice_of_its_own_pull_request(
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
         await state(r, sid, "working")
-        orders.orders = [order(sid)]  # the order names pull request #1
         await assign(r, hub, sid, state_name="working")
         await also_assign(r, hub, sid, 2)
-        for item in hub.items:
-            item["auto_fix"] = {"open": True}  # marked per task
+        for item in hub.items:  # the same for every link of the task: the order fixes pull request #1
+            item["auto_fix"] = {"open": True, "fixing": [f"{REPO}#1"]}
         for _round in range(2):
             await watch.run_once(deliverer)
         reports = {report["tag"]: report for report in hub.reports[-2:]}
@@ -666,13 +660,25 @@ def test_an_open_order_holds_back_only_the_notice_of_its_own_pull_request(
         assert (first["state"], first["reason"], first["notice"]) == ("conflict", "handed", None)
         assert second["state"] == "conflict"
         assert len(files.prompts) == 1  # the second pull request's notice
-        context = r.ok.kit.session_env.context
-        assert autofix.fixes(context, sid, REPO.upper(), 1)
-        assert not autofix.fixes(context, sid, REPO, 2)
-        orders.orders = []  # the order ended: an open mark alone holds nothing back
+        for item in hub.items:  # the order ended: `open` without a matching entry holds nothing back
+            item["auto_fix"] = {"open": True, "fixing": []}
         for _round in range(2):
             await watch.run_once(deliverer)
         assert len(files.prompts) == 2
         assert {prompt[0] for prompt in files.prompts} == {sid}
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize(
+    ("fixing", "named"),
+    [
+        (None, set()),
+        ("o/r#1", set()),
+        ([7, "no-hash", "o/r#", "o/r#x", "o/r#0", "o/r#²", "noslash#3"], set()),
+        (["Octo-Org/Hello#7", "o/r#12"], {("octo-org/hello", 7), ("o/r", 12)}),
+    ],
+)
+def test_the_pull_requests_of_fixing_are_only_what_the_hub_names(fixing: Any, named: set[tuple[str, int]]) -> None:
+    assert watch._fixing({"auto_fix": {"open": True, "fixing": fixing}}) == named
+    assert watch._fixing({}) == frozenset()
