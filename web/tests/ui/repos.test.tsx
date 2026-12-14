@@ -225,8 +225,10 @@ describe('the repository overview', () => {
       'Task #6',
     ]);
     const states = screen.getAllByTestId('repos.pull.task.state');
-    // a known state in words, one the page does not know yet as a catalog word, never as the hub's code
-    expect(states.map((item) => item.textContent)).toEqual(['idle', 'unknown state', 'working']);
+    // a known state in the task list's words (`tasks.state.*`), one the page does not know yet as a catalog word,
+    // never as the hub's code (only `data-state`)
+    expect(states.map((item) => item.textContent)).toEqual(['Idle', 'unknown state', 'Working']);
+    expect(states.map((item) => item.dataset.state)).toEqual(['idle', 'paused_new', 'working']);
     expect(states[1]).not.toHaveTextContent('paused_new');
     // the last activity relative to now, only where the hub sent it
     const activity = screen.getAllByTestId('repos.pull.task.activity');

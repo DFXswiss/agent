@@ -504,8 +504,8 @@ PULLS = (
 
 def _pulls(connection: Connection, watch_id: UUID, wg_id: UUID, release: bool) -> list[dict[str, Any]]:
     rows = connection.execute(PULLS, (watch_id, release)).fetchall()
-    # every pull request's responsible task in one query (ADR-1035 section 6): its open link's task, else its newest
-    # open pusher
+    # in one query (ADR-1035 section 6), each pull request's responsible task (the conflict watch's rule,
+    # agent_hub.contexts.responsible)
     tasks = responsible_many(connection, wg_id, [[(int(e), str(t)) for e, t in row[12]] for row in rows])
     found = []
     for row, task in zip(rows, tasks, strict=True):

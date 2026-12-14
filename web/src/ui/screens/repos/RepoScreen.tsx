@@ -14,6 +14,7 @@ import { CLASSES, filterPulls, type RepoPull } from '../../../core/repos/overvie
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { FullListPage } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
+import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
@@ -22,11 +23,15 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { useOrgView } from '../tasks/hooks';
 import { useOverview } from './hooks';
 import { BlockedNote, Branches, CiLabel, repoPath, Status } from './parts';
+// the task states in the task list's words (`tasks.state.*`)
+import '../../../core/i18n/lazy/tasks';
 
 type Item = RepoPull & { readonly org: string };
 
-/** Whether the page names `state` in words (`TASK_STATES`); another state the hub may send later is "unknown state". */
-const isTaskState = (state: string): boolean => (TASK_STATES as readonly string[]).includes(state);
+/** Whether `state` is a task state the task list has a word for (`TASK_STATES`, `tasks.state.*`); another state the hub
+ *  may send later is "unknown state". */
+const isTaskState = (state: string): state is (typeof TASK_STATES)[number] =>
+  (TASK_STATES as readonly string[]).includes(state);
 
 function PullLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
@@ -66,9 +71,11 @@ function PullLine({ item }: RowProps<Item>) {
           </Link>
         )}
         {task !== null && (
-          <span data-testid="repos.pull.task.state" data-state={task.state}>
-            {t(`repos.pull.task.state.${isTaskState(task.state) ? task.state : 'unknown'}`)}
-          </span>
+          <StateLabel
+            label={isTaskState(task.state) ? t(`tasks.state.${task.state}`) : t('repos.pull.task.state.unknown')}
+            code={task.state}
+            testId="repos.pull.task.state"
+          />
         )}
         {task?.lastActivityAt != null && (
           <span className="inline-flex flex-wrap items-center gap-x-1" data-testid="repos.pull.task.activity">
