@@ -114,7 +114,9 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
 ### 4. When checkpoints are taken (runner, continuous)
 For main sessions (depth 0) the runner takes a checkpoint when the guest reports `idle`, `suspended`, `stopped` or
 `failed` (the guest keeps directories after an end, so this works after the agent ended), and every
-`context_interval_s` (default 600 s) while the session is `working`, and before a VM is stopped, deleted or replaced
+`context_interval_s` (default 600 s) of work while the session is `working` (since 2026-12-14 counted from the start
+of the turn - the guest's `prompt_accepted`, never a guest `working`, which may come in the middle of a turn - when
+the checkpoint before was taken, not across the idle time before it), and before a VM is stopped, deleted or replaced
 by a new golden (bounded wait; a due checkpoint stays due until the VM runs again or is gone).
 One checkpoint per
 session runs at a time; a due checkpoint during a running one is coalesced.
@@ -176,10 +178,11 @@ Hub (HOT-37, [ADR-111](111-bounded-hub-storage.md) §1: a checkpoint holds no wo
 2026-12-12 - before, only what git did not hold -, and a closed
 task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`, default 30 days):
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default 32 MiB per checkpoint since 2026-12-08, 8 GiB before; a checkpoint
-only - a log of ADR-080 has its own `AGENT_HUB_LOG_MAX_OBJECT_BYTES`, default 8 GiB, so logs are unchanged),
+only - a log of ADR-080 had its own `AGENT_HUB_LOG_MAX_OBJECT_BYTES`, default 8 GiB, which bounds nothing since the
+hub stores no log, ADR-080 addendum of 2026-12-12),
 `AGENT_HUB_CONTEXT_KEEP` (default 1 complete
 checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones leave the live tables when a newer one completes, never one pinned for a successor; since rule
-[E-66](../KONZEPT.md#e-66) they move into `hub.context_object_removed` / `hub.context_chunk_removed`, ADR-111 §7), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
+[E-66](../KONZEPT.md#e-66) their objects move into `hub.context_object_removed`, ADR-111 §7, and since 2026-12-14 their chunks are deleted without a copy, ADR-111 addendum 2026-12-14), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
 `session.context_refused {reason, scope, limit, used, requested, declared?}` (`declared`: the object size the chunk
 declared, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); the runner keeps the
@@ -555,7 +558,9 @@ Since the addendum "a checkpoint holds no workspace" of the same day
 4. Nothing stored is changed or deleted (E-66): checkpoints already at the hub keep their pictures until a newer
    checkpoint of their task replaces them under the rules of §6.
 5. **Every other workspace that goes into the hub's storage takes the same rule.**
-   The only other one is the copy of a
+   Since the ADR-631 addendum of 2026-12-12 no other workspace reaches the hub: the handover of test runs and CI
+   checks is withdrawn and `agent_runner.handover` is gone; the rest of this point records the state until then.
+   The only other one was the copy of a
    `test.run` handed to a device with room (ADR-631 §8, `agent_runner.handover.runs.copy_for`, an object of kind
    `workspace`): the runner exports it with the hub's `exclude` (`POST /v1/sessions/{id}/files/export` `exclude`), and
    the guest leaves out what the rule names, the recorded files of the listed tools included.
@@ -570,6 +575,9 @@ Since the addendum "a checkpoint holds no workspace" of the same day
    (`agent_runner.handover.ci`) uploads the head archive of a repository commit, not a session's workspace; the other
    files exports (the work VM mirror, the Macs, commits) stay on the device or go to GitHub and take no rule.
 6. **Open point for the owner: pictures that come back with `workvm_sync from_vm`.**
+   Settled by the ADR-631 addendum of 2026-12-12: the copy of a handed-over `test.run` is no longer made, so nothing
+   stores a synced picture any more and neither way below is needed; the rest of this point records the state until
+   then.
    A Playwright script in the work
    VM or on a dedicated Mac can save a picture at any path, and `workvm_sync from_vm` brings it into the workspace.
    A

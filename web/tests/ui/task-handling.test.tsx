@@ -819,15 +819,26 @@ describe('the handling on the tab "Details"', () => {
   it('names the default model of a task without one by what it runs on', async () => {
     const chosen = () => screen.getByTestId('task.model.chosen');
     const order = () => screen.queryByTestId('task.model.chosen.order');
+    const ROLE =
+      "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.";
     // a to-do takes the organization's model of its handling with its first agent
-    await details({ task: { handling: 'todo', model_id: null } });
+    await details({ task: { handling: 'todo', main_session_id: null, model_id: null } });
     expect(chosen()).toHaveTextContent(/^Default$/);
-    expect(order()).toHaveTextContent(
-      "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.",
-    );
+    expect(order()).toHaveTextContent(ROLE);
     cleanup();
+    // what decides is that the task never had an agent, not its handling: a to-do changed to an orchestrator or to one
+    // session before its first start still takes the role model with its first agent (handling `on_first_start`)
+    for (const handling of ['orchestrator', 'session'] as const) {
+      await details({ task: { handling, main_session_id: null, model_id: null } });
+      expect(order()).toHaveTextContent(ROLE);
+      fireEvent.click(screen.getByTestId('task.model.change'));
+      expect(await screen.findByTestId('task.model.select.default-order')).toHaveTextContent(ROLE);
+      cleanup();
+    }
     // a task whose agent has started keeps the model of the settings: a role model is stored only with a new task
-    await details({ task: { handling: 'session', model_id: null } });
+    await details({
+      task: { handling: 'session', main_session_id: '0190f000-0000-7000-8000-0000000000a1', model_id: null },
+    });
     expect(chosen()).toHaveTextContent(/^Default$/);
     expect(order()).toHaveTextContent(
       "Without a chosen model: the model of your settings; the organization's model for how a task is handled " +

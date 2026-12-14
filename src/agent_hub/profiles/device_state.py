@@ -2,7 +2,7 @@
 `<area>/device_state.py:SECTION`).
 
 `{"api": 1, "sessions": {session_id: profile|null}, "workgroups": {wg_id: {name: profile}}}` with `profile` =
-`{name, operations, reads}`:
+`{name, operations, reads}` (`contracts/common.json#/$defs/device_agent_profile`; `device_json`):
 - `sessions`: the effective profile of every session placed on the device that has not ended, in a workgroup the device
   is assigned to (`agent_hub.profiles.store.effective`: the task's and every snapshot along the chain of parents; null
   = every right). The runner checks every request, work VM and browser call and read of the session against it.
@@ -17,6 +17,14 @@ older runner still finds the hosted orchestrator (the name and no operation type
 `browser.open` and could not keep such a session from acting in a page, so it gets no browser (fail closed). Profiles
 with both entries, which the migration gave every profile that had the browser, reach it unchanged.
 
+`device_json` (rule E-76, ADR-1012 section 2): to a device that announced `profile.tools` a profile also carries what
+the hub decided the device applies beyond the types (`model.applied`), each field only when set: `withheld_tools`,
+`brief` and `children_at_hub` - for the built-in `task_orchestrator` `["Edit", "NotebookEdit", "Write"]`,
+`"orchestrator_session"` and `true`. The hub computes that profile only for the main session of a task handled by an
+orchestrator session, so that session gets them and none of its children does; runner and guest apply them without
+knowing the name. An older runner refuses unknown fields of a profile (it would fail the whole section), so it gets the
+profile without them; its guest still decides by the name, as before this change (ADR-1012 section 2).
+
 The section's presence tells a runner that this hub knows profiles; a runner without it (an older hub) knows none.
 """
 
@@ -25,10 +33,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, announced
+from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, announced
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.profiles import store
-from agent_hub.profiles.model import BROWSER_INPUT, BROWSER_OPEN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
+from agent_hub.profiles.model import (
+    BROWSER_INPUT,
+    BROWSER_OPEN,
+    ORCHESTRATOR,
+    ORCHESTRATOR_OPERATIONS,
+    Profile,
+    applied,
+)
 
 API = 1
 
@@ -47,9 +62,17 @@ def for_device(profile: Profile, lookups: bool) -> Profile:
     return Profile(profile.name, operations, profile.reads)
 
 
+def device_json(profile: Profile, *, lookups: bool, tools: bool) -> dict[str, Any]:
+    """`profile` in the form a device gets it (module docstring): `for_device` and, for a device that announced
+    `profile.tools` (`tools`), what it applies beyond the types (`model.applied`)."""
+    found = for_device(profile, lookups).as_json()
+    return {**found, **applied(profile).as_json()} if tools else found
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field `agent_profiles` for the device of `request` (module docstring)."""
     lookups = announced(request.connection, request.device_id, ORCHESTRATOR_LOOKUPS)
+    tools = announced(request.connection, request.device_id, PROFILE_TOOLS)
     wgs = [wg for _org, wg in request.view.assigned()]
     rows = request.connection.execute(
         "SELECT id FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')"
@@ -59,10 +82,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     sessions: dict[str, Any] = {}
     for (session_id,) in rows:
         found = store.effective(request.connection, session_id)
-        sessions[str(session_id)] = None if found is None else for_device(found, lookups).as_json()
+        sessions[str(session_id)] = None if found is None else device_json(found, lookups=lookups, tools=tools)
     workgroups = {
         wg: {
-            name: for_device(item.profile, lookups).as_json()
+            name: device_json(item.profile, lookups=lookups, tools=tools)
             for name, item in sorted(store.definitions(request.connection, org, wg).items())
         }
         for org, wg in request.view.assigned()

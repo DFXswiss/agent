@@ -75,6 +75,7 @@ from agent_platform import (
     whiteboards,
     window,
     workflows,
+    worklogs,
     workvm,
 )
 
@@ -145,4 +146,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     starts.register,
     repos.register,
     watchers.register,
+    worklogs.register,
 )

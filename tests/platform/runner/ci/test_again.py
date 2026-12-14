@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.handover import ci_retry
+from agent_hub.capacity import ci_retry
 from agent_runner.ci.area import BACKOFF_MAX_S, NOT_READY, schedule_of
 from agent_runner.ci.controller import LEDGER, UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
 from agent_runner.ci.github import Commands, Order
@@ -180,7 +180,7 @@ def test_the_retries_of_a_check_survive_a_restart_of_the_controller(tmp_path: Pa
 
 def test_a_check_the_restarted_runner_no_longer_knows_runs_again_by_the_hubs_own_schedule(tmp_path: Path) -> None:
     """The runner restarted under a running check (`result` answers `not_found`): the controller ends it `error`
-    `runner_restarted`, and the schedule the hub really sends (`agent_hub.handover.ci_retry`, through the area's
+    `runner_restarted`, and the schedule the hub really sends (`agent_hub.capacity.ci_retry`, through the area's
     `schedule_of`) runs it again - as the release head fa98772b of 2026-12-14 needed (agent/checks
     `runner_restarted`)."""
     schedule = schedule_of(ci_retry.policy())

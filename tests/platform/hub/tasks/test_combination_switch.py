@@ -1,6 +1,6 @@
 """U-HUB-tasks (ADR-1027): the feature `multi_agent` switched off - everything as before.
 
-While the feature is off (`agent_hub.features.MULTI_AGENT`, off in STG and production) `PUT
+While the feature is off (`agent_hub.features.MULTI_AGENT`, the test hub's `switched_off`) `PUT
 /v1/workgroups/{wg}/agent-default` does not exist (`404 not_found` like any path no route serves), `GET
 /v1/workgroups/{wg}` names neither `agent_default` nor `agent_combinations`, `POST /v1/tasks` refuses a combination
 of another program with `409 combination_unavailable` (`feature_off`) and the combination fields otherwise at their

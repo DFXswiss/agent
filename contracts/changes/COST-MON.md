@@ -10,8 +10,8 @@ reads as "cost monitoring is off": the switch is the hub's (ADR-906 section 11),
 
 ## The switch
 
-- `api/config.response.json`: optional `features.cost_monitoring` (boolean), from `src/agent_hub/features.json` (on
-  in `dev` and `local`, off in `stg` and `prd`).
+- `api/config.response.json`: optional `features.cost_monitoring` (boolean), from `src/agent_hub/features.json` (its
+  line per environment is the switch's only place).
   Optional, unlike `work_management`: a hub from before this change
   sends `features` without it.
 - Fixtures: `valid/features-cost-monitoring.json`, `invalid/features-cost-monitoring-not-boolean.json`.

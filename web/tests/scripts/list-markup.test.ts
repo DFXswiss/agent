@@ -352,7 +352,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/model/index.tsx': {
     count: 3,
-    reason: 'the fixed access kinds, the models of the catalog for one access kind and the fixed fields of a key',
+    reason:
+      'the fixed access kinds, the models of the catalog for one access kind (one ModelOptions for both model rows, ' +
+      'main agent and subagents, ADR-1032) and the two fallback settings (ADR-081 section 1)',
   },
   'src/ui/charts/DataTable.tsx': {
     count: 3,
@@ -557,7 +559,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
       'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
   },
-  'src/ui/screens/pulls/PullsScreen.tsx': {
+  'src/ui/screens/pulls/parts.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
   },

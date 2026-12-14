@@ -218,7 +218,6 @@ import binascii
 import concurrent.futures
 import contextlib
 import dataclasses
-import inspect
 import ipaddress
 import json
 import os
@@ -232,11 +231,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from websockets.exceptions import WebSocketException
-from websockets.sync.client import ClientConnection, connect
 
 from agent_platform import hostgate
 from agent_platform.state import Home
+from agent_platform.wsclient import BlockingSocket, open_blocking
 
 PORT_ENV = "AGENT_PLATFORM_HOST_CHROME_PORT"
 """The port of a Chrome the owner started with `--remote-debugging-port` (on the loopback only)."""
@@ -253,7 +251,9 @@ SETTLE_SECONDS = 0.5
 """How long a click or a typed text is given to change the page before it is read."""
 MAX_MESSAGE = 32 * 1024 * 1024
 """Bytes of one protocol message the bridge reads (a full-page picture of a long page). A larger one ends the connection
-(the protocol library's own bound); a lost connection fails closed (`recover`)."""
+(the bound of the tool's own WebSocket client, `agent_platform.wsclient.open_blocking`, standard library only, so the
+agent tool reaches no third-party package beyond `httpx` and `cryptography`, key-model.md KM-37); a lost connection
+fails closed (`recover`)."""
 MAX_DOCUMENT = 8 * 1024 * 1024
 """Bytes of one document the bridge's tab loads (Review 1 pass 5 of #1044 at 0f275f9, defect E): a larger one is failed
 before any of it runs, by its `Content-Length` or while its body is read (`Browser.body`)."""
@@ -272,8 +272,6 @@ REFS = "__agentDfxSwissRefs"
 REF_RE = re.compile(r"e[1-9][0-9]{0,5}")
 URL_RE = re.compile(r"https?://[^\x00-\x20\x7f]{1,4088}")
 REFUSED_ADDRESS = "the bridge never opens an address of this computer or the browser's own developer endpoint"
-NO_PROXY: dict[str, Any] = {"proxy": None} if "proxy" in inspect.signature(connect).parameters else {}
-"""The connection to the endpoint never goes through a proxy of the environment (websockets 15 and later read one)."""
 FAILED_REQUEST = 1_000_000_000
 """The first ID of the bridge's own answers to `Fetch.requestPaused` (apart from the IDs of its calls)."""
 
@@ -883,7 +881,7 @@ class Browser:
         self,
         url: str,
         deadline: float,
-        opener: Callable[..., ClientConnection] = connect,
+        opener: Callable[..., BlockingSocket] = open_blocking,
         watch: hostgate.OffWatch | None = None,
     ) -> None:
         self.deadline = deadline
@@ -936,10 +934,9 @@ class Browser:
         self.port = urlsplit(url).port or 0
         self.stack = contextlib.ExitStack()
         try:
-            self.socket = self.stack.enter_context(
-                opener(url, open_timeout=5.0, max_size=MAX_MESSAGE, origin=None, **NO_PROXY)
-            )
-        except (OSError, WebSocketException, TimeoutError):
+            # no proxy of the environment, no `Origin` (`open_blocking`)
+            self.socket = self.stack.enter_context(opener(url, open_timeout=5.0, max_size=MAX_MESSAGE))
+        except (OSError, ValueError):
             raise Unavailable("no_browser") from None
 
     def requests(self) -> None:
@@ -1053,7 +1050,7 @@ class Browser:
                 if found.get("id") == self.counter:
                     break
                 self.event(found)
-        except (OSError, WebSocketException, ValueError):
+        except (OSError, ValueError):
             self.lost = True
             raise Unavailable("failed") from None
         error = found.get("error")
@@ -1355,7 +1352,7 @@ class Browser:
                 self.event(found)
         except TimeoutError:
             return
-        except (OSError, WebSocketException, ValueError):
+        except (OSError, ValueError):
             self.lost = True
             raise Unavailable("failed") from None
 
@@ -2030,7 +2027,7 @@ def operate(
     environ: Mapping[str, str],
     user_home: Path,
     watch: hostgate.OffWatch,
-    opener: Callable[..., ClientConnection] = connect,
+    opener: Callable[..., BlockingSocket] = open_blocking,
     get: Callable[..., Any] = httpx.get,
 ) -> dict[str, Any]:
     """Carry out one `host.browser.*` operation (module docstring): the page after it (`result_host_browser`), or
@@ -2076,7 +2073,7 @@ def operate(
             recover(browser, url, home, opener)
 
 
-def recover(lost: Browser, url: str, home: Home, opener: Callable[..., ClientConnection] = connect) -> None:
+def recover(lost: Browser, url: str, home: Home, opener: Callable[..., BlockingSocket] = open_blocking) -> None:
     """The connection ended while an operation used it (Review 1 pass 5 of #1044 at 0f275f9, defect E): the browser
     lets go of everything the bridge held - a document paused at its response runs as it is, a page waiting for the
     bridge starts. So the bridge connects again at once and, before anything else, closes its tab and every popup of it
@@ -2254,7 +2251,7 @@ def close_all(home: Home, environ: Mapping[str, str], user_home: Path, **options
         return False
     try:
         url = endpoint(environ, user_home, options.get("get", httpx.get))
-        browser = Browser(url, time.monotonic() + CLOSE_SECONDS, options.get("opener", connect))
+        browser = Browser(url, time.monotonic() + CLOSE_SECONDS, options.get("opener", open_blocking))
     except Unavailable:
         return False
     try:

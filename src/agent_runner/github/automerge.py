@@ -93,6 +93,21 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   endless loop of orders; the head key pins the head and the hub checks the quiet time on the reported `head_at` - with
   the time of the read a quiet time never passes (fail closed), without a quiet time the merge goes on.
 
+**Classes** (ADR-695 addendum of 2026-12-14; `classes_of`, `change_class`). An order with `by_class` true is a link
+only the classes of its repository make a candidate; for it the facts carry `change_class` too (no other order does,
+so an older hub never gets the field). The class is decided from the trusted `.github/auto-merge.json` of the default
+branch's tip (`CLASSES_PATH`; schema `auto-merge/v1`: `classes.markdown` and `classes.tests`, each `paths` - 1-64
+`gitignore`-like globs, `matches` - and optional `except`) and the pull request's full list of changed paths at the
+head (`changed_paths`: every file, both paths of a rename; a deletion is a change of its path): `markdown` when every
+path is a `.md` file that the class's `paths` match and its `except` does not, else `tests` likewise without the `.md`
+rule, else `none` - also for an empty list, a list GitHub may have cut or that does not read, a missing file, a file
+out of form (an unknown key, a pattern out of form) or a class the file does not name. A head in no class needs no
+other fact: its facts are reported at once with every other fact at its failing value (`unclassed`), so a link in no
+class costs the trusted file and the file list, not the guard's reads. The patterns are the repository's, never the
+device's: a repository without the file has no class. After an attempt of such an order merged, the device posts one
+comment on the pull request with the merge account naming the class and the head (`report_merge`; a comment that
+fails changes nothing of the outcome).
+
 **The checks of `github.merge` in the facts.** Two checks of `github.merge` that no fact of the contract names are
 reported as the failing value of the nearest fact, so the hub never orders a merge `github.merge` would refuse (the
 least change of the contract, `contracts/changes/ADR-695.md`): a base the workgroup protects (`protected_branches`,
@@ -132,6 +147,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -154,6 +170,14 @@ from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 
 CONFIG_PATH = ".github/pr-guard.json"
+CLASSES_PATH = ".github/auto-merge.json"
+"""The trusted file of a repository's classes (module docstring, "Classes"), read on the default branch's tip."""
+CLASSES_SCHEMA = "auto-merge/v1"
+CLASS_NAMES = ("markdown", "tests")
+"""The classes in the order they are tried: a head of `.md` files the tests class also takes is `markdown`."""
+NO_CLASS = "none"
+MAX_CLASS_PATTERNS = 64
+CLASS_PATTERN_RE = re.compile(r"^[ -~]{1,255}$")
 DEFAULT_BASES = ("develop",)
 MIGRATIONS = "agent/migrations"
 MERGE_TYPE = "github.merge"
@@ -217,6 +241,8 @@ class Order:
     attempt: Attempt | None
     pending: str | None = None
     """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
+    by_class: bool = False
+    """Only the classes of the repository make the link a candidate (module docstring, "Classes")."""
 
 
 @dataclass(frozen=True)
@@ -297,7 +323,9 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    if attempt is ... or paths is None or bases is None or checks is None:
+    # the contract knows only `by_class: true` (absent otherwise)
+    by_class_out_of_form = "by_class" in value and value["by_class"] is not True
+    if attempt is ... or paths is None or bases is None or checks is None or by_class_out_of_form:
         return None
     ordered = attempt_of(attempt)
     if attempt is not None and (ordered is None or identity is None):
@@ -307,7 +335,7 @@ def order_of(value: object) -> Order | None:
         pending = pending_of(value["pending_attempt"])
         if pending is None or ordered is not None:
             return None
-    return Order(identity, paths, frozenset(bases), checks, ordered, pending)
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -361,6 +389,73 @@ async def trusted_config(client: GitHubClient, repo: str, default_branch: str) -
         return load_pr_guard_config(base64.b64decode(content).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):  # `PrGuardConfigError` is a `ValueError`
         raise Unread("out of form") from None
+
+
+@dataclass(frozen=True)
+class ChangeClass:
+    """One class of `.github/auto-merge.json`: the globs a path must match (`paths`) and those it must not
+    (`except_`)."""
+
+    paths: tuple[str, ...]
+    except_: tuple[str, ...] = ()
+
+    def takes(self, path: str) -> bool:
+        return matches((path,), self.paths) and not matches((path,), self.except_)
+
+
+def _patterns(value: object, *, low: int) -> tuple[str, ...]:
+    if not isinstance(value, list) or not low <= len(value) <= MAX_CLASS_PATTERNS:
+        raise ValueError("patterns out of form")
+    if not all(isinstance(item, str) and CLASS_PATTERN_RE.fullmatch(item) for item in value):
+        raise ValueError("pattern out of form")
+    if len(set(value)) != len(value):
+        raise ValueError("duplicate pattern")
+    return tuple(value)
+
+
+def parse_classes(text: str) -> dict[str, ChangeClass]:
+    """The classes of a `.github/auto-merge.json` (module docstring, "Classes"); `ValueError` for a file out of form -
+    any unknown key or value fails the whole file, so no class is taken from it."""
+    data = json.loads(text)
+    if not isinstance(data, dict) or set(data) - {"schema", "classes"} or data.get("schema") != CLASSES_SCHEMA:
+        raise ValueError("not an auto-merge/v1 file")
+    raw = data.get("classes", {})
+    if not isinstance(raw, dict) or set(raw) - set(CLASS_NAMES):
+        raise ValueError("unknown class")
+    found: dict[str, ChangeClass] = {}
+    for name, entry in raw.items():
+        if not isinstance(entry, dict) or "paths" not in entry or set(entry) - {"paths", "except"}:
+            raise ValueError("class out of form")
+        found[name] = ChangeClass(_patterns(entry["paths"], low=1), _patterns(entry.get("except", []), low=0))
+    return found
+
+
+async def classes_of(client: GitHubClient, repo: str, default_branch: str) -> dict[str, ChangeClass]:
+    """The classes of the trusted `.github/auto-merge.json` on the default branch's tip; none for a missing file, one
+    out of form or one that does not read (fail closed: a head is then in no class)."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/contents/{CLASSES_PATH}", params={"ref": default_branch})
+        content = answer.data.get("content") if isinstance(answer.data, dict) else None
+        if not isinstance(content, str):
+            return {}
+        return parse_classes(base64.b64decode(content).decode("utf-8"))
+    except (GitHubError, ValueError, UnicodeDecodeError):
+        return {}
+
+
+def change_class(paths: list[str] | None, classes: Mapping[str, ChangeClass]) -> str:
+    """The class of every changed path (module docstring, "Classes"): the first of `CLASS_NAMES` that takes each path,
+    `markdown` only for `.md` files; `NO_CLASS` for no path, a list that may be cut or does not read, or no such
+    class."""
+    if not paths:
+        return NO_CLASS
+    for name in CLASS_NAMES:
+        found = classes.get(name)
+        if found is None or (name == "markdown" and not all(path.endswith(".md") for path in paths)):
+            continue
+        if all(found.takes(path) for path in paths):
+            return name
+    return NO_CLASS
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
@@ -663,6 +758,14 @@ async def changed_paths(client: GitHubClient, repo: str, number: int, changed: o
         item = ops.obj(raw)
         found += [name for name in (item.get("filename"), item.get("previous_filename")) if isinstance(name, str)]
     return found
+
+
+async def _paths(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> list[str] | None:
+    """`changed_paths`, None also when the list does not read."""
+    try:
+        return await changed_paths(client, repo, number, pull.get("changed_files"))
+    except GitHubError:
+        return None
 
 
 def _ms(value: datetime) -> str:
@@ -1082,6 +1185,45 @@ async def gate_passes(
     return True
 
 
+UNCLASSED: Mapping[str, Any] = {
+    "open": False,
+    "draft": True,
+    "fork": True,
+    "draft_hold": "unavailable",
+    "base_listed": False,
+    "base_release": True,
+    "base_default": True,
+    "base_excluded": True,
+    "base_release_rule": True,
+    "guard": "missing",
+    "review2": "missing",
+    "checks": "failure",
+    "migrations": "failure",
+    "mergeable": False,
+    "changes_requested": True,
+    "criteria": False,
+    "protected": True,
+    "approvals": 0,
+}
+"""Every fact but the class at its failing value: the facts of a head in no class, which are not read (module
+docstring, "Classes")."""
+
+
+def unclassed(target: Target, order: Order, head: str, base_ref: str) -> Read:
+    """The facts of a head in no class (`UNCLASSED`, `change_class` `none`, `head_at` the time of the read)."""
+    facts: dict[str, Any] = {
+        **UNCLASSED,
+        "named_checks": "failure" if order.checks else "none",
+        "head_at": _ms(datetime.now(UTC)),
+        "change_class": NO_CLASS,
+    }
+    keys = {
+        "head_key": prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag),
+        "facts_key": prnotice.facts_key(target.keys.facts, facts=facts, head_sha=head, tag=target.tag),
+    }
+    return Read({**keys, **facts}, head, base_ref)
+
+
 async def read_facts(
     client: GitHubClient,
     *,
@@ -1097,6 +1239,15 @@ async def read_facts(
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
     base_ref, default = await _branches(client, repo, pull)
+    found_class: str | None = None
+    paths: list[str] | None = None
+    if order.by_class:
+        # the class first (module docstring, "Classes"): a head in no class needs no other read
+        classes = await classes_of(client, repo, default)
+        paths = await _paths(client, repo, number, pull) if classes else None
+        found_class = change_class(paths, classes)
+        if found_class == NO_CLASS:
+            return unclassed(target, order, head, base_ref)
     config = await trusted_config(client, repo, default)
     section = config.get("auto_merge")
     bases = _listed(section, "bases", DEFAULT_BASES)
@@ -1129,12 +1280,12 @@ async def read_facts(
     )
     if protected(base_ref, settings.protected_branches):
         facts["criteria"] = False  # `github.merge` refuses a base the workgroup protects (`branch_protected`)
-    try:
-        paths = await changed_paths(client, repo, number, pull.get("changed_files"))
-    except GitHubError:
-        paths = None
+    if found_class is None:  # a head in a class has its full list already
+        paths = await _paths(client, repo, number, pull)
     facts["protected"] = paths is None or matches(paths, (*order.protected_paths, *own_protected))
     facts["head_at"] = await head_time(client, repo, head, ops.obj(pull.get("head")).get("ref"))
+    if found_class is not None:
+        facts["change_class"] = found_class
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if ops.obj(again.get("head")).get("sha") != head:
         raise Moved
@@ -1339,11 +1490,13 @@ async def _carried(
     order: Order,
     attempt: Attempt,
     reader: Callable[[], Awaitable[Read | None]],
+    *,
+    seen: list[Read],
 ) -> tuple[str, str | None]:
     """The attempt under `github.merge`'s lock of the repository and base (`merge.serialised`, ADR-855 section 1): the
     base read first, then under the lock the facts read again and compared (`same`), `github.merge`'s own checks
     (`merge_checks`), and only then the merge call. A failure once the call answered (letting go of the reader's
-    client) does not change its outcome."""
+    client) does not change its outcome. `seen` takes the facts the merge call was made on."""
     called: list[tuple[str, str | None]] = []
     try:
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
@@ -1357,6 +1510,7 @@ async def _carried(
                 )
                 if refused is not None:
                     return refused
+                seen.append(found)
                 called.append(await merge_call(env, target, order, found.head_sha))
     except Exception:
         if not called:
@@ -1377,8 +1531,9 @@ async def carry_out(
     if not await begin(env, target, attempt):
         return None
     reader = read or (lambda: facts_of(env, target, order))
+    seen: list[Read] = []
     try:
-        outcome, code = await _carried(env, target, order, attempt, reader)
+        outcome, code = await _carried(env, target, order, attempt, reader, seen=seen)
     except ops.NotConnected:
         outcome, code = REFUSED, "github_not_connected"
     except Exception:
@@ -1388,7 +1543,36 @@ async def carry_out(
         outcome, code = OUTDATED, None
     await finish(env, attempt.id, outcome, code)
     env.log(f"runner.github auto_merge session_id={target.session_id} outcome={outcome} code={code or '-'}")
+    if outcome == MERGED and order.by_class and seen:
+        await report_merge(env, target, order, seen[0])
     return outcome
+
+
+CLASS_TITLES: Mapping[str, str] = {"markdown": "Markdown-only", "tests": "tests-only"}
+
+
+def merge_comment(change: str, head: str) -> str:
+    """The comment of a merge of the classes (module docstring, "Classes"): the class and the head, one sentence."""
+    return (
+        f"Merged automatically as a {CLASS_TITLES[change]} pull request (class `{change}` of the trusted"
+        f" `{CLASSES_PATH}`) at head {head}, after every auto-merge condition of ADR-695 held on that head."
+    )
+
+
+async def report_merge(env: SessionEnv, target: Target, order: Order, found: Read) -> bool:
+    """Post `merge_comment` on the merged pull request with the merge account; False when it could not be posted (the
+    merge stands, nothing is tried again)."""
+    change = found.facts.get("change_class")
+    if change not in CLASS_TITLES:
+        return False
+    path = f"/repos/{target.repo}/issues/{target.number}/comments"
+    try:
+        async with merger_client(env, target, order, "github.comment") as (client, _settings):
+            await client.request("POST", path, body={"body": merge_comment(str(change), found.head_sha)})
+    except Exception as exc:  # the merge happened; the comment is its report only
+        env.log(f"runner.github auto_merge comment_failed session_id={target.session_id} error={type(exc).__name__}")
+        return False
+    return True
 
 
 async def merged_now(env: SessionEnv, target: Target, order: Order) -> bool | None:

@@ -150,6 +150,14 @@ All data
 the hub receives that is informative or useful in any way is under a complete deletion ban.
 A change that makes the hub
 delete such data is a defect.
+The one exception is the owner's decision of 2026-12-14 ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), amendment
+of 2026-12-14; [ADR-111 addendum 2026-12-14](docs/platform/adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)):
+deleting the rows of the six dropped archives (`context_chunk_removed`, `attachment_chunk_removed`,
+`outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed`, `request_nonce_removed`) and their copy
+triggers, so that the retention of their live tables deletes without a copy (`agent_hub.storage.history`, class
+`deleted`), is no defect.
+Every other deletion of data the hub receives stays a defect; the audit, the platform log, the events and the row
+history stay under E-66.
 
 ## The hub stores no copies of code (E-67)
 
@@ -321,6 +329,15 @@ Each of these is a defect:
 
 Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
 the inventory, which move a decision to the hub and shrink the allow-list.
+
+## Switching a feature on or off is a one-line change
+
+The rule of the same name in [CONTRIBUTING.md](CONTRIBUTING.md) and rule 6 of the [A38 pull request quality rules](docs/a38.md#pull-request-quality-rules) hold.
+Each of these is a defect:
+
+- An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
+- A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
+- A document, comment or example the pull request adds or changes states which environment has a switch on or off.
 
 ## Test coverage
 

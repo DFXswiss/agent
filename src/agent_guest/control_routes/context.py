@@ -41,9 +41,10 @@ import traceback
 from collections.abc import Callable, Generator, Iterable
 from typing import Any
 
-from agent_guest import contexts, fscrypt, screenshots, sessions
+from agent_guest import codex_runtime, contexts, fscrypt, screenshots, sessions
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
+from agent_guest.driver import AGENT_KIND
 from agent_guest.files import FilesError
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 
@@ -87,17 +88,20 @@ def export_context(context: ControlContext, request: Request) -> Response:
         raise HttpError("state_conflict")
     exclude = exclude_of(context, session.id, request.data)
     began = context.journal.clock.now()
+    # the second program's conversation is its thread's rollout, under the attested version of its golden (ADR-1027)
+    codex = manager.agent_kind(session.id) == "codex"
     try:
         stream = contexts.export_context(
             session,
             task_id=task_id,
-            agent_version=context.info.claude_version,
+            agent_version=codex_runtime.CAPABILITY if codex else context.info.claude_version,
             created_at=iso_ms(began),
             workspace_max=request.data["workspace_max_bytes"],
             transcript_max=request.data["transcript_max_bytes"],
             exclude=exclude,
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
             trees=None if "trees" not in request.data else contexts.trees_of(request.data["trees"]),
+            agent_kind=contexts.CODEX_KIND if codex else AGENT_KIND,
         )
     except FilesError as error:
         if error.code == "state_conflict":

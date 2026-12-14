@@ -19,6 +19,7 @@ from agent_platform import relay, work
 from agent_platform.account import Account
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.state import Home
+from tests.platform import feature_switches
 from tests.platform.hub.conftest import HubDatabase
 
 from ..test_session import RelayFake, short_dir
@@ -36,12 +37,9 @@ SENTENCE = {
 
 @pytest.fixture
 def real_off(migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RealHub]:
-    """The real hub in an environment where the versioned file has work management off (`stg`)."""
-
-    def staging(_hub_url: str, path: Path = features.PATH) -> features.Switches:
-        return features.load(path).of("stg")
-
-    monkeypatch.setattr(features, "switches", staging)
+    """The real hub with every feature off, work management included (`feature_switches.all_off`, whatever the shipped
+    file says)."""
+    monkeypatch.setattr(features, "switches", feature_switches.all_off)
     with real_hub(migrated_db, tmp_path) as served:
         yield served
 
@@ -73,7 +71,7 @@ def setup(real: RealHub) -> tuple[Person, str, str, str]:
 
 def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: RealHub, relayed: Any) -> None:
     ada, org, wg, task = setup(real)
-    # the real hub is a local one: work management is on (`features.json`)
+    # the real hub is a local one: work management is on (the test hub's switches, `tests/platform/feature_switches.py`)
     assert real.harness.config.features.enabled("work_management")
     assert real.harness.config.features.enabled("multi_agent")
     account = Account.open(Home.from_env(ada.tool.env))
@@ -91,12 +89,17 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
 
         # the two task answers carry the per-reader object of a hub that has the feature on (`watching`: Ada created
         # the task and watches it from then on, ADR-906 section 9; `children`: the progress of its sub-tasks, none
-        # here, ADR-906 section 2)
+        # here, ADR-906 section 2; `time_children` and `time_total`: the time sums, none here, ADR-906 section 9)
         children = {"total": 0, "todo": 0, "inProgress": 0, "completed": 0}
-        assert work.command(read)(account, None, None) == {
-            "reader": {"task_id": task, "watching": True, "children": children},
-            "readers": [{"task_id": task, "watching": True, "children": children}],
+        nothing = {"original": None, "remaining": None, "spent": 0}
+        reader = {
+            "task_id": task,
+            "watching": True,
+            "children": children,
+            "time_children": nothing,
+            "time_total": nothing,
         }
+        assert work.command(read)(account, None, None) == {"reader": reader, "readers": [reader]}
 
         # on, a `404` is what the hub says - a path no route serves, with and without a query - never the switch
         def unknown(found: Account, path: str, context: Any) -> dict[str, Any]:
@@ -124,7 +127,7 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
 
 def test_off_a_command_ends_with_the_sentence_before_its_work(real_off: RealHub, relayed: Any) -> None:
     ada, _org, wg, task = setup(real_off)
-    assert real_off.harness.config.features == features.Switches("stg", frozenset({features.WORKSPACE_USAGE}))
+    assert real_off.harness.config.features == features.Switches("stg")
     ran: list[str] = []
 
     def never(found: Account, args: Any, context: Any) -> dict[str, Any]:

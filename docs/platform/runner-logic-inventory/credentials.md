@@ -914,6 +914,7 @@
   CR-37 and CR-38 are the clearest case of the rule "a device only does what the hub tells it": the hub computes "exhausted" and the device decides everything that follows.
 - **"Central" has two meanings here.**
   The hub is blind by design (ADR-003), so a decision that needs plaintext or keys (CR-03, CR-05, CR-08, CR-13, CR-55 to CR-58) cannot go to the hub application; it goes to the central executor or stays as a zero-trust check.
+  One exception since rule E-83 (2026-12-14): the hub application reads the pull requests of the core repositories itself with a read-only GitHub App (ADR-1137).
   Decisions on metadata the hub already holds (CR-36, CR-37, CR-38, CR-33, the bounds of CR-28) can go to the hub itself.
   A work package should say which of the two it means.
 - **Implement together.**

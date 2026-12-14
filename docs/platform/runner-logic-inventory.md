@@ -75,11 +75,14 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 80 | 194 |
-| total | 433 | 54 | 97 | 584 |
+| medium | 197 | 24 | 13 | 234 |
+| low | 91 | 23 | 80 | 194 |
+| total | 430 | 57 | 97 | 584 |
 
-584 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
+584 items in 855 modules; 377 modules decide nothing (their line in the module table names why).
+The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
+the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
+Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
 
 ## The five highest risks
 
@@ -719,7 +722,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, local-state
   - Where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
-  - Decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator`, ADR-912: no file tool that writes, no question tool, of the untyped platform tools only its reads of tasks and its operation tools), which tool name or prefix stands for which operation type or right (`browser.input`, ADR-912), and which extra block the harness file gets.
+  - Decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator`, ADR-912: no file tool that writes, no question tool, of the untyped platform tools only its reads of tasks and its operation tools), which tool name or prefix stands for which operation type or right (`browser.input`, ADR-912), and which extra block the harness file gets;
+    for the orchestrator session of ADR-1012 the hub decides it (`withheld_tools` and `brief` of the profile, rule E-76), the guest applies it without the name.
   - Package: WP-10
 - ID: GU-10
   - Risk: high
@@ -818,8 +822,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `tool_type` (65)
-  - Decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and the list of workgroup-wide reads.
+  - Where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `ceiling_at_hub`, `tool_type` (65)
+  - Decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and the list of workgroup-wide reads; a child profile of a session whose profile the hub marked `children_at_hub` (ADR-1012, rule E-76) is left to the hub, by that field and never by a profile name.
   - Package: WP-09
 - ID: MI-33
   - Risk: high
@@ -1571,7 +1575,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
-  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600), and that an orchestrator session or an "impossible" session is never due.
+  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the turn's start (the guest's `prompt_accepted`) after a taken checkpoint (`store.working_since`), and that an orchestrator session or an "impossible" session is never due.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
@@ -1614,8 +1618,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/contexts/restore.py` `compatible` (484), `Restorer.restore` (821-883)
-  - Decides: that a checkpoint is refused (`version_incompatible`, fresh start) when the VM's agent is older than the highest version written in the transcript.
+  - Where: `src/agent_runner/contexts/restore.py` `compatible` (491), `_program` (485), `Restorer.restore` (836-898)
+  - Decides: that a checkpoint is refused (`version_incompatible`, fresh start) when its `agent_kind` differs from the restoring session's program (the request's `agent_program`, absent: `claude-code`), and, for the first program only, when the VM's agent is older than the highest version written in the transcript;
+    a checkpoint of the second program (`codex-app-server`, ADR-1027 amended 2026-12-14, pull request #1072) has no version rule.
   - Package: WP-11
 - ID: CT-18
   - Risk: medium
@@ -1714,7 +1719,7 @@ covers that.
   - Package: WP-29
 - ID: EA-01
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, choose
   - Where: `src/agent_runner/handover/runs.py` `copy_for` (131), `_copy` (152-166); `src/agent_runner/operations/pipeline.py` `Pipeline._copy` (967), the registration (`workspace_copy`, 950-953)
   - Decides: that a `test.run` that passed its checks is offered for handover only while the hub sends `capacity_move` and the device's own admission (`WorkVms.can_start`, WV-10) would not start the VM now at the size the device chose (`TestRuns.choose`, WV-03); otherwise, or on any failure of export, pack, key or upload, the run stays here;
@@ -1722,7 +1727,7 @@ covers that.
   - Package: WP-08
 - ID: EA-03
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, threshold, local-state, choose
   - Where: `src/agent_runner/ci/area.py` `DEFERRED` (161), `DEFER_S` (163), `Area._held` (487), `Area._check` (550), `Area._hand` (579-635), `Area._resume` (637), `Area.result` (644-663), `Area.cancel` (665); `src/agent_runner/ci/controller.py` (946-948)
   - Decides: that a check is handed only when `can_start` says no for its size and the hub sends `capacity_move`, never when its owner's session is not in this device's `runner.session`; that after the hub refuses, the size counts as not fitting for 300 s unless the hint `handover_room` comes on again;
@@ -3295,7 +3300,7 @@ covers that.
   - Package: WP-07
 - ID: EA-02
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: threshold, schedule
   - Where: `src/agent_runner/operations/pipeline.py` `REMOTE_PULL_S` (220), `HUB_ENDED` (222), `Pipeline._remote` (1313-1369), the branch in `_advance` (504); `src/agent_runner/handover/runs.py` `REMOTE_SLACK_S` (47), `LOST` (50), `wait_limit` (91)
   - Decides: that a handed run waits for the target's `operation.result` for its time limit plus 7200 s and then ends `failed` (`timeout`, retryable) with `LOST`; that the device pulls the inbox at most every 30 s meanwhile; and that a run the hub lists as ended without a result is mapped to `timeout` or the hub's code with this device's message.
@@ -4952,8 +4957,6 @@ covers that.
   - Items: CT-24
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
-- Module: `src/agent_runner/contexts/logs.py`
-  - Items: CT-10, CT-11
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/outcomes.py`
@@ -5328,16 +5331,6 @@ covers that.
   - Items: none - error classes only
 - Module: `src/agent_runner/guestlink/reader.py`
   - Items: none - transport loop only
-- Module: `src/agent_runner/handover/__init__.py`
-  - Items: none - package docstring only
-- Module: `src/agent_runner/handover/ci.py`
-  - Items: EA-04
-- Module: `src/agent_runner/handover/objects.py`
-  - Items: none - packs, seals and verifies the handed object (format, crypto)
-- Module: `src/agent_runner/handover/reconcile.py`
-  - Items: none - routes the hub's `handed_runs` and `ci_handovers` to the take and the CI handover; a device without a CI area reports `gone` (physics)
-- Module: `src/agent_runner/handover/runs.py`
-  - Items: EA-01, EA-02, SE-45
 - Module: `src/agent_runner/hardware.py`
   - Items: none - reports name proposal
 - Module: `src/agent_runner/host.py`

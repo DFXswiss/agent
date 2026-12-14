@@ -1,5 +1,5 @@
 {
-  "ceiling": 16,
+  "ceiling": 15,
   "names": {
     "agent_runner.workvm.image": {
       "KEEP_READY": "WV-28"
@@ -17,7 +17,6 @@
       "WorkVms._count_in_admission": "WV-07"
     },
     "agent_runner.workvm.testrun": {
-      "CAPTURE_TIMEOUT": "WV-27",
       "DEFAULT_TIMEOUT": "WV-27",
       "LOST_SECONDS": "WV-27",
       "SPOOL_KEEP": "WV-27",
