@@ -55,8 +55,7 @@ from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
-from agent_hub.central.store import is_platform_device, measuring
-from agent_hub.credentials import notices, records
+from agent_hub.credentials import notices, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -71,10 +70,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
 from agent_hub.subscriptions import hours, store, summary, tokens, usage
-from agent_hub.usage import binding
-from agent_hub.usage.polling import central_for, polls_for
 from agent_hub.workgroups.routes import path_id
-from agent_hub.wraps.rules import cred_epoch
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -375,16 +371,16 @@ def _device_write_allowed(
     found = records.load_identity(connection, record_id, KIND)
     if found is None or found.owner.id != owner or found.primary:
         return False
-    current = cred_epoch(connection, str(owner))
-    if current is not None and found.epoch < current:
-        return True
-    central = measuring(connection, root_key)
-    window = binding.online_window()
-    if polls_for(connection, device, owner, now, window, central=central):
-        return True
-    if is_platform_device(connection, device) and central_for(connection, owner, now, window, central):
-        return device in central
-    return bool(json.loads(found.header_text).get("author") == str(device))
+    # the one rule of a write without a request, shared with the second program's subscription login
+    return renewal.may_renew(
+        connection,
+        owner=owner,
+        device=device,
+        epoch=found.epoch,
+        header_text=found.header_text,
+        now=now,
+        root_key=root_key,
+    )
 
 
 @router.put("/v1/device/subscriptions/{id}", auth="device", right="device_eligible")

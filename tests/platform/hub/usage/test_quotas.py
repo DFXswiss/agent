@@ -89,6 +89,34 @@ def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter) -> None:
         assert polling.poll_owners(connection, meter.high.id, meter.hub.clock(), 30) == [UUID(writer.id)]
 
 
+def test_an_owner_of_the_second_programs_subscription_has_one_measuring_device(meter: Meter) -> None:
+    """The owner decision of 2026-12-14: an owner whose only subscription login is the second agent program's
+    (`openai_subscription`) gets one measuring device exactly like an owner of the first program's - the one renewing
+    party of that login (`agent_hub.credentials.renewal`); an owner with neither gets none."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
+        new_id(),
+        writer.id,
+        b"ct",
+        bytes(64),
+        meter.hub.clock(),
+        meter.hub.clock(),
+    )
+    assert polling.SUBSCRIPTION_KINDS == ("claude_subscription", "openai_subscription")
+    with meter.hub.pool.connection() as connection:
+        now = meter.hub.clock()
+        found = {
+            device.id: polling.polls_for(connection, device.id, writer.id, now, 30)
+            for device in (meter.low, meter.high)
+        }
+        assert sorted(found.values()) == [False, True]
+        assert not any(
+            polling.polls_for(connection, device.id, reader.id, now, 30) for device in (meter.low, meter.high)
+        )
+
+
 def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:
     writer = meter.scene.writer.id
     meter.subscribe(meter.scene.writer)

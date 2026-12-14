@@ -234,21 +234,37 @@ const isHeaderTime = (value: unknown): boolean => {
   }
 };
 
-/** The subscription login of the second agent program (`contracts/credentials/openai_subscription.json`): the token
- *  its login holds, with its expiry when the login names one; a record under `CK` like `claude_subscription` (the
- *  owner decision of 2026-12-14, ADR-1027). */
+/** The subscription login of the second agent program (`contracts/credentials/openai_subscription.json`), a record
+ *  under `CK` like `claude_subscription` (the owner decision of 2026-12-14, ADR-1027): a token its owner pasted, with
+ *  its expiry when the login names one, or the program's device-code login of a device (`kind: "oauth_login"` with
+ *  the refresh token and the account), renewed by the measuring device; `relogin` when the renewal was refused (no
+ *  token then: log in again). */
 export interface ProgramSubscriptionBody {
-  readonly token: string;
+  readonly token?: string;
+  readonly refresh_token?: string;
+  readonly account_id?: string;
   readonly expires_at?: string;
+  readonly kind?: 'oauth_login';
+  readonly relogin?: 'renewal_refused';
 }
+
+const PROGRAM_SUBSCRIPTION_KEYS = ['token', 'refresh_token', 'account_id', 'expires_at', 'kind', 'relogin'];
+const LONG_TOKEN_RE = /^[!-~]{1,16384}$/;
+const ACCOUNT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+const optional = (value: unknown, check: (found: unknown) => boolean): boolean => value === undefined || check(value);
+const longToken = (found: unknown): boolean => typeof found === 'string' && LONG_TOKEN_RE.test(found);
 
 export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubscriptionBody =>
   isRecord(value) &&
-  (Object.hasOwn(value, 'expires_at')
-    ? keysAre(value, ['token', 'expires_at']) && isHeaderTime(value.expires_at)
-    : keysAre(value, ['token'])) &&
-  typeof value.token === 'string' &&
-  PRINTABLE_RE.test(value.token);
+  Object.keys(value).every((key) => PROGRAM_SUBSCRIPTION_KEYS.includes(key)) &&
+  (value.token !== undefined || value.relogin !== undefined) &&
+  optional(value.token, longToken) &&
+  optional(value.refresh_token, longToken) &&
+  optional(value.account_id, (found) => typeof found === 'string' && ACCOUNT_ID_RE.test(found)) &&
+  optional(value.expires_at, isHeaderTime) &&
+  optional(value.kind, (found) => found === 'oauth_login') &&
+  optional(value.relogin, (found) => found === 'renewal_refused');
 
 /** The `openai_subscription` body of a form (the token trimmed, the expiry only when given), or null when the contract
  *  does not allow it. */

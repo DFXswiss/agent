@@ -6,7 +6,7 @@
 | `GET/PUT/DELETE /v1/me/credentials/{kind}` | `user`: the caller's record of `kind` (author = the caller) |
 | `POST /v1/me/credentials/rotate` | `user`: `CK` rotation with every record re-encrypted, atomically |
 | `GET /v1/device/credentials/{owner}/{kind}` | `device_eligible`: the device is eligible for the owner's `CK` |
-| `PUT /v1/device/credentials/{owner}/{kind}` | `device_eligible` and answering an active request (`request_id`) |
+| `PUT /v1/device/credentials/{owner}/{kind}` | `device_eligible`: answering a request (`request_id`) or a renewal |
 | `GET /v1/me/personal-rules` | `user`: every own `personal_rules` record with its workgroup mirror, no text |
 | `GET/PUT/DELETE /v1/personal-rules/{id}` | `user`: an own `personal_rules` record of one workgroup (ADR-478) |
 | `GET /v1/device/personal-rules/{owner}?wg_id=` | `device_eligible`: the owner's record of the workgroup |
@@ -22,6 +22,14 @@ device holds: these endpoints address user records only, ADR-078, so an older ru
 company record gets `404` and the notice is cleared). After a committed change the eligible devices get the hint
 `credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps` frame/hint. Unknown kinds
 and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
+
+**Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
+exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
+`renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
+`/renewal` - by the rule of the first program's renewal of a further subscription (`PUT /v1/device/subscriptions/{id}`,
+`agent_hub.credentials.renewal.may_renew`): a re-seal of a record under an older epoch, the device that measures the
+owner, a central executor that takes the measurement of an owner measured centrally, else the device that wrote the
+stored version. Without a stored record `404 not_found`; any other kind or device `403 forbidden`.
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
@@ -62,7 +70,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -70,7 +78,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.store import agent_author_key
-from agent_hub.credentials import notices, personal_rules, records
+from agent_hub.credentials import notices, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -117,10 +125,19 @@ class PutBody(RecordBody):
 
 
 class DevicePutBody(RecordBody):
-    """Body of `PUT /v1/device/credentials/{owner}/{kind}`; `bot_id` the stored one for `telegram_bot`."""
+    """Body of `PUT /v1/device/credentials/{owner}/{kind}`; `bot_id` the stored one for `telegram_bot`; exactly one of
+    `request_id` (answering a device request) and `renewal` (a renewal or re-seal of a kind of `RENEWABLE`)."""
 
-    request_id: Annotated[str, Field(pattern=UUID7)]
+    request_id: Annotated[str, Field(pattern=UUID7)] | None = None
+    renewal: Literal[True] | None = None
     bot_id: BotId | None = None
+
+
+RENEWABLE = frozenset({"openai_subscription"})
+"""The kinds a device renews or re-seals without a request (`renewal: true`): the second agent program's subscription
+login, renewed by the one measuring device like the first program's further subscriptions (`PUT
+/v1/device/subscriptions/{id}`, ADR-092 section 2; the owner decision of 2026-12-14). The rule is
+`agent_hub.credentials.renewal.may_renew`."""
 
 
 class RulesPutBody(RecordBody):
@@ -306,13 +323,32 @@ async def put_device_credential(
     device, owner_id, now = device_id(principal), _owner(owner, write=True), context.clock()
     if kind not in records.KINDS:
         raise HubError("forbidden")
+    if (body.request_id is None) == (body.renewal is None):
+        raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
 
     effects = Effects()
 
+    def allowed(connection: Any) -> bool:
+        if body.request_id is not None:
+            return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
+        if kind not in RENEWABLE:
+            return False
+        stored = records.stored_epoch(connection, owner_id, kind)
+        if stored is None:
+            raise HubError("not_found")  # nothing to renew: a new login comes with its request
+        epoch, header_text = stored
+        return renewal.may_renew(
+            connection,
+            owner=owner_id,
+            device=device,
+            epoch=epoch,
+            header_text=header_text,
+            now=now,
+            root_key=context.config.platform_root_key,
+        )
+
     def work(connection: Any) -> records.Change:
-        if not is_eligible(connection, device, owner_id) or not authorizes_write(
-            connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now
-        ):
+        if not is_eligible(connection, device, owner_id) or not allowed(connection):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot

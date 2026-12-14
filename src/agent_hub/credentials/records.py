@@ -817,6 +817,16 @@ def list_records(connection: Connection, owner: UUID) -> list[dict[str, Any]]:
     ]
 
 
+def stored_epoch(connection: Connection, owner: UUID, kind: str) -> tuple[int, str] | None:
+    """The epoch and the canonical header of the user's stored primary record of `kind`, None without one (the facts a
+    write without a request is judged by, `agent_hub.credentials.renewal`)."""
+    row = connection.execute(
+        f"SELECT epoch, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_LEGACY}",
+        (owner, kind),
+    ).fetchone()
+    return None if row is None else (int(row[0]), str(row[1]))
+
+
 def get_record(connection: Connection, owner: UUID, kind: str) -> dict[str, Any] | None:
     """The user's stored primary record of the kind, None if there is none."""
     stored = _stored(connection, owner, kind)

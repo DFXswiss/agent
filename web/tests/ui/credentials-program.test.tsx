@@ -5,7 +5,7 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
-import { openRecord, ownKeys, programSubscriptionBody } from '../../src/core/credentials/records';
+import { openRecord, ownKeys, programSubscriptionBody, validBody } from '../../src/core/credentials/records';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
@@ -142,5 +142,13 @@ describe('the parts of the second program', () => {
     expect(programSubscriptionBody('has space', '')).toBeNull();
     expect(programSubscriptionBody(TOKEN, '2026-12-31')).toBeNull();
     expect(programSubscriptionBody('', '')).toBeNull();
+    // the program's device-code login of a device and its record after a refused renewal open in the browser too
+    const login = { token: TOKEN, refresh_token: 'r', account_id: 'acc-1', expires_at: EXPIRY, kind: 'oauth_login' };
+    expect(validBody('openai_subscription', login)).toBe(true);
+    const rest = { account_id: 'acc-1', expires_at: EXPIRY, kind: 'oauth_login' };
+    expect(validBody('openai_subscription', { ...rest, relogin: 'renewal_refused' })).toBe(true);
+    expect(validBody('openai_subscription', rest)).toBe(false);
+    expect(validBody('openai_subscription', { ...login, kind: 'setup_token' })).toBe(false);
+    expect(validBody('openai_subscription', { ...login, account_id: 'a b' })).toBe(false);
   });
 });

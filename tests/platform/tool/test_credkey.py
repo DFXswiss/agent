@@ -109,6 +109,22 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("openai_subscription", SUBSCRIPTION, False),  # never the first program's form
         ("openai_subscription", {"token": "has space"}, False),
         ("openai_subscription", {}, False),
+        # the program's device-code login of a device, and its record after a refused renewal (no token)
+        (
+            "openai_subscription",
+            {
+                "token": "t",
+                "refresh_token": "r",
+                "account_id": "acc-1",
+                "expires_at": "2026-01-01T00:00:00.000Z",
+                "kind": "oauth_login",
+            },
+            True,
+        ),
+        ("openai_subscription", {"account_id": "acc-1", "kind": "oauth_login", "relogin": "renewal_refused"}, True),
+        ("openai_subscription", {"kind": "oauth_login"}, False),
+        ("openai_subscription", {"token": "t", "account_id": "a b"}, False),
+        ("openai_subscription", {"token": "t", "kind": "setup_token"}, False),
     ],
 )
 def test_bodies(kind: str, body: object, valid: bool) -> None:

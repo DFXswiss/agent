@@ -66,7 +66,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import combinations, hosted
+from agent_hub.agents import hosted
 from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
@@ -87,12 +87,20 @@ ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
 TELEGRAM_LINK = "telegram.link"
 MODEL_CHECK, MODEL_LOGIN = "model.check", "model.login"
-CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
+CENTRAL_ONLY = frozenset({MODEL_CHECK})
 """The kinds the hub offers only to a valid central executor (ADR-1027, ADR-538 section 2: "The hub offers these
-device requests only to a central executor"): the check and the subscription login of the model-access records that
-never go through a runner device (`agent_hub.model_credentials.store`). Until the owner decides ADR-1027 section 12 b
-and c, a `model.login` is refused at once with `409 combination_unavailable` and the reason `owner_decision_open`
-(`create_request`): its only purpose is a subscription login of a relayed family."""
+device requests only to a central executor"): the check of the model-access records that never go through a runner
+device (`agent_hub.model_credentials.store`).
+
+`model.login` is no kind of it any more (the owner decision of 2026-12-14: the second agent program's credentials are
+handled exactly like the first program's): it is routed like `claude.login` - to the device the client chose for a
+subscription login (`agent_hub.requests.purposes.SUBSCRIPTION_LOGIN`: the central executor where one exists, else a
+runner device), and the device stores its result as the owner's `openai_subscription` record under `CK` (`PUT
+/v1/device/credentials/{owner}/openai_subscription` with the request, `CREDENTIAL_KINDS`). The hub cannot see which
+kind a login names (it is sealed in the envelope), so the family `google` stays held where its record is stored: its
+subscription record is refused with `owner_decision_open` (`agent_hub.model_credentials.store.put`), only a central
+executor writes a record of that store, and no kind of `CK` is `google_subscription`; a runner device answers a
+`model.login` of that kind with a failure (the runner's side)."""
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
 ADR-544); a Telegram link lives the existing window of a one-time code a person carries to another place, the pairing
@@ -127,7 +135,10 @@ CREDENTIAL_KINDS = {
     TELEGRAM_LINK: frozenset({"telegram_bot"}),
     MODEL_LOGIN: frozenset({"openai_subscription", "google_subscription"}),
 }
-"""The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1)."""
+"""The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1). For
+`model.login`: the second program's `openai_subscription` under `CK` (`PUT /v1/device/credentials`), and the third
+program's `google_subscription` only in the central store, written only by a central executor and refused there until
+the owner decides (`agent_hub.model_credentials.store`)."""
 
 _COLUMNS = "id, user_id, device_id, kind, state, envelope, created_at, expires_at"
 
@@ -392,11 +403,8 @@ def require_central(connection: Connection, device_id: UUID, root_key: bytes) ->
 
 
 def _central_only(connection: Connection, header: dict[str, object], root_key: bytes) -> None:
-    """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription logins of the
-    relayed families, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a
-    `model.check` goes to a valid central executor only (`require_central`)."""
-    if header["kind"] == MODEL_LOGIN:
-        raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
+    """A request of a kind of `CENTRAL_ONLY`: a `model.check` goes to a valid central executor only
+    (`require_central`)."""
     require_central(connection, UUID(cast(str, header["device"])), root_key)
 
 

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.credentials import jobs, notices
+from agent_hub.credentials import jobs, notices, renewal
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
@@ -119,6 +119,86 @@ def test_claude_login_follow_up_authorizes_the_subscription_write(desk: Desk) ->
     follow_up = _request(desk, writer, device, "claude.login", follows=root)
     record = desk.record(writer, "claude_subscription", author=device)
     assert _device_put(desk.client(device), writer, record, 0, follow_up).json() == {"version": 1}
+
+
+PROGRAM_LOGIN = {"token": "t", "refresh_token": "r", "account_id": "acc-1", "kind": "oauth_login"}
+"""The body of the second agent program's device-code login (contracts/credentials/openai_subscription.json)."""
+
+
+def _renew(client: SignedClient, owner: Actor, record: Json, expected: int, **extra: Any) -> Any:
+    return client.put(
+        f"/v1/device/credentials/{owner.id}/{record['header']['kind']}",
+        json={"record": record, "expected_version": expected, "renewal": True, **extra},
+        extensions=NO_CONTRACT,
+    )
+
+
+def test_the_second_programs_login_goes_to_a_runner_device_like_the_first_programs(desk: Desk) -> None:
+    """The owner decision of 2026-12-14: `model.login` is routed like `claude.login` - to the device the client chose,
+    also a runner device (no central executor exists here) - and the device stores its result as the owner's
+    `openai_subscription` record under `CK` while answering it; the hub never refuses it with `owner_decision_open`."""
+    writer, device = desk.scene.writer, desk.scene.device
+    request_id = _request(desk, writer, device, "model.login")
+    record = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
+    assert _device_put(desk.client(device), writer, record, 0, request_id).json() == {"version": 1}
+    assert writer.browser.get("/v1/me/credentials/openai_subscription").json() == {"record": record}
+    # the same request never writes the second program's API key, nor a record of the central store
+    key = desk.record(writer, "openai_api_key", author=device, body={"key": "k"})
+    assert _device_put(desk.client(device), writer, key, 0, request_id).status_code == 403
+
+
+def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`renewal: true` instead of a `request_id` (`agent_hub.credentials.renewal.may_renew`, the rule of `PUT
+    /v1/device/subscriptions/{id}`): the device that wrote the stored version renews it while the owner is not measured
+    centrally, and so does the device that measures the owner; another device that does neither is refused; a record
+    under an older `CK` epoch is re-sealed by any eligible device. Only for `openai_subscription`, only with a stored
+    record, and never with a request as well."""
+    writer, device, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    measuring: list[str] = []  # the device that measures the writer (`polling.polls_for`), none at first
+    monkeypatch.setattr(renewal, "polls_for", lambda _c, found, *_args, **_kw: str(found) in measuring)
+    first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
+    # nothing stored yet: nothing to renew
+    assert _renew(desk.client(device), writer, first, 0).status_code == 404
+    request_id = _request(desk, writer, device, "model.login")
+    assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
+    record_id = first["header"]["id"]
+    renewed = {**PROGRAM_LOGIN, "token": "t2", "refresh_token": "r2"}
+    # exactly one of `request_id` and `renewal`
+    both = desk.record(writer, "openai_subscription", author=device, version=2, record_id=record_id, body=renewed)
+    answer = _renew(desk.client(device), writer, both, 1, request_id=request_id)
+    assert (answer.status_code, answer.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/renewal"]}},
+    )
+    # another device that neither measures the owner nor wrote the stored version
+    by_other = desk.record(writer, "openai_subscription", author=other, version=2, record_id=record_id, body=renewed)
+    assert _renew(desk.client(other), writer, by_other, 1).json() == {"error": "forbidden"}
+    # the device that wrote the stored version renews it: the next version under the same ID
+    assert _renew(desk.client(device), writer, both, 1).json() == {"version": 2}
+    [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
+    assert (actor_kind, str(actor_id)) == ("device", device.id)
+    # the device that measures the owner renews it although it did not write the stored version
+    measuring.append(other.id)
+    by_measuring = desk.record(
+        writer, "openai_subscription", author=other, version=3, record_id=record_id, body=PROGRAM_LOGIN
+    )
+    assert _renew(desk.client(other), writer, by_measuring, 2).json() == {"version": 3}
+    measuring.clear()
+    # another kind is never renewed without a request
+    key = desk.record(writer, "openai_api_key", author=device, body={"key": "k"})
+    assert _renew(desk.client(device), writer, key, 0).json() == {"error": "forbidden"}
+    # a record under an older epoch than the owner's current CK: any eligible device re-seals it
+    desk.ck(writer, 2)
+    resealed = desk.record(
+        writer, "openai_subscription", author=device, version=4, epoch=2, record_id=record_id, body=renewed
+    )
+    assert _renew(desk.client(device), writer, resealed, 3).json() == {"version": 4}
+    # a device that is not eligible for the owner's CK writes nothing
+    outsider = desk.stranger_device()
+    late = desk.record(writer, "openai_subscription", author=outsider, version=5, epoch=2, record_id=record_id)
+    assert _renew(desk.client(outsider), writer, late, 4).json() == {"error": "forbidden"}
 
 
 @pytest.mark.parametrize(

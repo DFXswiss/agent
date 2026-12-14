@@ -321,13 +321,17 @@ OWNER_DECISION_OPEN = (409, "combination_unavailable", {"reason": "owner_decisio
 
 
 @pytest.mark.parametrize("kind", [sealed.GOOGLE_SUBSCRIPTION])
-def test_no_subscription_login_or_record_is_taken_until_the_owner_decides(desk: Desk, kind: str) -> None:
-    """ADR-1027 section 12 b and c: a `model.login` and a record of the subscription kind of the relayed family are
-    `409 combination_unavailable` with the reason `owner_decision_open`; nothing is stored, nothing is sent."""
+def test_no_subscription_record_of_the_relayed_family_is_taken_until_the_owner_decides(desk: Desk, kind: str) -> None:
+    """ADR-1027 section 12 b and c: a record of the subscription kind of the relayed family is `409
+    combination_unavailable` with the reason `owner_decision_open` - from the owner and from a central executor that
+    answers a `model.login` - and nothing is stored. The `model.login` itself is routed like `claude.login` since the
+    owner decision of 2026-12-14 (the hub cannot see the kind sealed in it; the second program's login is stored
+    under `CK`, `tests/platform/hub/credentials/test_device.py`)."""
     user, central, device = desk.scene.writer, executor(desk), runner(desk)
-    assert error(send(desk, user, central, "model.login", {"kind": kind})) == OWNER_DECISION_OPEN
+    login = send(desk, user, central, "model.login", {"kind": kind})
+    assert login.status_code == 200, login.text
+    login_id = login.json()["request_id"]
     assert error(put(user, record(desk, user, [central], kind=kind), 0, kind)) == OWNER_DECISION_OPEN
-    assert desk.world.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", user.id) == [(0,)]
     check = send(desk, user, central, "model.check", {"kind": kind}).json()["request_id"]
 
     def write(writer: Actor, request_id: str, found_kind: str = kind) -> httpx.Response:
@@ -337,7 +341,10 @@ def test_no_subscription_login_or_record_is_taken_until_the_owner_decides(desk: 
             json={"record": body, "expected_version": 0, "request_id": request_id},
         )
 
-    # no login request can exist, so no device writes one: a runner device, a check request, an unknown kind or owner
+    # the central executor answering the login still stores nothing while the owner has not decided
+    assert error(write(central, login_id)) == OWNER_DECISION_OPEN
+    # a runner device never writes a record of the central store; a check request authorizes no write
+    assert error(write(device, login_id))[:2] == (403, "forbidden")
     assert error(write(device, check))[:2] == (403, "forbidden")
     assert error(write(central, check))[:2] == (403, "forbidden")
     body = {"record": record(desk, user, [central], kind=kind, author=central), "expected_version": 0}

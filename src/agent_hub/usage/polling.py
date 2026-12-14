@@ -1,7 +1,10 @@
 """Which device polls the subscription quota of which owner (03-api.md section 6.1 `quota_poll_owners`, 05-runner.md
 section 10.6).
 
-An owner is a user with a stored `claude_subscription` credential. The devices that may poll for the owner are the
+An owner is a user with a stored subscription login (`SUBSCRIPTION_KINDS`: the first program's `claude_subscription`
+and - since the owner decision of 2026-12-14, which handles the second agent program's credentials exactly like the
+first program's - the second program's `openai_subscription`, whose login the polling device renews as the one
+renewing party, `agent_hub.credentials.renewal`). The devices that may poll for the owner are the
 **eligible** devices of the owner (`agent_hub.credentials.eligibility`: active, member of the org, assigned to a
 workgroup in which the owner has access while the owner is an active member - exactly the devices that can decrypt the
 owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS` of a
@@ -34,7 +37,9 @@ from uuid import UUID
 import psycopg
 
 Connection = psycopg.Connection[Any]
-SUBSCRIPTION_KIND = "claude_subscription"
+SUBSCRIPTION_KINDS = ("claude_subscription", "openai_subscription")
+"""The credential kinds that make a user an owner whose subscriptions one device measures and renews (module
+docstring)."""
 
 # The eligibility rule of agent_hub.credentials.eligibility (_ELIGIBLE) for every owner of a subscription credential,
 # with whether each device is online, a platform device and a central executor that measures; a test compares the
@@ -52,7 +57,7 @@ _ELIGIBLE_OWNERS = (
     " AND mu.consented"
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
-    " JOIN hub.credential c ON c.owner_id = a.user_id AND c.kind = %(kind)s"
+    " JOIN hub.credential c ON c.owner_id = a.user_id AND c.kind = ANY(%(kinds)s::text[])"
     " WHERE d.unassigned_seq IS NULL AND (%(owner)s::uuid IS NULL OR a.user_id = %(owner)s::uuid)"
 )
 # Per owner: with an eligible central executor only the online central executors and devices of an organization are
@@ -68,7 +73,7 @@ _CENTRAL_OWNER = f"SELECT 1 FROM ({_ELIGIBLE_OWNERS}) e WHERE e.central LIMIT 1"
 
 def _params(now: datetime, window: int, owner: UUID | str | None, central: Iterable[UUID | str]) -> dict[str, object]:
     return {
-        "kind": SUBSCRIPTION_KIND,
+        "kinds": list(SUBSCRIPTION_KINDS),
         "since": now - timedelta(seconds=window),
         "owner": None if owner is None else str(owner),
         "central": sorted({str(UUID(str(item))) for item in central}),

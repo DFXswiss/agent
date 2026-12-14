@@ -11,7 +11,29 @@ own records. The family `google` stays as `ADR-1027-credentials.md` describes it
 
 - `common.json#/$defs/credential_kind` gains `openai_api_key` and `openai_subscription`.
 - New bodies `credentials/openai_api_key.json` (`{key}`, as `anthropic_api_key`) and
-  `credentials/openai_subscription.json` (`{token, expires_at?}`, the form of the central login result).
+  `credentials/openai_subscription.json`: a pasted token `{token, expires_at?}`, or the program's device-code login of
+  a device `{token, refresh_token, account_id, expires_at, kind: "oauth_login"}` (the runner's side writes it), or -
+  after a refused renewal - the same without `token` and `refresh_token` and with `relogin: "renewal_refused"`.
+- `api/device-credential-put.request.json`: `request_id` is no longer required; new `renewal` (`const true`) - exactly
+  one of the two (`400 request_invalid` with the pointer `/renewal`). With `renewal` a device renews or re-seals the
+  owner's stored `openai_subscription` without a request, by the rule of the first program's further subscriptions
+  (`PUT /v1/device/subscriptions/{id}` without `request_id`, ADR-092 section 2;
+  `agent_hub.credentials.renewal.may_renew`): a record under an older `CK` epoch, the device that measures the owner,
+  a central executor that takes the measurement of an owner measured centrally, else the device that wrote the stored
+  version. Any other kind `403 forbidden`; no stored record `404 not_found`.
+
+## Device request `model.login`
+
+- No longer central-only and no longer refused with `owner_decision_open` at the request: it is routed like
+  `claude.login` (the client takes the purpose `subscription_login`: the central executor where one exists, else a
+  runner device), and the device stores the second program's login as the owner's `openai_subscription` record under
+  `CK` with the request (`PUT /v1/device/credentials/{owner}/openai_subscription`, `CREDENTIAL_KINDS`). The hub cannot
+  see the kind sealed in a request; the family `google` stays held where its record is stored (only a central executor
+  writes the central store, which refuses `google_subscription` with `owner_decision_open`), and a runner device answers
+  a `model.login` of `google_subscription` with a failure (the runner's side). `model.check` stays central-only.
+- Measurement and renewal: an owner whose subscription login is `openai_subscription` gets one measuring device like an
+  owner of `claude_subscription` (`agent_hub.usage.polling.SUBSCRIPTION_KINDS`, `quota_poll_owners`), the one renewing
+  party of that login.
 - `api/me-credentials-rotate.request.json`: `records` `maxItems` 9 -> 11 (one record of each kind,
   `agent_hub.credentials.routes.ROTATION_RECORDS`).
 - Audit `credential.put` and `credential.delete` take the two kinds through `credential_kind` (regenerated
