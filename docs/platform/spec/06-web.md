@@ -4829,9 +4829,13 @@ The parts live in `web/src/ui/work/`, their state in
   control the move came from - the handle, or "Move to …" for a move from the menu - has the focus at the item's new
   place, also when the item is mounted anew there; while a move waits the controls stay focusable (`aria-disabled`)
   and ignore activation.
+  Where the item's new place hides its items (a collapsed group), the focus goes to that place's own control - the
+  group's header, which names the waiting item - after the drop and stays there after the hub accepted; after a
+  refusal the control the move came from has it again at the item's old place.
   A place that names itself (`place`; the task list by organization, list and workgroups) keeps a waiting or refused
-  move in the store: a refusal that arrives after the person left the list is shown there when it is shown again, and
-  a sign-out lets it go.
+  move in the store: a refusal that arrives after the person left the list is shown when the list is shown again, in
+  whatever grouping it opens (above the list where it is not grouped by status), and said by its live region once it
+  is shown; a sign-out lets it go.
   A collapsed group names a row that waits there below its header, with the pending mark.
   This focus rule is part of the shared behaviour, not of a page.
   The first place that uses it is the task list grouped by status: a row moves to

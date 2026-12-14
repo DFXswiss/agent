@@ -2084,8 +2084,9 @@ of work management").
   400 lines, so `CONTRIBUTING.md`'s rule against a dependency where something fits holds. (5) Where the handle
   `#<number>` stands before a title, the agent's label beside it leaves its own handle out (E-70). (6) The keyboard
   focus stays with a moved item - the control the move came from, at the item's new place, after every step of the
-  move; while a move waits the controls stay focusable and ignore activation - and this rule is the shared
-  behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
+  move; while a move waits the controls stay focusable and ignore activation; where the new place hides its items (a
+  collapsed group) its own control (the header, which names the waiting item) takes the focus and keeps it after the
+  hub accepted - and this rule is the shared behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
   the fields it reads and keeps every other field as it came: the object is an extension point, and a closed check
   would drop every reader (and read it again in each round) as soon as the hub answers a later package's field.
   The
@@ -2097,7 +2098,8 @@ of work management").
   not disabled), says a miss in parentheses inside the reader's sentence, and is one component in Markdown, so a
   re-read of the names keeps it; a key inside an address (path, query, fragment) is no link.
   (11) A move that waits or that the hub refused is kept in the store under its place (`useDragDrop`, `place`): a
-  refusal that arrives after the person left the list is shown when the list is shown again; a sign-out lets it go.
+  refusal that arrives after the person left the list is shown when the list is shown again, in whatever grouping it
+  opens, and said once it is shown; a sign-out lets it go.
   A collapsed group names a row that waits there below its header.
   (12) The history names a move into an own status by that status's name through `statusLabel` (the category for a
   reader without the names).

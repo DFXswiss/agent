@@ -41,6 +41,9 @@ import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
+import type { AppSession } from '../../../core/account/session';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import type { StoreState } from '../../../core/store/store';
 import { isPending, placeOf } from '../../../core/work/dnd';
 import { taskWords } from '../../../core/work/label';
 import { useWorkOn } from '../../work/hooks';
@@ -135,18 +138,12 @@ function GroupedRows({
   const movable = useWorkOn() && group.by === STATUS_GROUP;
   // a row moves only while it is shown, so its item is at hand; a move kept from before names a row the list may no
   // longer hold (`place`): the store's row then, else the words for a title not read yet
-  const rowOf = (task: string) => rows.find((row) => row.task_id === task)!;
+  const pendingId = useId();
   const drag = useDragDrop({
     targets: STATUSES,
     targetName: group.name,
-    itemName: (task) => {
-      const state = app.store.getState();
-      const row = rows.find((item) => item.task_id === task) ?? state.tasks.tasks[task];
-      return row === undefined ? t('tasks.title.loading') : taskWords(state, row, t('tasks.title.loading'));
-    },
-    onMove: async (task, to) => {
-      await putFields(app.tasks, rowOf(task), { status: to as TaskStatus });
-    },
+    itemName: (task) => moveItemName(app.store.getState(), rows, task, t('tasks.title.loading')),
+    onMove: statusWrite(app, rows),
     place,
   });
   const homeOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
@@ -184,6 +181,9 @@ function GroupedRows({
       {groups.map(({ key, rows: members }) => {
         const collapsed = group.collapsed.includes(key);
         const home = homeGroups.get(key) ?? [];
+        // a row waiting in a collapsed group is named below its header, and the header - the control of that
+        // target - holds the focus of the move meanwhile and names the row (the focus rule of `useDragDrop`)
+        const waitsHere = movable && collapsed && drag.state.phase === 'pending' && drag.state.to === key;
         return (
           <section
             key={key}
@@ -200,10 +200,13 @@ function GroupedRows({
               onToggle={() => group.onToggle(key)}
               person={group.people?.counts.get(key) ?? null}
               shown={openRows(home.map((item) => item.row))}
+              {...(movable && collapsed && { buttonRef: drag.control('target', key) })}
+              {...(waitsHere && { describedBy: pendingId })}
             />
             {/* a collapsed group hides its rows: a row waiting there is named below the header with its mark */}
-            {collapsed && drag.state.phase === 'pending' && drag.state.to === key && (
+            {waitsHere && (
               <p
+                id={pendingId}
                 className="flex flex-wrap items-center gap-2 px-3 text-sm text-theme-text-muted"
                 data-testid="tasks.group.pending"
               >
@@ -240,6 +243,49 @@ function GroupedRows({
       <RowWindowNav at={at} size={MAX_ROWS} testId="tasks.groups" />
       {more}
     </div>
+  );
+}
+
+/** The write of a move between the status groups: the row's status through the fields route (WM-06). A row moves
+ *  only while it is shown, so its row is in `rows`. */
+const statusWrite =
+  (app: AppSession, rows: readonly TaskRow[]) =>
+  async (task: string, to: string): Promise<void> => {
+    await putFields(
+      app.tasks,
+      rows.find((row) => row.task_id === task)!,
+      { status: to as TaskStatus },
+    );
+  };
+
+/** The name of a moved task in words: its row in the list, else the store's (a kept move names a row the list may no
+ *  longer hold), else the words for a title not read yet. */
+function moveItemName(state: StoreState, rows: readonly TaskRow[], task: string, loading: string): string {
+  const row = rows.find((item) => item.task_id === task) ?? state.tasks.tasks[task];
+  return row === undefined ? loading : taskWords(state, row, loading);
+}
+
+/**
+ * The move the list keeps (`useDragDrop`, `place`) while it is not grouped by status: a refusal that arrived after
+ * the person left the list stands above the list in whatever grouping it opens - the same `Refusal` with "Dismiss" -
+ * and is said by the list's live region once it is shown. A move that still waits follows the hub's answer here.
+ */
+function KeptMove({ place, rows }: { readonly place: string; readonly rows: readonly TaskRow[] }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const drag = useDragDrop({
+    targets: STATUSES,
+    targetName: (status) => t(`tickets.status.${status}`),
+    itemName: (task) => moveItemName(app.store.getState(), rows, task, t('tasks.title.loading')),
+    // nothing is moved from here (no handle, no menu): the write is the status groups' one
+    onMove: statusWrite(app, rows),
+    place,
+  });
+  return (
+    <>
+      <Announcer drag={drag} testId="tasks.move.live" />
+      <Refusal drag={drag} testId="tasks.move.refused" />
+    </>
   );
 }
 
@@ -401,6 +447,11 @@ export function TaskTable({
   );
   // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;
+  // the move the list keeps (WM-06): the status groups show it themselves, every other grouping above the list
+  const place = `tasks ${org} ${listId} ${wgsKey}`;
+  const workOn = useWorkOn();
+  const kept = useStore((store) => store.work.moves[place] !== undefined, app.store);
+  const keptAbove = workOn && kept && limit === undefined && !(group !== null && group.by === STATUS_GROUP);
   return (
     <div className="flex flex-col gap-2" data-testid="tasks.table" aria-busy={view.busy || scan.loading}>
       {view.code !== null && (
@@ -425,6 +476,7 @@ export function TaskTable({
           {t('tasks.loading')}
         </p>
       )}
+      {keptAbove && <KeptMove place={place} rows={rows} />}
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}
@@ -460,7 +512,7 @@ export function TaskTable({
         />
       ) : group !== null ? (
         <GroupedRows
-          place={`tasks ${org} ${listId} ${wgsKey}`}
+          place={place}
           group={group}
           items={items}
           more={

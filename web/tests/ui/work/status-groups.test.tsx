@@ -13,6 +13,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { OverviewScreen } from '../../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { taskRow } from '../../core/tasks/world';
+import { setSwitch } from '../../core/work/fixtures';
 import { workWorld, type WorkWorld } from './world';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
@@ -40,7 +41,8 @@ function serve(t: WorkWorld) {
   return rows;
 }
 
-async function mount(t: WorkWorld) {
+/** Mounts the organization's list, grouped by status (or by `by`, '' for no grouping, as the list opens). */
+async function mount(t: WorkWorld, by = 'status') {
   const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
     initialEntries: [`/o/${t.org}/tasks/all?filters=1`],
   });
@@ -51,7 +53,8 @@ async function mount(t: WorkWorld) {
       </I18nProvider>
     </AppEnvProvider>,
   );
-  fireEvent.change(await screen.findByTestId('tasks.group.by'), { target: { value: 'status' } });
+  const select = await screen.findByTestId('tasks.group.by');
+  if (by !== '') fireEvent.change(select, { target: { value: by } });
 }
 
 const section = (status: string) =>
@@ -210,6 +213,128 @@ describe('the status groups of the task list', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
     await waitFor(() => expect(screen.getByTestId('tasks.move.live')).toHaveTextContent(/is now in Begun\.$/));
     expect(document.activeElement).toBe(control('inProgress', 'tasks.move.menu'));
+  });
+
+  it('keep the focus on the header of a collapsed target, which names the waiting row, until the hub accepted', async () => {
+    const t = await workWorld();
+    const [first] = serve(t);
+    let accept: (value: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((resolve) => (accept = resolve)));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    const begun = () => within(section('inProgress')).getByTestId('tasks.group.header');
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    // by keyboard into the collapsed "Begun": Space, ArrowDown, Enter
+    const handle = within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.handle');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    // waiting: the row is hidden in the collapsed group; its header has the focus and names the row
+    const waiting = await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(document.activeElement).toBe(begun());
+    expect(begun()).toHaveAttribute('aria-describedby', waiting.id);
+    expect(waiting).toHaveTextContent(/#1 /);
+    // accepted: the focus stays on the header, which no longer names a waiting row
+    await act(async () =>
+      accept({ task: { ...first, status: 'inProgress', last_activity_at: '2026-11-21T12:00:01.000Z' } }),
+    );
+    await waitFor(() => expect(screen.getByTestId('tasks.move.live')).toHaveTextContent(/is now in Begun\.$/));
+    expect(document.activeElement).toBe(begun());
+    expect(begun()).not.toHaveAttribute('aria-describedby');
+    // expanded again, the header is no target's control any more: a later move keeps the row's own control
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', A)).not.toBeNull());
+  });
+
+  it('give the focus back to the control of a refused move into a collapsed group, by keyboard and by the menu', async () => {
+    const t = await workWorld();
+    serve(t);
+    let refuse: (value: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((_, reject) => (refuse = reject)));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    const begun = () => within(section('inProgress')).getByTestId('tasks.group.header');
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    const control = (id: string) => within(rowIn('todo', A) as HTMLElement).getByTestId(id);
+    // "Move to …" into the collapsed group: the header holds the focus while it waits
+    control('tasks.move.menu').focus();
+    fireEvent.click(control('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(document.activeElement).toBe(begun());
+    // refused: the row is back in "To do", and "Move to …" there has the focus again
+    await act(async () => refuse(new HubError('conflict', 409, { reason: 'transition' })));
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    expect(document.activeElement).toBe(control('tasks.move.menu'));
+    // a focus the person moved on purpose stays where it is
+    fireEvent.click(screen.getByTestId('tasks.move.refused.dismiss'));
+    const handle = control('tasks.move.handle');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(document.activeElement).toBe(begun());
+    const elsewhere = within(section('todo')).getByTestId('tasks.group.header');
+    elsewhere.focus();
+    await act(async () => refuse(new HubError('conflict', 409, { reason: 'transition' })));
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('name no waiting row below a collapsed header while the rows do not move (the switch went off)', async () => {
+    const t = await workWorld();
+    serve(t);
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    fireEvent.click(within(section('inProgress')).getByTestId('tasks.group.header'));
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    act(() => setSwitch(t.store, false));
+    await waitFor(() => expect(screen.queryByTestId('tasks.group.pending')).toBeNull());
+    expect(within(section('inProgress')).getByTestId('tasks.group.header')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('show a kept refusal above the list in whatever grouping it opens, say it once shown, and dismiss it', async () => {
+    const t = await workWorld();
+    serve(t);
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((_, reject) => (answer = reject)));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Completed' }));
+    await waitFor(() => expect(rowIn('completed', A)).not.toBeNull());
+    // the person leaves the list; it opens again without the grouping, and the hub refuses while it is shown
+    cleanup();
+    await mount(t, '');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('tasks.move.refused')).toBeNull();
+    await act(async () =>
+      answer(new HubError('conflict', 409, { reason: 'condition', conditions: ['assignee_required'] })),
+    );
+    const refused = await screen.findByTestId('tasks.move.refused');
+    // (the rows of this hub carry no title event: the words for a title not read yet)
+    expect(refused).toHaveTextContent(/^#1 Loading title … was not moved to Completed: it first needs a person\./);
+    expect(screen.getByTestId('tasks.move.live')).toHaveTextContent('it first needs a person');
+    // opened again later, grouped by topic: shown above the list, and said only after the list was shown
+    cleanup();
+    await mount(t, 'topic');
+    const live = screen.getByTestId('tasks.move.live');
+    await waitFor(() => expect(live).toHaveTextContent('it first needs a person'));
+    expect(screen.getByTestId('tasks.move.refused')).toHaveAttribute('data-reason', 'condition');
+    // dismissed here: gone from the store, and the status groups show nothing of it either
+    fireEvent.click(screen.getByTestId('tasks.move.refused.dismiss'));
+    await waitFor(() => expect(screen.queryByTestId('tasks.move.refused')).toBeNull());
+    expect(t.store.getState().work.moves).toEqual({});
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'status' } });
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    expect(screen.queryByTestId('tasks.move.refused')).toBeNull();
   });
 
   it('show no handle and no menu while the switch is off', async () => {

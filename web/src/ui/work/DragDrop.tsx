@@ -15,8 +15,9 @@
 // After a drop the item holds its drop place with the pending mark until the hub answers; the page shows it there
 // (`placeOf`) and changes no figure meanwhile. Accepted: the store holds the hub's answer and the item stands there.
 // Refused: it stands at its old place with the reason (shown beside it, said once by the live region). The focus stays
-// with the control the move came from, at the item's new place (the focus rule of `useDragDrop`); while a move waits the
-// controls stay focusable and ignore activation. Motion is only a colour and an outline, and none moves while the
+// with the control the move came from, at the item's new place (the focus rule of `useDragDrop`); where that place hides
+// its items (a collapsed group), with the place's own control (its header), which names the waiting item. While a move
+// waits the controls stay focusable and ignore activation. Motion is only a colour and an outline, and none moves while the
 // system asks for reduced motion.
 import {
   type KeyboardEvent,
@@ -71,8 +72,9 @@ export interface DragDrop {
   readonly options: DragDropOptions;
 }
 
-/** The controls of an item that move it: the focus returns to the one the move came from. */
-export type ControlKind = 'handle' | 'menu';
+/** The controls of an item that move it - the focus returns to the one the move came from - and the control of a
+ *  target that hides its items (`target`, keyed by the target: a collapsed group's header). */
+export type ControlKind = 'handle' | 'menu' | 'target';
 
 /** Whether the focus is lost: on the page's body (or nowhere), as after the focused control was unmounted. */
 const focusLost = (): boolean => document.activeElement === null || document.activeElement === document.body;
@@ -89,11 +91,17 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
   const [state, dispatch] = useReducer(dragReducer, undefined, () =>
     store === null ? IDLE : (store.getState().work.moves[place] ?? IDLE),
   );
-  const [message, setMessage] = useState(() =>
-    state.phase === 'refused'
-      ? refusalText(t, state.reason, state.conditions, itemName(state.item), targetName(state.to))
-      : '',
-  );
+  // A refusal kept from before is said once the place is shown: a live region that already holds its text when it
+  // mounts is not announced, so the text is set after the mount.
+  const [message, setMessage] = useState('');
+  const kept = useRef(state);
+  useEffect(() => {
+    const first = kept.current;
+    if (first.phase === 'refused') {
+      setMessage(refusalText(t, first.reason, first.conditions, itemName(first.item), targetName(first.to)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the state the place started from, once
+  }, []);
   const latest = useRef(state);
   useEffect(() => {
     latest.current = state;
@@ -109,6 +117,11 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
     return store.subscribe(() => {
       const now = store.getState().work.moves[place];
       const current = latest.current;
+      // a kept refusal dismissed by another part of the same place (the list above its other groupings) goes here too
+      if (current.phase === 'refused' && now === undefined) {
+        dispatch({ type: 'dismiss' });
+        return;
+      }
       if (current.phase !== 'pending' || now === current) return;
       if (now === undefined) dispatch({ type: 'accepted' });
       else if (now.phase === 'refused') {
@@ -129,8 +142,15 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
   // that leaves it in place but loses the focus, as "Dismiss" going away); the ref of a control acts once, when it is
   // mounted - also a render after the step, as an item that is shown only later (a collapsed group, a list window).
   // Each control's ref is the same function in every render, so React calls it only when the control mounts or goes.
+  // A target that hides its items (a collapsed group) registers its own control (`target`, its header): while the
+  // item stands there, its control is not shown, and the focus goes to that target's control, which names the waiting
+  // item - after the drop and after the hub accepted. The focus parked there is still the move's: when the item is
+  // shown again (a refusal puts it back at its old place) its control takes the focus back.
   const controls = useRef(new Map<string, HTMLElement>());
   const wanted = useRef<string | null>(null);
+  const parked = useRef<HTMLElement | null>(null);
+  const standsAt = useRef<string | null>(null);
+  const focusFree = () => focusLost() || (parked.current !== null && document.activeElement === parked.current);
   const [refs] = useState(() => new Map<string, (node: HTMLElement | null) => void>());
   const control = (kind: ControlKind, item: string) => {
     const key = `${kind} ${item}`;
@@ -142,7 +162,10 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
         return;
       }
       controls.current.set(key, node);
-      if (wanted.current === key && focusLost()) node.focus();
+      if (wanted.current === key && focusFree()) {
+        node.focus();
+        parked.current = null;
+      }
     };
     refs.set(key, ref);
     return ref;
@@ -150,8 +173,25 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
   useEffect(() => {
     const key = wanted.current;
     if (key === null) return;
-    if (focusLost()) controls.current.get(key)?.focus();
-    if (state.phase === 'idle') wanted.current = null;
+    // where the item stands now: its drop place while it waits and after the hub accepted, else its old place
+    if (state.phase === 'pending') standsAt.current = state.to;
+    else if (state.phase === 'refused') standsAt.current = state.from;
+    if (focusFree()) {
+      const own = controls.current.get(key);
+      const target = standsAt.current === null ? undefined : controls.current.get(`target ${standsAt.current}`);
+      if (own !== undefined) {
+        own.focus();
+        parked.current = null;
+      } else if (target !== undefined) {
+        target.focus();
+        parked.current = target;
+      }
+    }
+    if (state.phase === 'idle') {
+      wanted.current = null;
+      parked.current = null;
+      standsAt.current = null;
+    }
   }, [state]);
 
   const send = (item: string, to: string) => {

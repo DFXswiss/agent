@@ -234,6 +234,8 @@ export function GroupHeader({
   onToggle,
   person = null,
   shown = count,
+  buttonRef,
+  describedBy,
 }: {
   readonly group: string;
   readonly name: string;
@@ -242,6 +244,10 @@ export function GroupHeader({
   readonly onToggle: () => void;
   readonly person?: PersonCount | null;
   readonly shown?: number;
+  /** The header as the control of a collapsed drop target (WM-06: it holds the focus of a move into the group). */
+  readonly buttonRef?: (node: HTMLElement | null) => void;
+  /** The ID of what the header names besides its own text (a row waiting in the collapsed group). */
+  readonly describedBy?: string;
 }) {
   const { t, locale } = useI18n();
   const text =
@@ -254,9 +260,11 @@ export function GroupHeader({
         });
   return (
     <button
+      ref={buttonRef}
       type="button"
       className="flex min-h-11 w-full min-w-0 items-center gap-2 text-left font-semibold"
       aria-expanded={!collapsed}
+      aria-describedby={describedBy}
       onClick={onToggle}
       data-testid="tasks.group.header"
       data-group={group}
