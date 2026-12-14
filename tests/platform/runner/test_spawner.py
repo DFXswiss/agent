@@ -9,6 +9,7 @@ PostgreSQL connection, a pipe and a socket open and lists the descriptors the he
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import errno
 import os
 import socket
@@ -133,6 +134,39 @@ def test_start_prepares_off_the_event_loop(monkeypatch: pytest.MonkeyPatch, no_f
     assert asyncio.run(scenario()) == 0
     assert handshakes == [True]
     assert no_fork == [CAT]
+
+
+def test_start_never_waits_for_a_blocked_default_pool(no_fork: list[str]) -> None:
+    """Long `limactl` calls could hold every thread of the event loop's default pool, and every `limactl shell`
+    (readiness probes, CI transfers and polls, session jobs) would wait for one of them to prepare its start. Here the
+    only thread of the default pool is held until the start is done; the start is prepared in its own pool. Red before:
+    the preparation waited for the held thread and the start ran into its bound."""
+
+    async def scenario() -> int:
+        asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))
+        started, release = threading.Event(), threading.Event()
+
+        def hold() -> None:
+            started.set()
+            release.wait(30)
+
+        held = asyncio.ensure_future(asyncio.to_thread(hold))
+        while not started.is_set():  # the only thread of the default pool is taken before the start
+            await asyncio.sleep(0.01)
+        try:
+            process = await asyncio.wait_for(
+                spawner.start(
+                    [SH, "-c", "exit 3"], stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL
+                ),
+                10,
+            )
+            return await process.wait()
+        finally:
+            release.set()
+            await held
+
+    assert asyncio.run(scenario()) == 3
+    assert no_fork == [SH]
 
 
 def test_start_can_kill_a_child(no_fork: list[str]) -> None:

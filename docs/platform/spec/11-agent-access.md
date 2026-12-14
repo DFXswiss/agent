@@ -565,6 +565,15 @@ Other writes name nothing beyond the `request_id` every device
 request names when it may exist (`devicereq.submit`): a repeated `task prompt` after such a
 failure may post the prompt twice, so the caller reads `task show` first.
 
+Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+These are the answers of every `task` command about one task, also its queue, operations, links, modes, history, watchers, work logs, pins, handling, identity, model, profile, verdicts, charges and usage, and every task row of `task list`, `task overview`, `task search`, `task children`, `task view apply` and `task import`.
+So are the answers of `monitor`, `whiteboard` on a task, `session starts`, `browser`, `test`, the work VM and Mac answers of a session, `window new|open|log`, `agents list|show|rename` and `pr list|show|link|unlink|who|responsible|auto-merge`.
+So are `task transitions|move`, `milestone show|link-task|unlink-task`, every row of a task in `notifications list` and `audit`, the task of a pull request of `repo overview` and every session of a task the user reads in `subscriptions usage`; `optimize adopt` names its analysis task's link as `analysis_url`.
+A link between two tasks carries the other task's link as `other_url`, and a link entry of `task history` its `url` when the user reads that task.
+A command that writes reads the link before its write, so a refused read writes nothing (`weblinks.first`, `weblinks.of_task`).
+Two local answers name a task without it: `window url` (it only hands the link of the button to `window open`, which names it) and the host permissions of `hostgate`, which never ask the hub.
+An agent gives its user this link when it reports a task, never the bare ID; the next step of `task create`, `task capture` and `task start` says so.
+
 ### 8.4 Commands
 
 Parity (rules E-04 and E-19 of KOR-42): every action and view of the web client has a row in

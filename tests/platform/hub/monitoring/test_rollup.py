@@ -134,23 +134,16 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
     clock.advance(7 * 3600)
     assert run(hub).samples_pruned == 1
     assert count(hub, "metric_sample") == 0
-    # the owner's decision of 2026-12-14: the pass deletes - no pruned sample or rollup is kept anywhere
-    assert bucket_start(now - timedelta(days=91)) not in rollups(hub)
-    assert archives(hub) == []
-
-
-def archives(hub: HubHarness) -> list[tuple[str]]:
-    """The archives of the samples and rollups that exist (none since 20261214104832_drop_unneeded_archives)."""
+    # rule E-66: the pass is a move - every pruned sample and rollup is in its archive, typed as it was
+    assert count(hub, "metric_sample_removed") == 4
+    assert count(hub, "metric_rollup_removed") == 1
     with hub.pool.connection() as connection:
-        return connection.execute(
-            "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
-            " WHERE n.nspname = 'hub' AND c.relname IN ('metric_sample_removed', 'metric_rollup_removed')"
-        ).fetchall()
+        [(ts, device)] = connection.execute("SELECT ts, device_id::text FROM hub.metric_rollup_removed").fetchall()
+    assert (ts, device) == (bucket_start(now - timedelta(days=91)), DEVICE)
 
 
-def test_a_pruned_sample_and_rollup_are_deleted_without_a_copy(hub: HubHarness, clock: FixedClock) -> None:
-    # the owner's decision of 2026-12-14 (migration 20261214104832_drop_unneeded_archives): a pruned sample and rollup
-    # with the CPU health and the memory series (migration 20261210090918_cpu_health) leave no row behind
+def test_the_archives_keep_the_cpu_health_and_the_memory_series(hub: HubHarness, clock: FixedClock) -> None:
+    # rule E-66 with CPU-HEALTH (migration 20261210090918_cpu_health): a pruned sample and rollup keep these columns
     memory = {"guest_mem_total_bytes": 4096, "mem_psi_full_avg60": 3.0, "oom_kills": 2}
     at = clock() - timedelta(days=91)
     insert_sample(
@@ -169,8 +162,18 @@ def test_a_pruned_sample_and_rollup_are_deleted_without_a_copy(hub: HubHarness, 
     )
     result = run(hub)
     assert (result.samples_pruned, result.rollups_pruned) == (1, 1)
-    assert (count(hub, "metric_sample"), count(hub, "metric_rollup")) == (0, 0)
-    assert archives(hub) == []
+    with hub.pool.connection() as connection:
+        archived_sample = connection.execute(
+            "SELECT cpu_busy_ratio, cpu_job_busy_ratio, cpu_psi_some_avg10, cpu_psi_some_total_usec, load1, cpu_probe,"
+            " guest_mem_total_bytes, mem_psi_full_avg60, oom_kills FROM hub.metric_sample_removed"
+        ).fetchall()
+        archived_rollup = connection.execute(
+            "SELECT cpu_busy_ratio_avg, cpu_job_busy_ratio_max, cpu_psi_some_avg10_avg, load1_max,"
+            " cpu_psi_some_total_usec, guest_mem_total_bytes_max, mem_psi_full_avg60_avg, oom_kills"
+            " FROM hub.metric_rollup_removed"
+        ).fetchall()
+    assert archived_sample == [(0.25, 0.5, 12.5, 900, 1.5, "ok", 4096, 3.0, 2)]
+    assert archived_rollup == [(0.25, 0.5, 12.5, 1.5, 900, 4096, 3.0, 2)]
 
 
 def test_a_backlog_of_raw_samples_goes_in_batches(

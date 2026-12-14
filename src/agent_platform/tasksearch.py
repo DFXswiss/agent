@@ -12,6 +12,7 @@ filters `task filter save|list|rename|share|delete`.
    and every predicate of a part that mixes both kinds under `OR` or `NOT` - over the rows the hub answered, in the
    bounded scan of the lists (ADR-086: at most `sessions.OVERVIEW_PAGES` pages per workgroup), with the same zone.
 
+Every task of the answer carries its link `url` (`agent_platform.weblinks`).
 The answer says which side did what: `plan` holds the hub's tree and whether a client part exists, `tz` the zone.
 `count` is the hub's count of the result (`GET /v1/orgs/{org}/tasks/counts` with the same `query` and `tz`,
 `source: "hub"`) for a query without a client part - with `--group-by <hub field>` also the hub's `groups` - and
@@ -50,6 +51,7 @@ from agent_platform import (
     sessions,
     taskquery,
     tickets,
+    weblinks,
     work,
     workflows,
 )
@@ -261,14 +263,15 @@ def _items(account: Account, org: str, wg: str, rows: list[dict[str, Any]]) -> l
     return found
 
 
-def _shown(item: Mapping[str, Any]) -> dict[str, Any]:
-    """A task of the answer. `meta_locked` true says that a field of the ticket - title, description, repository
-    or GitHub organization - is locked: a null `title` is then unknown or missing, and a search over those fields
-    may have passed the task over; `fields_locked` says that the labels and custom field values are locked (the key
-    of the other task lists), `labels` is then empty because they are unknown."""
+def _shown(account: Account, org: str, item: Mapping[str, Any]) -> dict[str, Any]:
+    """A task of the answer, with its link `url` (`weblinks`). `meta_locked` true says that a field of the ticket -
+    title, description, repository or GitHub organization - is locked: a null `title` is then unknown or missing, and
+    a search over those fields may have passed the task over; `fields_locked` says that the labels and custom field
+    values are locked (the key of the other task lists), `labels` is then empty because they are unknown."""
     row, sealed = item["row"], item["sealed"]
     return {
         **{key: row.get(key) for key in SHOWN},
+        **weblinks.linked(account, org, row),
         "title": sealed["title"],
         "meta_locked": bool(sealed["meta_locked"]),
         "labels": sealed["labels"],
@@ -386,7 +389,7 @@ def task_search(account: Account, place: tuple[str | None, str | None], text: st
         "tz": zone,
         "plan": {"hub": plan.hub, "client": plan.client is not None, "client_order": bool(plan.client_order)},
         "count": count,
-        "tasks": [_shown(item) for item in queryplan.sort_rows(matched, order)],
+        "tasks": [_shown(account, org, item) for item in queryplan.sort_rows(matched, order)],
         "complete": reading.complete,
         "read": reading.read,
     }

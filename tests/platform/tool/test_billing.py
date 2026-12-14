@@ -181,7 +181,8 @@ def test_task_charges(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -
     task = new_task(tool, default_wg(hub, account))
     code, empty = tool.run("task", "charges", "--task", task)
     assert code == 0, empty
-    assert empty == {"ok": True, "task_id": task, "total_micro_usd": 0, "sessions": []}
+    url = f"{hub.origin}/o/{private_org(hub, account)}/t/{task}"  # the task's page (`agent_platform.weblinks`)
+    assert empty == {"ok": True, "task_id": task, "url": url, "total_micro_usd": 0, "sessions": []}
     first, second = add_session(hub, task), add_session(hub, task)
     billing(hub).charges[task] = [
         {"session_id": first, **consumption(1000, 2000, 500, 30_000)},

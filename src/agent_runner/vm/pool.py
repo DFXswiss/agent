@@ -72,6 +72,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.vm import records
 from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute, vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
+from agent_runner.vm.lima import blocking as lima_blocking
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
 from agent_runner.vm.room import Room
 
@@ -236,7 +237,9 @@ class VmEnv:
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     random_hex: Callable[[int], str] = secrets.token_hex
     random_token: Callable[[], str] = _token
-    blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread
+    # the runner's pool of `limactl` calls (`lima.blocking`), never the event loop's default pool: the clone, start and
+    # stop of a workgroup VM wait up to minutes and would hold the threads every other blocking step needs
+    blocking: Callable[..., Awaitable[Any]] = lima_blocking
     # True once the daemon is stopping: no clone is started or retried any more.
     stopping: Callable[[], bool] = _not_stopping
     start_failures: int = 0
