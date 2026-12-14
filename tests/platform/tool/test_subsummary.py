@@ -21,16 +21,28 @@ from agent_platform import subsummary
 
 from .conftest import Tool
 from .fakes.account_views import grant_inviter, platform_entry
-from .fakes.subscriptions import KIND, add, state_of
+from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
-from .test_subscriptions import _shared_row, body, reading, sealed
+from .summary_stubs import (
+    ANSWER,
+    FILE,
+    NAMED,
+    ORG,
+    POOL,
+    PRIMARY,
+    SKIPPED,
+    _settle,
+    assert_hub_order,
+    beside,
+    hold,
+    operator,
+    seed,
+)
+from .test_subscriptions import body, sealed
 
-FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
-ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
 SHOWN: Json = json.loads(
     (Path(__file__).resolve().parents[1] / "hub" / "models" / "subscriptions-summary.shown.json").read_text()
 )
-PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNOPENED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
 NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 
 
@@ -38,37 +50,6 @@ NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
     monkeypatch.setattr(subsummary, "now_ms", lambda: int(NOW.timestamp() * 1000))
     state_of(hub).announce = True
-
-
-ORG = "01930001-0000-7000-8000-0000000000aa"
-"""An organization the user is not a member of."""
-
-
-def own_org(hub: HubFake, account: User) -> str:
-    """The user's own (private) organization."""
-    return next(org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None)
-
-
-def operator(hub: HubFake, account: User, org: str | None = None) -> None:
-    """The platform log grants the user the role `operator` and an organization (the user's own by default) the
-    operator's subscriptions."""
-    grant_inviter(hub, account.id, "operator")
-    platform_entry(hub, type="org_operator_subscriptions", org=org or own_org(hub, account), granted=True)
-
-
-def seed(hub: HubFake, account: User) -> None:
-    """The records of the fixture with their names; the one the hub skipped does not verify here either."""
-    primary = sealed(hub, account, body(name="Main"), record_id=PRIMARY)
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
-    for record, name, use in (
-        (POOL, "Zeta", {"pool": True, "orgs": []}),
-        (NAMED, "seat-a", {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}),
-        (VIEW, "Look", {"pool": False, "orgs": []}),
-        (UNOPENED, "alpha", {"pool": True, "orgs": []}),
-    ):
-        add(hub, account.id, sealed(hub, account, body(name=name, use=use), record_id=record))
-    add(hub, account.id, sealed(hub, account, body(name="Forged"), record_id=SKIPPED, key=b"\x01" * 32))
-    state_of(hub).summary = ANSWER
 
 
 @pytest.mark.parametrize("fable", [False, True])
@@ -337,122 +318,6 @@ def test_the_subscriptions_that_do_not_recover_are_the_hubs(tool: Tool, hub: Hub
     assert [line["held"] for line in found["preview"]["lines"]] == [[], []]
 
 
-def _settle(variant: Json, section: Json) -> None:
-    """The figures of a section the tool reads, as the hub's `totals` gives them from its subscriptions: the mean of the
-    counted figures (`headline`), in "DFX Workspace" how many are counted and usable, and the soonest release of one
-    that is not usable (`next_release`)."""
-    items = {item["key"]: item for item in variant["subscriptions"]}
-    figures = [items[part["key"]]["figure"] for part in section["subscriptions"] if part["left"] is None]
-    headline = None if not figures else {**section["headline"], "accounts": len(figures)}
-    if headline is not None:
-        headline["free_percent"] = sum(figure["free_percent"] for figure in figures) / len(figures)
-    releases = [figure["at"] for figure in figures if not figure["usable"] and figure["at"] is not None]
-    workspace = section["category"] == "workspace"
-    section.update(
-        headline=headline,
-        counted=len(figures) if workspace else 0,
-        usable=sum(1 for figure in figures if figure["usable"]) if workspace else 0,
-        next_release=min(releases) if releases else None,
-    )
-    group = section["groups"][0]
-    group.update({name: section[name] for name in ("headline", "counted", "usable", "next_release")})
-    group["subscriptions"] = section["subscriptions"]
-
-
-FILE = "operator:seat-c"
-"""A token file its device reports used up without a release (`limited_files`: `exhausted`, `until` null)."""
-
-
-def hold(answer: Json, key: str, *, source: str = "record", category: str = "view") -> None:
-    """Shape a subscription of the hub's answer in both variants as the hub sends one it names in `held` (`held_of` over
-    the rows of `subscriptions[]`; `outlook` holds only one with a figure, `_part`): verified and read, not usable
-    without a known release at 0 % (`account_free`), counted in its section (`category`, for one that is not in the
-    answer yet), whose figures follow (`_settle`). Blocked (`blocked`): a record or a shared one `exhausted` (`usage_of`
-    of its `further_state`/`own_usage` with the block, no release), a token file `other` with its entry `blocked`
-    (`file_row`). Not usable without a known end (`unknown_release`, only `FILE`): a token file whose entry is
-    `exhausted` without `until` (`file_row`: `exhausted`, no release) and whose window is not used up, so `outlook`
-    finds no reset that frees it. A new row goes where the hub puts it (`subscription_rows`: the records, newest change
-    first, then the token files by label, then the shared ones), and its section keeps the order of the rows; a token
-    file's entry and item agree as `operator_entry`, `file_row` and `subscription()` give them (a file that is not
-    exhausted with an `until` is released at the reset of its fullest window)."""
-    for variant in (answer["general"], answer["fable"]):
-        rows: list[Json] = variant["subscriptions"]
-        items = {item["key"]: item for item in rows}
-        if key not in items:
-            template = json.loads(json.dumps(items["operator:seat-b" if source == "operator" else VIEW]))
-            items[key] = {**template, "key": key, "source": source, "category": category}
-            rank = SOURCES.index(source)
-            later = (
-                index
-                for index, row in enumerate(rows)
-                if SOURCES.index(row["source"]) > rank
-                or (source == "operator" and row["source"] == "operator" and row["key"] > key)
-            )
-            rows.insert(0 if source == "record" else next(later, len(rows)), items[key])
-        item = items[key]
-        figure = {"free_percent": 0.0, "usable": False, "at": None}
-        endless = key == FILE
-        state = "other" if item["source"] == "operator" and not endless else "exhausted"
-        item.update(verdict="verified", unreadable=False, state=state, release=None, figure=figure)
-        if "entry" in item:
-            entry = {**item["entry"], "label": key.removeprefix("operator:"), "state": "blocked"}
-            if endless:
-                window = {"binds": True, "free": 50.0, "reset": False, "used_percent": 50.0}
-                item["factors"] = [{**window, "resets_at": entry["resets_at"], "window": "fullest"}]
-                entry.update(state="exhausted", until=None, used_percent=50.0, free_percent=50.0)
-            entry["release_at"] = entry["resets_at"]
-            item["entry"] = entry
-        section = next(found for found in variant["sections"] if found["category"] == item["category"])
-        parts = {part["key"]: part for part in section["subscriptions"]}
-        parts[key] = {**parts.get(key, {"key": key}), "free_percent": 0.0, "left": None}
-        order = [row["key"] for row in rows]
-        section["subscriptions"] = sorted(parts.values(), key=lambda part: order.index(part["key"]))
-        _settle(variant, section)
-
-
-SOURCES = ("record", "operator", "shared")
-"""The order of the hub's rows by source (`subscription_rows`)."""
-
-
-def assert_hub_order(answer: Json) -> None:
-    """What the hub's order allows in both variants: the rows by source (`SOURCES`), the token files by label; every
-    section's parts and every list of `held` keep the order of the rows (`held_of` walks them)."""
-    for variant in (answer["general"], answer["fable"]):
-        rows = variant["subscriptions"]
-        order = [row["key"] for row in rows]
-        assert [SOURCES.index(row["source"]) for row in rows] == sorted(SOURCES.index(row["source"]) for row in rows)
-        files = [row["key"] for row in rows if row["source"] == "operator"]
-        assert files == sorted(files)
-        lists = [[part["key"] for part in section["subscriptions"]] for section in variant["sections"]]
-        lists += [item.get("subscriptions", []) for line in variant["preview"]["lines"] for item in line["held"]]
-        for keys in lists:
-            assert keys == sorted(keys, key=order.index), keys
-
-
-def beside(hub: HubFake, account: User, answer: Json) -> None:
-    """The answer of `GET /v1/me/subscriptions` the hub gives beside the summary `answer`: both are built from the same
-    records, token files and `usable_by` (`agent_hub.subscriptions.summary`, ADR-788). The caller holds the role
-    `operator` with a granted organization (`operator`), so the summary may list token files; every own record the
-    summary counts as measured has a reading in the list (the primary record's under its owner) with the use the
-    summary's figure shows; every row of source `shared` is a row of `shared`, usable through the pool, with the state
-    of its summary item (not usable without a release: `usable` false, `release` null)."""
-    operator(hub, account)
-    found = state_of(hub)
-    found.shared = []
-    for item in answer["general"]["subscriptions"]:
-        if item["measured_at"] is None:
-            continue
-        figure = item["figure"]
-        used = 50.0 if figure is None else 100.0 - figure["free_percent"]
-        if item["source"] == "record":
-            found.readings[account.id if item["key"] == PRIMARY else item["key"]] = reading(used)
-        elif item["source"] == "shared":
-            state = {"usable": figure is not None and figure["usable"], "binding": None, "release": item["release"]}
-            measured = {"used_percent": used, "resets_at": None, "fetched_at": item["measured_at"]}
-            row = _shared_row(item["key"], measured, pool=True)
-            found.shared.append({**row, "state": state, "fable_state": state})
-
-
 def test_the_stub_of_a_held_subscription_keeps_the_hubs_totals() -> None:
     """`_settle` gives every section of the shared fixture the figures the real hub computed for it, so a stub of
     `hold` keeps the sections as the hub would send them."""
@@ -493,10 +358,13 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             {"reason": "blocked", "count": 5, "subscriptions": blocked},
             {"reason": "unknown_release", "count": 1, "subscriptions": [FILE]},
         ]
-    assert_hub_order(answer)
     assert [row["key"] for row in answer["general"]["subscriptions"]][-3:] == ["operator:seat-b", FILE, other]
     state_of(hub).summary = answer
     beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
+    # the hub names seat-a and the primary one as asking their owner - not Zeta (renewing), the token files (readable)
+    # or the shared one
+    assert_hub_order(answer, needs)
+    assert answer["owner_requests"]["subscriptions"] == [NAMED, PRIMARY]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     entries = {item["id"]: item for item in listed["subscriptions"]}
@@ -527,6 +395,7 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
         " seat-b, shared-0000b0b0), 1 not usable without a known end (seat-c)"
     )
     assert "not recovering" not in found["lines"][1]
+    assert found["lines"][-1] == "Action needed: 2 (seat-a, own sessions)"
     code, found = tool.run("subscriptions", "history", "--preview")
     assert code == 0, found
     assert [line["held"] for line in found["preview"]["lines"]] == [shown, []]
@@ -573,9 +442,12 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
         lines = answer[name]["preview"]["lines"]
         lines[0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
-    assert_hub_order(answer)
     state_of(hub).summary = answer
     beside(hub, account, answer)
+    # the hub names the ones whose need names a blocker - never the renewing one
+    assert_hub_order(answer, needs)
+    asking = [records["check_needed"], records["login_needed"], PRIMARY]
+    assert answer["owner_requests"]["subscriptions"] == asking
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}
@@ -596,6 +468,7 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
             for part in item["subscriptions"]
         ]
         assert {part["id"]: part.get("next") for part in parts} == expected, argv
+        assert found["lines"][-1] == "Action needed: 3 (C, L, own sessions)"
 
 
 def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login(
@@ -635,10 +508,10 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
         lines = answer[name]["preview"]["lines"]
         lines[0]["held"] = [{"reason": "blocked", "count": 2, "subscriptions": [PRIMARY, other]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
-    answer["owner_requests"] = {"count": len(asking), "subscriptions": asking}
-    assert_hub_order(answer)
     state_of(hub).summary = answer
     beside(hub, account, answer)
+    assert_hub_order(answer, needs)
+    assert answer["owner_requests"] == {"count": len(asking), "subscriptions": asking}
     names = {records["L"]: "L", records["C"]: "C", PRIMARY: "own sessions"}
     shown = [
         {
@@ -658,10 +531,6 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     assert listed["summary"][-1] == line
-    # the hub's count as it is, never counted by the tool
-    answer["owner_requests"] = {"count": 0, "subscriptions": []}
-    code, found = tool.run("subscriptions", "summary")
-    assert (found["owner_requests"], found["lines"][-1]) == ({"count": 0, "subscriptions": []}, "Action needed: 0")
     # an older hub sends none: no `owner_requests` and no line of it
     del answer["owner_requests"]
     code, found = tool.run("subscriptions", "summary")

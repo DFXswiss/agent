@@ -73,11 +73,12 @@ function page() {
       figure: figure(50, true, NOW + 3600_000),
       factors: [factor('five_hour', 50, NOW + 3600_000, 50)],
     }),
-    // a token file no device has read, not readable, as the hub sends it (`file_row`): no reading, no figure, its part
-    // "unmeasured"; its row is the browser's (`operatorRow`): it asks for a login by its status, without a need
-    account('operator:file', { source: 'operator', state: 'usable', entry: entry('file', { readable: false }) }),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
+    // after every record (the hub's rows: records, then token files): a token file no device has read, not readable,
+    // as the hub sends it (`file_row`): no reading, no figure, its part "unmeasured"; its row is the browser's
+    // (`operatorRow`): it asks for a login by its status, without a need
+    account('operator:file', { source: 'operator', state: 'usable', entry: entry('file', { readable: false }) }),
   ];
   const workspace = section(
     'workspace',

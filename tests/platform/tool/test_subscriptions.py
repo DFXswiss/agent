@@ -4,6 +4,7 @@ device that announced `subscriptions`), `rename`, `note`, `logout` (sealed again
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, cast
 
@@ -173,27 +174,47 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
 ) -> None:
     """2026-12-14: a subscription the provider refuses (a `blocked` limit) was listed `logged_in` without a need; the
     hub's need `provider_refused` with the blocker `manual` makes it `login_needed` since the block, with the command
-    that logs a further one in again - the primary one is logged in with `claude login`, not by `login --id`."""
+    that logs a further one in again - the primary one is logged in with `claude login`, not by `login --id`.
+
+    The list's `summary` comes from the summary the hub sends beside these needs (`summary_stubs`): both refused
+    records are held, and its `owner_requests` names both, so the list ends with the line "Action needed"."""
+    # the builders of the hub's answers import this module (`body`, `reading`, `sealed`): imported here, not at the top
+    from .summary_stubs import ANSWER, POOL, PRIMARY, assert_hub_order, beside, hold, seed  # noqa: PLC0415
+
+    seed(hub, account)
     since = "2026-12-14T08:00:00.000Z"
-    primary = sealed(hub, account, body())
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
-    refused = add(hub, account.id, sealed(hub, account, body(name="Blocked")), reading(10.0))
     need = {"cause": "provider_refused", "blocker": "manual", "since": since}
-    state_of(hub).needs.update({refused: need, primary["header"]["id"]: need})
-    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    state_of(hub).needs.update({POOL: need, PRIMARY: need})
+    answer = json.loads(json.dumps(ANSWER))
+    hold(answer, PRIMARY, category="workspace")
+    hold(answer, POOL, category="workspace")
+    for name in ("general", "fable"):
+        answer[name]["preview"]["lines"][0]["held"] = [
+            {"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}
+        ]
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    assert_hub_order(answer, state_of(hub).needs)
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    entries = {item["id"]: item for item in listed["subscriptions"]}
     shown = {"status": "login_needed", "need": {"cause": "provider_refused", "blocker": "manual"}, "since": since}
-    assert {key: entries[refused][key] for key in shown} == shown
-    assert entries[refused]["next"] == f"agent-platform subscriptions login --id {refused}"
-    assert {key: entries[primary["header"]["id"]][key] for key in shown} == shown
-    assert "next" not in entries[primary["header"]["id"]]
-    # the block ended: the hub names no need, the subscription is logged in again
+    assert {key: entries[POOL][key] for key in shown} == shown
+    assert entries[POOL]["next"] == f"agent-platform subscriptions login --id {POOL}"
+    assert {key: entries[PRIMARY][key] for key in shown} == shown
+    assert "next" not in entries[PRIMARY]
+    assert listed["summary"][-1] == "Action needed: 2 (Zeta, own sessions)"
+    # the block ended: the hub names no need, holds neither and names none; the subscription is logged in again
     state_of(hub).needs.clear()
-    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
-    assert (entries[refused]["status"], "need" in entries[refused], "next" in entries[refused]) == (
-        "logged_in",
-        False,
-        False,
-    )
+    answer = json.loads(json.dumps(ANSWER))
+    state_of(hub).summary = answer
+    beside(hub, account, answer, grant=False)
+    assert_hub_order(answer, state_of(hub).needs)
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    entries = {item["id"]: item for item in listed["subscriptions"]}
+    assert (entries[POOL]["status"], "need" in entries[POOL], "next" in entries[POOL]) == ("logged_in", False, False)
+    assert listed["summary"][-1] == "Action needed: 0"
 
 
 def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFake, account: User) -> None:

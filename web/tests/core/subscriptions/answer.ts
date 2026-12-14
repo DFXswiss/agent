@@ -1,6 +1,8 @@
 // Answers of the hub's `GET /v1/me/subscriptions/summary` (contracts/api/subscriptions-summary.response.json) for the
 // tests of the web client: every figure is written out as the hub would give it – the tests check that the page shows
 // exactly these values and computes none of its own.
+import { expect } from 'vitest';
+
 type Json = Record<string, unknown>;
 
 export const SUMMARY = 'GET /v1/me/subscriptions/summary';
@@ -145,8 +147,57 @@ export const answer = (at: number, general: Json, fable: Json = general): Json =
  *  rows (own records, token files), and their number. */
 export const requests = (keys: readonly string[]): Json => ({ count: keys.length, subscriptions: keys });
 
-/** The answer of a hub that names the subscriptions asking the user to act (`owner_requests`, `requests`). */
-export const asked = (at: number, keys: readonly string[], general: Json, fable: Json = general): Json => ({
-  ...answer(at, general, fable),
-  owner_requests: requests(keys),
-});
+/** The answer of a hub that names the subscriptions asking the user to act (`owner_requests`, `requests`), checked
+ *  against what the hub's order allows (`assertHubAnswer`). */
+export const asked = (at: number, keys: readonly string[], general: Json, fable: Json = general): Json => {
+  const found = { ...answer(at, general, fable), owner_requests: requests(keys) };
+  assertHubAnswer(found);
+  return found;
+};
+
+/** The order of the hub's rows by source (`subscription_rows`): its own records, then the token files, then the
+ *  subscriptions of other owners. */
+const SOURCES = ['record', 'operator', 'shared'];
+
+/** Whether `keys` are rows of `order`, each once, in its order. */
+const inOrder = (keys: readonly string[], order: readonly string[]): boolean =>
+  keys.every((key) => order.includes(key)) &&
+  keys.every((key, index) => index === 0 || order.indexOf(keys[index - 1]!) < order.indexOf(key));
+
+/**
+ * What the hub's order allows in an answer (a stub of a test that this cannot pass is no answer the hub sends): in
+ * every variant the rows by source (`SOURCES`) and the token files by label (`subscription_rows`), every section's
+ * parts in the order of the rows, every list of `held` a subsequence of the rows whose part has a figure
+ * (`held_of`, `outlook`); `owner_requests` a subsequence of the rows (`owner_keys`), never a shared one, and `count`
+ * their number.
+ */
+export function assertHubAnswer(found: Json): void {
+  for (const variant of [found.general, found.fable] as (Json | null)[]) {
+    if (variant === null) continue;
+    const rows = variant.subscriptions as Json[];
+    const sources = rows.map((row) => SOURCES.indexOf(String(row.source)));
+    expect(sources).toEqual([...sources].sort((a, b) => a - b));
+    const files = rows.filter((row) => row.source === 'operator').map((row) => String(row.key));
+    expect(files).toEqual([...files].sort());
+    const order = rows.map((row) => String(row.key));
+    const sections = variant.sections as Json[];
+    for (const section of sections) {
+      const parts = (section.subscriptions as Json[]).map((part) => String(part.key));
+      expect(inOrder(parts, order), `parts of ${String(section.category)}`).toBe(true);
+    }
+    for (const line of ((variant.preview as Json).lines as Json[]) ?? []) {
+      const parts = sections.find((section) => section.category === line.category)?.subscriptions as Json[] | undefined;
+      const figured = new Set((parts ?? []).filter((part) => part.left === null).map((part) => String(part.key)));
+      for (const item of (line.held as Json[] | undefined) ?? []) {
+        const keys = (item.subscriptions as string[] | undefined) ?? [];
+        expect(inOrder(keys, order) && keys.every((key) => figured.has(key)), `held ${String(item.reason)}`).toBe(true);
+      }
+    }
+  }
+  const requested = found.owner_requests as { count: number; subscriptions: string[] } | undefined;
+  if (requested === undefined) return;
+  const rows = (found.general ?? found.fable) as Json;
+  const owned = (rows.subscriptions as Json[]).filter((row) => row.source !== 'shared').map((row) => String(row.key));
+  expect(requested.count).toBe(requested.subscriptions.length);
+  expect(inOrder(requested.subscriptions, owned), 'owner_requests').toBe(true);
+}

@@ -257,7 +257,14 @@ async function fullWorld(): Promise<CredWorld> {
   await serveRecord(t, 6, { ...SUBSCRIPTION, name: 'Delta' });
   // a record that does not verify (an author that is no writer, ADR-082 section 9.14)
   await serveRecord(t, 7, { ...SUBSCRIPTION, name: 'Ghost' }, { author: await actor('no writer') });
-  summary(t, answer(NOW, GENERAL, FABLE));
+  // the hub names Beta as asking its owner (`owner_keys`: a verified record whose need names a blocker); not Ghost,
+  // which it does not verify, nor the token files, which can be read
+  // The summary lists two token files although this world does not hold the role `operator`: the hub sends token files
+  // only to its holder with a granted organization (`operator`). The page shows the rows the hub sends without checking
+  // the role, and the role changes only how the figures are read - with the keys of the names, waiting for the opened
+  // records (`summaryTarget`, `useSubscriptions`) -, which the tests of this world check without it; the test of the
+  // query grants it where it matters ("never tells the hub what the browser could open ...").
+  summary(t, asked(NOW, [id(4)], GENERAL, FABLE));
   return t;
 }
 
@@ -1666,10 +1673,12 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       part(id(4), null, 'unreadable'),
     ];
     const counts = { headline: headline(90, 1, FRESH), counted: 4, usable: 1, unreadable: 2 };
+    // the hub names Night, Spare and Own (their needs name a blocker), not Auto, which the platform renews
     summary(
       t,
-      answer(
+      asked(
         NOW,
+        [id(1), id(2), id(3)],
         variant(NOW, subs, {
           sections: [section('workspace', parts, counts)],
         }),
@@ -1846,11 +1855,18 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   });
 
   it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
-    const t = await needWorld();
-    // as the hub sends them (`file_row`, `subscription`, `totals`): a file read 30 hours ago that was not readable (its
-    // reading unreadable, no figure, its part "unreadable"), and one no device has read yet (no reading, no figure, its
-    // part "unmeasured"); both in the state `usable`, which the hub counts as usable
+    // the operator without an own record: the page lists the token files of the figures only
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    // as the hub sends them (`file_row`, `subscription`, `totals`), by label: one no device has read yet (no reading,
+    // no figure, its part "unmeasured"), and a file read 30 hours ago that was not readable (its reading unreadable, no
+    // figure, its part "unreadable"); both in the state `usable`, which the hub counts as usable
     const files = [
+      sub('operator:new-file', {
+        source: 'operator',
+        state: 'usable',
+        entry: entry('new-file', { readable: false }),
+      }),
       sub('operator:night-file', {
         source: 'operator',
         measured_at: iso(NOW - 30 * H),
@@ -1858,15 +1874,12 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         state: 'usable',
         entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
       }),
-      sub('operator:new-file', {
-        source: 'operator',
-        state: 'usable',
-        entry: entry('new-file', { readable: false }),
-      }),
     ];
-    const parts = [part('operator:night-file', null, 'unreadable'), part('operator:new-file', null, 'unmeasured')];
+    const parts = [part('operator:new-file', null, 'unmeasured'), part('operator:night-file', null, 'unreadable')];
     const counts = { counted: 2, unreadable: 1, usable: 2 };
-    summary(t, answer(NOW, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
+    // the hub names both as asking (`owner_keys`: token files that cannot be read), in the order of its rows
+    const keys = ['operator:new-file', 'operator:night-file'];
+    summary(t, asked(NOW, keys, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
     await operator(t);
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     const acting = await screen.findByTestId('subscriptions.acting.list');
@@ -1890,6 +1903,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
 
   it('lists the subscriptions that ask their owner for "Needs your decision", token files of the summary too', async () => {
     const t = await needWorld();
+    // on purpose an answer of an older hub without `owner_requests`: "Needs your decision" of the home page reads only
+    // the token files of the summary (`withFiles`), the records' statuses come from the list
     summary(
       t,
       answer(
