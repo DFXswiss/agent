@@ -447,6 +447,30 @@ def test_base64_of_a_picture_in_any_text_or_record_leaves_and_what_cannot_be_cle
     assert contexts.rollout_without_pictures(link, PLACEHOLDER) is link
 
 
+@pytest.mark.parametrize("key", [SHOT, "data:image/png;base64,AAAA"], ids=["picture_run", "data_url"])
+def test_a_line_the_cleaning_changed_but_that_still_holds_a_picture_is_left_out(key: str) -> None:
+    """Fail closed after the cleaning: the ``input_image`` item of the record is replaced, but a picture in a
+    key - which no rule rewrites - stays in the line written again, so the whole line is left out."""
+    picture = {"type": "input_image", "image_url": "data:image/png;base64," + SHOT}
+    both = record({"type": "message", "content": [picture], key: 1}, "response_item")
+    assert contexts.rollout_without_pictures(both, PLACEHOLDER) == b""
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"type": "image_generation_call", "id": "ig_1", "status": "in_progress"},
+        {"type": "image_generation_call", "id": "ig_1", "status": "failed", "result": None},
+    ],
+    ids=["without_result", "null_result"],
+)
+def test_a_generated_picture_without_a_result_gets_no_placeholder(payload: dict[str, Any]) -> None:
+    """Only a ``result`` text is a picture: a call without one, or with ``null``, stays as the program wrote it."""
+    unchanged = record(payload, "response_item")
+    assert contexts.rollout_without_pictures(unchanged, PLACEHOLDER) is unchanged
+    assert PLACEHOLDER.encode() not in contexts.rollout_without_pictures(unchanged, PLACEHOLDER)
+
+
 def test_a_checkpoint_of_the_recorded_rollout_holds_no_picture(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:

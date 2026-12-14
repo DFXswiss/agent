@@ -373,6 +373,37 @@ def test_a_reload_hands_the_old_workers_prompts_to_the_new_one(
     manager.stop(SESSION)
 
 
+def test_a_reload_hands_over_only_prompts_never_the_old_workers_end_mark(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """The old queue may already hold the end mark ``None`` (a stop put it there): the drain hands over the prompt
+    behind it and leaves the mark, so the new worker runs that prompt and keeps running."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)  # type: ignore[arg-type]
+    manager.create(codex_request())
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, "idle")
+    manager._codex_thread(SESSION, THREAD)
+    old = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    PromptRegistry(context.journal, context.state).register(SESSION, QUEUED, "Queued.", None)
+    old.prompts.put(None)
+    old.prompts.put((QUEUED, "Queued."))
+    manager._codex[SESSION] = old
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    assert old.handed == []
+    wait_for(lambda: bool(launcher.processes) and len(turns(launcher)) == 1)
+    wait_for(lambda: state_of(context) == "idle")
+    (queued,) = turns(launcher)
+    assert SENTENCE in queued
+    assert queued.endswith("Queued.")
+    current = manager._codex[SESSION]
+    assert current is not old
+    assert current.thread is not None
+    assert current.thread.is_alive()
+    manager.stop(SESSION)
+
+
 def test_a_reload_refuses_while_a_prompt_is_accepted(manager: sessions.SessionManager, context: ControlContext) -> None:
     """The acceptance makes the session ``working`` under the lock: a reload in that moment refuses."""
     started(manager, context)
