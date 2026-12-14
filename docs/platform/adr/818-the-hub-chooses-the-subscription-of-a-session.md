@@ -290,7 +290,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   `model_not_in_plan` (as strings; with `model_not_in_plan` also `model`, the model the access refused - the hub must
   know which model an access does not cover).
   It marks nothing and moves nothing.
-  Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as none.
+  Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as no `access_observation`.
   A **success** needs no item of its
   own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
   access the session runs on.
@@ -790,7 +790,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    its reason, and a planted choice - also one in `sessions/start.py` - proves the scan.
    The module that measures
    after a `429` is allowed by name with its reason and held to measurement (section 10).
-   Amended 2026-12-14 (guest change OWN-REFUSAL): that read follows a `429` of the provider only, never the gateway's own `429` of the daily budget (`gateway_refusal`).
+   Amended 2026-12-14 (guest change OWN-REFUSAL): `quota/after_limit.py` brings a quota read forward only after a `429` of the provider, never after the gateway's own `429` of the daily budget (`gateway_refusal`).
    **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
    explanation on the session and the remaining documents are step 6.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.

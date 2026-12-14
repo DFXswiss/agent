@@ -729,7 +729,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: estimate, measure-decide, admit, local-state
-  - Where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (762), `_drain` (983)
+  - Where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (774), `_drain` (1001)
   - Decides: whether the organization's daily budget is used up (`429 budget_exceeded`), from `spent_usd` of the last provisioning plus the cost this API process observed since, with a carry rule across renewals; and that an abandoned platform answer is read to its end so its cost counts.
   - Package: WP-21
 - ID: GU-24
@@ -936,7 +936,7 @@ covers that.
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
   - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
-    A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as none.
+    A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as no `access_observation`.
   - Package: WP-21
 - ID: MQ-28
   - Risk: high
@@ -944,7 +944,7 @@ covers that.
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/quota/after_limit.py` `observe` (88), `schedule` (99), `measure` (149), `recheck` (164), `CHECK_S`, `REPEAT_S`; `src/agent_runner/model/limits.py` `PROBE_S`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.answer`
   - Decides: whether an access is exhausted is decided by the hub (`agent_hub.models.limits`); the device reads the quota of a subscription at once after a `429`, at most once per `CHECK_S` per access, and asks again until an answer or `REPEAT_S` after the first `429` - its own timing of a measurement.
-    The gateway's own `429` of the daily budget (`gateway_refusal`, guest change OWN-REFUSAL) is no limit of the provider and starts no such read.
+    The gateway's own `429` of the daily budget (`gateway_refusal`, guest change OWN-REFUSAL) is no limit of the provider and starts no quota read.
   - Package: WP-21
 - ID: MQ-29
   - Risk: high
@@ -2160,14 +2160,14 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/gateway.py` `refusal_of` (232), `UsageMeter.finish` (388)
+  - Where: `src/agent_guest/gateway.py` `refusal_of` (237), `UsageMeter.finish` (393)
   - Decides: that a provider error whose message contains one of five phrases means the subscription does not cover the model (not a used-up quota).
   - Package: WP-21
 - ID: GU-12
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/gateway.py` `Gateway._call` (662), `Gateway._send` (776); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (49)
+  - Where: `src/agent_guest/gateway.py` `Gateway._call` (674), `Gateway._send` (788); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (49)
   - Decides: which body fields and query parameters a session may not send (provider routing), which headers are removed, that a subscription gets an extra beta header, and that `count_tokens` writes no usage.
   - Package: WP-21
 - ID: GU-15
@@ -3476,7 +3476,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: retry-policy, threshold
-  - Where: `src/agent_guest/gateway.py` `Gateway._await_credential` (803), `Gateway._take_over` (827)
+  - Where: `src/agent_guest/gateway.py` `Gateway._await_credential` (815), `Gateway._take_over` (839)
   - Decides: how long a model request is held without a credential (22 s), how often `credential_missing` is reported (every 10.5 s) and how many requests may wait (4) before `503`.
   - Package: WP-21
 - ID: GU-25
@@ -4046,7 +4046,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: admit
-  - Where: `src/agent_guest/gateway.py` `Gateway._admit` (762), `Gateway._turn` (685), `Gateway._gate` (696), `Gateway._window_answer` (712), `UsageMeter._window_event` (429), `window_body` (526), `can_act` (536); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
+  - Where: `src/agent_guest/gateway.py` `Gateway._admit` (774), `Gateway._turn` (697), `Gateway._gate` (708), `Gateway._window_answer` (724), `UsageMeter._window_event` (434), `window_body` (531), `can_act` (541); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
   - Decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed;
     no new decision).
     The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`).
@@ -4055,7 +4055,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, admit
-  - Where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (600); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
+  - Where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (605); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
   - Decides: how many connections, handlers, model requests and large parses the process takes; beyond them a request gets `529` or the closed hook answer.
   - Package: -
 - ID: GU-17

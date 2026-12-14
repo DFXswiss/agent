@@ -3140,7 +3140,7 @@ the feature `model.access_order`.
 - **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
-  A record the gateway answered itself (`gateway_refusal`, §10.2) is no observation and goes to the hub as none.
+  A record the gateway answered itself (`gateway_refusal`, §10.2) is no observation and goes to the hub as no `access_observation`.
 - **Moves, waits and their reports** (ADR-818 §6, step 4): the hub decides them and writes the session's wait and
   the audit `session.model_switched` itself.
   The runner sends no model-quota `session_wait` and no
@@ -3263,7 +3263,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   A `429` carries the provider's `Retry-After` of the
   record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
   access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11).
-  A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as none of them.
+  A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as no `access_observation`.
   The runner moves no session to another file; the
   session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
@@ -3587,7 +3587,7 @@ what the runner does: it carries the order out and reports facts.
   `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
   send their readings.
-  A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`, §10.2) is no answer of the provider and goes to the hub as none.
+  A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`, §10.2) is no answer of the provider and goes to the hub as no `access_observation`.
   The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
   deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
   6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
