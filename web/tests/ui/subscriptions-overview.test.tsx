@@ -18,12 +18,14 @@ import {
   account as sub,
   answer,
   asked,
+  assertServedOrder,
   assertServedPair,
   factor,
   figure,
   headline,
   part,
   preview,
+  ranked,
   section,
   SUMMARY,
   unchecked,
@@ -48,10 +50,15 @@ const item = (n: number, overrides: Record<string, unknown> = {}) => ({
   version: 1,
   epoch: 1,
   created_at: iso(FRESH),
-  updated_at: iso(FRESH),
+  // the later the number, the earlier the last change: the list of `n` ascending is the hub's order (`owner_records`:
+  // newest change first, then the ID descending)
+  updated_at: iso(FRESH - n),
   reading: null,
   ...overrides,
 });
+
+/** A reading of the list as a device reports it, at `FRESH` (the `measured_at` of the hub's row), without windows. */
+const read = (unreadable = false) => ({ fetched_at: iso(FRESH), device_id: null, unreadable, windows: [] });
 
 const PAGES = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
@@ -103,16 +110,22 @@ async function manyWorld(): Promise<CredWorld> {
         next_release: fable ? null : iso(NOW + 1.5 * H),
       },
     );
-  // kept as it was, no answer the hub sends (`unchecked`): its rows carry no factors, every part is 10 % and the
-  // headline is not their mean; the tests of this world read the hub's figures as they are, written before the check
-  // of `answer`
+  // kept as it was, no answer the hub sends (`unchecked`): its rows carry no factors, every part is 10 %, the headline
+  // is not their mean, the shared one stands among the own ones and both orders are the order of the rows; the tests
+  // of this world read the hub's figures as they are, written before the check of `answer`. The order of the own
+  // records is the hub's (`assertServedOrder`).
+  const orders = (fable: boolean) => {
+    const keys = subs(fable).map((found) => found.key);
+    return { least_free: ranked(keys), usable_again: ranked(keys) };
+  };
   t.client.on(SUMMARY, () =>
     unchecked(
       NOW,
-      variant(NOW, subs(false), { sections: [workspace(false)] }),
-      variant(NOW, subs(true), { sections: [workspace(true)] }),
+      variant(NOW, subs(false), { sections: [workspace(false)], orders: orders(false) }),
+      variant(NOW, subs(true), { sections: [workspace(true)], orders: orders(true) }),
     ),
   );
+  await assertServedOrder(t.client);
   return t;
 }
 
@@ -306,13 +319,14 @@ describe('My subscriptions: the landing page', () => {
   it('says every state of a row in a word and offers the login a subscription asks for', async () => {
     const t = await world();
     const since = iso(NOW - 13 * H);
+    // the readings the hub's rows name (`measured_at`): Look's, the two unreadable ones and the one without data
     t.client.on(LIST, () => ({
       subscriptions: [
-        item(1),
+        item(1, { reading: read() }),
         item(2),
-        item(3, { need: { cause: 'token_expired', blocker: 'mailbox_missing', since } }),
-        item(4, { need: { cause: 'token_refused', blocker: null, since } }),
-        item(5),
+        item(3, { reading: read(true), need: { cause: 'token_expired', blocker: 'mailbox_missing', since } }),
+        item(4, { reading: read(true), need: { cause: 'token_refused', blocker: null, since } }),
+        item(5, { reading: read() }),
         item(6),
         item(7),
         item(8),
@@ -423,7 +437,8 @@ describe('My subscriptions: the landing page', () => {
     const numbers = [1, 2, 3, 4, 5];
     // five subscriptions whose login expired without a mailbox: each asks its owner, "Log in now"
     const need = { cause: 'token_expired', blocker: 'mailbox_missing', since: iso(NOW - 13 * H) };
-    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n, { need })) }));
+    // each read and not readable, as the hub's rows name it
+    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n, { reading: read(true), need })) }));
     for (const n of numbers) await serve(t, n, `Expired ${n}`);
     const subs = numbers.map((n) => sub(id(n), { measured_at: iso(FRESH), unreadable: true }));
     t.client.on(SUMMARY, () =>

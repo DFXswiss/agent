@@ -22,13 +22,21 @@ from agent_hub.models.quotas import further_usage, is_fable
 from agent_hub.subscriptions import summary as hub_summary
 
 from .fakes.account_views import grant_inviter, platform_entry
-from .fakes.subscriptions import KIND, add, state_of
+from .fakes.subscriptions import KIND, add, list_rows, state_of
 from .hubfake import HubFake, Json, User
 from .test_subscriptions import _shared_row, body, sealed
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
 PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNOPENED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
+
+
+def added(n: int) -> str:
+    """The ID of the `n`-th record a test adds to the fixture's: above the fixture's IDs and rising with `n`, so the one
+    added last leads the hub's order of the records (`owner_records`: newest change first, then the ID descending; the
+    fake gives every record of one answer the same time, `list_rows`)."""
+    return f"0193002d-0000-7000-8000-0000000000c{n}"
+
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
 """An organization the user is not a member of."""
@@ -249,6 +257,17 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
     one's comes without the measuring device, and its `state` and `fable_state` give the item's `state` and `release`
     (`usage_of`)."""
     found = state_of(hub)
+    # the own records in the hub's order (`owner_records`: newest change first, then the ID descending), which
+    # `rows_for` keeps in the list and `_records`, `subscription_rows` and `owner_keys` keep in the summary
+    listed = list_rows(hub, account.id)
+    hub_order = [
+        str(row["id"])
+        for row in sorted(listed, key=lambda row: (parse_time(row["updated_at"]), str(row["id"])), reverse=True)
+    ]
+    assert [str(row["id"]) for row in listed] == hub_order
+    for name in ("general", "fable"):
+        records = [row["key"] for row in answer[name]["subscriptions"] if row["source"] == "record"]
+        assert records == [key for key in hub_order if key in records], name
     shared = {row["id"]: row for row in found.shared or []}
     now = hub_summary.ms(answer["at"])
     assert now is not None

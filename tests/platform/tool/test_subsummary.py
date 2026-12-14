@@ -32,6 +32,7 @@ from .summary_stubs import (
     PRIMARY,
     SKIPPED,
     _settle,
+    added,
     assert_hub_order,
     beside,
     hold,
@@ -436,9 +437,9 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     seed(hub, account)
     since = "2026-12-14T08:00:00.000Z"
     records = {
-        "login_needed": add(hub, account.id, sealed(hub, account, body(name="L"))),
-        "check_needed": add(hub, account.id, sealed(hub, account, body(name="C"))),
-        "renewing": add(hub, account.id, sealed(hub, account, body(name="R"))),
+        "login_needed": add(hub, account.id, sealed(hub, account, body(name="L"), record_id=added(1))),
+        "check_needed": add(hub, account.id, sealed(hub, account, body(name="C"), record_id=added(2))),
+        "renewing": add(hub, account.id, sealed(hub, account, body(name="R"), record_id=added(3))),
     }
     needs = state_of(hub).needs
     needs[records["login_needed"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
@@ -501,9 +502,9 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
     seed(hub, account)
     since = "2026-12-14T08:00:00.000Z"
     records = {
-        "L": add(hub, account.id, sealed(hub, account, body(name="L"))),
-        "C": add(hub, account.id, sealed(hub, account, body(name="C"))),
-        "R": add(hub, account.id, sealed(hub, account, body(name="R"))),
+        "L": add(hub, account.id, sealed(hub, account, body(name="L"), record_id=added(1))),
+        "C": add(hub, account.id, sealed(hub, account, body(name="C"), record_id=added(2))),
+        "R": add(hub, account.id, sealed(hub, account, body(name="R"), record_id=added(3))),
     }
     needs = state_of(hub).needs
     needs[records["L"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
@@ -589,9 +590,13 @@ def test_a_held_record_the_hub_would_not_hold_follows_the_list_rule_as_well(
     for `logged_in`."""
     seed(hub, account)
     records = {
-        "relogin": add(hub, account.id, sealed(hub, account, body(token=None, name="A", relogin="renewal_refused"))),
-        "not_logged_in": add(hub, account.id, sealed(hub, account, body(token=None, name="O"))),
-        "logged_in": add(hub, account.id, sealed(hub, account, body(name="G"))),
+        "relogin": add(
+            hub,
+            account.id,
+            sealed(hub, account, body(token=None, name="A", relogin="renewal_refused"), record_id=added(1)),
+        ),
+        "not_logged_in": add(hub, account.id, sealed(hub, account, body(token=None, name="O"), record_id=added(2))),
+        "logged_in": add(hub, account.id, sealed(hub, account, body(name="G"), record_id=added(3))),
     }
     answer = json.loads(json.dumps(ANSWER))
     for key in records.values():

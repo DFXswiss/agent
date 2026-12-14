@@ -585,7 +585,8 @@ describe('situation view', () => {
           version: 1,
           epoch: index === 0 ? 2 : 1,
           created_at: since(48),
-          updated_at: since(48),
+          // `NAMED` changed last: the hub's order (`owner_records`, newest change first)
+          updated_at: since(48 + index),
           reading: null,
           need: { cause: 'token_expired', blocker: index === 0 ? 'manual' : 'human_check', since: since(index + 1) },
         })),
@@ -608,7 +609,8 @@ describe('situation view', () => {
       // ("DFX Workspace", two counted, no headline) and the line of the preview as the hub gives them (`variant`)
       const general = variant(T0, [hubRow(NAMED), hubRow(UNNAMED)]);
       const found = named ? asked(T0, [NAMED], general) : hubAnswer(T0, general);
-      assertListPair(list, found);
+      // two instants: `UNNAMED`'s need was stored between the summary's read and the list's
+      assertListPair(list, found, { instants: 2 });
       // the summary answers once the test lets it (`release`), so the list is seen first without it
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));

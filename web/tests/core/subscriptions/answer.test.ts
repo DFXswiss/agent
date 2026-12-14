@@ -9,9 +9,11 @@ import {
   figure,
   headline,
   hubLines,
+  hubOrders,
   hubSections,
   part,
   preview,
+  ranked,
   section,
   unchecked,
   variant,
@@ -40,8 +42,10 @@ describe('assertListPair', () => {
       list,
       summary([account(ONE, { measured_at: reading.fetched_at, ...refused }), account(TWO)], [ONE, TWO]),
     );
-    // read at two instants: the list names a need the summary, read just before, does not name yet
-    assertListPair(list, summary([account(ONE, { measured_at: reading.fetched_at, ...refused }), account(TWO)], [ONE]));
+    // read at two instants: the list names a need the summary, read just before, does not name yet - only so
+    const later = summary([account(ONE, { measured_at: reading.fetched_at, ...refused }), account(TWO)], [ONE]);
+    assertListPair(list, later, { instants: 2 });
+    expect(() => assertListPair(list, later)).toThrow(/named exactly when its need names a blocker/);
   });
 
   it('refuses a need `provider_refused` whose blocker is not `manual`', () => {
@@ -56,10 +60,74 @@ describe('assertListPair', () => {
     );
   });
 
-  it('refuses a named record without a need that names a blocker in the list', () => {
+  it('takes a read record the provider refuses that the hub does not verify: no state, no figure (`_records`)', () => {
+    const list = { subscriptions: [listed(ONE, { reading, need: need('provider_refused', 'manual') })] };
+    assertListPair(list, summary([account(ONE, { measured_at: reading.fetched_at, verdict: 'unverifiable' })], []));
+  });
+
+  it('refuses a named record without a need that names a blocker in the list, and a verified one left out', () => {
     const list = { subscriptions: [listed(ONE, { need: need('token_refused', null) }), listed(TWO, {})] };
-    expect(() => assertListPair(list, summary([account(ONE)], [ONE]))).toThrow(/need of/);
+    expect(() => assertListPair(list, summary([account(ONE)], [ONE]))).toThrow(/named exactly when/);
     expect(() => assertListPair({ subscriptions: [] }, summary([account(ONE)], [ONE]))).toThrow(/listed/);
+    // a verified record whose need names a blocker that the summary of the same instant does not name
+    const asking = { subscriptions: [listed(ONE, { need: need('token_expired', 'manual') })] };
+    expect(() => assertListPair(asking, summary([account(ONE)], []))).toThrow(/named exactly when/);
+    // one the hub does not verify is never named, whatever its need
+    assertListPair(asking, summary([account(ONE, { verdict: 'unverifiable' })], []));
+  });
+
+  it('refuses a need `unreadable` that is not the one of an unreadable reading', () => {
+    const unreadable = { ...reading, unreadable: true };
+    const own = { cause: 'unreadable', blocker: 'manual', since: unreadable.fetched_at };
+    const row = account(ONE, { measured_at: reading.fetched_at, unreadable: true });
+    assertListPair({ subscriptions: [listed(ONE, { reading: unreadable, need: own })] }, summary([row], [ONE]));
+    for (const item of [
+      listed(ONE, { reading: unreadable, need: { ...own, blocker: 'human_check' } }),
+      listed(ONE, { reading: unreadable, need: { ...own, since: AT } }),
+    ])
+      expect(() => assertListPair({ subscriptions: [item] }, summary([row], [ONE]))).toThrow(/unreadable reading/);
+    expect(() =>
+      assertListPair(
+        { subscriptions: [listed(ONE, { reading, need: own })] },
+        summary([account(ONE, { measured_at: reading.fetched_at })], [ONE]),
+      ),
+    ).toThrow(/unreadable reading/);
+  });
+
+  it("refuses a summary row whose reading is not the list's", () => {
+    const list = { subscriptions: [listed(ONE, { reading })] };
+    assertListPair(list, summary([account(ONE, { measured_at: reading.fetched_at })], []));
+    expect(() => assertListPair(list, summary([account(ONE)], []))).toThrow(/the reading of/);
+    expect(() =>
+      assertListPair(
+        { subscriptions: [listed(ONE, {})] },
+        summary([account(ONE, { measured_at: reading.fetched_at })], []),
+      ),
+    ).toThrow(/the reading of/);
+    // a record that takes a token file's reading
+    assertListPair(
+      { subscriptions: [listed(ONE, {})] },
+      summary([account(ONE, { measured_at: reading.fetched_at, by_file: true })], []),
+    );
+  });
+
+  it("refuses records out of the hub's order: newest change first, then the ID descending", () => {
+    const at = (minutes: number) => new Date(AT - minutes * 60_000).toISOString();
+    const items = [listed(ONE, { updated_at: at(1) }), listed(TWO, { updated_at: at(2) })];
+    assertListPair({ subscriptions: items }, summary([account(ONE), account(TWO)], []));
+    // the list in another order, the summary in another order
+    expect(() =>
+      assertListPair({ subscriptions: [...items].reverse() }, summary([account(ONE), account(TWO)], [])),
+    ).toThrow(/the list in the order/);
+    expect(() => assertListPair({ subscriptions: items }, summary([account(TWO), account(ONE)], []))).toThrow(
+      /the records of the summary in the order/,
+    );
+    // one time: the ID descending
+    const tie = [listed(TWO, { updated_at: at(1) }), listed(ONE, { updated_at: at(1) })];
+    assertListPair({ subscriptions: tie }, summary([account(TWO), account(ONE)], []));
+    expect(() => assertListPair({ subscriptions: tie }, summary([account(ONE), account(TWO)], []))).toThrow(
+      /the records of the summary in the order/,
+    );
   });
 });
 
@@ -154,6 +222,7 @@ describe('assertHubAnswer', () => {
       sections: [
         section('workspace', [part(ONE, 60), part(TWO, null, 'unverifiable')], {
           headline: headline(60, 1, Date.parse(read)),
+          unverifiable: 1,
           ...fields,
         }),
       ],
@@ -165,13 +234,85 @@ describe('assertHubAnswer', () => {
   });
 
   it('refuses a preview or `ahead` without the line of every category and provider of the verified rows', () => {
-    const rows = [usable(ONE, 50), account(TWO, { category: 'view', verdict: 'unverifiable' })];
+    const rows = [account(TWO, { verdict: 'unverifiable' }), usable(ONE, 50, { category: 'view' })];
     expect(check(rows, { preview: preview(AT) })).toThrow(/the lines of preview/);
-    // a category whose rows do not verify has no line
+    // a category whose rows do not verify ("DFX Workspace" here) has no line
     expect(
-      check(rows, { preview: preview(AT, hubLines(AT, [usable(ONE, 50), usable(TWO, 50, { category: 'view' })])) }),
+      check(rows, { preview: preview(AT, hubLines(AT, [usable(TWO, 50), usable(ONE, 50, { category: 'view' })])) }),
     ).toThrow(/the lines of preview/);
     expect(check(rows, { ahead: preview(AT) })).toThrow(/the lines of ahead/);
     check(rows, { ahead: preview(AT, hubLines(AT, rows)) })();
+    // both from the time of the answer
+    expect(check(rows, { preview: preview(AT + 1, hubLines(AT, rows)) })).toThrow(/preview from the time/);
+  });
+
+  it('refuses a state or a figure of a subscription the hub does not verify, and one outside "DFX Workspace"', () => {
+    const broken = { verdict: 'unverifiable' };
+    check([account(ONE, broken)])();
+    expect(check([account(ONE, { ...broken, state: 'usable' })])).toThrow(/not verified/);
+    expect(check([account(ONE, { ...broken, measured_at: read, figure: figure(50, true, null) })])).toThrow(
+      /not verified/,
+    );
+    expect(check([account(ONE, { ...broken, category: 'view' })])).toThrow(/category of .* not verified/);
+    expect(check([account(ONE, { source: 'shared', category: 'view' })])).toThrow(/category of the shared/);
+  });
+
+  it('refuses orders that leave a row out, name one twice, or rank it against its figure', () => {
+    const rows = [usable(ONE, 60), usable(TWO, 20), account('0190f000-0000-7000-8000-0000000007a3')];
+    check(rows)();
+    // the hub's ranks: 20 %, 60 %, then the one without a figure; the usable ones share rank 0 of "usable again"
+    expect(hubOrders(rows)).toEqual({
+      least_free: [
+        { key: TWO, rank: 0 },
+        { key: ONE, rank: 1 },
+        { key: '0190f000-0000-7000-8000-0000000007a3', rank: 2 },
+      ],
+      usable_again: [
+        { key: ONE, rank: 0 },
+        { key: TWO, rank: 0 },
+        { key: '0190f000-0000-7000-8000-0000000007a3', rank: 1 },
+      ],
+    });
+    const orders = (least_free: unknown[]) => ({ orders: { ...hubOrders(rows), least_free } });
+    expect(check(rows, orders(ranked([TWO, ONE])))).toThrow(/the keys of the order least_free/);
+    expect(check(rows, orders(ranked([TWO, ONE, ONE, '0190f000-0000-7000-8000-0000000007a3'])))).toThrow(
+      /the keys of the order least_free/,
+    );
+    expect(check(rows, orders(ranked([ONE, TWO, '0190f000-0000-7000-8000-0000000007a3'])))).toThrow(
+      /the ranks of the order least_free/,
+    );
+    // used up with and without a known release: the known one first in "usable again"
+    const used = [
+      account(ONE, { measured_at: read, state: 'exhausted', figure: figure(0, false, null) }),
+      account(TWO, { measured_at: read, state: 'exhausted', figure: figure(0, false, AT + 60_000) }),
+    ];
+    expect(hubOrders(used).usable_again).toEqual([
+      { key: TWO, rank: 0 },
+      { key: ONE, rank: 1 },
+    ]);
+  });
+
+  it('refuses the counts of a section the rows do not give', () => {
+    const rows = [
+      usable(ONE, 60),
+      account(TWO, { measured_at: read, unreadable: true }),
+      account('0190f000-0000-7000-8000-0000000007a3', { verdict: 'unverifiable' }),
+      account('0190f000-0000-7000-8000-0000000007a4', {
+        measured_at: read,
+        state: 'exhausted',
+        release: new Date(AT + 60_000).toISOString(),
+        figure: figure(0, false, AT + 60_000),
+      }),
+    ];
+    const [workspace] = hubSections(AT, rows);
+    expect(workspace).toMatchObject({
+      unreadable: 1,
+      unverifiable: 1,
+      view_only: 0,
+      next_release: new Date(AT + 60_000).toISOString(),
+    });
+    check(rows)();
+    for (const name of ['unreadable', 'unverifiable', 'view_only', 'next_release'])
+      expect(check(rows, { sections: [{ ...workspace, [name]: 7 }] })).toThrow(new RegExp(name));
   });
 });

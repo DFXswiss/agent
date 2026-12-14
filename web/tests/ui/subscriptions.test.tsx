@@ -31,6 +31,7 @@ import {
   account as sub,
   answer,
   asked,
+  assertRecordOrder,
   assertServedPair,
   entry,
   factor,
@@ -82,7 +83,9 @@ const item = (n: number, overrides: Record<string, unknown> = {}) => ({
   version: 1,
   epoch: 1,
   created_at: iso(FRESH),
-  updated_at: iso(FRESH),
+  // the later the number, the earlier the last change: the list of `n` ascending is the hub's order (`owner_records`:
+  // newest change first, then the ID descending)
+  updated_at: iso(FRESH - n),
   reading: null,
   ...overrides,
 });
@@ -128,8 +131,20 @@ async function operator(t: CredWorld) {
   setPlatform(t.store, await appendPlatform(fresh, entries, t.platform.root));
 }
 
-/** Serves `body` as the summary. */
-const summary = (t: CredWorld, body: unknown) => t.client.on(SUMMARY, () => body);
+/** Serves `body` as the summary; where the world serves its list already, its own records stand in the hub's order
+ *  in both (`assertRecordOrder`), also in an answer built `unchecked`. */
+const summary = (t: CredWorld, body: unknown) => {
+  let list: unknown;
+  try {
+    list = t.client.routes.get(LIST)?.(undefined, LIST);
+  } catch {
+    list = undefined; // a list the test lets fail
+  }
+  // (a malformed answer of a parser test, a failed list or a list without records has no order to check)
+  if (isObject(list) && Array.isArray(list.subscriptions) && isObject(body)) assertRecordOrder(list, body);
+  return t.client.on(SUMMARY, () => body);
+};
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 /** The reads of the summary of the variant the page shows (SUB-VARIANT): the other variant is read once behind the
  *  first answer, so the switch shows it at once. */
@@ -245,7 +260,9 @@ async function fullWorld(): Promise<CredWorld> {
       }),
       item(5, { reading: measured() }),
       item(6),
-      item(7, { updated_at: 'never' }),
+      // its reading, which the hub's row of it names (`measured_at`); a time of the last change that is no time - never
+      // the hub's, for the page's robustness: left out of the check of the order (`assertRecordOrder`)
+      item(7, { updated_at: 'never', reading: measured() }),
     ],
   }));
   await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', note: 'night shifts', use: { pool: true, orgs: [t.org] } });
@@ -461,9 +478,11 @@ describe('one figure per subscription, as the hub gives it', () => {
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Dee', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Eve', use: { pool: false, orgs: [] } });
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Fay', use: { pool: false, orgs: [] } });
+    // kept as it was, no answer the hub sends (`unchecked`): "DFX Workspace" names a next release of no row of it
+    // (`totals` takes it from its counted rows), which the test shows in red; written before the check of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,
@@ -1070,9 +1089,11 @@ describe('the page', () => {
   it('"Fable": every figure, the order and the totals of the variant `fable`', async () => {
     const t = await fullWorld();
     const fableOrder = [id(2), id(1), 'operator:team-a', id(5), id(3), id(4), id(6), id(7), 'operator:team-b'];
+    // kept as it was, no answer the hub sends (`unchecked`): the order of the variant `fable` puts 24 % before 5 %, so
+    // the test sees the page follow the variant's order and not a figure; written before the check of `answer`
     summary(
       t,
-      answer(NOW, GENERAL, {
+      unchecked(NOW, GENERAL, {
         ...FABLE,
         orders: { least_free: ranked(fableOrder), usable_again: ranked(fableOrder) },
       }),
@@ -1994,7 +2015,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // counted, none usable, no headline) and the line of the preview (no figure) as the hub gives them (`variant`)
     const general = variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3)), sub(id(4))]);
     summary(t, named ? asked(NOW, [id(1), id(2), id(4)], general) : answer(NOW, general));
-    await assertServedPair(t.client);
+    // two instants: Three's need was stored between the summary's read and the list's
+    await assertServedPair(t.client, { instants: 2 });
     return t;
   }
 

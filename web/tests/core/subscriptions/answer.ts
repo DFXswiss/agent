@@ -131,33 +131,67 @@ export function hubSections(at: number, rows: readonly Json[]): Json[] {
   return CATEGORIES.flatMap((category) => {
     const members = rows.filter((row) => row.category === category);
     if (members.length === 0) return [];
-    const parts = members.map((row) => ({ key: row.key, ...partOf(row) }));
-    const figured = members.filter((_row, index) => parts[index]!.free_percent !== null);
-    const free = parts.flatMap((part) => (part.free_percent === null ? [] : [part.free_percent]));
-    const counted = members.filter((row) => row.category !== 'view' && row.verdict === 'verified');
-    const releases = counted
-      .filter((row) => row.state === 'exhausted' && row.release !== null && Date.parse(String(row.release)) > at)
-      .map((row) => String(row.release))
-      .sort();
-    return [
-      section(category, parts, {
-        headline:
-          free.length === 0
-            ? null
-            : {
-                free_percent: free.reduce((sum, value) => sum + value, 0) / free.length,
-                accounts: free.length,
-                measured_at: figured.map((row) => String(row.measured_at)).sort()[0],
-              },
-        unreadable: counted.filter((row) => row.measured_at !== null && row.unreadable === true).length,
-        counted: counted.length,
-        view_only: members.filter((row) => row.category === 'view').length,
-        unverifiable: members.filter((row) => row.verdict !== 'verified').length,
-        usable: counted.filter((row) => row.state === 'usable').length,
-        next_release: releases[0] ?? null,
-      }),
-    ];
+    const { parts, ...totals } = totalsOf(at, members);
+    return [section(category, parts, totals)];
   });
+}
+
+/** The totals the hub's `totals` gives for the rows of one category at `at` (`_part` for every part). */
+function totalsOf(at: number, members: readonly Json[]) {
+  const parts = members.map((row) => ({ key: row.key, ...partOf(row) }));
+  const figured = members.filter((_row, index) => parts[index]!.free_percent !== null);
+  const free = parts.flatMap((part) => (part.free_percent === null ? [] : [part.free_percent]));
+  const counted = members.filter((row) => row.category !== 'view' && row.verdict === 'verified');
+  const releases = counted
+    .filter((row) => row.state === 'exhausted' && row.release !== null && Date.parse(String(row.release)) > at)
+    .map((row) => String(row.release))
+    .sort();
+  return {
+    parts,
+    headline:
+      free.length === 0
+        ? null
+        : {
+            free_percent: free.reduce((sum, value) => sum + value, 0) / free.length,
+            accounts: free.length,
+            measured_at: figured.map((row) => String(row.measured_at)).sort()[0],
+          },
+    unreadable: counted.filter((row) => row.measured_at !== null && row.unreadable === true).length,
+    counted: counted.length,
+    view_only: members.filter((row) => row.category === 'view').length,
+    unverifiable: members.filter((row) => row.verdict !== 'verified').length,
+    usable: counted.filter((row) => row.state === 'usable').length,
+    next_release: releases[0] ?? null,
+  };
+}
+
+/** The orders of "Sorted by" the hub's `orders` gives for `rows` (`_ranks`): "least free" by the figure ascending, one
+ *  without a figure last; "usable again" the usable ones first, then the ones not usable by the time they are usable
+ *  again (soonest first, an unknown time after them), one without a figure last. Equal values share a rank. */
+export function hubOrders(rows: readonly Json[]): { least_free: Json[]; usable_again: Json[] } {
+  const ranks = (value: (figure: Json | null) => [number, number]) => {
+    const keyed = rows.map((row) => ({ key: row.key, value: value((row.figure as Json | null) ?? null) }));
+    const text = (found: [number, number]) => found.join(':');
+    const values = [...new Map(keyed.map((found) => [text(found.value), found.value])).values()].sort(
+      (a, b) => a[0] - b[0] || a[1] - b[1],
+    );
+    const rank = new Map(values.map((found, index) => [text(found), index]));
+    return [...keyed]
+      .sort((a, b) => rank.get(text(a.value))! - rank.get(text(b.value))!)
+      .map((found) => ({ key: found.key, rank: rank.get(text(found.value))! }));
+  };
+  return {
+    least_free: ranks((figure) => (figure === null ? [1, 0] : [0, figure.free_percent as number])),
+    usable_again: ranks((figure) =>
+      figure === null
+        ? [3, 0]
+        : figure.usable === true
+          ? [0, 0]
+          : figure.at === null
+            ? [2, 0]
+            : [1, Date.parse(String(figure.at))],
+    ),
+  };
 }
 
 /** The lines of a preview the hub's `lines_of` gives for `rows` (one per category and provider of the verified rows),
@@ -184,15 +218,12 @@ export function hubLines(at: number, rows: readonly Json[]): Json[] {
   );
 }
 
-/** A variant with the subscriptions of `subscriptions`, in their order also for both orders of "Sorted by" unless
- *  `overrides` name them; its sections and the lines of its preview as the hub gives them for these rows
- *  (`hubSections`, `hubLines`) unless `overrides` name them. */
+/** A variant with the subscriptions of `subscriptions`: its orders of "Sorted by", its sections and the lines of its
+ *  preview as the hub gives them for these rows (`hubOrders`, `hubSections`, `hubLines`) unless `overrides` name
+ *  them. */
 export const variant = (at: number, subscriptions: readonly Json[], overrides: Json = {}): Json => ({
   subscriptions,
-  orders: {
-    least_free: ranked(subscriptions.map((found) => found.key)),
-    usable_again: ranked(subscriptions.map((found) => found.key)),
-  },
+  orders: hubOrders(subscriptions),
   sections: hubSections(at, subscriptions),
   preview: preview(at, hubLines(at, subscriptions)),
   ahead: null,
@@ -246,13 +277,37 @@ function partOf(row: Json): { left: string | null; free_percent: number | null }
     : { left: null, free_percent: figure.free_percent as number };
 }
 
-/** What the hub's `sections`, `totals`, `account_free` and `lines_of` allow in one variant (`assertHubAnswer`). */
-function assertShape(variant: Json): void {
+/** What the hub's `sections`, `totals`, `account_free`, `orders`, `_records`, `shared_rows` and `lines_of` allow in
+ *  one variant (`assertHubAnswer`). */
+function assertShape(variant: Json, at: number): void {
   const rows = variant.subscriptions as Json[];
   for (const row of rows) {
     // `account_free`: no figure without a reading, unless the hub names the subscription exhausted
     if (row.measured_at === null && row.state !== 'exhausted')
       expect(row.figure ?? null, `figure of ${String(row.key)} without a reading`).toBeNull();
+    if (row.source !== 'operator' && row.verdict !== 'verified') {
+      // `_records`, `shared_rows`: no state of one the hub does not verify, so no figure, and always "DFX Workspace"
+      expect({ state: row.state, release: row.release, figure: row.figure }, `${String(row.key)} not verified`).toEqual(
+        { state: null, release: null, figure: null },
+      );
+      expect(row.category, `category of ${String(row.key)} not verified`).toBe('workspace');
+    }
+    if (row.source === 'shared') expect(row.category, `category of the shared ${String(row.key)}`).toBe('workspace');
+  }
+  // `orders`: every row once in each order, its rank the one its figure gives
+  const orders = variant.orders as Json;
+  const expected = hubOrders(rows);
+  for (const name of ['least_free', 'usable_again'] as const) {
+    const given = orders[name] as Json[];
+    expect(given.map((entry) => String(entry.key)).sort(), `the keys of the order ${name}`).toEqual(
+      rows.map((row) => String(row.key)).sort(),
+    );
+    const ranks = (entries: Json[]) => new Map(entries.map((entry) => [String(entry.key), entry.rank]));
+    expect(ranks(given), `the ranks of the order ${name}`).toEqual(ranks(expected[name] as Json[]));
+  }
+  for (const name of ['preview', 'ahead']) {
+    const found = variant[name] as Json | null | undefined;
+    if (found !== null && found !== undefined) expect(found.from, `${name} from the time of the answer`).toBe(iso(at));
   }
   const categories = CATEGORIES.filter((category) => rows.some((row) => row.category === category));
   const sections = variant.sections as Json[];
@@ -286,8 +341,11 @@ function assertShape(variant: Json): void {
     const counted = members.filter((row) => row.category !== 'view' && row.verdict === 'verified');
     expect(section.counted, `${label}: counted`).toBe(counted.length);
     expect(section.usable, `${label}: usable`).toBe(counted.filter((row) => row.state === 'usable').length);
+    const totals = totalsOf(at, members);
+    for (const name of ['unreadable', 'view_only', 'unverifiable', 'next_release'] as const)
+      expect(section[name], `${label}: ${name}`).toEqual(totals[name]);
     for (const group of (section.groups as Json[] | undefined) ?? [])
-      for (const name of ['headline', 'counted', 'usable'])
+      for (const name of ['headline', 'counted', 'usable', 'unreadable', 'view_only', 'unverifiable', 'next_release'])
         expect(group[name], `${label}: ${name} of its provider`).toEqual(section[name]);
   }
   // `lines_of`: one line for every category and provider of the verified rows, in the preview and in `ahead`
@@ -308,20 +366,33 @@ function assertShape(variant: Json): void {
 }
 
 /**
- * What the hub allows in an answer (a stub of a test that this cannot pass is no answer the hub sends): in every
- * variant the rows by source (`SOURCES`) and the token files by label (`subscription_rows`); no figure on a row
- * without a reading unless it is exhausted (`account_free`); a section for every category of the rows and none else
- * (`sections`), its parts the rows of the category in their order as `_part` gives them, its headline the mean of the
- * parts with a figure and their number (null without one), `counted` the verified rows that are not view only,
- * `usable` the counted ones whose state is usable (`totals`); a line of the preview and of `ahead` for every category
- * and provider of the verified rows (`lines_of`); every list of `held` a subsequence of the rows whose part has a
- * figure (`held_of`, `outlook`); `owner_requests` a subsequence of the rows (`owner_keys`), never a shared one, only
- * verified records, and `count` their number.
+ * What the hub allows in an answer (a stub of a test that this cannot pass is no answer the hub sends). In every
+ * variant:
+ * - the rows by source (`SOURCES`) and the token files by label (`subscription_rows`);
+ * - no figure on a row without a reading unless it is exhausted (`account_free`);
+ * - a record or shared subscription the hub does not verify without state, release and figure, in "DFX Workspace"
+ *   (`_records`, `shared_rows`), and a shared one always in "DFX Workspace";
+ * - both orders of "Sorted by" name every row once, each with the rank its figure gives (`orders`, `_ranks`);
+ * - a section for every category of the rows and none else (`sections`), its parts the rows of the category in their
+ *   order as `_part` gives them, its headline the mean of the parts with a figure and their number (null without
+ *   one), `counted` the verified rows that are not view only, `usable` the counted ones whose state is usable,
+ *   `unreadable`, `view_only`, `unverifiable` and `next_release` as `totals` counts them, the same in its group;
+ * - a line of the preview and of `ahead` for every category and provider of the verified rows (`lines_of`), both
+ *   from the time of the answer (`preview`, `compute`);
+ * - every list of `held` a subsequence of the rows whose part has a figure (`held_of`, `outlook`).
+ * And `owner_requests` a subsequence of the rows (`owner_keys`), never a shared one, only verified records, and
+ * `count` their number.
+ *
+ * Not checked here (the stubs follow them by hand): the values and milestones of a preview line and which rows
+ * `outlook` holds; the factors and uncounted windows of a row as the reading gives them (`subscription`, `factors`);
+ * the headline's `measured_at`; the category of a verified record (its sealed use); a token file's row from its entry
+ * (`file_row`); `history`. Across answers: one answer carries one `owner_requests` for both variants (`compute`); a
+ * world that serves another answer later shows a later instant, so it may name others.
  */
 export function assertHubAnswer(found: Json): void {
   for (const variant of [found.general, found.fable] as (Json | null)[]) {
     if (variant === null) continue;
-    assertShape(variant);
+    assertShape(variant, Date.parse(String(found.at)));
     const rows = variant.subscriptions as Json[];
     const sources = rows.map((row) => SOURCES.indexOf(String(row.source)));
     expect(sources).toEqual([...sources].sort((a, b) => a - b));
@@ -356,25 +427,86 @@ export function assertHubAnswer(found: Json): void {
 
 export const LIST = 'GET /v1/me/subscriptions';
 
+/** How a pair of a list and a summary came about: `instants` 2 for a summary read just before the list, when a device
+ *  stored a need between both reads (the list names it, the summary not yet). */
+export interface PairOptions {
+  readonly instants?: 1 | 2;
+}
+
+/** The time of a list item's last change, null when it is no time (a stub of the page's robustness). */
+const changed = (item: Json): number | null => {
+  const at = Date.parse(String(item.updated_at));
+  return Number.isNaN(at) ? null : at;
+};
+
+/**
+ * The hub's order of the caller's own records (`owner_records`: newest change first, then the ID descending), which
+ * `rows_for` keeps in the list and `_records`, `subscription_rows` and `owner_keys` keep in the summary: the list's
+ * items are in that order, and so are the summary's rows of source `record` that the list names. An item whose
+ * `updated_at` is no time (a stub of the page's robustness, never the hub's) is left out.
+ */
+export function assertRecordOrder(list: Json, found: Json): void {
+  const items = (list.subscriptions as Json[]).filter((item) => changed(item) !== null);
+  const hub = [...items]
+    .sort((a, b) => changed(b)! - changed(a)! || (String(b.id) < String(a.id) ? -1 : 1))
+    .map((item) => String(item.id));
+  expect(
+    items.map((item) => String(item.id)),
+    'the list in the order of `owner_records`',
+  ).toEqual(hub);
+  for (const variant of [found.general, found.fable] as (Json | null | undefined)[]) {
+    if (variant === null || variant === undefined || !Array.isArray(variant.subscriptions)) continue;
+    const records = (variant.subscriptions as Json[])
+      .filter((row) => row.source === 'record' && hub.includes(String(row.key)))
+      .map((row) => String(row.key));
+    expect(records, 'the records of the summary in the order of `owner_records`').toEqual(
+      hub.filter((key) => records.includes(key)),
+    );
+  }
+}
+
 /**
  * What the hub's rules allow for a list of `GET /v1/me/subscriptions` beside the summary `found` (a stub of a test
- * that this cannot pass is no pair the hub sends): a need `provider_refused` is the hub's own and has the blocker
- * `manual` (`need_of`); a record with a reading and that need is refused by its provider, so the summary shows it
- * `exhausted` without a release at 0 % (`usage_of` with the block); and every record `owner_requests` names is in the
- * list with a need that names a blocker (`owner_keys` over `need_of`). Two reads of different instants may differ the
- * other way only: a record whose need the list names that the summary, read before, does not name yet.
+ * that this cannot pass is no pair the hub sends):
+ * - the order of the own records in both (`assertRecordOrder`);
+ * - a need `provider_refused` is the hub's own and has the blocker `manual`, a need `unreadable` too, with an
+ *   unreadable reading and `since` its `fetched_at` (`need_of`);
+ * - a verified record with a reading and the need `provider_refused` is refused by its provider, so the summary shows
+ *   it `exhausted` without a release at 0 % (`usage_of` with the block); one the hub does not verify has no state;
+ * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one), unless it takes
+ *   a token file's reading (`by_file`, `subscription_rows`);
+ * - a verified record of the summary is in `owner_requests` exactly when its item's need names a blocker (`owner_keys`
+ *   over `need_of`; also a record the list does not name yet is named only with such a need). Two reads of two
+ *   instants (`instants` 2) may differ one way only: a record whose need the list names that the summary, read before,
+ *   does not name yet.
+ * Not checked: the list item's `state` against the summary's (`further_state`, `usage_of`), its windows against the
+ * row's factors, `duplicate` and `owner_id`.
  */
-export function assertListPair(list: Json, found: Json): void {
+export function assertListPair(list: Json, found: Json, options: PairOptions = {}): void {
+  assertRecordOrder(list, found);
   const items = list.subscriptions as Json[];
   const variants = [found.general, found.fable].filter((variant): variant is Json => variant !== null);
+  const rowOf = (variant: Json, key: unknown) =>
+    (variant.subscriptions as Json[]).find((candidate) => candidate.source === 'record' && candidate.key === key);
   for (const item of items) {
     const need = item.need as Json | null | undefined;
+    const reading = (item.reading as Json | null | undefined) ?? null;
+    for (const variant of variants) {
+      const row = rowOf(variant, item.id);
+      if (row === undefined || row.by_file === true) continue;
+      expect(row.measured_at, `the reading of ${String(item.id)}`).toBe(reading === null ? null : reading.fetched_at);
+    }
+    if (need?.cause === 'unreadable')
+      expect(
+        { blocker: need.blocker, unreadable: reading?.unreadable, since: need.since },
+        `the need of ${String(item.id)} from its unreadable reading`,
+      ).toEqual({ blocker: 'manual', unreadable: true, since: reading?.fetched_at });
     if (need?.cause !== 'provider_refused') continue;
     expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
-    if (item.reading === null || item.reading === undefined) continue;
+    if (reading === null) continue;
     for (const variant of variants) {
-      const row = (variant.subscriptions as Json[]).find((candidate) => candidate.key === item.id);
-      if (row === undefined) continue;
+      const row = rowOf(variant, item.id);
+      if (row === undefined || row.verdict !== 'verified') continue;
       expect(row, `refused ${String(item.id)}`).toMatchObject({
         state: 'exhausted',
         release: null,
@@ -382,23 +514,39 @@ export function assertListPair(list: Json, found: Json): void {
       });
     }
   }
-  const requested = (found.owner_requests as { subscriptions: string[] } | undefined)?.subscriptions ?? [];
-  const records = new Set(
-    variants.flatMap((variant) =>
-      (variant.subscriptions as Json[]).filter((row) => row.source === 'record').map((row) => String(row.key)),
-    ),
-  );
-  for (const key of requested.filter((named) => records.has(named))) {
-    const item = items.find((candidate) => candidate.id === key);
-    expect(item, `listed ${key}`).toBeDefined();
-    expect((item!.need as Json | null | undefined)?.blocker ?? null, `need of ${key}`).not.toBeNull();
-  }
+  const requested = (found.owner_requests as { subscriptions: string[] } | undefined)?.subscriptions;
+  if (requested === undefined) return;
+  for (const variant of variants)
+    for (const row of variant.subscriptions as Json[]) {
+      if (row.source !== 'record' || row.verdict !== 'verified') continue;
+      const item = items.find((candidate) => candidate.id === row.key);
+      const asks = ((item?.need as Json | null | undefined)?.blocker ?? null) !== null;
+      const named = requested.includes(String(row.key));
+      if (item === undefined || (options.instants === 2 && asks && !named)) {
+        if (named) expect(item, `listed ${String(row.key)}`).toBeDefined();
+        continue;
+      }
+      expect(named, `${String(row.key)} named exactly when its need names a blocker`).toBe(asks);
+    }
 }
 
-/** `assertListPair` of the list and the summary a world serves (its client's `routes`), read without a call. */
-export async function assertServedPair(client: {
-  readonly routes: ReadonlyMap<string, (body: never, target: string) => unknown>;
-}): Promise<void> {
+/** The list and the summary a world serves (its client's `routes`), read without a call. */
+async function served(client: Routes): Promise<[Json, Json]> {
   const read = async (route: string) => (await client.routes.get(route)!(undefined as never, route)) as Json;
-  assertListPair(await read(LIST), await read(SUMMARY));
+  return [await read(LIST), await read(SUMMARY)];
+}
+
+type Routes = { readonly routes: ReadonlyMap<string, (body: never, target: string) => unknown> };
+
+/** `assertListPair` of the list and the summary a world serves. */
+export async function assertServedPair(client: Routes, options: PairOptions = {}): Promise<void> {
+  const [list, found] = await served(client);
+  assertListPair(list, found, options);
+}
+
+/** `assertRecordOrder` of the list and the summary a world serves: for a world kept as it was (`unchecked`), whose
+ *  order is cheap to keep as the hub's. */
+export async function assertServedOrder(client: Routes): Promise<void> {
+  const [list, found] = await served(client);
+  assertRecordOrder(list, found);
 }
