@@ -9,6 +9,7 @@ while it was idle or suspended, once per base tip; nothing reached the hub.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -21,7 +22,7 @@ import pytest
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, pulls, watch
+from agent_runner.github import keeper, merge_base, pulls, watch
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.sync.http import HubTransportError
@@ -1039,23 +1040,12 @@ def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
 ) -> None:
     """Review 2 of #1142: the kept judgement of an unchanged pull request is keyed on the base branch's current tip, so
     a rule the base took since is reported and told in the next round, as `github.merge` would refuse it. The pull
-    request's own `base.sha` stays where it was, as GitHub keeps it (#1156: it does not move with the base branch, the
-    double renders the tip), so only the branch's tip can show the change."""
+    request's own `base.sha` stays where it was, as GitHub keeps it and the double now renders it (#1156: it does not
+    move with the base branch), so only the branch's tip can show the change."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
     files = guest(tmp_path)
-    pinned: dict[str, str] = {}
-    read_pull = pulls.read_pull
-
-    async def as_github(client: Any, repo: str, number: int, **options: Any) -> dict[str, Any]:
-        pull = await read_pull(client, repo, number, **options)
-        base = pull.get("base")
-        if isinstance(base, dict) and isinstance(base.get("sha"), str):
-            base["sha"] = pinned.setdefault("sha", base["sha"])  # GitHub's base.sha: fixed, not the branch's tip
-        return pull
-
-    monkeypatch.setattr(pulls, "read_pull", as_github)
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
@@ -1064,12 +1054,90 @@ def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
         assert "text" not in hub.reports[-1]  # no written rule yet
         await watch.run_once(deliverer)
         assert "text" not in hub.reports[-1]  # kept: nothing is judged again while nothing changed
+        named = repo(github).pulls[1].base_sha
         tip = advance(github, "main", {"CONTRIBUTING.md": RULES})  # the pull request itself stays as it is
         await watch.run_once(deliverer)
-        assert pinned["sha"] != tip  # the pull request still names the old base commit
+        assert repo(github).pulls[1].base_sha == named != tip  # it still names the old base commit, as on GitHub
         assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]
         [(to, _id, text, _line)] = files.prompts
         assert to == sid
         assert "comment_rules=summary_missing,title_prefix" in text
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize(
+    "unread",
+    [
+        # the base branch's tip: no batch answer (GraphQL fails), and its REST read answers 502
+        (
+            {"route": "POST /graphql", "kind": "error", "status": 502, "times": 100},
+            {"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502, "times": 100},
+        ),
+        # the rule: the repository's CONTRIBUTING.md answers 503
+        ({"route": "GET /repos/{owner}/{repo}/contents/{path}", "kind": "error", "status": 503, "times": 100},),
+    ],
+    ids=["base_tip", "rule"],
+)
+def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unread: tuple[dict[str, Any], ...],
+) -> None:
+    """Review 1 of #1156: when the base branch's tip or the rule does not read, the round does not judge the text: its
+    report item carries no `text` (the hub keeps the codes it stored) and no notice is handed for the new text."""
+    github = start_github(world=world())
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]  # judged and told once
+        assert len(files.prompts) == 1
+        repo(github).pulls[1].body = "EN:\nAn edit on GitHub."  # a new text: judged and told again once it reads
+        github.faults(*unread)
+        assert await watch.run_once(deliverer) == 1
+        report = hub.reports[-1]
+        assert report["state"] == "clean"  # the merge state is read and reported as always
+        assert "text" not in report  # not judged: the hub keeps the codes it stored
+        assert len(files.prompts) == 1  # and no notice for the text it could not judge
+        failed = {
+            "GET /repos/{owner}/{repo}/git/ref/{ref}": "/git/ref/heads/main",
+            "GET /repos/{owner}/{repo}/contents/{path}": "/contents/",
+        }
+        route = unread[-1]["route"]
+        assert any(failed[route] in path for path in github.paths())
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_pull_request_read_without_its_base_or_its_text_is_not_judged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Step 9 judges only a read that names its base branch and carries its title and text (a batch answer without
+    them): otherwise nothing is read, kept or reported."""
+    context = SimpleNamespace()
+    deliverer = SimpleNamespace(env=SimpleNamespace(context=context))
+    link = watch.Link(WG, 1, "t" * 43, TASK, "session", REPO, 1, None, b"", b"")
+    tips: list[str] = []
+
+    async def tip(_client: Any, _repo: str, branch: str) -> str:
+        tips.append(branch)
+        return "a" * 40
+
+    monkeypatch.setattr(merge_base, "_tip", tip)
+
+    async def judged(pull: dict[str, Any]) -> list[str] | None:
+        found = watch.Found(watch.CLEAN)
+        await watch._text_round(deliverer, None, None, link, pull=pull, found=found)  # type: ignore[arg-type]
+        return found.text_codes
+
+    assert asyncio.run(judged({"title": "T", "body": None, "base": {}})) is None
+    assert tips == []  # no base branch: no read at all
+    assert asyncio.run(judged({"base": {"ref": "main"}, "head": {"sha": "b" * 40}})) is None
+    assert tips == ["main"]  # the tip is read, but a read without title and text is not judged
+    assert watch.memory(context).texts == {}

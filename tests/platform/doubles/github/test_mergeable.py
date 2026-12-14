@@ -125,8 +125,10 @@ def test_the_fault_keeps_reads_unknown_for_n_reads(start_github: Callable[..., A
 def test_the_stale_fault_answers_the_base_computed_last_for_n_reads(start_github: Callable[..., Any]) -> None:
     """c92f3ca0: GitHub answers the mergeability of the base it computed last while it computes for a base that moved;
     `base.sha` is not that base and stays as without the fault; the reads after the fault start the computation for
-    the current tip as without it."""
+    the current tip as without it. `base.sha` is the base GitHub recorded when the pull request was opened (its head
+    did not move since), never the base branch's current tip (#1156)."""
     gh = start_github(seed())
+    opened = head(gh, "main")  # the base branch's tip when the seed opened the pull request
     gh.control("POST", "faults", {"faults": [{"route": PULL_ROUTE, "kind": "mergeable_stale"}]})
     assert mergeable(gh) == (None, "unknown")  # never computed: as without the fault
     assert gh.state()["done"] is True
@@ -137,17 +139,19 @@ def test_the_stale_fault_answers_the_base_computed_last_for_n_reads(start_github
     gh.control("POST", "faults", {"faults": [{"route": PULL_ROUTE, "kind": "mergeable_stale", "times": 2}]})
     for _ in range(2):
         pull = gh.get(f"{REPO}/pulls/1")
-        assert (pull["mergeable"], pull["mergeable_state"], pull["base"]["sha"]) == (False, "dirty", head(gh, "main"))
+        assert (pull["mergeable"], pull["mergeable_state"], pull["base"]["sha"]) == (False, "dirty", opened)
     assert mergeable(gh) == (None, "unknown")  # the computation for the current tip starts
     pull = gh.get(f"{REPO}/pulls/1")
-    assert (pull["mergeable"], pull["base"]["sha"]) == (True, head(gh, "main"))
+    assert (pull["mergeable"], pull["base"]["sha"]) == (True, opened)
+    assert opened != head(gh, "main")  # the base branch moved; the pull request's base.sha did not
     assert gh.state()["done"] is True
     # the background rounds' GraphQL query answers the same way (ADR-809): `mergeable` of the base computed last,
-    # `baseRefOid` as without the fault; the next query, without the fault, the current tip
+    # `baseRefOid` as without the fault (the recorded base); the next query, without the fault, the current tip's
+    # mergeability
     advance(gh, "main", {"src/app.py": "x = 5\n"})  # conflicting again, not computed yet
     gh.control("POST", "faults", {"faults": [{"route": "POST /graphql", "kind": "mergeable_stale"}]})
     stale = background(gh)
-    assert (stale["mergeable"], stale["baseRefOid"]) == ("MERGEABLE", head(gh, "main"))
+    assert (stale["mergeable"], stale["baseRefOid"]) == ("MERGEABLE", opened)
     assert background(gh)["mergeable"] == "UNKNOWN"
     assert background(gh)["mergeable"] == "CONFLICTING"
     wrong = {"route": "GET /repos/{owner}/{repo}/git/trees/{tree}", "kind": "mergeable_stale"}
@@ -307,3 +311,19 @@ def test_unrelated_histories_merge_against_the_empty_tree() -> None:
 def test_add_commit_refuses_a_body_that_is_no_object() -> None:
     with pytest.raises(SeedError, match="commit must be an object"):
         world_of(BASE).add_commit({"repo": "octo-org/hello", "branch": "main", "commit": []})
+
+
+def test_base_sha_is_the_base_of_the_opening_or_the_last_head_push(start_github: Callable[..., Any]) -> None:
+    """#1156: GitHub's `base.sha` (and `baseRefOid`) is the base branch's tip when the pull request was opened or its
+    head last moved, not the branch's current tip: a commit on the base alone leaves it, a push to the head records
+    the base of that moment."""
+    gh = start_github(seed())
+    opened = head(gh, "main")
+    moved = advance(gh, "main", {"docs/b.md": "b\n"})
+    assert gh.get(f"{REPO}/pulls/1")["base"]["sha"] == opened != moved
+    assert background(gh)["baseRefOid"] == opened
+    advance(gh, "feature", {"docs/c.md": "c\n"})  # the head moves: the base of now is recorded
+    assert gh.get(f"{REPO}/pulls/1")["base"]["sha"] == moved
+    assert background(gh)["baseRefOid"] == moved
+    advance(gh, "main", {"docs/d.md": "d\n"})
+    assert gh.get(f"{REPO}/pulls/1")["base"]["sha"] == moved
