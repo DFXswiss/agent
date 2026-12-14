@@ -3264,6 +3264,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "key_number": [{"type": "integer", "minimum": 1, "maximum": 999999999}, {"type": "null"}],
+            "estimate_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "remaining_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
         },
         "required": [],
     },

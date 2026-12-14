@@ -772,7 +772,7 @@
     },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b)",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b), time_children and time_total (WM-16b)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
