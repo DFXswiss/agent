@@ -1,5 +1,5 @@
 """Task handling routes of the hub fake as the hub runs them (ADR-1012, 03-api.md section 4.15a); the switch is
-`features.task_handling` of `HubFake.features` (off unless a test sets it, as on `stg` and `prd`):
+`features.task_handling` of `HubFake.features` (off unless a test sets it):
 
 - `POST /v1/tasks` (`HubFake.r_task_create`, wrapped): `handling` while the switch is off, a captured task (only the
   `task.meta`, no `start`) with anything but `todo`, a task with its prompt or `start` with `todo` or an unknown value,
