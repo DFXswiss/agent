@@ -60,8 +60,9 @@ from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_sess
 Connection = psycopg.Connection[Any]
 RECENT = timedelta(hours=1)
 """An ended child stays in `remote_children` this long, so its parent's device learns its end and final state."""
-SETTING_REASONS = frozenset({"model_access_unavailable", "model_quota_exhausted"})
-"""The failure reasons of a child no model access serves (`agent_hub.models.access.UNAVAILABLE`, `QUOTA`): for a child
+SETTING_REASONS = frozenset({"model_access_unavailable", "model_quota_exhausted", "combination_unavailable"})
+"""The failure reasons of a child no model access serves (`agent_hub.models.access.UNAVAILABLE`, `QUOTA`, and for a
+task pinned to a combination whose access does not serve the model `combination_unavailable`, ADR-1027): for a child
 that took the model of its owner's setting for subagents `listing` names the model and the reason
 (`setting_failure`, ADR-1032 section 3)."""
 INSTRUCT = "subagent.instruct"

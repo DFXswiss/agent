@@ -4329,7 +4329,8 @@ It is a required model
 like the request's and the task's (only access kinds whose catalog allows it, never another model), a child on it
 takes no binding of its parent and is bound by its own first order to the family of that model, and `child_model`
 then also carries `source: "subagent_setting"` (absent for every other model): a child the hub ordered no access for
-fails at its start with the order's reason (`model_access_unavailable`, `model_quota_exhausted`), and its runner fails
+fails at its start with the order's reason (`model_access_unavailable`, `model_quota_exhausted`, or
+`combination_unavailable` on a task pinned to a combination whose access does not serve the model), and its runner fails
 the `subagent.request` with a sentence that names the model, the setting it came from, that reason and the two ways on
 (an explicit `model_id`, or another setting).
 A child the hub placed on another device fails its request with the same sentence: the hub lists it to the parent's

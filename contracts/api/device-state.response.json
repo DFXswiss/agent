@@ -1500,7 +1500,8 @@
                     "type": "string",
                     "enum": [
                       "model_access_unavailable",
-                      "model_quota_exhausted"
+                      "model_quota_exhausted",
+                      "combination_unavailable"
                     ]
                   }
                 },

@@ -84,6 +84,9 @@ and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, 
    only access kinds whose catalog allows it, never another model.
    A child whose model no access serves fails at its
    start with the existing reasons `model_access_unavailable` or `model_quota_exhausted`.
+   On a task pinned to a combination of agent program and provider family (ADR-1027) whose access does not serve the
+   setting's model, the existing reason is `combination_unavailable`; the setting is taken there as well, and the
+   failure names it in the same way.
    So that the main agent can
    act on it, `child_model` of the registration answer names where the model came from (`source:
    "subagent_setting"`, absent for every other model), and the runner fails the `subagent.request` of such a child

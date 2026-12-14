@@ -198,8 +198,10 @@ class ChildModel:
 
 SUBAGENT_SETTING = "subagent_setting"
 """`source` of `child_model`: the model of the task owner's setting for subagents (the only source the hub names)."""
-MODEL_REASONS = frozenset({"model_access_unavailable", "model_quota_exhausted"})
-"""The session failure reasons of a start without a model access the hub's order names (ADR-818 section 5)."""
+MODEL_REASONS = frozenset({"model_access_unavailable", "model_quota_exhausted", "combination_unavailable"})
+"""The session failure reasons of a start without a model access the hub's order names (ADR-818 section 5);
+`combination_unavailable`: the task is pinned to a combination of agent program and provider family whose access
+does not serve the model (ADR-1027)."""
 SETTING_FAILURE = (
     "The subagent did not start ({reason}): its model {model} comes from the personal setting for subagents of the"
     " task's owner, and no model access of the owner serves that model now. It was not started on another model."
