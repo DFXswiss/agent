@@ -3619,7 +3619,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Haben die Pull Requests Merge Conflicts?
   Ja oder nein?
   Dann müssen alle diese Informationen innerhalb 100 Millisekunden von Agent Hub kommen.
-  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“
+  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“ (interner Name gekürzt)
   (Entscheid des Auftraggebers vom 2026-12-14, über den Agenten erteilt.)
 - **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
   Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.

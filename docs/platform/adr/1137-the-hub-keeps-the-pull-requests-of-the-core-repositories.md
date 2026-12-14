@@ -19,7 +19,7 @@ Amends:
 
 ## Context
 
-### The owner's decision (2026-12-14, verbatim)
+### The owner's decision (2026-12-14, verbatim except for one elision: `[…]` stands for an internal name the name scan refuses)
 
 > Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
 > Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
