@@ -1,13 +1,16 @@
 # A checkpoint holds no workspace
 
-Owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git". A context
+Owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git".
+A context
 checkpoint carries the conversation and the reference of the session's repositories, never the workspace; git holds
-the code, and a restored session checks its branches out again (ADR-072 addendum 2026-12-12, rule E-67). Checkpoints
+the code, and a restored session checks its branches out again (ADR-072 addendum 2026-12-12, rule E-67).
+Checkpoints
 sealed before stay as they are and restore as before (E-66), so every changed schema still accepts the old form.
 
 - `guest/session-context-export.request.json`: optional `trees` (`[{dir, files, format?}]`, at most 1000 directories,
   at most 100000 paths each): the blobs of the newest commit of each repository directory, against which the guest
-  counts what git does not hold. Without it the guest answers `workspace: "omitted_too_large"` (not counted).
+  counts what git does not hold.
+  Without it the guest answers `workspace: "omitted_too_large"` (not counted).
 - `guest/session-context-export.response.json` (`context.json`): `workspace` takes `none`; optional `unsaved`
   (`{changed, deleted, outside, unread, paths}`, at most 50 paths, never content); `workspace_omitted` stays optional.
 - `common.json`: `context_reason` takes `workspace_from_git` and `workspace_unsaved`; the workspace state of

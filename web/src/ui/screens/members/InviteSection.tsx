@@ -6,6 +6,7 @@
 // person joins with it – as the member's provisional name. Open invitations (checked against the verified log) can be
 // revoked; one whose account was meanwhile admitted directly is shown as settled with one action to close it. Every
 // user invitation shows where it stands (KOR-36), windowed and read page by page (ADR-086 sections 1 and 2).
+import '../../../core/i18n/lazy/members';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { type Access, type Role } from '../../../core/org/members';
 import {
