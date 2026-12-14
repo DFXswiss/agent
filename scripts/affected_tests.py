@@ -112,9 +112,9 @@ MAX_SHARDS = 128
 the 256 jobs GitHub allows in one matrix, and about seven rounds of the organization's 20 concurrent GitHub jobs; the
 rest wait for a runner, which no job's time limit counts (ADR-552). No constant names the count of the whole suite:
 `plan` computes it from the committed table on every run (`shard_count`), so a new test file raises it by itself. A
-pinned count went stale: on 14 December the table renewed from 10 December lacked 388 test files, which put each of
-twenty-eight shards at up to 672 worker-seconds, and every shard of the manual run 49248094058 on develop ran out of its
-9 minutes; the thirty-nine that fixed it left room for about twenty more files, while develop gains dozens a day."""
+pinned count goes stale as test files are added: on 14 December the table renewed from 10 December lacked 388 test
+files, which put each of twenty-eight shards at up to 672 worker-seconds, and every shard of the manual run 49248094058
+on develop ran out of its 9 minutes."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (

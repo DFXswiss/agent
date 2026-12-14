@@ -146,8 +146,8 @@ removed it until the pin moved); its pull requests need no author report, and th
   The job `plan` computes that count from the committed table on every run, for the whole suite as for a pull request's
   selection, a file the table lacks at the shard plugin's default of 12 s, so a new test file raises the count instead
   of crowding the shards (`whole_suite_shards`).
-  A count pinned in the code went stale: on 14 December twenty-eight shards no longer held the suite, all of them ran
-  out of time, and the thirty-nine that followed left room for only about twenty more test files.
+  A count pinned in the code goes stale as test files are added: on 14 December twenty-eight shards no longer held the
+  suite, and all of them ran out of time.
   The count is capped at `MAX_SHARDS` (128, half of the 256 jobs GitHub allows in one matrix); a suite that needs more
   runs in 128 shards, and the log of `plan` says so.
   A test file that alone holds more than `SHARD_SECONDS` runs in a shard of its own, because no shard count can split
