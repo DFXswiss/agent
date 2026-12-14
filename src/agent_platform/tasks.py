@@ -8,9 +8,9 @@ line and the comment when one is given (`answer_text`, the same text the web cli
 whose main session's final message of the turn that just ended has not reached the hub yet (at most
 `ANSWER_GRACE_S`) - or its time is up, and answers once: state, reason, the last answer of a main session (never a
 subagent's), the pull request addresses the task's sessions and operations named, `timed_out`, `prompt_pending`,
-`next_after` and, as `task show`, `agent_state` and `next_action` of the task's attention record. A task whose record
-waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum
-2026-12-14) has settled at once, in any state and without that grace.
+`next_after` and, as `task show`, `agent_state` and `next_action` of the task's attention record. A task that no longer
+works and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval,
+ADR-076 addendum 2026-12-14) has settled at once, without that grace; while it still works it is waited for as before.
 
 Length (HOT-29): no command holds a whole chat. `task show` reads the newest `--limit` chat events (default
 `SHOW_DEFAULT`) from the end and names `next_before`, the `--before` of the older ones; `task wait` reads the chat page
