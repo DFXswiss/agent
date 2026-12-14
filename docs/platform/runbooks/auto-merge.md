@@ -111,14 +111,20 @@ The hub's answer tells the device what to tell the task's live session, and the 
 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head;
-- the reason that holds a head whose Review 1 and Review 2 are clean: a red check, the gate's red `agent/approval`, the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
+- the reason that holds a head whose Review 1 and Review 2 are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
 
 Each is told once per head and reason, like its audit row `pr.auto_merge`; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
+Notices that wait are handed in the order the hub told them, and a newer one never replaces one that waits.
+An outcome names the head of its attempt, also when the report that carried it already read a newer head, and it is handed also when the device did not read that head (the notice then says so).
+Nothing is told while a required light workflow has no run on the head and no check failed ("Missing light checks"): the red checks or the red guard are then only the missing runs.
 
 ## Missing light checks
 
 A finished head with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
 A red check never starts it; an order whose answer was lost is not repeated for the same head (post the Review 1 comment again, or start the gate by hand).
+The gate counts only a Review 1 comment with the compact `"defects":0` in its text (its job condition, `agent_runner.github.label_ci.review1_head`), while the hub counts Review 1 as the guard does, also with a spaced `"defects": 0`.
+For a head whose only clean Review 1 comment is spaced, the start therefore does nothing: the head waits with `checks` or `guard`, and the task is not told, because its light checks are still missing.
+Remedy: the task's session posts the Review 1 comment of the head again in the compact form (`github.comment` with `a38_review` writes it so), or a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 
 ## Not built yet
 

@@ -47,7 +47,7 @@
   "logs.running": "running",
   "logs.row": "{started} · {outcome} · {entries} entries · task {task}",
   "auto-merge.title": "Auto-merge",
-  "auto-merge.intro": "While it is on, the platform merges the pull requests a person set to auto-merge (for a task or for one pull request) once every condition holds, with the merge account below. It never merges into staging or main, and a change of a protected path stays with a person. Off stops every auto-merge of the workgroup at once.",
+  "auto-merge.intro": "While it is on, the hub merges every finished pull request of this workgroup into develop by default, with the merge account below; a person may set one pull request's auto-merge off. It never merges into staging or main, and a change of a protected path stays with a person. Off is the emergency stop: it stops every auto-merge of the workgroup at once.",
   "auto-merge.on": "Auto-merge is on since {since}.",
   "auto-merge.off": "Auto-merge is off: nothing of this workgroup is merged automatically.",
   "auto-merge.no-account": "No merge account is chosen: nothing is merged until an admin chooses one.",

@@ -24,16 +24,18 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   class is only carried into the audit rows (`classed` records that the row was decided for such a link).
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the device reports the
   facts of the owner's rule besides those of ADR-695 section 10: `review1`, `guard_source`, `migration_files`,
-  `wording`, `merge_methods` and `light_missing` (`conditions`). The hub orders the merge with the method `conditions.method_of`
-  chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of the light checks of a
-  head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key and the CI gate's
-  workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
+  `wording`, `merge_methods` and `light_missing` (`conditions`). The hub orders the merge with the method
+  `conditions.method_of` chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of
+  the light checks of a head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key
+  and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
   the hub took the merge, `refused` and `stopped` with the refusal's code, and `waiting` with the reason when a head
   whose reviews are clean (`review1` clean, `review2` clean or waived) cannot be merged for a reason a person or the
   session must act on (`TOLD`, a red check only as `checks` with `failure`), once per head and reason as its audit
-  event. The device hands the notice to the link's live session; the hub never sees its text. A closed task is told
-  nothing.
+  event - never while a required light workflow has no run on the head and no check failed (`light_missing`: the hub
+  has the light checks started or waits for them). An outcome names the head of its attempt, a waiting reason the head
+  of the report's facts. The device hands the notice to the link's live session; the hub never sees its text. A closed
+  task is told nothing.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken. The device merges right after the report that ordered it, and `POST /v1/device/pr-outcomes`, the
   closing of the task (ADR-387), a person's setting of the link (below), a session's `off`, a change of the task's mode
@@ -633,19 +635,25 @@ def finished_reviews(facts: Facts | None) -> bool:
 
 
 def _told(reason: str | None, facts: Facts | None) -> bool:
-    """A waiting reason of a finished head the task is told of (`TOLD`)."""
+    """A waiting reason of a finished head the task is told of (`TOLD`); none while a required light workflow has no
+    run on the head and no check failed: the hub has the light checks started (`dispatch_wanted`) or waits for them,
+    and the gate's verdict or the checks are red only for the missing runs, which nobody has to act on."""
     if reason not in TOLD or not finished_reviews(facts):
         return False
     found = cast(Facts, facts)
+    if found.light_missing is True and found.checks != "failure":
+        return False
     if reason == "checks":
         return found.checks == "failure"
     return reason != "guard" or found.guard == "failure"
 
 
-def _tell(decision: Decision, facts: Facts | None) -> dict[str, Any] | None:
+def _tell(decision: Decision, facts: Facts | None, attempted: str | None) -> dict[str, Any] | None:
     """What the device tells the task after this decision (module docstring, "Told"): the first event of `TELL_ORDER`
-    the decision has - a waiting event only for a reason `_told` names -, with the head key it concerns (an event is
-    only ever decided on a head, so the state holds its key); None without one."""
+    the decision has - a waiting event only for a reason `_told` names -, with the head key it concerns: an outcome
+    (`merged`, `refused`, `stopped`) the head of its attempt (`attempted`, the state's head before the report's facts
+    moved it to a newer head), a waiting event the head of the report's facts (the state holds its key); None without
+    one."""
     found = {
         name: (reason, code)
         for name, _attempt, reason, code in decision.events
@@ -655,7 +663,8 @@ def _tell(decision: Decision, facts: Facts | None) -> dict[str, Any] | None:
     if name is None:
         return None
     reason, code = found[name]
-    return {"event": name, "reason": reason, "code": code, "head_key": cast(State, decision.state).head_key}
+    head = cast(State, decision.state).head_key if name == WAITING_EVENT else attempted
+    return {"event": name, "reason": reason, "code": code, "head_key": head}
 
 
 def _write(connection: Connection, key: Key, before: State | None, after: State | None, now: datetime) -> None:
@@ -720,6 +729,7 @@ def decide(
     link = links(connection, [key])[key]
     decision = Decision(before, [])
     ended = report.attempt is not None and _outcome(decision, report.attempt)
+    attempted = None if decision.state is None else decision.state.head_key  # the head of a reported outcome
     link = replace(link, state=decision.state)
     if not ended and link.candidate:
         current = decision.state
@@ -737,7 +747,7 @@ def decide(
         "dispatch": None
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "workflow": DISPATCH_WORKFLOW},
-        "tell": _tell(decision, report.facts) if link.task_open else None,  # a closed task is told nothing
+        "tell": _tell(decision, report.facts, attempted) if link.task_open else None,  # a closed task is told nothing
     }
     return answer, [event[0] for event in decision.events]
 

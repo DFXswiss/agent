@@ -1728,13 +1728,20 @@ def test_the_light_checks_are_started_for_a_new_head_and_never_for_a_red_one(che
     red = facts(checks="failure", light_missing=True)
     [found] = full(checkpoints, merge_item(red))
     assert found["dispatch"] is None
-    # the gate's verdict red because a required check is missing: started all the same
+    # a red check is told although a light workflow has no run: the session has to act on it
+    assert found["tell"] == {"event": "waiting", "reason": "checks", "code": None, "head_key": HEAD}
+    # the gate's verdict red because a required check is missing: started all the same, and nobody is told that the
+    # head cannot be merged - the hub has the light checks started
     gated = facts(head_key=NEW_HEAD, guard="failure", guard_source="approval", checks="none", light_missing=True)
     [found] = full(checkpoints, merge_item(gated))
-    assert (found["reason"], found["dispatch"]) == (
+    assert (found["reason"], found["dispatch"], found["tell"]) == (
         "guard",
         {"head_key": NEW_HEAD, "workflow": "ci-after-review-1.yml"},
+        None,
     )
+    # the same head while its light checks are still missing: no second start, and still no notice
+    [found] = full(checkpoints, merge_item(gated))
+    assert (found["dispatch"], found["tell"]) == (None, None)
     # before Review 1 of the head: nothing starts (ADR-902)
     early = facts(head_key=THIRD_HEAD, review1="missing", checks="none", light_missing=True)
     [found] = full(checkpoints, merge_item(early))
@@ -1754,6 +1761,17 @@ def test_refusals_are_told_and_a_stop_is_told(checkpoints: Checkpoints) -> None:
     assert tells[:2] == [{"event": "refused", "reason": "refused", "code": "rights_denied", "head_key": HEAD}] * 2
     assert tells[2] == {"event": "stopped", "reason": "stopped", "code": "rights_denied", "head_key": HEAD}
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("stopped", "stopped")
+
+
+def test_a_refusal_names_the_refused_head_when_the_report_reads_a_newer_one(checkpoints: Checkpoints) -> None:
+    """The report that carries the refusal of an attempt may already read a newer head: the notice names the head of
+    the refused attempt, never the newer one (which the hub decides on afresh)."""
+    by_default(checkpoints)
+    attempt = ordered(checkpoints, FACTS)
+    newer = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS)
+    [found] = full(checkpoints, merge_item(newer, outcome(attempt, "refused", "merge_outdated")))
+    assert found["tell"] == {"event": "refused", "reason": "refused", "code": "merge_outdated", "head_key": HEAD}
+    assert found["attempt"]["head_key"] == NEW_HEAD  # the newer head is ordered on its own facts
 
 
 def test_an_attempt_ordered_by_an_older_hub_is_carried_out_as_a_merge_commit(checkpoints: Checkpoints) -> None:

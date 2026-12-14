@@ -27,7 +27,7 @@ from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, approval_policy, automerge, merge, migration_numbers, ops
+from agent_runner.github import app, approval_gate, approval_policy, automerge, merge, migration_numbers, ops
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -674,7 +674,7 @@ def test_a_verdict_github_does_not_answer_is_a_failure(guard_removed: None) -> N
 def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None:
     shipped = approval_policy.load()
     assert shipped.a38_for("DFXswiss/agent") == (True, True)
-    assert shipped.a38_for(REPO)[1] is False  # another adopter keeps the guard's status (`guard_state` above)
+    assert shipped.a38_for(REPO)[1] is False  # another adopter keeps the guard's status (`guard_of` above)
     assert shipped.check_app_id == APPROVAL_APP
 
 
@@ -3168,7 +3168,7 @@ def test_the_guard_reader_reports_review_1(monkeypatch: pytest.MonkeyPatch) -> N
 @pytest.mark.parametrize(
     ("removed", "answer", "expected"),
     [
-        (False, {automerge.approval_policy.GUARD_CHECK.replace("{base}", "develop"): "success"}, ("success", "status")),
+        (False, {approval_policy.GUARD_CHECK.replace("{base}", "develop"): "success"}, ("success", "status")),
         (False, {}, ("missing", "status")),
         (False, GitHubError("server_error", status=500), ("failure", "status")),
         (True, "missing", ("missing", "approval")),
@@ -3190,7 +3190,7 @@ def test_the_guard_and_where_it_comes_from(
         return answer
 
     monkeypatch.setattr(automerge, "approval_state", found)
-    monkeypatch.setattr(automerge.approval_gate, "trusted_states", found)
+    monkeypatch.setattr(approval_gate, "trusted_states", found)
     client: Any = FakeClient()
     assert asyncio.run(automerge.guard_of(client, REPO, HEAD, "develop")) == expected
 
@@ -3295,6 +3295,29 @@ def test_the_notice_names_the_pull_request_the_head_and_why(tell: dict[str, Any]
     assert text is not None
     assert words in text
     assert HEAD in text
+
+
+@pytest.mark.parametrize(
+    ("source", "words"),
+    [
+        ("status", "the guard's commit status A38 / report on the head is red"),
+        ("approval", "the approval gate's check run agent/approval is red"),
+        (None, "the guard's verdict on the head is red"),  # facts that named no source
+        ("workflow", "the guard's verdict on the head is red"),
+    ],
+)
+def test_a_red_guard_is_named_by_its_source(source: Any, words: str) -> None:
+    tell = {"event": "waiting", "reason": "guard", "code": None, "head_key": HEAD_KEY}
+    text = automerge.tell_text(tell, REPO, 5, HEAD, source)
+    assert text is not None
+    assert f"merge it: {words}." in text
+
+
+def test_an_outcome_of_a_head_the_device_did_not_read_is_told_without_it() -> None:
+    tell = {"event": "merged", "reason": None, "code": None, "head_key": HEAD_KEY}
+    text = automerge.tell_text(tell, REPO, 5, None)
+    assert text is not None
+    assert f"The hub merged pull request {REPO}#5 at head {automerge.UNKNOWN_HEAD}:" in text
 
 
 @pytest.mark.parametrize(

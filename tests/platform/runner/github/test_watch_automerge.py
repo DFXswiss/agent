@@ -729,13 +729,29 @@ def test_the_answers_acknowledge_only_what_was_reported_and_order_only_candidate
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
+def test_the_watch_remembers_the_newest_heads_of_an_assigned_link_only() -> None:
+    """`_remember`: a head read again becomes the newest, at most `SEEN_HEADS` heads of a link are kept, and a link
+    that is assigned no more is forgotten."""
+    kept = watch.Memory()
+    key, gone = ("wg", 1, "t" * 43), ("wg", 1, "g" * 43)
+    kept.seen[gone] = {"k": ("h", None)}
+    for index in range(watch.SEEN_HEADS + 1):
+        kept.heads = {key: (f"k{index}", f"h{index}", "status")}
+        watch._remember(kept, {key})
+    kept.heads = {key: ("k1", "h1", "approval")}
+    watch._remember(kept, {key})
+    assert list(kept.seen[key]) == [f"k{index}" for index in range(2, watch.SEEN_HEADS + 1)] + ["k1"]
+    assert kept.seen[key]["k1"] == ("h1", "approval")
+    assert gone not in kept.seen
+
+
 def test_the_answer_starts_the_light_checks_and_tells_the_session(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Owner decision of 2026-12-14: the answer's `dispatch` is carried out with the link's order
     (`automerge.dispatch`), and its `tell` is handed to the link's session as a notice of the platform when it names the
-    head this round read (`_told`, `_hand`); a session that cannot take it gets it again after the next report with the
-    same prompt ID, a `tell` of another head is no notice, and a link no longer assigned drops it."""
+    head a round read (`_told`, `_hand`); a session that cannot take it gets it again after the next report with the
+    same prompt ID, and a link no longer assigned drops it with the heads read of it."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
@@ -781,22 +797,82 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(
         assert [entry[:2] for entry in handed] == [(session, prompt)] * 2
         await watch.answered(deliverer.env, [link], items, answer(), deliverer)
         assert len(handed) == 2
-        # a `tell` of another head is no notice
-        await watch.answered(deliverer.env, [link], items, answer(tell={**tell, "head_key": "A" * 43}), deliverer)
-        assert len(handed) == 2
-        # a link no longer assigned drops a notice its session did not take
+        # a link no longer assigned drops a notice its session did not take, and the heads read of it
         takes[0] = False
         await watch.answered(deliverer.env, [link], items, answer(tell=tell), deliverer)
-        assert len(handed) == 3
+        told = len(handed)
         await watch.answered(deliverer.env, [], items, [], deliverer)
+        assert watch.memory(deliverer.env.context).seen == {}
         await watch.answered(deliverer.env, [link], items, [], deliverer)
-        assert len(handed) == 3
+        assert len(handed) == told
         # without the round's deliverer nothing is told (an older caller), the start is still carried out
         await watch.answered(deliverer.env, [link], items, answer(dispatch=start, tell=tell))
-        assert (len(started), len(handed)) == (2, 3)
+        assert (len(started), len(handed)) == (2, told)
         # a link whose order is out of form starts nothing
         broken = replace(link, auto_merge={"identity_id": IDENTITY})
         await watch.answered(deliverer.env, [broken], items, answer(dispatch=start))
         assert len(started) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
+
+
+def test_the_notices_name_the_head_a_round_read_and_wait_in_order(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_told`: a waiting reason of a head no round read is no notice, an outcome of such a head is told without it
+    (`automerge.UNKNOWN_HEAD`); a round whose facts did not read still names the head an earlier round read under the
+    tell's head key (`Memory.seen`); the notices a session does not take wait in the order the hub told them, the
+    oldest handed first, and a newer one never replaces one that waits."""
+    github = start_github(world=world())
+    hub = MergeHub()
+    with_hub(monkeypatch, hub)
+    World().install(monkeypatch)
+    handed: list[tuple[str, str, str]] = []
+    takes = [True]
+
+    async def hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: Any) -> bool:
+        handed.append((session_id, prompt_id, text))
+        return takes[0]
+
+    monkeypatch.setattr(watch, "_hand", hand)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        tag = await candidate(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1  # the facts of the head: the round knows its head
+        facts = merged_part(hub)["facts"]
+        [link] = (await watch.assignment(deliverer) or ([], [], []))[0]
+        items = [{"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"facts": facts, "attempt": None}}]
+        names = {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "found": True}
+
+        async def told(tell: Any = None) -> None:
+            orders = {} if tell is None else {"tell": tell}
+            decided = {"state": "waiting", "reason": None, "attempt": None, **orders}
+            await watch.answered(deliverer.env, [link], items, [{**names, "auto_merge": decided}], deliverer)
+
+        other = "A" * 43
+        await told({"event": "waiting", "reason": "checks", "code": None, "head_key": other})
+        assert handed == []
+        await told({"event": "merged", "reason": None, "code": None, "head_key": other})
+        assert automerge.UNKNOWN_HEAD in handed[-1][2]
+        watch.memory(deliverer.env.context).heads.clear()  # a round whose facts did not read
+        refused = {"event": "refused", "reason": "refused", "code": "merge_outdated", "head_key": facts["head_key"]}
+        await told(refused)
+        assert f"merge of pull request {REPO}#1 at head {HEAD}" in handed[-1][2]
+        takes[0] = False
+        stopped = {**refused, "event": "stopped", "reason": "stopped"}
+        await told({**refused, "code": "rights_denied"})
+        await told(stopped)
+        await told(stopped)  # the same notice waits already
+        assert [entry[1] for entry in handed[-3:]] == [handed[-1][1]] * 3  # only the oldest is handed, again
+        assert "(rights_denied)" in handed[-1][2]
+        takes[0] = True
+        before = len(handed)
+        await told()
+        texts = [text for _session, _prompt, text in handed[before:]]
+        assert len(texts) == 2
+        assert "(rights_denied)" in texts[0]
+        assert "three refused merges" in texts[1]
+        assert watch.memory(deliverer.env.context).tells == {}
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)

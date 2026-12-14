@@ -207,8 +207,8 @@ The review does not change files.
   The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head has no run of its light checks it has the CI gate of ADR-902 started once for that head.
   It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged.
   A finished pull request that a person has to merge by hand is a bug of the hub.
-  The class of a pull request (`.github/auto-merge.json`, Markdown-only or tests-only) is only recorded in the audit now.
-  A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request.
+  The class of a pull request (`.github/auto-merge.json`, Markdown-only or tests-only) no longer decides whether the hub merges it: the hub records the class of each head in the audit, and after it merged a head in a class the merge account posts one comment that names the class and the head.
+  A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that neither the audit nor that comment calls such a change tests-only.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never merges and never switches auto-merge on, and it may switch it off.
 - **A test or a review you started yourself runs to the end.**
