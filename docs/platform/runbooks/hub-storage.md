@@ -255,6 +255,8 @@ the export as `row_history` rows and are restored with it.
 The owner's decision of 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, [ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)) deletes what nothing reads and nothing needs.
 Hub migration `20261214104832_drop_unneeded_archives` drops `context_chunk_removed`, `attachment_chunk_removed`, `outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed` and `request_nonce_removed` with their triggers and trigger functions.
 `context_object_removed` and `attachment_object_removed` stay.
+The migration deletes three classes beyond the reasons given for it: the chunks of every removed checkpoint, including the last checkpoint of a session, the archived `dfx_key_state` receipts and the raw samples that reach no rollup (ADR-111 addendum 2026-12-14).
+Whether these three classes go is open: the owner asked on 2026-12-14 to examine first why they are deleted and whether that is sensible („erst tiefer untersuchen, warum werden die gelöscht und ist das sinnvoll?“); until the owner decides, the migration does not go to production.
 
 - No step beyond the release: the hub stops only for the normal migration of the release (`agent-hub migrate`), and the migration takes the lock of each of the six live tables only for its catalog change.
 - No `VACUUM FULL` and no `storage-reclaim` is needed for these tables: `DROP TABLE` gives their files back to the file system at the commit.

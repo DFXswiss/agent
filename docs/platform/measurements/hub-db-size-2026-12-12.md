@@ -12,6 +12,8 @@ Pull request #1133 dropped the six archives `context_chunk_removed`, `attachment
 It did so on the owner's decision of 2026-12-14, verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
 The record is the [ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted), which amends [E-66](../KONZEPT.md#e-66).
 #1129 is closed.
+The drop deletes three classes beyond the reasons given for it: the chunks of every removed checkpoint, including the last checkpoint of a session, the archived `dfx_key_state` receipts and the raw samples that reach no rollup.
+Whether these three classes go is open: the owner asked on 2026-12-14 to examine first why they are deleted and whether that is sensible („erst tiefer untersuchen, warum werden die gelöscht und ist das sinnvoll?“); until the owner decides, the migration does not go to production.
 Where sections 2, 3, 4, 4a and 6 describe these archives as existing or decisions a, b, c and k as open, they give the state before #1133; the measurements stay as they were taken.
 
 ## 1. Measured
@@ -302,8 +304,10 @@ Every figure in this section is an estimate until `--measure` confirms it.
 
 **Note of 2026-12-14:** this section is the estimate before #1133.
 On the owner's decision of 2026-12-14 (verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“) #1133 dropped the six archives whole, and #1129 is closed.
-So the archives of a, b and c leave no rest and need no reclaim (`DROP TABLE` gives their files back), and they add nothing to the growth any more; only the small `context_object_removed` and `attachment_object_removed` stay.
+Once the migration runs on production, the archives of a, b and c leave no rest and need no reclaim (`DROP TABLE` gives their files back), and they add nothing to the growth any more; only the small `context_object_removed` and `attachment_object_removed` stay.
 The figures measured on 2026-12-14 and the expected size after the drop are in the [ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted).
+The drop deletes three classes beyond the reasons given for it: the chunks of every removed checkpoint, including the last checkpoint of a session, the archived `dfx_key_state` receipts and the raw samples that reach no rollup.
+Whether these three classes go is open: the owner asked on 2026-12-14 to examine first why they are deleted and whether that is sensible („erst tiefer untersuchen, warum werden die gelöscht und ist das sinnvoll?“); until the owner decides, the migration does not go to production.
 
 Measured are only the table sizes of section 1 and the audit counts of section 1.1; every share, slack and rate below is an estimate.
 

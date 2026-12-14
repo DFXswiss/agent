@@ -507,8 +507,9 @@ CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive
 """Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
 the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
 it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row, `deleted`
-deleted by the owner's decision of 2026-12-14: what the retention removes is read and needed by nothing (KONZEPT
-E-66, amendment of 2026-12-14)."""
+deleted by the owner's decision of 2026-12-14 (KONZEPT E-66, amendment of 2026-12-14): what the retention removes
+is read by nothing; for `context_chunk`, `outbox_receipt` and `metric_sample` the reason names what else goes, and
+whether it goes is open (ADR-111 addendum 2026-12-14)."""
 
 _OWNER_DECISION = "deleted by the owner's decision of 2026-12-14 (KONZEPT E-66 amendment, ADR-111 addendum 2026-12-14)"
 

@@ -2,9 +2,10 @@
 
 - `storage.context_retention` (hourly): removes the checkpoints of tasks closed more than
   `AGENT_HUB_CONTEXT_CLOSED_DAYS` ago (`agent_hub.storage.contexts`): a removed object moves to
-  `hub.context_object_removed` (rule E-66), its chunks are deleted without a copy (owner's decision of 2026-12-14,
-  migration `20261214104832_drop_unneeded_archives`), at most `RETENTION_BATCH` objects per pass, one object per
-  transaction. A pass logs what it removed (`storage.context_retention objects=… bytes=…`).
+  `hub.context_object_removed` (rule E-66), its chunks are deleted without a copy (migration
+  `20261214104832_drop_unneeded_archives`; whether they go is open, ADR-111 addendum 2026-12-14), at most
+  `RETENTION_BATCH` objects per pass, one object per transaction. A pass logs what it
+  removed (`storage.context_retention objects=… bytes=…`).
 - `storage.textfile` (every minute): writes `agent_hub.prom` with the database size per active task and the data
   volume's size and free bytes for the host's node_exporter (`agent_hub.storage.textfile`), only while
   `AGENT_HUB_TEXTFILE_DIR` is set.
