@@ -454,6 +454,7 @@ lose model access.
    Then install the service again with the kept settings only
    (§3 step 3; the plist is rewritten and the daemon is bootstrapped again).
    The suspended sessions continue on the central relay with their next prompt or a conflict notice of their pull request, as step 4 of "After a power cut" in section 5 says: a new main session restored from the task's newest checkpoint where the guest reported the old one `agent_exited`.
+   A due run of the task's monitor starts one as well while the mode `monitor` is on (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
    Their guests have a boot key by precondition 5.
 3. Delete the files at the paths of step 1, as the runner account: the directory of the operator's subscription token
    files with every file in it, the operator's GitHub token file, the OpenRouter key file, the management key file,

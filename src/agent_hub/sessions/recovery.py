@@ -278,9 +278,11 @@ def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     ended (`session.retry_wait_until`, which the hub keeps as it was when the session ended,
     `agent_hub.models.outbox.LIVE_ONLY`), and no subagent or operation below it was at work (`open_below`). The task
     then waits like an idle task
-    (`agent_hub.sessions.derive.task_state`), and its next prompt or a conflict notice of the pull request watch
-    (`agent_hub.contexts.watch`) starts a new main session restored from the newest checkpoint; the session row keeps
-    `failed` and its reason. Every other failure keeps the task `failed`."""
+    (`agent_hub.sessions.derive.task_state`), and its next prompt, a conflict notice of the pull request watch
+    (`agent_hub.contexts.watch`) or a due run of its monitor (`agent_hub.monitorops.placement`, only while the mode
+    `monitor` is on, never after a person's stop and never again after a session the monitor started has failed)
+    starts a new main session restored from the newest checkpoint; the session row keeps `failed` and its reason.
+    Every other failure keeps the task `failed`."""
     failed, ended = cast(
         tuple[bool, bool | None],
         connection.execute(_BEFORE_FAILED, (RESTS, sorted(CUT_REASONS), session_id)).fetchone(),
