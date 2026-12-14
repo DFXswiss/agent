@@ -14,6 +14,10 @@
 - **Read** (`overview`, `changes`): the counts per repository and in total over the workgroups the reader reads, the
   current pull requests of one repository with their task, and the changes after a time. The hub counts; the client
   computes no figure (KONZEPT E-58).
+- **Ignore list** (`ignores`, `add_ignore`, `remove_ignore`; migration `20261214093443_repo_ignore`): the pull requests
+  a person chose to ignore, each named by its watched entry and opaque tag. The overview leaves them out of that
+  person's pull requests and counts and answers how many open ones it left out (`ignored`); `ignored=1` lists only
+  them. Removing sets `removed_at` (E-66). At most `IGNORE_MAX` active entries per person and organization.
 """
 
 from __future__ import annotations
@@ -52,6 +56,8 @@ MIN_INTERVAL_S = 5
 """One pull request is read at most once in this many seconds on events (bursts are coalesced)."""
 CHANGES_MAX = 1000
 """Changes in one answer of `since` at most (`more` when further ones exist)."""
+IGNORE_MAX = 500
+"""Active ignored pull requests of one person in one organization at most (the bound of `GET .../repo-ignores`)."""
 BRANCHES = ("develop", "staging", "main")
 COUNTS = ("open", "draft", "conflict", "red", "ready", "superseded")
 """The figures per repository and in total; each counts only the `counted` pull requests (the owner's rule)."""
@@ -555,6 +561,38 @@ def _pulls(connection: Connection, watch_id: UUID, wg_id: UUID, release: bool) -
     return found
 
 
+IGNORED_OPEN = (
+    "SELECT p.watch_id, p.tag, p.class, p.counted FROM hub.repo_ignore i JOIN hub.repo_item p"
+    " ON p.watch_id = i.watch_id AND p.tag = i.tag AND p.superseded_at IS NULL AND p.state = 'open'"
+    " WHERE i.user_id = %s AND i.removed_at IS NULL AND i.watch_id = ANY(%s::uuid[])"
+)
+"""The open pull requests `user` ignores: the person's active rows (index `repo_ignore_user`) joined with the current
+version of each (`repo_item_current`), so the read stays one indexed step whatever the repository holds."""
+
+
+def _ignored_open(connection: Connection, user: UUID, watch_ids: list[UUID]) -> dict[UUID, list[tuple[str, str, bool]]]:
+    """Per entry the `(tag, class, counted)` of the open pull requests `user` ignores."""
+    found: dict[UUID, list[tuple[str, str, bool]]] = {watch: [] for watch in watch_ids}
+    if not watch_ids:
+        return found
+    rows = connection.execute(IGNORED_OPEN, (user, [str(watch) for watch in watch_ids])).fetchall()
+    for watch, pull_tag, pull_class, counted in rows:
+        found[cast(UUID, watch)].append((str(pull_tag), str(pull_class), bool(counted)))
+    return found
+
+
+def _leave_out(repo: dict[str, Any], ignored: list[tuple[str, str, bool]]) -> None:
+    """Take the ignored pull requests out of a repository's counts (each count is the hub's figure of the counted
+    ones) and name how many open ones the reader ignores."""
+    figures = repo["counts"]
+    for _tag, pull_class, counted in ignored:
+        if counted:
+            figures["open"] -= 1
+            if pull_class in CLASS_COUNT:
+                figures[CLASS_COUNT[pull_class]] -= 1
+    repo["ignored"] = len(ignored)
+
+
 def overview(
     connection: Connection,
     org: UUID,
@@ -563,8 +601,12 @@ def overview(
     watch: UUID | None = None,
     pulls: bool = False,
     release: bool = False,
+    ignored: bool = False,
 ) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/repo-overview` (module docstring); `not_found` for a `watch` the reader does not read."""
+    """`GET /v1/orgs/{org}/repo-overview` (module docstring); `not_found` for a `watch` the reader does not read. The
+    pull requests `user` ignores are left out of the counts and of `pulls` (each pull request says `ignored` false),
+    `ignored` per repository names how many open ones were left out; with `ignored` `pulls` lists only those (release or
+    not, each `ignored` true)."""
     readable = readable_wgs(connection, org, user)
     rows = [
         row
@@ -579,14 +621,26 @@ def overview(
         raise HubError("not_found")
     ids = [cast(UUID, row[0]) for row in rows]
     counts, snapshots = _counts(connection, ids), _snapshots(connection, ids)
+    left_out = _ignored_open(connection, user, ids)
     repos = [_repo(row, counts[cast(UUID, row[0])], snapshots.get(cast(UUID, row[0]))) for row in rows]
+    for repo in repos:
+        _leave_out(repo, left_out[UUID(repo["id"])])
     totals = _zero()
     for repo in repos:
         for name, value in repo["counts"].items():
             totals[name] += value
     if pulls:
         for repo, row in zip(repos, rows, strict=True):
-            repo["pulls"] = _pulls(connection, cast(UUID, row[0]), cast(UUID, row[1]), release)
+            mine = {pull_tag for pull_tag, _class, _counted in left_out[cast(UUID, row[0])]}
+            if ignored:
+                found = [
+                    *_pulls(connection, cast(UUID, row[0]), cast(UUID, row[1]), False),
+                    *_pulls(connection, cast(UUID, row[0]), cast(UUID, row[1]), True),
+                ]
+                repo["pulls"] = [{**item, "ignored": True} for item in found if item["tag"] in mine]
+            else:
+                found = _pulls(connection, cast(UUID, row[0]), cast(UUID, row[1]), release)
+                repo["pulls"] = [{**item, "ignored": False} for item in found if item["tag"] not in mine]
     return {
         "repos": repos,
         "totals": totals,
@@ -644,3 +698,81 @@ def changes(
             item.update({"tag": tag, "epoch": int(epoch), "sealed": sealed})
         items.append(item)
     return {"changes": items, "more": len(found) > CHANGES_MAX}
+
+
+# -- the ignore list ---------------------------------------------------------------------------------------------------
+
+
+def _readable_watch(connection: Connection, org: UUID, user: UUID, watch_id: UUID) -> UUID | None:
+    """The workgroup of an active entry of the organization that `user` reads, None for any other."""
+    row = connection.execute(
+        "SELECT wg_id FROM hub.repo_watch WHERE id = %s AND org_id = %s AND removed_at IS NULL", (watch_id, org)
+    ).fetchone()
+    if row is None or not rights.can(connection, user, rights.WG_READ, wg_id=cast(UUID, row[0])):
+        return None
+    return cast(UUID, row[0])
+
+
+def ignores(connection: Connection, org: UUID, user: UUID) -> list[dict[str, Any]]:
+    """`GET /v1/orgs/{org}/repo-ignores`: the active rows of `user` whose entry is active and readable, oldest first."""
+    readable = readable_wgs(connection, org, user)
+    rows = connection.execute(
+        "SELECT i.id, i.watch_id, i.tag, i.created_at, w.wg_id FROM hub.repo_ignore i JOIN hub.repo_watch w"
+        " ON w.id = i.watch_id AND w.removed_at IS NULL WHERE i.org_id = %s AND i.user_id = %s"
+        " AND i.removed_at IS NULL ORDER BY i.created_at, i.id",
+        (org, user),
+    ).fetchall()
+    return [
+        {"id": str(row[0]), "watch_id": str(row[1]), "tag": str(row[2]), "created_at": format_time(row[3])}
+        for row in rows
+        if row[4] in readable
+    ]
+
+
+@dataclass(frozen=True)
+class Ignored:
+    """The row of an ignored pull request, the workgroup of its entry and whether this call wrote or ended it."""
+
+    id: UUID
+    wg_id: UUID
+    changed: bool
+
+
+def add_ignore(
+    connection: Connection, org: UUID, user: UUID, watch_id: UUID, *, pull_tag: str, now: datetime
+) -> Ignored:
+    """`user` ignores the pull request `pull_tag` of the entry: its active row when there is one already (`changed`
+    false), else a new one; `not_found` for an entry that is not active in the organization or not readable,
+    `quota_exceeded` beyond `IGNORE_MAX`."""
+    wg = _readable_watch(connection, org, user, watch_id)
+    if wg is None:
+        raise HubError("not_found")
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext('hub.repo_ignore'), hashtext(%s))", (str(user),))
+    current = connection.execute(
+        "SELECT id FROM hub.repo_ignore WHERE user_id = %s AND watch_id = %s AND tag = %s AND removed_at IS NULL",
+        (user, watch_id, pull_tag),
+    ).fetchone()
+    if current is not None:
+        unchanged()  # an idempotent repeat: the row and its audit row are there already
+        return Ignored(cast(UUID, current[0]), wg, False)
+    count = connection.execute(
+        "SELECT count(*) FROM hub.repo_ignore WHERE user_id = %s AND org_id = %s AND removed_at IS NULL", (user, org)
+    ).fetchone()
+    if int(cast(Sequence[Any], count)[0]) >= IGNORE_MAX:
+        raise HubError("quota_exceeded")
+    ignore_id = _new_id(now)
+    connection.execute(
+        "INSERT INTO hub.repo_ignore (id, org_id, user_id, watch_id, tag, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
+        (ignore_id, org, user, watch_id, pull_tag, now),
+    )
+    return Ignored(ignore_id, wg, True)
+
+
+def remove_ignore(connection: Connection, org: UUID, user: UUID, ignore_id: UUID, now: datetime) -> Ignored | None:
+    """End an active row of `user` in the organization (the entry's workgroup), None when `user` has no such row."""
+    row = connection.execute(
+        "UPDATE hub.repo_ignore i SET removed_at = %s, removed_by = %s FROM hub.repo_watch w WHERE i.id = %s"
+        " AND i.org_id = %s AND i.user_id = %s AND i.removed_at IS NULL AND w.id = i.watch_id RETURNING w.wg_id",
+        (now, user, ignore_id, org, user),
+    ).fetchone()
+    return None if row is None else Ignored(ignore_id, cast(UUID, row[0]), True)

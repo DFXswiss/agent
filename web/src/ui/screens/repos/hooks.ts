@@ -12,15 +12,16 @@ export type OverviewStatus =
   | { readonly kind: 'error'; readonly code: string }
   | { readonly kind: 'ready'; readonly overview: RepoOverview };
 
-/** The overview of `org` (with `query`: one repository's pull requests), read again on every live frame. */
-export function useOverview(org: string, query: OverviewQuery = {}): OverviewStatus {
+/** The overview of `org` (with `query`: one repository's pull requests), read again on every live frame and whenever
+ *  `refresh` changes (after a change of the user's own ignore list, before its frame arrives). */
+export function useOverview(org: string, query: OverviewQuery = {}, refresh = 0): OverviewStatus {
   const { app } = useAppEnv();
   const changes = useStore((state) => state.repos.changes[org] ?? 0, app.store);
   const [status, setStatus] = useState<OverviewStatus>({ kind: 'loading' });
-  const { watch, release } = query;
+  const { watch, release, ignored } = query;
   const read = useCallback(() => {
     let current = true;
-    loadOverview(app.tasks, org, { watch, release }).then(
+    loadOverview(app.tasks, org, { watch, release, ignored }).then(
       (overview) => {
         if (current) setStatus({ kind: 'ready', overview });
       },
@@ -31,7 +32,7 @@ export function useOverview(org: string, query: OverviewQuery = {}): OverviewSta
     return () => {
       current = false;
     };
-  }, [app, org, watch, release]);
-  useEffect(() => read(), [read, changes]);
+  }, [app, org, watch, release, ignored]);
+  useEffect(() => read(), [read, changes, refresh]);
   return status;
 }

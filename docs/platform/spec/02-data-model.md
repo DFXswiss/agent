@@ -818,6 +818,9 @@ The history triggers `issue_type_history`, `topic_type_history`, `task_key_histo
 - Table: `repo_change` **(new, ADR-1035)**
   - Columns: `id` PK, `org_id`, `watch_id` → `repo_watch`, `at`, `kind` (`opened`, `merged`, `closed`, `class`, `branch`), `tag` NULL, `item_id` NULL → `repo_item`, `ref` NULL (`develop`, `staging`, `main`; exactly for `branch`), `from_value`, `to_value`; index (`watch_id`, `at`, `id`)
   - Notes: every change of the overview the hub saw when it wrote a version; append-only (E-66); the answer of `?since=`
+- Table: `repo_ignore` **(new, ADR-1035 amendment 1)**
+  - Columns: `id` PK, `org_id`, `user_id`, `watch_id` → `repo_watch`, `tag` (the opaque tag of the pull request, ADR-1035 section 5), `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither); UNIQUE (`user_id`, `watch_id`, `tag`) WHERE active
+  - Notes: a pull request a person ignores in their own repository overview (hub migration `20261214093443_repo_ignore`): at most 500 active per person and organization; the overview leaves it out of that person's pull requests and counts; a removal is a mark (E-66)
 - Table: `telegram_bot_use`
   - Columns: `id` PK (the row's own ID), `credential_id` (the record's ID, no foreign key; UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_credential_id_key`), `owner_id` (UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_owner_id_key`), `bot_id` bigint (UNIQUE among the claimed rows without `removed_at`:
     partial index `telegram_bot_use_bot_id_key`), `state` CHECK in (`unchecked`,`ok`,`token_revoked`,`conflict`,`unreachable`,`mismatch`), `refused`, `blocked` (counters), `state_at`, `device_id` NULL, `claimed`, `removed_at` NULL (CHECK `telegram_bot_use_removed_unclaimed`: a removed row is never claimed); the writer holds no DELETE right

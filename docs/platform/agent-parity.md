@@ -1428,6 +1428,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: session-starts
 - Route: `GET /v1/orgs/{org}/repo-overview`
   - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/repo-ignores`
+  - Actions: repo-overview
+- Route: `POST /v1/orgs/{org}/repo-ignores`
+  - Actions: repo-overview
+- Route: `POST /v1/orgs/{org}/repo-ignores/{id}/remove`
+  - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`

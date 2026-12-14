@@ -6007,6 +6007,64 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/repo-ignores",
+      "name": "repo-ignores-list",
+      "section": "4.19",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/repo-ignores-list.request.json",
+      "response": "api/repo-ignores-list.response.json",
+      "read_resource": "org.repo_ignores",
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/repo-ignores",
+      "name": "repo-ignores-add",
+      "section": "4.19",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/repo-ignores-add.request.json",
+      "response": "api/repo-ignores-add.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/repo-ignores/{id}/remove",
+      "name": "repo-ignores-remove",
+      "section": "4.19",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/repo-ignores-remove.request.json",
+      "response": "api/repo-ignores-remove.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/repo-overview",
       "name": "device-repo-overview",
       "section": "6.1",

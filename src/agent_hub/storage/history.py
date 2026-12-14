@@ -579,6 +579,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261212121117_repo_overview)",
         ),
         "repo_change": ("kept", "never deleted or changed: the writer may only insert (20261212121117_repo_overview)"),
+        "repo_ignore": (
+            "kept",
+            "never deleted; a removal sets removed_at, audited repo_ignore.remove (20261214093443_repo_ignore)",
+        ),
         "task_watcher": (
             "kept",
             "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"

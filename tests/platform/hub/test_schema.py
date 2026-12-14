@@ -1113,6 +1113,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("from_value", T),
         ("to_value", T),
     ],
+    # the pull requests a person ignores in the overview, named by the entry and the opaque tag (ADR-1035 amendment,
+    # migration 20261214093443_repo_ignore)
+    "repo_ignore": [
+        ("id", U),
+        ("org_id", U),
+        ("user_id", U),
+        ("watch_id", U),
+        ("tag", T),
+        ("created_at", TS),
+        ("removed_at", TS),
+        ("removed_by", U),
+    ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -2805,6 +2817,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "repo_watch",
             "repo_snapshot",
             "repo_item",
+            "repo_ignore",
             "renewal_handover",
             "monitor",
             "monitor_run",
@@ -2838,8 +2851,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
             # 20261211171931_mailbox_write); a held mail.send is a row of vault_send (migration
             # 20261212090949_hold_subjects); a watched repository is removed by a mark, an older version of a pull
-            # request or a snapshot is marked superseded (ADR-1035, migration 20261212121117_repo_overview); a
-            # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
+            # request or a snapshot is marked superseded (ADR-1035, migration 20261212121117_repo_overview), an
+            # ignored pull request is ended by a mark (migration 20261214093443_repo_ignore); a monitor, its runs,
+            # hits and wakes are kept when the mode goes off, its check versions and tellings are
             # append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in ("central_certificate", "relay_key", "relay_grant", "central_secret"):

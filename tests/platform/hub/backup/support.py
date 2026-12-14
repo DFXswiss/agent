@@ -398,6 +398,12 @@ class Estate:
                 (new_id(), org, repo_watch, now, "B" * 42 + "Q", repo_item),
             ),
             (
+                # a pull request a member ignores in the overview (ADR-1035 amendment)
+                "INSERT INTO hub.repo_ignore (id, org_id, user_id, watch_id, tag, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, repo_watch, "B" * 42 + "Q", now),
+            ),
+            (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
                 "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
                 " VALUES (%s, %s, %s, %s, %s, 'creator')",

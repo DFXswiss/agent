@@ -8,11 +8,18 @@
 - `GET /v1/orgs/{org}/repo-overview?watch&pulls&release&since&after` (members): the repositories of the active entries
   with the figures and pull requests the test stored for them (`repos(hub).state[watch]`), the totals summed as the hub
   sums them, or with `since` the stored changes (`repos(hub).changes`) after that time (and after the change `after` of
-  that time), at most `repos(hub).page` with `more`; any other parameter `400 request_invalid`.
+  that time), at most `repos(hub).page` with `more`; any other parameter `400 request_invalid`. The pull requests the
+  caller ignores leave `pulls` (`ignored=1`: only they, release or not) and are counted in `ignored`; the stored figures
+  stay as the test stored them.
+- `GET /v1/orgs/{org}/repo-ignores` (members): the caller's rows (`repos(hub).ignores`) of the entries they read.
+- `POST /v1/orgs/{org}/repo-ignores` (members; an entry the caller does not read `404`): a new row, or the caller's row
+  of that pull request with `added` false.
+- `POST /v1/orgs/{org}/repo-ignores/{id}/remove` (members): ends the caller's own row (`404` otherwise).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -31,6 +38,8 @@ class Repos:
     changes: list[Json] = field(default_factory=list)
     page: int = 1000
     """Changes in one answer of `since` (the hub's `CHANGES_MAX`)."""
+    ignores: list[Json] = field(default_factory=list)
+    """The active rows of the ignore list: {id, org, user, watch_id, tag, created_at}."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -95,8 +104,9 @@ def install(hub: HubFake) -> None:
         if role(request, org) is None:
             return 404, {"error": "not_found"}
         query = request.query
-        if set(query) - {"watch", "pulls", "release", "since", "after"}:
+        if set(query) - {"watch", "pulls", "release", "since", "after", "ignored"}:
             return 400, {"error": "request_invalid"}
+        mine = {(item["watch_id"], item["tag"]) for item in repos(hub).ignores if item["user"] == request.user}
         listed = [item for item in readable(request, org) if query.get("watch") in (None, item["id"])]
         if "since" in query:
             ids = {item["id"] for item in listed}
@@ -126,10 +136,15 @@ def install(hub: HubFake) -> None:
                 "branches": branches,
                 "blocked": "failure" in (branches["develop"], branches["staging"]),
                 "counts": counts,
+                "ignored": sum(1 for pull in state.get("pulls", []) if (item["id"], pull["tag"]) in mine),
             }
             if query.get("pulls") == "1":
-                release = query.get("release") == "1"
-                found["pulls"] = [pull for pull in state.get("pulls", []) if pull["release"] == release]
+                release, only = query.get("release") == "1", query.get("ignored") == "1"
+                found["pulls"] = [
+                    {**pull, "ignored": only}
+                    for pull in state.get("pulls", [])
+                    if ((item["id"], pull["tag"]) in mine) == only and (only or pull["release"] == release)
+                ]
             rows.append(found)
         return 200, {"repos": rows, "totals": totals, "blocked": sum(1 for found in rows if found["blocked"])}
 
@@ -137,3 +152,51 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-watches", add)
     hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-watches/(?P<watch>[0-9a-f-]+)/remove", remove)
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-overview", overview)
+    _install_ignores(hub, role, readable)
+
+
+def _install_ignores(
+    hub: HubFake, role: Callable[[Request, str], str | None], readable: Callable[[Request, str], list[Json]]
+) -> None:
+    """The routes of the ignore list (module docstring)."""
+
+    def ignores(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) is None:
+            return 404, {"error": "not_found"}
+        watches = {item["id"] for item in readable(request, org)}
+        rows = [
+            {name: item[name] for name in ("id", "watch_id", "tag", "created_at")}
+            for item in repos(hub).ignores
+            if item["org"] == org and item["user"] == request.user and item["watch_id"] in watches
+        ]
+        return 200, {"ignores": rows, "max": 500}
+
+    def ignore(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) is None:
+            return 403, {"error": "forbidden"}
+        if body["watch_id"] not in {item["id"] for item in readable(request, org)}:
+            return 404, {"error": "not_found"}
+        for item in repos(hub).ignores:
+            if (item["user"], item["watch_id"], item["tag"]) == (request.user, body["watch_id"], body["tag"]):
+                return 200, {"id": item["id"], "added": False}
+        row = {
+            "id": f"01a273ee-0000-7000-8000-{len(repos(hub).ignores) + 1:012d}",
+            "org": org,
+            "user": request.user,
+            "watch_id": body["watch_id"],
+            "tag": body["tag"],
+            "created_at": "2026-12-14T12:00:00.000Z",
+        }
+        repos(hub).ignores.append(row)
+        return 200, {"id": row["id"], "added": True}
+
+    def unignore(request: Request, body: Any, org: str, row: str) -> tuple[int, Any]:
+        found = [item for item in repos(hub).ignores if item["id"] == row and item["user"] == request.user]
+        if role(request, org) is None or not found:
+            return 404, {"error": "not_found"}
+        repos(hub).ignores.remove(found[0])
+        return 200, {"id": row, "removed": True}
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-ignores", ignores)
+    hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-ignores", ignore)
+    hub.add_route("POST", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-ignores/(?P<row>[0-9a-f-]+)/remove", unignore)

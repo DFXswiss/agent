@@ -256,6 +256,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
         "repo_item": ("record", "one per changed version of a pull request of a watched repository (ADR-1035)"),
         "repo_change": ("record", "one per change of the repository overview, append-only (E-66, ADR-1035)"),
+        "repo_ignore": ("entity", "one per pull request a person ignores in the overview, an ended one kept (E-66)"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",

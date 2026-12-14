@@ -30,6 +30,7 @@ export function totalRow(overview: RepoOverview, label: string): RepoRow {
     readError: null,
     private: null,
     blocked: false,
+    ignored: 0,
     branches: { develop: null, staging: null, main: null },
     counts: Object.fromEntries(COUNTS.map((name) => [name, overview.totals[name]])) as RepoRow['counts'],
     pulls: null,

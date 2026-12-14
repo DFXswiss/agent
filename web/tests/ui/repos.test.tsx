@@ -190,6 +190,61 @@ describe('the repository overview', () => {
     await waitFor(() => expect(screen.getByTestId('repos.repo.count')).toHaveTextContent('0 of 1'));
   });
 
+  it('ignores a pull request for the user alone, shows the ignored ones and takes one back', async () => {
+    const t = await taskWorld();
+    const ROW = '0190f000-0000-7000-8000-00000000c001';
+    const row = {
+      ...(await watchRow(t)),
+      private: false,
+      blocked: false,
+      branches: { develop: 'success', staging: null, main: null },
+      counts: COUNTS,
+      ignored: 1,
+    };
+    const shown = [await pullItem(t, 1, { ignored: false })];
+    const hidden = [await pullItem(t, 842, { ignored: true })];
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, (_body, target) => {
+      const only = new URLSearchParams(target.split('?')[1] ?? '').get('ignored') === '1';
+      return { repos: [{ ...row, pulls: only ? hidden : shown }], totals: COUNTS, blocked: 0 };
+    });
+    let refused = false;
+    t.client.on(`POST /v1/orgs/${t.org}/repo-ignores`, () => {
+      if (refused) throw new HubError('quota_exceeded', 409);
+      return { id: ROW, added: true };
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/repo-ignores`, () => ({
+      ignores: [{ id: ROW, watch_id: WATCH, tag: hidden[0]!.tag, created_at: AT }],
+      max: 500,
+    }));
+    t.client.on(`POST /v1/orgs/${t.org}/repo-ignores/${ROW}/remove`, () => ({ id: ROW, removed: true }));
+    mount(t, `/o/${t.org}/repos/${WATCH}`);
+    const line = await screen.findByTestId('repos.pull');
+    expect(line).toHaveAttribute('data-ignored', 'false');
+    expect(screen.getByTestId('repos.repo.ignored')).toHaveTextContent('Show ignored (1)');
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/repo-overview`).length;
+    fireEvent.click(screen.getByTestId('repos.pull.ignore'));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/repo-overview`).length).toBe(reads + 1));
+    expect(t.client.of(`POST /v1/orgs/${t.org}/repo-ignores`)[0]!.body).toEqual({
+      watch_id: WATCH,
+      tag: shown[0]!.tag,
+    });
+    // a refusal is named on the page
+    refused = true;
+    fireEvent.click(screen.getByTestId('repos.pull.ignore'));
+    expect(await screen.findByTestId('repos.repo.note')).toHaveTextContent('The change was refused');
+    // the ignored ones only, each to take back; the release switch is not offered there
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(screen.getByTestId('repos.pull')).toHaveAttribute('data-number', '842'));
+    expect(screen.getByTestId('repos.pull')).toHaveAttribute('data-ignored', 'true');
+    expect(screen.getByTestId('repos.repo.ignored')).toHaveTextContent('Hide ignored');
+    expect(screen.queryByTestId('repos.repo.release')).toBeNull();
+    expect(screen.getByTestId('repos.pull.ignore')).toHaveTextContent('Unignore');
+    fireEvent.click(screen.getByTestId('repos.pull.ignore'));
+    await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/repo-ignores/${ROW}/remove`)).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(screen.getByTestId('repos.pull')).toHaveAttribute('data-number', '1'));
+  });
+
   it('names the task of a pull request', async () => {
     const t = await taskWorld();
     await serve(t);

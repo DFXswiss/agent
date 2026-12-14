@@ -41,6 +41,9 @@ def test_switched_off_reads_and_sends_nothing(tool: Tool, hub: HubFake, account:
         ("repo", "watch", "list", "--org", org),
         ("repo", "watch", "add", "--org", org, "a/b"),
         ("repo", "watch", "remove", "--org", org, "a/b"),
+        ("repo", "ignore", "list", "--org", org),
+        ("repo", "ignore", "add", "--org", org, "a/b#1"),
+        ("repo", "ignore", "remove", "--org", org, "a/b#1"),
     ):
         code, shown = tool.run(*argv)
         assert code != 0
@@ -343,6 +346,79 @@ def test_without_the_workgroup_key_nothing_is_added(tool: Tool, hub: HubFake, ac
     assert code != 0
     assert (shown["error"], shown["reason"]) == ("hub_refused", "epoch_stale")
     assert repos(hub).watches == []
+
+
+def test_the_ignore_list_names_pull_requests_by_their_tag(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1035 amendment 1: `repo ignore add|remove|list` send the tag the tool computes with the key of the entry's
+    epoch (never the number); the overview leaves the ignored pull requests out and `--ignored` lists only them."""
+    org, _wg, keys = place(hub, account)
+    backend = watched(tool, org, "Example-Org/Backend")["Example-Org/Backend"]
+    open_one = pull(keys, backend, "Example-Org/Backend", 842)
+    repos(hub).state[backend] = {
+        "counts": dict.fromkeys(COUNTS, 0),
+        "pulls": [
+            open_one,
+            pull(keys, backend, "Example-Org/Backend", 947),
+            # held open by the hub, but its body does not open: listed by its tag only
+            {**pull(keys, backend, "Example-Org/Backend", 1032), "sealed": "A" * 300},
+        ],
+    }
+    code, added = tool.run("repo", "ignore", "add", "--org", org, "example-org/backend#842", "Example-Org/Backend#1032")
+    assert code == 0, added
+    assert [item["pull"] for item in added["added"]] == ["example-org/backend#842", "Example-Org/Backend#1032"]
+    assert added["ignored_already"] == []
+    sent = [(item["watch_id"], item["tag"]) for item in repos(hub).ignores]
+    assert sent == [
+        (backend, crypto.tag(keys["tag"], "Example-Org/Backend", 842)),
+        (backend, crypto.tag(keys["tag"], "Example-Org/Backend", 1032)),
+    ]
+    assert sent[0][1] == open_one["tag"]  # the tag the reader made for the same pull request
+    code, again = tool.run("repo", "ignore", "add", "--org", org, "Example-Org/Backend#842")
+    assert (again["added"], [item["pull"] for item in again["ignored_already"]]) == ([], ["Example-Org/Backend#842"])
+    code, shown = tool.run("repo", "overview", "--org", org, "--fields", "number")
+    assert (shown["repos"][0]["pulls"], shown["repos"][0]["ignored"]) == ([{"number": 947}], 2)
+    code, shown = tool.run("repo", "overview", "--org", org, "--ignored", "--fields", "number")
+    assert shown["repos"][0]["pulls"] == [{"number": 842}]
+    # the list names an open pull request by its number; one the hub does not hold open only by its tag
+    code, listed = tool.run("repo", "ignore", "list", "--org", org)
+    assert code == 0, listed
+    assert [(item["repo"], item["number"], item["title"], item["url"]) for item in listed["ignores"]] == [
+        ("Example-Org/Backend", 842, "Change 842", "https://github.com/Example-Org/Backend/pull/842"),
+        ("Example-Org/Backend", None, None, None),
+    ]
+    code, removed = tool.run("repo", "ignore", "remove", "--org", org, "Example-Org/Backend#842")
+    assert code == 0, removed
+    assert [item["pull"] for item in removed["removed"]] == ["Example-Org/Backend#842"]
+    assert [item["tag"] for item in repos(hub).ignores] == [sent[1][1]]
+    # one the user does not ignore ends nothing; a malformed or unwatched pull request is refused before a write
+    pulls = ("Example-Org/Backend#1032", "Example-Org/Backend#1")
+    code, refused = tool.run("repo", "ignore", "remove", "--org", org, *pulls)
+    assert (code != 0, refused["error"]) == (True, "not_found")
+    assert len(repos(hub).ignores) == 1
+    for bad in ("Example-Org/Backend", "Example-Org/Backend#x", "Example-Org/Backend#0", "no-slash#1", "a/b#1"):
+        assert tool.run("repo", "ignore", "add", "--org", org, bad)[0] != 0
+    assert len(repos(hub).ignores) == 1
+
+
+def test_the_ignore_list_refuses_answers_outside_the_shape(tool: Tool, hub: HubFake, account: User) -> None:
+    org, _wg, _keys = place(hub, account)
+    watched(tool, org, "Example-Org/Backend")
+    first(hub, r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-ignores", {"ignores": ["x"]})
+    assert tool.run("repo", "ignore", "list", "--org", org)[0] != 0
+    assert tool.run("repo", "ignore", "remove", "--org", org, "Example-Org/Backend#1")[0] != 0
+    hub.routes.pop(0)
+    first(hub, r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-overview", {"repos": ["x"]})
+    assert tool.run("repo", "ignore", "list", "--org", org)[0] != 0
+    hub.routes.pop(0)
+    first(hub, r"/v1/orgs/(?P<org>[0-9a-f-]+)/repo-watches", {"watches": ["x"]})
+    assert tool.run("repo", "ignore", "add", "--org", org, "Example-Org/Backend#1")[0] != 0
+    hub.routes.pop(0)
+    # a row whose key the user does not hold names no repository and takes no tag
+    repos(hub).watches[0]["epoch"] = 99
+    code, refused = tool.run("repo", "ignore", "add", "--org", org, "Example-Org/Backend#1")
+    assert (code != 0, refused["error"]) == (True, "not_found")
+    code, listed = tool.run("repo", "ignore", "list", "--org", org)
+    assert (code, listed["ignores"]) == (0, [])
 
 
 def first(hub: HubFake, pattern: str, answer: Any) -> None:

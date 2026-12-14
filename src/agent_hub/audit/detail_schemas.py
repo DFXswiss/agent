@@ -2577,6 +2577,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
+    "read.org.repo_ignores": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
     "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
@@ -2884,6 +2885,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["subscription", "base_version", "executors"],
     },
+    "repo_ignore.add": {"properties": {}, "required": []},
+    "repo_ignore.remove": {"properties": {}, "required": []},
     "repo_watch.add": {"properties": {}, "required": []},
     "repo_watch.remove": {"properties": {}, "required": []},
     "request.refused": {

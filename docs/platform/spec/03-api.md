@@ -3155,7 +3155,17 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{…watch, private, branches:{develop, staging, main}, blocked, counts:{open, draft, conflict, red, ready, superseded, open_issues}, pulls?}], totals, blocked}` of the workgroups the caller reads;
     `watch` one entry, `pulls=1` its current pull requests `{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, changed_at, task}` (`release=1`: the release pull requests instead); `since=<time>` `{changes:[{id, watch_id, at, kind, from, to, branch | tag, epoch, sealed}], more}` (at most 1000, oldest by time and ID first;
-    `more` true: the next page with `since` and `after` the time and ID of the last change, `after` only with `since`) (read resource `org.repo_overview`)
+    `more` true: the next page with `since` and `after` the time and ID of the last change, `after` only with `since`) (read resource `org.repo_overview`);
+    the pull requests the caller ignores are left out of `pulls` and the counts, each repository names how many open ones it left out (`ignored`), each pull request says `ignored` false; `ignored=1` lists only them, release or not, each `ignored` true (ADR-1035 amendment 1)
+- Method and path: `GET /v1/orgs/{org}/repo-ignores` **(ADR-1035 amendment 1)**
+  - Auth, right: browser, `org:member`
+  - Answer: `{ignores:[{id, watch_id, tag, created_at}], max}` the caller's own active rows of entries the caller reads, oldest first, at most 500 (read resource `org.repo_ignores`)
+- Method and path: `POST /v1/orgs/{org}/repo-ignores` **(ADR-1035 amendment 1)**
+  - Auth, right: browser, `org:member`
+  - Answer: `{watch_id, tag}` (the opaque tag of the pull request, ADR-1035 section 5) → `{id, added}`; the same pull request again answers its active row with `added` false; an entry that is not active or that the caller does not read `404 not_found`, beyond 500 active rows `quota_exceeded`; audit `repo_ignore.add`; live frame `repo_overview` to the caller's own browsers
+- Method and path: `POST /v1/orgs/{org}/repo-ignores/{id}/remove` **(ADR-1035 amendment 1)**
+  - Auth, right: browser, `org:member`, only the caller's own row
+  - Answer: `{}` → `{id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `repo_ignore.remove`; live frame `repo_overview` to the caller's own browsers
 
 ## 5. Browser live channel
 
@@ -3205,7 +3215,7 @@ A refused client waits the
 - Frame: `attention`
   - Data: `attention_row` after a change (KOR-39, §4.6.0), only to readers of the task's workgroup
 - Frame: `repo_overview`
-  - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
+  - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again; after a change of a person's ignore list only to that person's browsers
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup

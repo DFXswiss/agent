@@ -8,13 +8,17 @@ they do not exist.
 | `POST /v1/orgs/{org}/repo-watches` | `org:admin`: audit `repo_watch.add` |
 | `POST /v1/orgs/{org}/repo-watches/{id}/remove` | `org:admin`: audit `repo_watch.remove` |
 | `GET /v1/orgs/{org}/repo-overview` | `org:member`: counts, pull requests (`watch`, `pulls`, `release`), changes |
+| `GET /v1/orgs/{org}/repo-ignores` | `org:member`: the caller's own ignored pull requests (`ignored` of the overview) |
+| `POST /v1/orgs/{org}/repo-ignores` | `org:member`: of an entry the caller reads; audit `repo_ignore.add` |
+| `POST /v1/orgs/{org}/repo-ignores/{id}/remove` | `org:member`: only the caller's own row; audit `repo_ignore.remove` |
 | `GET /v1/device/repo-overview` | `device`: platform devices only (the entries the device reads) |
 | `POST /v1/device/repo-overview/{watch}` | `device`: the entry's reader only |
 
 A malformed query value is `400 request_invalid` with its pointer; a malformed path ID, an unknown organization or a
 non-member is `404 not_found`; a write by a member who is no admin `403 forbidden`. After a change of the list, and
 after a report that changed something, the readers of the entry's workgroup get the live frame `repo_overview`
-(`{org_id, wg_id}`, 03-api.md section 5) and the reader device the hint `repo_overview` (a changed list).
+(`{org_id, wg_id}`, 03-api.md section 5) and the reader device the hint `repo_overview` (a changed list). A change of
+a person's ignore list is theirs alone: only that person's browsers get the frame.
 """
 
 from __future__ import annotations
@@ -73,6 +77,12 @@ class WatchRequest(Closed):
 
 class EmptyRequest(Closed):
     pass
+
+
+class IgnoreRequest(Closed):
+    watch_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    tag: Annotated[StrictStr, Field(pattern=TAG_PATTERN)]
+    """The opaque tag of the pull request (ADR-1035 section 5), the same for the entry's life."""
 
 
 class Branches(Closed):
@@ -148,7 +158,17 @@ def _frame(org: UUID, wg: UUID) -> None:
     publish(Audience("org", org), FRAME, {"org_id": str(org), "wg_id": str(wg)}, wg_id=wg)
 
 
-def _audit(connection: Any, *, user: UUID, action: str, org: UUID, wg: UUID, watch: UUID, now: datetime) -> None:
+def _audit(
+    connection: Any,
+    *,
+    user: UUID,
+    action: str,
+    org: UUID,
+    wg: UUID,
+    watch: UUID,
+    now: datetime,
+    kind: str = "repo_watch",
+) -> None:
     append_audit(
         connection,
         AuditRow(
@@ -159,7 +179,7 @@ def _audit(connection: Any, *, user: UUID, action: str, org: UUID, wg: UUID, wat
             result="ok",
             org_id=org,
             wg_id=wg,
-            target_kind="repo_watch",
+            target_kind=kind,
             target_id=str(watch),
             detail={},
         ),
@@ -244,6 +264,7 @@ async def get_overview(
     release: str | None = None,
     since: str | None = None,
     after: str | None = None,
+    ignored: str | None = None,
 ) -> dict[str, Any]:
     user, org_id = _user(principal), path_id(org)
     after_id = None
@@ -261,15 +282,94 @@ async def get_overview(
         except HubError:
             raise _invalid("watch") from None
     with_pulls, release_only = _flag("pulls", pulls), _flag("release", release)
+    ignored_only = _flag("ignored", ignored)
     start = None if since is None else _time("since", since)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
         if start is not None:
             return store.changes(connection, org_id, user, start, watch=watch_id, after=after_id)
-        return store.overview(connection, org_id, user, watch=watch_id, pulls=with_pulls, release=release_only)
+        return store.overview(
+            connection, org_id, user, watch=watch_id, pulls=with_pulls, release=release_only, ignored=ignored_only
+        )
 
     return await _run(context, work)
+
+
+def _own_frame(user: UUID, org: UUID, wg: UUID) -> None:
+    """A change of a person's ignore list changes only that person's overview: their browsers read it again."""
+    publish(Audience("user", user), FRAME, {"org_id": str(org), "wg_id": str(wg)})
+
+
+@router.get(
+    "/v1/orgs/{org}/repo-ignores",
+    auth="browser",
+    right="org:member",
+    read_resource="org.repo_ignores",
+    feature=REPO_OVERVIEW,
+)
+async def get_ignores(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    user, org_id = _user(principal), path_id(org)
+
+    def work(connection: Any) -> dict[str, Any]:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
+        return {"ignores": store.ignores(connection, org_id, user), "max": store.IGNORE_MAX}
+
+    return await _run(context, work)
+
+
+@router.post("/v1/orgs/{org}/repo-ignores", auth="browser", right="org:member", feature=REPO_OVERVIEW)
+async def post_ignore(body: IgnoreRequest, context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    user, org_id, now, watch = _user(principal), path_id(org), context.clock(), UUID(body.watch_id)
+
+    def work(connection: Any) -> store.Ignored:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id, write=True)
+        found = store.add_ignore(connection, org_id, user, watch, pull_tag=body.tag, now=now)
+        if found.changed:
+            _audit(
+                connection,
+                user=user,
+                action="repo_ignore.add",
+                org=org_id,
+                wg=found.wg_id,
+                watch=found.id,
+                now=now,
+                kind="repo_ignore",
+            )
+        return found
+
+    found = await _run(context, work)
+    if found.changed:
+        _own_frame(user, org_id, found.wg_id)
+    return {"id": str(found.id), "added": found.changed}
+
+
+@router.post("/v1/orgs/{org}/repo-ignores/{id}/remove", auth="browser", right="org:member", feature=REPO_OVERVIEW)
+async def remove_ignore(
+    id: str, body: EmptyRequest, context: Context, principal: CurrentPrincipal, org: str
+) -> dict[str, Any]:
+    user, org_id, now, ignore = _user(principal), path_id(org), context.clock(), path_id(id)
+
+    def work(connection: Any) -> store.Ignored:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id, write=True)
+        found = store.remove_ignore(connection, org_id, user, ignore, now)
+        if found is None:
+            raise HubError("not_found")
+        _audit(
+            connection,
+            user=user,
+            action="repo_ignore.remove",
+            org=org_id,
+            wg=found.wg_id,
+            watch=ignore,
+            now=now,
+            kind="repo_ignore",
+        )
+        return found
+
+    found = await _run(context, work)
+    _own_frame(user, org_id, found.wg_id)
+    return {"id": id, "removed": True}
 
 
 @router.get(

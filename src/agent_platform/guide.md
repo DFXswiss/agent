@@ -1085,12 +1085,17 @@ there is none); release pull requests (head `develop` or `staging`) are not coun
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
 While the hub has the switch off, every `repo`
 command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+Pull requests you ignore (`repo ignore add`) leave your own lists and counts, and only yours; each repository says
+how many it left out (`ignored`), and `--ignored` lists only them.
 
 ```sh
-agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
+agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release, --ignored
 agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
 agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
 agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
+agent-platform repo ignore add --org <org_id> <owner/name>#<number>...      # only for you: out of your overview and counts
+agent-platform repo ignore remove --org <org_id> <owner/name>#<number>...   # show them to you again
+agent-platform repo ignore list --org <org_id>                       # your ignored pull requests (number while open)
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`

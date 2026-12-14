@@ -286,6 +286,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("repo_snapshot", ORG_ROWS),
     TableRule("repo_item", ORG_ROWS),
     TableRule("repo_change", ORG_ROWS, append_only=True),
+    TableRule("repo_ignore", ORG_ROWS),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),

@@ -1642,6 +1642,18 @@
       "group": "read"
     },
     {
+      "action": "repo_ignore.add",
+      "group": "repo_ignore"
+    },
+    {
+      "action": "repo_ignore.remove",
+      "group": "repo_ignore"
+    },
+    {
+      "action": "read.org.repo_ignores",
+      "group": "read"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },

@@ -71,6 +71,7 @@ BOUNDS: dict[str, str] = {
     # (one repository's with `pulls=1`, at most 500 per report) or at most 1000 changes (`CHANGES_MAX`, `more`)
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
+    "/v1/orgs/{org}/repo-ignores": "capped:500",  # ADR-1035 amendment 1: `repos.store.IGNORE_MAX` per person and org
     "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",

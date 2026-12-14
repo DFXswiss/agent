@@ -7,6 +7,9 @@
 //   that does not open is left out of what is named (`unverified`), never guessed.
 // - `loadWatches`, `addWatch`, `removeWatch`: the watched list of the manage page of an org admin; a new entry gets an
 //   ID made here and its name sealed under the workgroup's current epoch, bound to that ID.
+// - `ignorePull`, `unignorePull`: the user's own ignore list (ADR-1035 amendment 1). The hub leaves the pull requests
+//   the user ignores out of the user's pull requests and counts and names how many (`ignored`); `ignored: true` of the
+//   query lists only them. A pull request is named to the hub by its entry and opaque tag, as the hub sent it.
 //
 // The page reads again on the live frame `repo_overview` of the org (`store/slices/repos.ts`).
 import { openPull, openWatch, repoKeys, repoName, sealWatch, type PullBody, type RepoKeys } from '../crypto/repos';
@@ -49,6 +52,8 @@ export interface RepoPull {
   readonly mergeable: 'clean' | 'conflict' | 'unknown';
   readonly review: 'approved' | 'changes_requested' | 'review_required' | 'none';
   readonly task: RepoTask | null;
+  /** The user ignores it (only in the list of `ignored: true`). */
+  readonly ignored: boolean;
 }
 
 export interface RepoRow {
@@ -62,6 +67,8 @@ export interface RepoRow {
   readonly blocked: boolean;
   readonly branches: Readonly<Record<Branch, CiState | null>>;
   readonly counts: Readonly<Record<Count, number>>;
+  /** The open pull requests the user ignores, left out of `counts` and of `pulls` (0 from a hub without the list). */
+  readonly ignored: number;
   /** Only with `pulls`: the pull requests that opened. */
   readonly pulls: readonly RepoPull[] | null;
 }
@@ -169,6 +176,7 @@ async function pull(keys: RepoKeys, watch: string, item: unknown): Promise<RepoP
     mergeable: item.mergeable as RepoPull['mergeable'],
     review: item.review as RepoPull['review'],
     task: task(item.task),
+    ignored: item.ignored === true,
   };
 }
 
@@ -198,6 +206,7 @@ async function row(store: Store, org: string, value: unknown): Promise<RepoRow> 
     blocked: value.blocked === true,
     branches: branches(value.branches),
     counts: counts(value.counts),
+    ignored: isCount(value.ignored) ? value.ignored : 0,
     pulls,
   };
 }
@@ -207,6 +216,8 @@ export interface OverviewQuery {
   readonly watch?: string | undefined;
   /** Its release pull requests instead (head branch `develop` or `staging`). */
   readonly release?: boolean | undefined;
+  /** Only the pull requests the user ignores (release or not). */
+  readonly ignored?: boolean | undefined;
 }
 
 /** The overview of `org` (module comment). */
@@ -220,6 +231,7 @@ export async function loadOverview(
     params.set('watch', query.watch);
     params.set('pulls', '1');
     if (query.release === true) params.set('release', '1');
+    if (query.ignored === true) params.set('ignored', '1');
   }
   const path = `/v1/orgs/${encodeURIComponent(org)}/repo-overview`;
   const body = await context.client.request('GET', params.size > 0 ? `${path}?${params.toString()}` : path);
@@ -280,6 +292,26 @@ export async function removeWatch(context: TasksContext, org: string, watch: str
     `/v1/orgs/${encodeURIComponent(org)}/repo-watches/${encodeURIComponent(watch)}/remove`,
     { body: {} },
   );
+}
+
+/** The user ignores pull request `tag` of the entry `watch` in their own overview. */
+export async function ignorePull(context: TasksContext, org: string, watch: string, tag: string): Promise<void> {
+  await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/repo-ignores`, {
+    body: { watch_id: watch, tag },
+  });
+}
+
+/** The user no longer ignores pull request `tag` of the entry `watch` (ends the user's row of it; none: nothing). */
+export async function unignorePull(context: TasksContext, org: string, watch: string, tag: string): Promise<void> {
+  const path = `/v1/orgs/${encodeURIComponent(org)}/repo-ignores`;
+  const body = await context.client.request('GET', path);
+  if (!isRecord(body) || !Array.isArray(body.ignores)) invalid();
+  for (const row of body.ignores) {
+    if (!isRecord(row) || !isUuid7(row.id)) invalid();
+    if (row.watch_id === watch && row.tag === tag) {
+      await context.client.request('POST', `${path}/${encodeURIComponent(row.id as string)}/remove`, { body: {} });
+    }
+  }
 }
 
 /** The pull requests of a repository that pass the page's filters (filters of what the hub sent; figures stay the

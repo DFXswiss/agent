@@ -3,29 +3,39 @@
 // and base branch, mergeable, CI, review, the time of its last change and its task; filters by class (ready, draft,
 // conflict, red CI, superseded), author and "without living task"; the release pull requests only on request
 // (`?release=1`). Every pull request links to GitHub and every task to its page. Live without a reload (`useOverview`).
+// Each person ignores pull requests for themselves (ADR-1035 amendment 1): "Ignore" takes one out of the person's list
+// and counts, "Show ignored" (`?ignored=1`) lists only those, each with "Unignore".
 import '../../../core/i18n/lazy/repos';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { CLASSES, filterPulls, type RepoPull } from '../../../core/repos/overview';
+import { CLASSES, filterPulls, ignorePull, type RepoPull, unignorePull } from '../../../core/repos/overview';
+import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { useOrgView } from '../tasks/hooks';
 import { useOverview } from './hooks';
 import { BlockedNote, Branches, CiLabel, repoPath, Status } from './parts';
 
-type Item = RepoPull & { readonly org: string };
+type Item = RepoPull & { readonly org: string; readonly onToggle: (item: RepoPull) => void };
 
 function PullLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
   const task = item.task;
   return (
-    <div className="flex flex-col gap-1 py-2" data-testid="repos.pull" data-class={item.cls} data-number={item.number}>
+    <div
+      className="flex flex-col gap-1 py-2"
+      data-testid="repos.pull"
+      data-class={item.cls}
+      data-number={item.number}
+      data-ignored={String(item.ignored)}
+    >
       <div className="flex flex-wrap items-baseline gap-2">
         <a className="font-medium text-blue-800 underline" href={item.url} target="_blank" rel="noreferrer">
           #{item.number} {item.title}
@@ -33,6 +43,14 @@ function PullLine({ item }: RowProps<Item>) {
         <span className="rounded bg-gray-100 px-2 text-xs text-gray-800" data-testid="repos.pull.class">
           {t(`repos.class.${item.cls}`)}
         </span>
+        <button
+          type="button"
+          className="min-h-11 text-sm text-blue-800 underline"
+          onClick={() => item.onToggle(item)}
+          data-testid="repos.pull.ignore"
+        >
+          {item.ignored ? t('repos.pull.unignore') : t('repos.pull.ignore')}
+        </button>
       </div>
       <div className="flex flex-wrap gap-3 text-sm text-gray-700">
         <span>{item.author}</span>
@@ -63,10 +81,25 @@ function PullLine({ item }: RowProps<Item>) {
 }
 
 function Repo({ org, watch }: { readonly org: string; readonly watch: string }) {
-  const { t, locale } = useI18n();
+  const { t, locale, error } = useI18n();
+  const { app } = useAppEnv();
   const [releaseParam, setRelease] = useQueryParam('release');
+  const [ignoredParam, setIgnored] = useQueryParam('ignored');
   const release = releaseParam === '1';
-  const status = useOverview(org, { watch, release });
+  const ignored = ignoredParam === '1';
+  const [refresh, setRefresh] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
+  const status = useOverview(org, { watch, release, ignored }, refresh);
+  const toggle = useCallback(
+    (item: RepoPull) => {
+      setNote(null);
+      (item.ignored ? unignorePull : ignorePull)(app.tasks, org, watch, item.tag).then(
+        () => setRefresh((value) => value + 1),
+        (failure: unknown) => setNote(t('repos.ignore.failed', { error: error(sendErrorCode(failure)).title })),
+      );
+    },
+    [app, org, watch, t, error],
+  );
   const repo = status.kind === 'ready' ? (status.overview.repos[0] ?? null) : null;
   const pulls = useMemo(() => repo?.pulls ?? [], [repo]);
   const authors = useMemo(() => [...new Set(pulls.map((item) => item.author))].sort(), [pulls]);
@@ -89,7 +122,7 @@ function Repo({ org, watch }: { readonly org: string; readonly watch: string }) 
     ],
     [t, authors],
   );
-  const items: Item[] = pulls.map((item) => ({ ...item, org }));
+  const items: Item[] = pulls.map((item) => ({ ...item, org, onToggle: toggle }));
   return (
     <FullListPage<Item>
       title={repo?.repo ?? t('repos.title')}
@@ -122,14 +155,33 @@ function Repo({ org, watch }: { readonly org: string; readonly watch: string }) 
               </p>
             </>
           )}
-          <button
-            type="button"
-            className="min-h-11 self-start text-sm text-blue-800 underline"
-            onClick={() => setRelease(release ? null : '1')}
-            data-testid="repos.repo.release"
-          >
-            {release ? t('repos.repo.feature') : t('repos.repo.release')}
-          </button>
+          <div className="flex flex-wrap gap-4">
+            {!ignored && (
+              <button
+                type="button"
+                className="min-h-11 text-sm text-blue-800 underline"
+                onClick={() => setRelease(release ? null : '1')}
+                data-testid="repos.repo.release"
+              >
+                {release ? t('repos.repo.feature') : t('repos.repo.release')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="min-h-11 text-sm text-blue-800 underline"
+              onClick={() => setIgnored(ignored ? null : '1')}
+              data-testid="repos.repo.ignored"
+            >
+              {ignored
+                ? t('repos.repo.ignored.hide')
+                : t('repos.repo.ignored.show', { count: formatNumber(repo?.ignored ?? 0, locale) })}
+            </button>
+          </div>
+          {note !== null && (
+            <p role="status" className="text-sm text-gray-800" data-testid="repos.repo.note">
+              {note}
+            </p>
+          )}
           {status.kind === 'error' && <Status status={status} />}
         </div>
       }

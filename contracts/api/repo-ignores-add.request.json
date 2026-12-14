@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/repo-ignores-add.request.json",
+  "title": "POST /v1/orgs/{org}/repo-ignores request",
+  "description": "body of POST /v1/orgs/{org}/repo-ignores (03-api.md section 4.19, ADR-1035 amendment 1): the caller ignores a pull request of a watched repository they read, named by the entry and its opaque tag (ADR-1035 section 5); the same pull request again answers the active row",
+  "type": "object",
+  "properties": {
+    "watch_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  },
+  "required": [
+    "tag",
+    "watch_id"
+  ],
+  "additionalProperties": false
+}

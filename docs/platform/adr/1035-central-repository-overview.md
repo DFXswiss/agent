@@ -243,6 +243,22 @@ that file in its own pull request.
 3. The identity of the workgroup must read every listed repository (the DFX GitHub App installed on them, or the
    admin's account a collaborator of the private ones); an entry it cannot read shows its error.
 
+## Amendment 1: a personal ignore list (2026-12-14)
+
+The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of their own repository overview, in the agent tool and on the web, and later out of their own notices.
+
+- `hub.repo_ignore` (migration `20261214093443_repo_ignore`) keeps one row per person, watched entry and opaque tag of a pull request (section 5), never its number.
+- The tag stays the same for the entry's life, so a row keeps naming its pull request across key rotations.
+- Removing a row sets `removed_at` (rule [E-66](../KONZEPT.md#e-66)); ignoring the pull request again adds a new row.
+- `GET /v1/orgs/{org}/repo-ignores`, `POST /v1/orgs/{org}/repo-ignores {watch_id, tag}` and `POST /v1/orgs/{org}/repo-ignores/{id}/remove` (feature `repo_overview`) are open to every member, each only for their own rows and only for an entry they read (at most 500 active rows per person and organization).
+- They are audited as `repo_ignore.add` and `repo_ignore.remove`, and a change sends the live frame `repo_overview` only to that person's browsers.
+- `GET /v1/orgs/{org}/repo-overview` leaves the caller's ignored pull requests out of `pulls` and out of the counts and totals, and names per repository how many open ones it left out (`ignored`).
+- The counts are thereby per person; the hub still counts them (rule [E-58](../KONZEPT.md#e-58)), with one indexed read of the person's rows joined to the current versions.
+- `ignored=1` lists only the ignored pull requests, release or not.
+- `agent-platform repo ignore add|remove|list --org <org> <owner/name>#<n>` computes the tag with `k_rt` of the entry's epoch; `repo overview --ignored` lists the ignored ones.
+- The page `/o/:org/repos/:watch` offers "Ignore" and "Unignore" per pull request and the switch "Show ignored".
+- The changes after a time (`since`) and the notices are not filtered yet; the notices follow in their own change.
+
 ## Rejected alternatives
 
 - **The hub reads GitHub itself**: the hub holds no credential (rule [E-62](../KONZEPT.md#e-62)) and must not see repositories in the clear.

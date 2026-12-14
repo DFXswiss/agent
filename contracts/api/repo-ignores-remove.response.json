@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/repo-ignores-remove.response.json",
+  "title": "POST /v1/orgs/{org}/repo-ignores/{id}/remove response",
+  "description": "body of POST /v1/orgs/{org}/repo-ignores/{id}/remove (03-api.md section 4.19, ADR-1035 amendment 1): the caller no longer ignores the pull request of their own row; the row stays (E-66)",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "removed": {
+      "type": "boolean",
+      "const": true
+    }
+  },
+  "required": [
+    "id",
+    "removed"
+  ],
+  "additionalProperties": false
+}
