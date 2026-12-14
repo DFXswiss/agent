@@ -50,10 +50,14 @@ export interface OrgBilling {
   readonly active: boolean;
   readonly version: number | null;
   readonly tokenPrices: readonly PriceRow[];
-  /** USD per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour, RAM and disk included (price list key `runtime.per_package_hour`, owner rule of
-   *  2026-12-14); null for a price list without it. */
+  /** USD per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour, RAM and disk included (price list key
+   *  `runtime.per_package_hour`, owner rule of 2026-12-14); null for a price list without it. */
   readonly packageUsdPerHour: number | null;
-  /** The other hourly prices the hub names: the dedicated Mac, and an older list's per-size prices (history). */
+  /** USD per hour of a dedicated Mac, the price of `macPackages` packages: both derived by the hub (rule E-58), null
+   *  when it names none. */
+  readonly macUsdPerHour: number | null;
+  readonly macPackages: number | null;
+  /** The other hourly prices the hub names: an older list's per-size prices (history). */
   readonly hourly: readonly { readonly size: string; readonly usd: number }[];
   readonly credits: readonly CreditEntry[];
   readonly days: readonly (Consumption & { readonly day: string })[];
@@ -108,9 +112,12 @@ export function people(value: unknown): PersonConsumption[] | null {
 }
 
 /** The customer prices the hub computed for the price list in force (`price_list.customer`): per million tokens, per
- * package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (`per_package_hour`), and the other hourly rows (the Mac; an older list's
- * per-size prices, history); malformed rows are left out. */
-export function customerPrices(customer: unknown): Pick<OrgBilling, 'tokenPrices' | 'packageUsdPerHour' | 'hourly'> {
+ * package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (`per_package_hour`), per hour of a dedicated Mac with the
+ * packages it costs (`mac_usd_per_hour`, `mac_packages`) and the other hourly rows (an older list's per-size prices,
+ * history); malformed values are left out. The web computes none of them (rule E-58). */
+export function customerPrices(
+  customer: unknown,
+): Pick<OrgBilling, 'tokenPrices' | 'packageUsdPerHour' | 'macUsdPerHour' | 'macPackages' | 'hourly'> {
   const found = isRecord(customer) ? customer : {};
   const tokenPrices = rows(found.tokens, (row) => {
     const input = num(row.input_usd_per_million);
@@ -124,8 +131,15 @@ export function customerPrices(customer: unknown): Pick<OrgBilling, 'tokenPrices
       ? { size: row.size, usd: num(row.usd_per_hour) }
       : null,
   );
-  const perPackage = num(found.per_package_hour);
-  return { tokenPrices, packageUsdPerHour: Number.isFinite(perPackage) ? perPackage : null, hourly };
+  const given = (value: unknown): number | null => (Number.isFinite(num(value)) ? num(value) : null);
+  const packages = found.mac_packages;
+  return {
+    tokenPrices,
+    packageUsdPerHour: given(found.per_package_hour),
+    macUsdPerHour: given(found.mac_usd_per_hour),
+    macPackages: Number.isSafeInteger(packages) && (packages as number) > 0 ? (packages as number) : null,
+    hourly,
+  };
 }
 
 /** The answer of `GET /v1/orgs/{org}/billing`, or null when it is malformed. */

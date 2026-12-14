@@ -87,6 +87,16 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
                 {t('billing.prices.package', { amount: formatUsd(billing.packageUsdPerHour * 1_000_000, locale) })}
               </li>
             )}
+            {billing.macUsdPerHour !== null && (
+              <li data-testid="billing.prices.mac">
+                {billing.macPackages === null
+                  ? t('billing.prices.mac', { amount: formatUsd(billing.macUsdPerHour * 1_000_000, locale) })
+                  : t('billing.prices.mac.packages', {
+                      amount: formatUsd(billing.macUsdPerHour * 1_000_000, locale),
+                      packages: billing.macPackages,
+                    })}
+              </li>
+            )}
             {billing.hourly.map((price) => (
               <li key={price.size}>
                 {t('billing.prices.hour', { size: price.size, amount: formatUsd(price.usd * 1_000_000, locale) })}

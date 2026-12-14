@@ -35,6 +35,8 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
         "price_list_version": None,
         "token_prices": [],
         "package_usd_per_hour": None,
+        "mac_usd_per_hour": None,
+        "mac_packages": None,
         "hourly": [],
         "credits": [],
         "days": [],
@@ -95,11 +97,13 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
 def test_customer_prices_the_web_leaves_out() -> None:
     """The customer prices are the hub's (`price_list.customer`); rows of another form are left out, as the web's
     `customerPrices` leaves them out."""
-    none = {"token_prices": [], "package_usd_per_hour": None, "hourly": []}
+    no_runtime = {"package_usd_per_hour": None, "mac_usd_per_hour": None, "mac_packages": None}
+    none = {"token_prices": [], **no_runtime, "hourly": []}
     assert billing_module.customer_prices(None) == none
     assert billing_module.customer_prices({"tokens": {}, "hourly": "x"}) == none
-    assert billing_module.customer_prices({"per_package_hour": "0.09"}) == none
-    assert billing_module.customer_prices({"per_package_hour": True}) == none
+    assert billing_module.customer_prices({"per_package_hour": "1.5", "mac_usd_per_hour": "x"}) == none
+    assert billing_module.customer_prices({"per_package_hour": True, "mac_packages": 0}) == none
+    assert billing_module.customer_prices({"mac_packages": 2.5}) == none
     customer = {
         "tokens": [
             {"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4},
@@ -116,16 +120,18 @@ def test_customer_prices_the_web_leaves_out() -> None:
     }
     assert billing_module.customer_prices(customer) == {
         "token_prices": [{"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4}],
-        "package_usd_per_hour": None,
+        **no_runtime,
         "hourly": [{"size": "standard", "usd_per_hour": 1}],
     }
-    # the price list of the VM packages (owner rule of 2026-12-14): one runtime price per package of 1 CPU core and
-    # 2 GiB RAM and hour, beside the row of the dedicated Mac
-    packages = {"tokens": [], "per_package_hour": 0.09, "hourly": [{"size": "mac", "usd_per_hour": 1.5}]}
+    # the price list of the VM packages (owner rules of 2026-12-14): one runtime price per package and hour and the
+    # hour of a dedicated Mac as the price of a number of packages - both derived by the hub and shown unchanged
+    packages = {"tokens": [], "per_package_hour": 1.25, "mac_usd_per_hour": 8.75, "mac_packages": 7, "hourly": []}
     assert billing_module.customer_prices(packages) == {
         "token_prices": [],
-        "package_usd_per_hour": 0.09,
-        "hourly": [{"size": "mac", "usd_per_hour": 1.5}],
+        "package_usd_per_hour": 1.25,
+        "mac_usd_per_hour": 8.75,
+        "mac_packages": 7,
+        "hourly": [],
     }
     assert billing_module.number(float("nan")) is None
 

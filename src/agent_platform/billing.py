@@ -4,9 +4,10 @@
 - `billing --org`: `GET /v1/orgs/{org}/billing`: the balance, whether the credit is used up (`exhausted`) and whether
   billing is active (a price list is in force), the customer prices the hub computed for that list
   (`price_list.customer`: per million tokens after the factor of the platform access, per package of 1 CPU core,
-  2 GiB RAM and 15 GiB disk and hour, RAM and disk included, `package_usd_per_hour`, plus the Mac row; an older
-  list's per-size hours without the `default` size still show as history), the credit history and the consumption
-  per day and per workgroup of the last 30 days, each row with the hub's `total_micro_usd`.
+  2 GiB RAM and 15 GiB disk and hour, RAM and disk included, `package_usd_per_hour`, and the hour of a dedicated Mac,
+  `mac_usd_per_hour`, the price of `mac_packages` packages, both as the hub derived them; an older list's per-size
+  hours without the `default` size still show as history), the credit history and the consumption per day and per
+  workgroup of the last 30 days, each row with the hub's `total_micro_usd`.
 - `task charges --task`: `GET /v1/tasks/{task}/charges`: the charges of the task per session (model tokens and VM
   runtime) and the total.
 
@@ -100,12 +101,17 @@ def customer_prices(customer: object) -> dict[str, Any]:
     """The customer prices the hub computed for the price list in force (`price_list.customer`, `customerPrices` of
     the web): USD per million tokens per model; the runtime price of one package of 1 CPU core, 2 GiB RAM and 15 GiB
     disk per hour, RAM and disk included (`per_package_hour`, price list key `runtime.per_package_hour`, owner rule
-    of 2026-12-14; null for a list without it) and the hourly rows the hub names besides it (the dedicated Mac, and
-    the per-size prices of an older list, history); malformed rows are left out."""
+    of 2026-12-14; null for a list without it); the hour of a dedicated Mac (`mac_usd_per_hour`, the price of
+    `mac_packages` packages - both as the hub derived them, null when it names none) and the hourly rows the hub names
+    besides them (the per-size prices of an older list, history); malformed rows are left out. Nothing is computed
+    here (rule E-58): every figure is the hub's."""
     found = _record(customer)
+    packages = found.get("mac_packages")
     return {
         "token_prices": _rows(found.get("tokens"), _token_price),
         "package_usd_per_hour": number(found.get("per_package_hour")),
+        "mac_usd_per_hour": number(found.get("mac_usd_per_hour")),
+        "mac_packages": packages if type(packages) is int and packages > 0 else None,
         "hourly": _rows(found.get("hourly"), _hourly),
     }
 

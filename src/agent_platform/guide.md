@@ -2110,9 +2110,12 @@ tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first w
 (`core_time` and `memory_peak` null when never measured, listed last).
 
 Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_usd` and the customer prices
-(`token_prices`, `package_usd_per_hour`, `hourly`) are the hub's.
-VM runtime has one price: `package_usd_per_hour`, per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour
-(0.065 USD in the list of 2026-12-14, RAM and disk included; a VM of N cores costs N times it); `hourly` holds the dedicated Mac and, for an older price list, its per-size prices as history.
+(`token_prices`, `package_usd_per_hour`, `mac_usd_per_hour`, `mac_packages`, `hourly`) are the hub's; the tool
+computes none of them.
+VM runtime has one price: `package_usd_per_hour`, per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour,
+RAM and disk included (a VM of N cores costs N packages).
+A dedicated Mac costs `mac_usd_per_hour`, the price of `mac_packages` packages.
+`hourly` holds the per-size prices of an older price list as history.
 Credit is added by DFX; there is no payment and no top-up.
 With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
