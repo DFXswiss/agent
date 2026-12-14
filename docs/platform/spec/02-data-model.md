@@ -445,10 +445,9 @@ which the device ends a released session `stopping` and `stopped` is the session
 The `release_*` columns hold only the newest request of the session, which
 the next request replaces; every request, answer, cut and clearing is kept for good in `session_release` [AO] (KONZEPT
 E-66, the hub does not delete; table above), and `moved_from` restricts the delete of the session it names (`ON DELETE
-RESTRICT`).
-A test run handed to a device with room (ADR-631 §8) is booked on the
-operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover`
-(migration `0105_handed_runs`, implementation step 5); a child placed on another device keeps its instructions in
+RESTRICT`). A test run handed to a device with room was booked on the operation row (`operation.handed_to`,
+`handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover` (migration `0105_handed_runs`); since the
+ADR-631 addendum of 2026-12-12 nothing is handed and nothing writes them, the rows written before stay (E-66); a child placed on another device keeps its instructions in
 `child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4);
 the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
 `session.outside_claimed_at` (timestamptz NULL) and `session.outside_claim_position` (bigint NULL, ≥ 0; migration
@@ -478,10 +477,10 @@ main session failed and no retry is pending; `closed` only by user action.
 
 - Table: `context_object`
   - Columns: `id` uuid PK (UUIDv7 of the author device), `org_id`, `wg_id`, `task_id` → `task` **on delete cascade**, `session_id` (a main session), `author_id` (device), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `epoch` NULL, `digest` NULL, `manifest_text` NULL, `sig` bytea NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL,
-    `kind` CHECK in (`context`,`log`,`workspace`) default `context` (KOR-43: a log of a test run or work VM job, ADR-080 §3; listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; logs are pruned beyond `AGENT_HUB_LOG_KEEP` per task and have their own org quota;
-    `workspace` (ADR-631 §8, migration `0105_handed_runs`): the sealed copy of the workspace a `test.run` or the head archive and check a CI check is handed over with, never a checkpoint or a log, uploaded by the session's device for any session of its own and committed with a context manifest, counted in the log quota in a sum of its own while not released,
-    downloaded only by the device the open run or check that names it is handed to, never deleted (KONZEPT E-66): `released_at` NULL (migration `0105_handed_runs`) is set when that run or check ends, expires or fails over, or by `handover.expire` once no open run or check names it for `ORPHAN` (1 h) or its upload got no chunk for 6 h;
-    a released copy is no longer readable, takes no chunk and is refused at a registration, and neither `contexts.expire` nor `storage.context_retention` removes it; that device also stores the log of the run or check for the session)
+    `kind` CHECK in (`context`,`log`,`workspace`) default `context` (`context` a checkpoint, the only kind the hub takes; `log` - the output of a test run or work VM job, ADR-080 §3 - and `workspace` - the sealed copy of a workspace or head archive a handed test run or CI check carried, ADR-631 §8, migration `0105_handed_runs` - were written until the addenda of ADR-080 and ADR-631 of 2026-12-12 only:
+    the hub stores no copy of code, refuses both kinds at the upload and completes no upload of them begun before;
+    the rows stay (KONZEPT E-66), a stored log is read by the members with `task:read`, a workspace copy by nobody;
+    listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; `released_at` NULL marks a workspace copy no run or check used any more; neither `contexts.expire` nor `storage.context_retention` removes a workspace copy)
   - Notes: `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set.
     Only complete objects are listed or downloaded.
     Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 1, `agent_hub.config.DEFAULT_CONTEXT_KEEP`; 3 before HOT-37 part 2;
@@ -545,13 +544,15 @@ main session failed and no retry is pending; `closed` only by user action.
   - Content: the person whose instruction created the session: the author of the prompt a main session was created for, the triggering person of the `subagent.request` of a child
   - Notes: ID only; null for rows before KOR-46 or when unknown
 - Table / column: `operation.handed_to` NULL, `operation.handed_object` NULL, `operation.handed_mib` NULL
-  - Content: a `test.run` the hub handed to a device with room (migration `0105_handed_runs`, ADR-631 §8): that device, the `workspace` object of the copy and the RAM of the run's VM;
+  - Content: written until the ADR-631 addendum of 2026-12-12 only (nothing is handed since; the values stay, E-66):
+    a `test.run` the hub handed to a device with room (migration `0105_handed_runs`, ADR-631 §8): that device, the `workspace` object of the copy and the RAM of the run's VM;
     the run is booked on the device while `accepted` and, once `executing`, until a heartbeat or connect of the device came 15 s after `started_at` (ADR-631 addendum 6), the device reports its steps, events and log for the session, and the copy is released (kept, `context_object.released_at`) at its end; `handed_to` → `device` on delete restrict (KONZEPT E-66)
   - Notes: set at the registration under the audit lock (`agent_hub.handover`)
 - Table / column: `ci_handover`
   - Content: `id` uuid PK, `org_id`, `wg_id`, `task_id`, `session_id` → `session` on delete restrict (the owner's session), `source_id` / `target_id` → `device` on delete restrict, `object_id` (the `workspace` object), `memory_mib`, `state` CHECK in (`booked`,`running`,`ended`,`gone`), `cancel` NULL CHECK in (`superseded`,`closed`,`stopped`), `outcome` jsonb NULL (the metadata of the CI result:
     state, exit code, times, counts, log object, work VM; no output), `started_at` NULL (set when the target reports `running`; a started check is never taken back by its source, D-14), `created_at`, `updated_at` (migration `0105_handed_runs`, ADR-631 §8)
-  - Notes: a CI check a device short of room handed to a device with room; booked on the target while `booked` and, once `running`, until a heartbeat or connect of the target came 15 s after `started_at`; `handover.expire` ends one `booked` after 1 h or `running` without a report after 26 h as `gone`;
+  - Notes: written until the ADR-631 addendum of 2026-12-12 only (nothing is handed since; the rows stay, E-66):
+    a CI check a device short of room handed to a device with room; booked on the target while `booked` and, once `running`, until a heartbeat or connect of the target came 15 s after `started_at`; `handover.expire` ends one `booked` after 1 h or `running` without a report after 26 h as `gone`;
     a row is kept with its outcome after the check ended (KONZEPT E-66: the writer has no `DELETE`), and `ci_handovers_out` of the source lists it only while open or for an hour after it ended
 - Table / column: `operation.triggered_by` NULL
   - Content: the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess - none for a typed `subagent.request` or `subagent.instruct`, whose person a child would take over, ADR-636 point 5, ADR-631 §7), for the audit only:
