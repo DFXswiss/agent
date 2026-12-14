@@ -255,9 +255,11 @@ The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of
 - `GET /v1/orgs/{org}/repo-overview` leaves the caller's ignored pull requests out of `pulls` and out of the counts and totals, and names per repository how many open ones it left out (`ignored`).
 - The counts are thereby per person; the hub still counts them (rule [E-58](../KONZEPT.md#e-58)), with one indexed read of the person's rows joined to the current versions.
 - `ignored=1` lists only the ignored pull requests, release or not.
+- The changes after a time (`since`) leave the caller's ignored pull requests out in the query itself, so a page, its cursor and `more` count only what the caller gets; changes of a branch have no pull request and stay.
 - `agent-platform repo ignore add|remove|list --org <org> <owner/name>#<n>` computes the tag with `k_rt` of the entry's epoch; `repo overview --ignored` lists the ignored ones.
 - The page `/o/:org/repos/:watch` offers "Ignore" and "Unignore" per pull request and the switch "Show ignored".
-- The changes after a time (`since`) and the notices are not filtered yet; the notices follow in their own change.
+- The repository overview sends no notices today, so there is no notice to filter yet.
+- The notices of the overview come in a separate pull request of the same task, and they leave a person's ignored pull requests out from their first version: no existing function is deferred.
 
 ## Rejected alternatives
 

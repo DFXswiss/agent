@@ -18,11 +18,11 @@
   member; name another for a private repository) with an ID the tool makes (`POST /v1/orgs/{org}/repo-watches`).
 - `repo watch remove --org ORG <owner/name>` (org admins): ends the entry; what was read for it stays.
 - `repo ignore add|remove --org ORG <owner/name>#<n>...`: the user's own ignore list (ADR-1035 amendment 1). The
-  overview leaves the pull requests the user ignores out of the user's pull requests and counts and names how many it
-  left out (`ignored` per repository); `repo overview --ignored` lists only them. The tool names a pull request to the
-  hub by its opaque tag, computed here with the key of the entry's epoch (`crypto.tag`, ADR-1035 section 5), never by
-  its number. `repo ignore list --org ORG`: the user's rows, each with the number and title of a pull request the hub
-  still holds open (else null).
+  overview leaves the pull requests the user ignores out of the user's pull requests, counts and changes (`--since`)
+  and names how many it left out (`ignored` per repository); `repo overview --ignored` lists only them. The tool names
+  a pull request to the hub by its opaque tag, computed here with the key of the entry's epoch (`crypto.tag`, ADR-1035
+  section 5), never by its number. `repo ignore list --org ORG`: the user's rows, each with the number and title of a
+  pull request the hub still holds open (else null).
 
 The feature is the hub's switch (ADR-906 section 11, ADR-1035 section 9): every command reads `features.repo_overview`
 of `GET /v1/config` first, and while it is not true it ends as `hub_refused`, `reason` `repo_overview_off`, before a

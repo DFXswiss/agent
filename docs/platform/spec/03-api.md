@@ -3156,7 +3156,7 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
   - Answer: `{repos:[{…watch, private, branches:{develop, staging, main}, blocked, counts:{open, draft, conflict, red, ready, superseded, open_issues}, pulls?}], totals, blocked}` of the workgroups the caller reads;
     `watch` one entry, `pulls=1` its current pull requests `{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, changed_at, task}` (`release=1`: the release pull requests instead); `since=<time>` `{changes:[{id, watch_id, at, kind, from, to, branch | tag, epoch, sealed}], more}` (at most 1000, oldest by time and ID first;
     `more` true: the next page with `since` and `after` the time and ID of the last change, `after` only with `since`) (read resource `org.repo_overview`);
-    the pull requests the caller ignores are left out of `pulls` and the counts, each repository names how many open ones it left out (`ignored`), each pull request says `ignored` false; `ignored=1` lists only them, release or not, each `ignored` true (ADR-1035 amendment 1)
+    the pull requests the caller ignores are left out of `pulls`, the counts and the changes of `since` (in the query, so a page and `more` count only what the caller gets; branch changes stay), each repository names how many open ones it left out (`ignored`), each pull request says `ignored` false; `ignored=1` lists only them, release or not, each `ignored` true (ADR-1035 amendment 1)
 - Method and path: `GET /v1/orgs/{org}/repo-ignores` **(ADR-1035 amendment 1)**
   - Auth, right: browser, `org:member`
   - Answer: `{ignores:[{id, watch_id, tag, created_at}], max}` the caller's own active rows of entries the caller reads, oldest first, at most 500 (read resource `org.repo_ignores`)

@@ -519,6 +519,39 @@ def test_a_member_ignores_pull_requests_of_their_own_overview(desk: Desk, publis
     assert ignore(desk, watch, 2).json()["id"] != ignored["id"]
 
 
+def test_the_changes_leave_the_ignored_pull_requests_out(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The changes after a time leave the pull requests a person ignores out for that person only, in the query, so
+    the pages and `more` count only what the person gets; branch changes have no pull request and stay."""
+    watch, device = added(desk), reader(desk)
+    pulls = [pull(1), pull(2, **{"class": "conflict", "mergeable": "conflict"}), pull(3), pull(6)]
+    assert report(desk, device, watch, snapshot=SNAPSHOT, pulls=pulls).status_code == 200
+    for index in (2, 6):
+        assert ignore(desk, watch, index).json()["added"] is True
+    red = {**SNAPSHOT, "branches": {**SNAPSHOT["branches"], "develop": "failure"}}
+    assert report(desk, device, watch, snapshot=red, pulls=[pull(2, **{"class": "red", "ci": "failure"})]).json() == {
+        "changed": True
+    }
+    since = "2026-01-01T00:00:00.000Z"
+    seen = overview(desk, since=since).json()
+    assert {(item.get("tag"), item["kind"]) for item in seen["changes"]} == {
+        (tag(1), "opened"),
+        (tag(3), "opened"),
+        (None, "branch"),
+    }
+    theirs_changes = overview(desk, actor=desk.scene.writer, since=since).json()["changes"]
+    assert {(tag(2), "opened"), (tag(2), "class"), (tag(6), "opened")} <= {
+        (item.get("tag"), item["kind"]) for item in theirs_changes
+    }
+    # the pages count only what the owner gets: two, then the last one
+    monkeypatch.setattr(store, "CHANGES_MAX", 2)
+    page = overview(desk, since=since).json()
+    assert (len(page["changes"]), page["more"]) == (2, True)
+    last = page["changes"][-1]
+    rest = overview(desk, since=last["at"], after=last["id"]).json()
+    assert (len(rest["changes"]), rest["more"]) == (1, False)
+    assert {item["id"] for item in page["changes"] + rest["changes"]} == {item["id"] for item in seen["changes"]}
+
+
 def test_the_ignore_list_refuses_what_the_caller_does_not_read(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     watch = added(desk)
     hidden = add(desk, wg_id=hidden_workgroup(desk))
@@ -548,6 +581,15 @@ def test_the_ignore_list_refuses_what_the_caller_does_not_read(desk: Desk, monke
     assert [item["watch_id"] for item in admin] == [secret]
     monkeypatch.setattr(store, "IGNORE_MAX", 1)
     assert ignore(desk, secret, 2, actor=desk.scene.admin).json()["error"] == "quota_exceeded"
+    # the reader's row of the removed entry, which the reader neither sees nor ends, takes no place of the quota
+    fresh = added(desk)
+    assert desk.fleet.rows(
+        "SELECT count(*) FROM hub.repo_ignore WHERE user_id = %s AND removed_at IS NULL", desk.scene.reader.id
+    ) == [(1,)]
+    assert ignore(desk, fresh, 1).json()["added"] is True
+    # nor does the admin's row once its entry is removed
+    desk.scene.admin.browser.post(f"{watches_path(desk)}/{secret}/remove", json={})
+    assert ignore(desk, fresh, 2, actor=desk.scene.admin).json()["added"] is True
 
 
 def test_store_helpers_without_entries(desk: Desk) -> None:

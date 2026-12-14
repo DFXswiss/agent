@@ -16,8 +16,8 @@
   computes no figure (KONZEPT E-58).
 - **Ignore list** (`ignores`, `add_ignore`, `remove_ignore`; migration `20261214093443_repo_ignore`): the pull requests
   a person chose to ignore, each named by its watched entry and opaque tag. The overview leaves them out of that
-  person's pull requests and counts and answers how many open ones it left out (`ignored`); `ignored=1` lists only
-  them. Removing sets `removed_at` (E-66). At most `IGNORE_MAX` active entries per person and organization.
+  person's pull requests, counts and changes and answers how many open ones it left out (`ignored`); `ignored=1`
+  lists only them. Removing sets `removed_at` (E-66). At most `IGNORE_MAX` active entries per person and organization.
 """
 
 from __future__ import annotations
@@ -655,8 +655,12 @@ compared those with the millisecond time of its last change would answer the res
 CHANGES = (
     "SELECT c.id, c.watch_id, c.at, c.kind, c.tag, c.ref, c.from_value, c.to_value, p.epoch, p.sealed"
     " FROM hub.repo_change c LEFT JOIN hub.repo_item p ON p.id = c.item_id"
-    f" WHERE c.watch_id = ANY(%s::uuid[]) AND {{after}} ORDER BY {AT_MS}, c.id LIMIT %s"
+    " WHERE c.watch_id = ANY(%s::uuid[]) AND NOT EXISTS (SELECT 1 FROM hub.repo_ignore i WHERE i.user_id = %s"
+    " AND i.watch_id = c.watch_id AND i.tag = c.tag AND i.removed_at IS NULL)"
+    f" AND {{after}} ORDER BY {AT_MS}, c.id LIMIT %s"
 )
+"""The changes of the reader's entries without those of the pull requests the reader ignores (a branch change has no
+tag and always stays); filtered in the query, so a page, its cursor and `more` count only what the reader gets."""
 
 
 def changes(
@@ -670,8 +674,9 @@ def changes(
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/repo-overview?since=&after=`: the changes after `since` of the repositories the reader reads,
     oldest first (by time, then ID), at most `CHANGES_MAX` (`more`), each with the sealed body of the version it was
-    seen on. The next page names the time and ID of the last change it got (`since`, `after`): one report writes many
-    changes with the same time, so a page that ends inside them goes on with the rest."""
+    seen on, without the changes of the pull requests the reader ignores (`CHANGES`). The next page names the time and
+    ID of the last change it got (`since`, `after`): one report writes many changes with the same time, so a page that
+    ends inside them goes on with the rest."""
     readable = readable_wgs(connection, org, user)
     rows = connection.execute(
         "SELECT id, wg_id FROM hub.repo_watch WHERE org_id = %s AND removed_at IS NULL", (org,)
@@ -681,7 +686,7 @@ def changes(
         raise HubError("not_found")
     cursor = (f"{AT_MS} > %s", (since,)) if after is None else (f"({AT_MS}, c.id) > (%s, %s)", (since, after))
     query = CHANGES.format(after=cursor[0])
-    found = connection.execute(query, (ids, *cursor[1], CHANGES_MAX + 1)).fetchall() if ids else []
+    found = connection.execute(query, (ids, user, *cursor[1], CHANGES_MAX + 1)).fetchall() if ids else []
     items = []
     for change_id, watch_id, at, kind, tag, branch, old, new, epoch, sealed in found[:CHANGES_MAX]:
         item: dict[str, Any] = {
@@ -755,10 +760,9 @@ def add_ignore(
     if current is not None:
         unchanged()  # an idempotent repeat: the row and its audit row are there already
         return Ignored(cast(UUID, current[0]), wg, False)
-    count = connection.execute(
-        "SELECT count(*) FROM hub.repo_ignore WHERE user_id = %s AND org_id = %s AND removed_at IS NULL", (user, org)
-    ).fetchone()
-    if int(cast(Sequence[Any], count)[0]) >= IGNORE_MAX:
+    # the quota counts the rows the person sees and can end - those `ignores` lists - never the rows of an entry that
+    # was removed or that the person no longer reads
+    if len(ignores(connection, org, user)) >= IGNORE_MAX:
         raise HubError("quota_exceeded")
     ignore_id = _new_id(now)
     connection.execute(
