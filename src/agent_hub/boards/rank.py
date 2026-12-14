@@ -132,8 +132,6 @@ def ceiling(low: str) -> str | None:
 def floor(low: str) -> str:
     """The greatest rank of a new task's form at or below `low`, "" when there is none: the lower boundary of the band
     `low` lies in. A spread re-ranks only tasks strictly between `floor` and `ceiling` of its gap's lower end."""
-    if number(low) is not None:
-        return low
     above = ceiling(low)
     last = INSERTS if above is None else int(number(above) or 0)
     return "" if last == 0 else inserted(int(last) - 1)

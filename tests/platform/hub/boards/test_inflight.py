@@ -83,14 +83,16 @@ def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> Non
     """The second reproduction of the review: tasks packed at the end so that a move into their gap needs a spread; a
     create in flight; the spread re-ranks only tasks below the next rank of a new task's form, so the create commits
     after all of them."""
+    lower = capture(desk)
     base = capture(desk)
     packed = [capture(desk) for _ in range(6)]
-    mover = capture(desk)
+    mover, upper = capture(desk), capture(desk)
     head = rank_of(desk, base)
     with desk.hub.pool.connection() as connection, connection.transaction():
         for index, task in enumerate(packed, 1):  # ranks of 40 characters next to each other: no midpoint fits
             connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (head + "x" * 31 + str(index), task))
-    assert _ordered(desk) == [base, *packed, mover]
+    assert _ordered(desk)[-9:] == [base, *packed, mover, upper]
+    fixed = {task: rank_of(desk, task) for task in (lower, base, upper)}
     with ExitStack() as stack:
         held = Held(desk, stack, base)
         _ok(move(desk, mover, before=packed[1]))  # between two neighbours 40 characters long: a spread
@@ -98,6 +100,8 @@ def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> Non
     assert len(rank_of(desk, mover)) <= rank.MAX
     assert _ordered(desk)[-1] == held.task
     assert order(desk, [base, *packed, mover]) == [base, packed[0], mover, *packed[1:]]
+    # the spread stayed inside the band of its gap: no task holding a rank of a new task's form was re-ranked
+    assert {task: rank_of(desk, task) for task in fixed} == fixed
 
 
 # --------------------------------------------------------------------------------------------------- the model
