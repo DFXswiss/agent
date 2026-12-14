@@ -274,7 +274,7 @@ export function MoveMenu({
     if (open) menu.current?.querySelector<HTMLButtonElement>('button')?.focus();
   }, [open]);
   const onMenuKey = (event: KeyboardEvent<HTMLUListElement>) => {
-    const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'Escape') {
       event.preventDefault();

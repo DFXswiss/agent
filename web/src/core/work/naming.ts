@@ -17,7 +17,6 @@ import {
   type BuiltInType,
   type Category,
   type IconCode,
-  isCategory,
   isIconCode,
   isIssueType,
   isLevel,
@@ -56,11 +55,9 @@ export function taskLabel(row: WorkRow, names: WorkNames | null): TaskLabel {
   return typeof row.number === 'number' ? { kind: 'handle', text: `#${row.number}` } : NONE;
 }
 
-/** The category of a row's status (an older hub's row derives it from its state, as the base does). */
-export const rowCategory = (row: TaskRow): Category => {
-  const status = rowStatus(row);
-  return isCategory(status) ? status : 'inProgress';
-};
+/** The category of a row's status (an older hub's row derives it from its state, as the base does: `rowStatus`
+ *  answers one of the three codes only). */
+export const rowCategory = (row: TaskRow): Category => rowStatus(row) as Category;
 
 /** What the lozenge of a row shows: its category and the name of its own status, null for the category's words. */
 export interface StatusLabel {

@@ -6,7 +6,7 @@
 import { formatNumber } from '../../core/i18n';
 import type { TaskChildren } from '../../core/work/reader';
 import { useI18n } from '../i18n';
-import { useReader } from './hooks';
+import { useReader, useWorkOn } from './hooks';
 import '../../core/i18n/lazy/work';
 
 const TRACK =
@@ -44,7 +44,9 @@ export function ProgressBar({ counts, testId }: { readonly counts: TaskChildren;
 /** The progress of the children of `task` from its per-reader object (module comment). */
 export function Progress({ task, testId = 'work.progress' }: { readonly task: string; readonly testId?: string }) {
   const { t } = useI18n();
+  const on = useWorkOn();
   const reader = useReader(task);
+  if (!on) return null;
   if (reader.status === 'loading') {
     return (
       <span className="inline-flex items-center" data-testid={`${testId}.loading`} aria-busy="true">

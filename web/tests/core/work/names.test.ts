@@ -164,6 +164,8 @@ describe('what a part shows of a task', () => {
     });
     // a reader without the names: the built-in label of the level, with the type's own icon
     expect(typeLabel(custom, own, null)).toMatchObject({ icon: 'research', builtIn: 'epic', name: null });
+    // an own type whose name is not read: the built-in label of its level
+    expect(typeLabel({ ...custom, type_id: 'unread' } as WorkRow, own, found)).toMatchObject({ name: null });
     // the own type not read yet: a standard task
     expect(typeLabel(custom, null, found)).toMatchObject({ icon: 'task', builtIn: 'task', level: 'standard' });
     expect(
@@ -192,6 +194,9 @@ describe('a task named in a text', () => {
     expect(keyedTitle(t.store.getState(), 'a', 'Fix it')).toBe('SEC-12 Fix it');
     expect(keyedTitle(t.store.getState(), 'unknown', 'Fix it')).toBe('Fix it');
     expect(taskWords(t.store.getState(), row, 'Untitled')).toBe('SEC-12 Untitled');
+    const title = sealed(t.wg, 1, 'task.meta', 'unused', { title: 'Fix the login' });
+    putSealed(t.store, t.wg, [{ ...title, header: { ...title.header!, task: 'a', author: t.me.id } }]);
+    expect(taskWords(t.store.getState(), row, 'Untitled')).toBe('SEC-12 Fix the login');
     // a reader without the organization's names: the handle
     t.store.update('me', (me) => ({ ...me, userId: null }));
     expect(keyedTitle(t.store.getState(), 'a', 'Fix it')).toBe('#7 Fix it');

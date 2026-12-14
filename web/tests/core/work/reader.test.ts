@@ -92,6 +92,9 @@ describe('the readers of an answer', () => {
     frames.task!(store, { task_id: 7 });
     frames.task!(store, null);
     expect(store.getState().readers).toBe(state);
+    // a frame of a task without a parent makes its own reader stale only
+    applyFrame(store, 'task', { task_id: 'b' }, 0);
+    expect(selectReaderStale('b')(store.getState())).toBe(true);
     // the next answer is shown again
     putReaders(store, [{ task_id: 'a', children: { ...CHILDREN, completed: 3, todo: 0 } }]);
     expect(selectReaderStale('a')(store.getState())).toBe(false);

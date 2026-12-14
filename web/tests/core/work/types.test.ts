@@ -2,6 +2,7 @@
 // icon code and colour, read once per organization and sign-in, archived ones included - for the type icon.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { typesFailed } from '../../../src/core/store/slices/work';
 import { loadTypes, ownTypes, selectOwnType, TYPES_MAX } from '../../../src/core/work/types';
 import issueTypes from '../../../../contracts/fixtures/api/org-issue-types.response/valid/basic.json';
 import { taskWorld } from '../tasks/world';
@@ -78,6 +79,12 @@ describe('the read of the own types', () => {
     await loadTypes(t.context, t.org);
     expect(t.store.getState().work.types[t.org]).toMatchObject({ status: 'ready' });
     expect(t.client.of(`GET /v1/orgs/${t.org}/issue-types`)).toHaveLength(3);
+  });
+
+  it('marks a failure also of an organization it never read', async () => {
+    const t = await taskWorld();
+    typesFailed(t.store, 'other');
+    expect(t.store.getState().work.types.other).toEqual({ status: 'error', types: {} });
   });
 
   it('writes nothing into the store of the next sign-in', async () => {

@@ -1,0 +1,299 @@
+// U-WEB-work-dnd (ADR-906 section 10, "Drag and drop shows nothing the hub has not answered", "Accessibility"; WM-06):
+// the one drag-and-drop behaviour - by pointer and touch, by keyboard and by the menu "Move to …" - with its pending
+// mark until the hub answers, the hub's state afterwards (the new place, or the old place with the refusal in words),
+// and every step announced.
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { isPending, placeOf } from '../../../src/core/work/dnd';
+import {
+  Announcer,
+  DragHandle,
+  type DragDrop,
+  DropTarget,
+  MoveMenu,
+  PendingMark,
+  Refusal,
+  refusalText,
+  useDragDrop,
+} from '../../../src/ui/work/DragDrop';
+import { mountWork, workWorld, wrapperOf } from './world';
+
+const TARGETS = ['todo', 'inProgress', 'completed'];
+const NAMES: Record<string, string> = { todo: 'To do', inProgress: 'Begun', completed: 'Completed' };
+
+/** A place with two items in three targets; `home` is where the hub has each item. */
+function Board({
+  home,
+  onMove,
+}: {
+  readonly home: Record<string, string>;
+  readonly onMove: (item: string, to: string) => Promise<void>;
+}) {
+  const drag: DragDrop = useDragDrop({
+    targets: TARGETS,
+    targetName: (target) => NAMES[target]!,
+    itemName: (item) => `Task ${item}`,
+    onMove,
+  });
+  return (
+    <div>
+      <Announcer drag={drag} />
+      {TARGETS.map((target) => (
+        <DropTarget key={target} drag={drag} target={target}>
+          <section data-testid={`zone.${target}`}>
+            {Object.keys(home)
+              .filter((item) => placeOf(drag.state, item, home[item]!) === target)
+              .map((item) => (
+                <div key={item} data-testid={`item.${item}`}>
+                  <DragHandle drag={drag} item={item} from={home[item]!} testId={`handle.${item}`} />
+                  <MoveMenu drag={drag} item={item} from={home[item]!} testId={`menu.${item}`} />
+                  {isPending(drag.state, item) && <PendingMark testId={`pending.${item}`} />}
+                </div>
+              ))}
+          </section>
+        </DropTarget>
+      ))}
+      <Refusal drag={drag} />
+    </div>
+  );
+}
+
+const live = () => screen.getByTestId('work.dnd.live').textContent;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('the keyboard', () => {
+  it('lifts, chooses a target, drops and waits for the hub, then shows the hub state', async () => {
+    const t = await workWorld();
+    let accept: () => void = () => undefined;
+    const home = { a: 'todo', b: 'inProgress' };
+    const onMove = vi.fn(() => new Promise<void>((resolve) => (accept = resolve)));
+    const view = mountWork(t, <Board home={home} onMove={onMove} />);
+    const handle = screen.getByTestId('handle.a');
+    expect(handle).toHaveAccessibleName('Move Task a');
+    expect(handle).toHaveAccessibleDescription(/press Space or Enter to pick up/);
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    expect(handle).toHaveAttribute('aria-pressed', 'true');
+    expect(live()).toBe('Task a picked up, over To do.');
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(live()).toBe('Over Begun.');
+    expect(screen.getByTestId('zone.inProgress').parentElement).toHaveAttribute('data-drop-over', 'true');
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    expect(live()).toBe('Over Completed.');
+    // a key that moves nothing
+    fireEvent.keyDown(handle, { key: 'x' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    // pending: at the drop place with its mark, every handle and menu waits
+    expect(onMove).toHaveBeenCalledWith('a', 'completed');
+    expect(within(screen.getByTestId('zone.completed')).getByTestId('pending.a')).toHaveTextContent(
+      'Waiting for confirmation',
+    );
+    expect(live()).toBe('Task a moved to Completed, waiting for confirmation.');
+    expect(screen.getByTestId('handle.b')).toBeDisabled();
+    expect(screen.getByTestId('menu.b')).toBeDisabled();
+    // the hub accepts: the store holds its answer, so the page has the item there
+    await act(async () => accept());
+    view.update(<Board home={{ ...home, a: 'completed' }} onMove={onMove} />);
+    expect(screen.queryByTestId('pending.a')).toBeNull();
+    expect(within(screen.getByTestId('zone.completed')).getByTestId('item.a')).toBeInTheDocument();
+    expect(live()).toBe('Task a is now in Completed.');
+  });
+
+  it('puts the item back with Escape, on its own place and when the handle loses the focus', async () => {
+    const t = await workWorld();
+    const onMove = vi.fn(async () => undefined);
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
+    const handle = screen.getByTestId('handle.a');
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    fireEvent.keyDown(handle, { key: 'Escape' });
+    expect(live()).toBe('Task a put back.');
+    expect(handle).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: ' ' });
+    expect(live()).toBe('Task a put back.');
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.blur(handle);
+    expect(handle).toHaveAttribute('aria-pressed', 'false');
+    // Escape and the arrows mean nothing to a handle that is not lifted
+    fireEvent.keyDown(handle, { key: 'Escape' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.blur(handle);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+});
+
+describe('the hub refuses a move', () => {
+  it.each([
+    [
+      new HubError('conflict', 409, { reason: 'condition', conditions: ['assignee_required', 'children_done', 'x'] }),
+      'condition',
+      'Task a was not moved to Completed: it first needs a person, all children completed, a condition of the workflow.',
+    ],
+    [
+      new HubError('conflict', 409, { reason: 'transition' }),
+      'transition',
+      'Task a was not moved: the workflow has no move to Completed.',
+    ],
+    [
+      new HubError('conflict', 409, { reason: 'hierarchy' }),
+      'hierarchy',
+      'Task a was not moved: the move would break the hierarchy of its parent and children.',
+    ],
+    [new HubError('forbidden', 403), 'forbidden', 'Task a was not moved: you may not change it.'],
+    [new Error('network'), 'failed', 'Task a was not moved: the change could not be saved. Try again.'],
+  ])('shows the item at its old place with the reason in words (%#)', async (error, reason, words) => {
+    const t = await workWorld();
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={() => Promise.reject(error)} />);
+    fireEvent.click(screen.getByTestId('menu.a'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Completed' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveAttribute('data-reason', reason));
+    expect(screen.getByRole('alert')).toHaveTextContent(words);
+    expect(live()).toBe(words);
+    expect(within(screen.getByTestId('zone.todo')).getByTestId('item.a')).toBeInTheDocument();
+    expect(screen.queryByTestId('pending.a')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says a refusal in German', async () => {
+    const t = await workWorld();
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={() => Promise.reject(new HubError('not_found', 404))} />, {
+      locale: 'de',
+    });
+    fireEvent.click(screen.getByTestId('menu.a'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Completed' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Task a wurde nicht verschoben'));
+    const t2 = (key: string, values?: Record<string, string | number>) => `${key}${JSON.stringify(values ?? {})}`;
+    expect(refusalText(t2, 'condition', [], 'A', 'B')).toContain('work.condition.other');
+  });
+});
+
+describe('the menu "Move to …"', () => {
+  it('offers the other targets, is used with the keyboard and closes with Escape and on leaving it', async () => {
+    const t = await workWorld();
+    const onMove = vi.fn(async () => undefined);
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
+    const button = screen.getByTestId('menu.a');
+    expect(button).toHaveAccessibleName('Move Task a to');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    const menu = screen.getByRole('menu', { name: 'Move Task a to' });
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Begun', 'Completed']);
+    await waitFor(() => expect(items[0]).toHaveFocus());
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(items[1]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'ArrowUp' });
+    expect(items[1]).toHaveFocus();
+    fireEvent.keyDown(menu, { key: 'Tab' });
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button).toHaveFocus();
+    // leaving the menu closes it; a focus inside it keeps it
+    fireEvent.click(button);
+    const again = screen.getByRole('menu');
+    fireEvent.blur(again, { relatedTarget: within(again).getAllByRole('menuitem')[1] });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    fireEvent.blur(again, { relatedTarget: document.body });
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith('a', 'inProgress'));
+  });
+});
+
+describe('the state of a place', () => {
+  it('ignores a step that does not fit: no lift or menu move while one waits, no drop or cancel of nothing', async () => {
+    const t = await workWorld();
+    let accept: () => void = () => undefined;
+    const onMove = vi.fn(() => new Promise<void>((resolve) => (accept = resolve)));
+    const { result } = renderHook(
+      () => useDragDrop({ targets: TARGETS, targetName: (x) => x, itemName: (x) => x, onMove }),
+      { wrapper: wrapperOf(t) },
+    );
+    const current = () => result.current;
+    act(() => current().over('todo'));
+    act(() => current().drop());
+    act(() => current().cancel());
+    act(() => current().move('a', 'todo', 'todo'));
+    expect(current().state.phase).toBe('idle');
+    expect(current().message).toBe('');
+    act(() => current().move('a', 'todo', 'completed'));
+    expect(current().state).toMatchObject({ phase: 'pending', item: 'a', to: 'completed' });
+    act(() => current().lift('b', 'todo'));
+    act(() => current().move('b', 'todo', 'completed'));
+    expect(current().state).toMatchObject({ phase: 'pending', item: 'a' });
+    expect(onMove).toHaveBeenCalledTimes(1);
+    await act(async () => accept());
+    expect(current().state.phase).toBe('idle');
+  });
+});
+
+describe('the pointer and touch', () => {
+  function zoneAt(target: string | null) {
+    const element = target === null ? document.body : screen.getByTestId(`zone.${target}`);
+    // jsdom lays nothing out: the element under the pointer is the one the test names
+    Object.defineProperty(document, 'elementFromPoint', { value: () => element, configurable: true });
+  }
+
+  it('lifts on press, follows the pointer over the targets and drops where it is let go', async () => {
+    const t = await workWorld();
+    const onMove = vi.fn(async () => undefined);
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
+    const handle = screen.getByTestId('handle.a');
+    handle.setPointerCapture = vi.fn();
+    // only the main button lifts
+    fireEvent.pointerDown(handle, { button: 2, pointerId: 1, clientX: 5, clientY: 5 });
+    expect(handle).toHaveAttribute('data-lifted', 'false');
+    fireEvent.pointerMove(handle, { clientX: 6, clientY: 6 });
+    fireEvent.pointerUp(handle, { clientX: 6, clientY: 6 });
+    fireEvent.pointerCancel(handle);
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 5, clientY: 5 });
+    expect(handle).toHaveAttribute('data-lifted', 'true');
+    expect(screen.getByTestId('work.dnd.ghost')).toHaveTextContent('Task a');
+    zoneAt('inProgress');
+    fireEvent.pointerMove(handle, { clientX: 40, clientY: 80 });
+    expect(screen.getByTestId('work.dnd.ghost')).toHaveStyle({ left: '40px', top: '80px' });
+    expect(live()).toBe('Over Begun.');
+    zoneAt(null);
+    fireEvent.pointerMove(handle, { clientX: 41, clientY: 81 });
+    expect(live()).toBe('Over Begun.');
+    // the focus leaves while the pointer drags: the drag goes on
+    fireEvent.blur(handle);
+    expect(handle).toHaveAttribute('data-lifted', 'true');
+    zoneAt('completed');
+    fireEvent.pointerUp(handle, { clientX: 50, clientY: 90 });
+    expect(onMove).toHaveBeenCalledWith('a', 'completed');
+    expect(screen.queryByTestId('work.dnd.ghost')).toBeNull();
+  });
+
+  it('puts the item back when it is let go outside every target or the system cancels', async () => {
+    const t = await workWorld();
+    const onMove = vi.fn(async () => undefined);
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
+    const handle = screen.getByTestId('handle.a');
+    handle.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
+    zoneAt(null);
+    fireEvent.pointerUp(handle, { clientX: 1, clientY: 1 });
+    expect(live()).toBe('Task a put back.');
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
+    fireEvent.pointerCancel(handle);
+    expect(handle).toHaveAttribute('data-lifted', 'false');
+    expect(onMove).not.toHaveBeenCalled();
+  });
+});
