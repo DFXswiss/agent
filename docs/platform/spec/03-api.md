@@ -3186,7 +3186,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again,
     a `push` to a listed branch sets the branch's head and marks the merge state of its open pull requests not current,
     each change a row of `hub.core_pull_change` with cause `delivery`;
-    the one-review waiver follows `hub.core_repo.one_review_authors`, and while that list is not read yet the stored `class` and `merge_ready` stay where the waiver alone would decide them;
+    the one-review waiver follows `hub.core_repo.one_review_authors`, and while that list is not read yet only the stored `merge_ready` stays where the waiver alone would decide it, the class derived without the waiver (`waiting` as `merge_ready` when the kept flag is true), each class change a row;
     after the commit the reads GitHub must answer go into the reader's dirty queue (`agent_hub.pulls.queue`):
     the pull request for `pull_request`, a review, a review comment or a comment,
     every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,

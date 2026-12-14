@@ -594,6 +594,38 @@ def test_without_the_list_a_change_the_waiver_does_not_decide_is_written(writer:
     assert ("class", "merge_ready", "red") in [item[:3] for item in changes(writer)]
 
 
+def test_without_the_list_a_draft_marked_ready_leaves_its_draft_class(writer: Connection) -> None:
+    listed(writer)
+    one_review_ready(writer, None)
+    # the reader stored the draft: not merge-ready
+    writer.execute("UPDATE hub.core_pull SET draft = true, class = 'draft', merge_ready = false")
+    hand(writer, "pull_request", gh.pull_request(double(), pull(), "ready_for_review", 1100), 3)
+    found = row(writer)
+    # the waiver alone would decide merge_ready: the stored false stays, the class is derived again
+    assert (found["draft"], found["class"], found["merge_ready"]) == (False, "waiting", False)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == [
+        ("class", "draft", "waiting"),
+        ("draft", "true", "false"),
+    ]
+
+
+def test_without_the_list_a_red_pull_request_turned_green_leaves_its_red_class(writer: Connection) -> None:
+    listed(writer)
+    one_review_ready(writer, None)
+    failed = CheckRun(1, "test", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), failed, "completed", 1100), 3)
+    assert (row(writer)["ci"], row(writer)["class"], row(writer)["merge_ready"]) == ("failure", "red", False)
+    passed = CheckRun(1, "test", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), passed, "completed", 1200), 4)
+    found = row(writer)
+    # the waiver alone would decide merge_ready: the stored false stays, the class is derived again
+    assert (found["ci"], found["class"], found["merge_ready"]) == ("success", "waiting", False)
+    assert [item[:3] for item in changes(writer) if item[4] == 4] == [
+        ("ci", "failure", "success"),
+        ("class", "red", "waiting"),
+    ]
+
+
 # --- safety, throttle, queue --------------------------------------------------------------------------------------
 
 

@@ -26,7 +26,8 @@ The derived fields (`class`, `counted`, `merge_ready`, `release`, `on_head` of t
 every write (`agent_hub.pulls.derive`). The one-review waiver applies when the pull request's author is in the
 repository's `hub.core_repo.one_review_authors`, the list of its `.github/pr-guard.json` that the reader keeps. While
 the reader has not read that list yet (NULL), the hand-off never decides the waiver: where the waiver alone would decide
-`merge_ready` and the class, the stored row keeps both, and no class change is written for it.
+`merge_ready`, the stored `merge_ready` stays, the class is derived without the waiver, and a derived `waiting` becomes
+`merge_ready` when the kept flag is true; every real class change is written as a change row.
 
 **Queued reads** (`Read`, put into `agent_hub.pulls.queue.QUEUE` by `enqueue` after the commit, reasons of
 `queue.REASONS`):
@@ -355,14 +356,19 @@ def _value(value: object) -> str | None:
 
 def derived(facts: derive.Facts, repo: Repo, author: str, old: Mapping[str, Any] | None) -> dict[str, object]:
     """The derived columns of `facts` (module docstring): with the repository's waiver list the author decides the
-    one-review waiver; without it, where the waiver alone would decide, the stored `class` and `merge_ready` stay."""
+    one-review waiver; without it, where the waiver alone would decide, only the stored `merge_ready` stays and the
+    class is the one derived without the waiver, `waiting` turned into `merge_ready` when the kept flag is true."""
     if repo.one_review_authors is not None:
         one_review = author.lower() in repo.one_review_authors  # GitHub's logins ignore case
         return dict(derive.derive(facts, repo.counting_base, one_review=one_review).columns())
     without = dict(derive.derive(facts, repo.counting_base).columns())
     if old is None or without == derive.derive(facts, repo.counting_base, one_review=True).columns():
         return without
-    return {**without, "class": old["class"], "merge_ready": old["merge_ready"]}
+    kept = bool(old["merge_ready"])
+    pull_class = without["class"]
+    if pull_class == "waiting" and kept:
+        pull_class = "merge_ready"
+    return {**without, "class": pull_class, "merge_ready": kept}
 
 
 def store_pull(
