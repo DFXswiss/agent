@@ -702,6 +702,32 @@ def test_the_slot_pass_resolves_assignments_without_a_vm(world: World) -> None:
     assert any("cause=not_running" in line for line in world.logs)
 
 
+def test_the_slot_pass_keeps_a_vm_whose_start_ended_while_lima_listed(world: World) -> None:
+    """The pass reads the rows, then lists every slot in a thread; a start that ended in between left the queue with
+    its VM `running`. The row read before - `starting`, no start in flight any more - must not count as an interrupted
+    start: that tore down fresh CI VMs whose job had begun (`vm_lost`, 2026-12-14)."""
+    import psycopg  # noqa: PLC0415 - the hook runs in Lima's thread, outside the event loop
+
+    add_session(world, SESSION, TASK, "idle")
+
+    async def body(vms: WorkVms) -> tuple[str, list[str]]:
+        ident = (await vms.request(session(), {}))["workvm_id"]
+        await records.update(vms.deps.db, ident, state="starting")  # as the pass reads it while the start runs
+
+        def finished(found: World) -> None:  # the start ends while Lima lists: the row is `running` again
+            found.on_list = None
+            with psycopg.connect(found.dsn, autocommit=True) as conn:
+                conn.execute("UPDATE runner.workvm SET state = 'running' WHERE id = %s", (ident,))
+
+        world.on_list = finished
+        return ident, await vms.slot_pass()
+
+    ident, changed = world.run(body)
+    assert changed == []
+    assert [(row["id"], row["state"]) for row in rows(world)] == [(ident, "running")]
+    assert not any("cause=start_interrupted" in line for line in world.logs)
+
+
 def test_the_slot_pass_finishes_an_interrupted_stop_of_a_running_vm(world: World) -> None:
     add_session(world, SESSION, TASK, "idle")
 

@@ -2225,7 +2225,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
    head is not the current one, and applies once it is (it is read again every poll); a check already run on the head
-   is not started twice.
+   is not started twice, except one whose run ended `error` (a fault of the platform): a new command that names it
+   replaces that run (`controller.Controller._order_again`; within one run of the controller never after `failure` or
+   `success`, after its restart a new command runs a heavy check again whatever its end, `Controller._new_run`, the
+   escape hatch of ADR-889), and the hub's retry
+   schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
+   itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
+   the bound the hub's); a heavy check runs again only by a new command (ADR-902).
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment

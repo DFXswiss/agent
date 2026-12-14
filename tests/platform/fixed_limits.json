@@ -835,7 +835,9 @@
   "src/agent_runner/ci/area.py": {
    "NUMBER_MAX": "integer",
    "BUILD_MAX_BYTES": "setting",
-   "image_max": "setting"
+   "image_max": "setting",
+   "ATTEMPTS_MAX": "retry",
+   "BACKOFF_MAX_S": "time"
   },
   "src/agent_runner/ci/definition.py": {
    "COMMAND_MAX": "size",
@@ -2382,6 +2384,10 @@
    "/oneOf/1/properties/central/properties/operations/maxItems": "answer",
    "/oneOf/1/properties/central/properties/routed/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
+   "/oneOf/1/properties/ci_retry/properties/attempts/maximum": "retry",
+   "/oneOf/1/properties/ci_retry/properties/backoff_s/items/maximum": "time",
+   "/oneOf/1/properties/ci_retry/properties/backoff_s/maxItems": "retry",
+   "/oneOf/1/properties/ci_retry/properties/reasons/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
    "/oneOf/1/properties/delivered_prompt_event_ids/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/dfx_key_held/maxItems": "answer",

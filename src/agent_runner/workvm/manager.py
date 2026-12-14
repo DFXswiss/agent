@@ -1415,7 +1415,7 @@ class WorkVms:
             await self.open_volume(vm, session.task_id)
         except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
             await self.delete(vm, reason="failed")
-            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED) from None
+            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED, cause="volume_failed") from None
         return vm
 
     async def open_volume(self, vm: WorkVm, task_id: str) -> None:
@@ -3210,6 +3210,8 @@ class WorkVms:
         look lacks it too and the volume stayed in place during that second listing (`instance_gone`)."""
         if status is None and not await self.instance_gone("slot_pass", vm, evidence):
             return False
+        if status is not None and vm.state == "starting" and not await self._still_starting(vm):
+            return False
         if status is None or vm.state == "starting":
             cause = "instance_missing" if status is None else "start_interrupted"
             self.deps.log(f"runner.workvm slot_released workvm_id={vm.id} state={vm.state} cause={cause}")
@@ -3436,6 +3438,16 @@ class WorkVms:
         # after the cancelled starts ended: none of them keeps its place (only a resized one does, `_resized`)
         self.forget_places(task_id, *session_ids)
         return plain
+
+    async def _still_starting(self, vm: WorkVm) -> bool:
+        """The row the slot pass read `starting` before its listing (`slot_pass`) is still `starting` now and no start
+        of it is in flight here: only then was its start interrupted. Lima lists every slot in a thread, which takes
+        seconds on a busy device; a start that ended meanwhile left the queue (`_leave`) with the VM `running`, so the
+        snapshot alone would tear down a VM that just started - the `vm_lost` of a CI check whose job had begun, and the
+        failed volume of its sibling started in the same tick (2026-12-14, ci.job audit: both checks of one head ended
+        together 22 s after their start)."""
+        current = await records.get(self.deps.db, vm.id)
+        return current is not None and current.state == "starting" and not self._busy_here(current)
 
     def _busy_here(self, vm: WorkVm) -> bool:
         """This daemon works on the VM now: a start of it is in flight (`_start_in_flight`) or its lock is held."""
