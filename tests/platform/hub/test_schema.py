@@ -2692,6 +2692,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("row_history", "(sel_kind, sel_id)"),
         ("context_object_removed", "(org_id)"),
         ("attachment_object_removed", "(org_id)"),
+        # the archive trigger of the chunks finds a removed object and the newer checkpoints of its session (migration
+        # 20261214164822_narrow_archives)
+        ("context_object_removed", "(id)"),
+        ("context_object_removed", "(session_id, id) WHERE ((kind = 'context'::text) AND (state = 'complete'::text))"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",

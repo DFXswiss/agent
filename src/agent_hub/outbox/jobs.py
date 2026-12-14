@@ -5,7 +5,8 @@ acknowledged position of a device is `device_stream.last_origin_seq`. `outbox.pr
 and deletes the receipts older than `RECEIPT_RETENTION` (1 h; 7 days before HOT-37) below that position - the receipt
 at the position stays - in batches of `PRUNE_BATCH`, each its own short transaction. A resend of a pruned `origin_seq`
 is answered `replayed` (`agent_hub.outbox.process`). A pruned receipt is deleted without a copy: the resend check reads
-only the live table (owner's decision of 2026-12-14, migration `20261214104832_drop_unneeded_archives`).
+only the live table (owner's decision of 2026-12-14, migration `20261214104832_drop_unneeded_archives`; where that
+did not run, migration `20261214164822_narrow_archives` dropped the copy trigger, decision B).
 """
 
 from __future__ import annotations

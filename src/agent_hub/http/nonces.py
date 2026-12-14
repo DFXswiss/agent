@@ -3,7 +3,8 @@
 A nonce is accepted once per key ID within the replay window of 600 s (the time window of 120 s refuses anything
 older). Rows older than the window are deleted on every insert (legacy rule) and by the purge job (`http/jobs.py`),
 without a copy: nothing reads a nonce outside the window (owner's decision of 2026-12-14, migration
-`20261214104832_drop_unneeded_archives` dropped `hub.request_nonce_removed`).
+`20261214104832_drop_unneeded_archives` dropped `hub.request_nonce_removed`; where that did not run, migration
+`20261214164822_narrow_archives` dropped its copy trigger, decision B).
 """
 
 from __future__ import annotations

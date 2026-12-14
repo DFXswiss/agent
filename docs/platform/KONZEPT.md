@@ -2566,6 +2566,23 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** Migration `20261214104832_drop_unneeded_archives` entfernt die sechs Archive mit ihren Triggern und Triggerfunktionen; `src/agent_hub/storage/history.py` führt die sechs Live-Tabellen als ausgenommen mit der Klasse `deleted` und dem Grund je Tabelle ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
     Vorarbeit: der Entwurf DFXswiss/agent#1016 (Aufgabe 01a2699c), der auf diesen Entscheid wartete.
     Erwartet: die Datenbank von etwa 110 GB auf etwa 61 GB direkt nach dem Release (etwa 49 GB Archive entfernt), der `pg_dump` entsprechend kleiner.
+- **Ergänzt am 2026-12-14 (Entscheid B) – der Hub archiviert, was er bekommt, nicht was lokal passiert:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14): „der hub speichert alles was der hub bekommt, nicht was local passiert“; „diese Dinge löschen“; „wir müssen aufhören dumme sachen zu speichern, dann reicht die platte locker“.
+  - **Anlass:** Die Datenbank der Produktion hatte am 2026-12-14 110 GB, und das nächtliche Backup passte nicht mehr auf seine Platte von 200 GiB.
+    Das Archiv `hub.context_chunk_removed` wuchs von 29 GB (2026-12-12, 09:30 UTC) auf 45 GB (2026-12-14, 10:05 UTC), etwa 7,9 GB pro Tag; `metric_sample_removed` etwa 0,47 GB, `request_nonce_removed` etwa 0,24 GB und `outbox_receipt_removed` etwa 0,16 GB pro Tag.
+  - **Wo das E-66 trifft:** E-66 verbietet, Daten zu löschen, die der Hub bekommt und die informativ oder nützlich sind.
+    Die Archive `hub.<tabelle>_removed` nehmen ab Migration `20261214164822_narrow_archives` vier Klassen gelöschter Zeilen nicht mehr auf, denn keine ist eine Information, die der Hub bekommen hat und behalten muss:
+    - Chunks eines Checkpoints, den ein neuerer vollständiger Checkpoint derselben Session ablöst: Der Nachfolger hält das Gespräch, das er fortsetzt; der alte ist ein lokaler Zwischenstand der Session, keine eigene Information.
+      Der letzte Checkpoint jeder Session, Protokolle und Uploads kommen weiter ins Archiv, ebenso die Metadaten jedes entfernten Objekts (`context_object_removed`).
+    - Outbox-Quittungen, auch die von `dfx_key_state`: Eine Quittung hält nur fest, dass und wann ein Eintrag eines Geräts ankam (Art, Hash, Status); was der Eintrag änderte, steht in den Zeilen, die er schrieb.
+      Eine wiederholte `dfx_key_state`-Meldung hinterlässt keine andere Spur; das nimmt der Entscheid in Kauf.
+    - Anfrage-Nonces: ein Zufallswert des Signierenden, den nur die Replay-Prüfung 600 Sekunden lang braucht.
+    - Rohmesswerte, die der Rollup ihres Fünf-Minuten-Fensters aufgenommen hat: Der Rollup hält Mittel, Maximum und letzten Wert.
+      Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
+  - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
+    Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
+  - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile; die schon gespeicherten Zeilen dieser Klassen entfernt das Werkzeug `agent-hub storage-cleanup` nur von Hand (DFXswiss/agent#1127).
+    Wo die Archive fehlen (DEV und STG nach `20261214104832_drop_unneeded_archives`), legt sie nichts an; `20261214151831_restore_archives` (DFXswiss/agent#1182) muss vor ihr laufen ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
 
 <a id="e-67"></a>
 

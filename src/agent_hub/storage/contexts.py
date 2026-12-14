@@ -14,7 +14,8 @@ runs at the same time is waited for and then seen.
 
 A removed object moves to `hub.context_object_removed` (rule E-66, migration `20261210092541_removed_archives`): no
 reader of a checkpoint finds it any more. Its chunks are deleted without a copy (owner's decision of 2026-12-14,
-migration `20261214104832_drop_unneeded_archives`).
+migration `20261214104832_drop_unneeded_archives`); where `hub.context_chunk_removed` exists, the chunks of the last
+checkpoint of each session still move there (decision B, migration `20261214164822_narrow_archives`).
 """
 
 from __future__ import annotations
