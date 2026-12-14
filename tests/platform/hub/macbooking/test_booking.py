@@ -530,6 +530,23 @@ def test_a_request_that_takes_a_members_pending_booking_counts_its_duration_from
     assert (minimum_until - started, ends - started) == (timedelta(hours=24), timedelta(minutes=1800))
 
 
+def test_a_shorter_request_never_lowers_a_members_duration(bill: Bill, ops: Ops) -> None:
+    path, session, _task = member_scene(bill)
+    _task_b, second = bill.meter.session()
+    assert bill.scene.writer.browser.post(path, json={"session_id": session, "hours": 168}).status_code == 200
+    # ten hours later, still pending, an agent takes it for its default of 240 minutes
+    bill.hub.clock.advance(10 * 3600)
+    _taken, answer = ask(ops, second, 240)
+    assert answer["state"] == "accepted"
+    [(duration,)] = bill.rows("SELECT duration_minutes FROM hub.mac_booking")
+    assert duration == 10080
+    # the start counts the member's week from the start
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, second, 60_000) == ("ok", None)
+    [(state, started, ends)] = bill.rows("SELECT state, started_at, ends_at FROM hub.mac_booking")
+    assert (state, ends - started) == ("active", timedelta(hours=168))
+
+
 def test_the_view_of_a_booking(bill: Bill, ops: Ops) -> None:
     scene(bill)
     _task, session = bill.meter.session()

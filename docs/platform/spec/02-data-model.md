@@ -985,7 +985,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     Read by the cost monitoring (03-api.md §4.11b)
 - Table: `mac_booking`
   - Columns: `id` PK, `org_id`, `wg_id`, `device_id` uuid, `operation_id` uuid UNIQUE NULL (the `mac.request` that booked it), `booked_by` uuid NULL (the member who booked it; exactly one of the two),
-    `state` CHECK in (`pending`,`active`,`ended`,`void`), `minimum_hours` int (24–10080), `created_at`, `started_at` NULL, `minimum_until`, `ends_at` (≥ `minimum_until`), `ended_at` NULL, `ended_by` uuid NULL, `minimum_charged` bool, `duration_minutes` int NULL (15–10080, the requested duration of the last request or member that booked or took it; the start sets `ends_at` to at least start plus it; migration `20261214170512_mac_booking_duration`);
+    `state` CHECK in (`pending`,`active`,`ended`,`void`), `minimum_hours` int (24–10080), `created_at`, `started_at` NULL, `minimum_until`, `ends_at` (≥ `minimum_until`), `ended_at` NULL, `ended_by` uuid NULL, `minimum_charged` bool, `duration_minutes` int NULL (15–10080, the longest duration the requests and members that booked or took it asked for, never lowered; the start sets `ends_at` to at least start plus it; migration `20261214170512_mac_booking_duration`);
     one live booking per workgroup (`mac_booking_live`); writer: select, insert, update (no delete, E-66; the history of `state`, `minimum_until`, `ends_at`, `ended_at`, `ended_by` is kept)
   - Notes: a dedicated Mac booked by a workgroup for at least 24 hours (ADR-1106, hub migration `20261214091252_mac_booking`, `agent_hub.macbooking.store`)
 - Table: `mac_booking_holder`
