@@ -930,6 +930,37 @@ def test_a_person_switches_auto_fix_of_a_pull_request_off_and_on(checkpoints: Ch
         assert found.status_code == 404, path
 
 
+def test_off_and_on_again_orders_the_open_conflict_of_the_same_head_and_base(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Defect of Review 1 at 9ba72c8 (owner point 7, "and on again"): an order outdated before it was handed was never
+    sent and does not use up the one order per pull request, head and base - after `off` and `on` again, or after the
+    task link was gone and came back, the conflict still open on the same head and base is ordered again. A handed
+    order was sent: once outdated it keeps its key, and the same head and base is not ordered again."""
+    pull, task, session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert setting(checkpoints, pull, "off")[1]["state"] == "idle"
+    assert decide(checkpoints, pulls.put(pull)) == []
+    assert setting(checkpoints, pull, "on")[1]["effective"] is True
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull)) == ["ordered"]
+    assert [row[:4] for row in rows(checkpoints)] == [("outdated", None, HEAD, BASE), ("ordered", None, HEAD, BASE)]
+    # the task link gone (the central state lists none) and back: ordered again too
+    links = pulls.tasks.pop(pull.id)
+    assert decide(checkpoints, pulls.put(pull)) == ["outdated"]
+    pulls.tasks[pull.id] = links
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull)) == ["ordered"]
+    # a handed order was sent: ended by the pull request's close, it keeps its key after the reopen
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert decide(checkpoints, pulls.put(pull, state="closed")) == ["outdated"]
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull, state="open")) == []
+    assert [row[0] for row in rows(checkpoints)] == ["outdated", "outdated", "outdated"]
+    assert rows(checkpoints)[-1][4] == task
+
+
 # --------------------------------------------------------------------------------------------- reads and sweep
 
 

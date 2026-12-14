@@ -25,7 +25,8 @@
 -- `error_code` the refusal of the session's operation or the guest, and the times; `checked_at` the newest time the sweep
 -- looked at the order (it takes the one looked at longest ago first; a bump, no row version), `settled_at` the time a
 -- taken order's turn was found ended without a refusal (not read again). `pr_fix_once` makes "never twice for the
--- same pull request, head and base until a clean read" a fact of the database: two concurrent decisions make one order.
+-- same pull request, head and base until a clean read" a fact of the database: two concurrent decisions make one order;
+-- an order that ends before it was handed was never sent and is cleared with its end (`cleared_at`), so it holds no key.
 -- The hub deletes no row (E-66): an order ends by its state.
 --
 -- `hub.pr_fix_state`: per pull request the newest `version` of the central state's row the hub decided on (its

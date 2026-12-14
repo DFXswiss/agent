@@ -126,6 +126,7 @@ On every decision (`agent_hub.autofix.store.decide(connection, pull)`, called by
    - a responsible task exists (section 3);
    - the branch is not known to be unwritable (section 8);
    - no order of the pull request with the same `head_sha` and `base_sha` exists whose `cleared_at` is null (point 4: never twice for the same pull request, head and base, until the pull request was read clean in between), enforced by the unique index `pr_fix_once (pull_id, head_sha, base_sha) WHERE cleared_at IS NULL AND state <> 'blocked'` (a blocked row is no order and holds no key);
+     an order that ends (`outdated`, `superseded`) before it was handed was never sent and is cleared with its end (`store.end` sets `cleared_at`), so it uses up nothing;
    - no order of the pull request is open (`ordered`, `handed`) for the same `head_sha` - a newer base of the same head waits until that order ended (section 6), because `github.merge_base` merges the newest base tip anyway;
    - for the same `head_sha`, the newest order was taken, its turn ended (the order's turn of section 8), it was ordered at least `SAME_HEAD_S` (3600 s) ago, and the task waits for no person's answer (no open `human.question` or `human.approval` of the task), so a session that waits for a person on that head is not ordered again with every push to the base (decision 4).
 2. An open order (`ordered` or `handed`) of another head, and an order not handed yet of another base of the same head, is `superseded` by the new one, or `outdated` when there is no new one, so a pull request never has two open orders; a handed order of the same head and another base runs to its end, because `github.merge_base` merges the newest base tip anyway.
@@ -171,7 +172,7 @@ For such a link the device reports `told_session_id` with the session that took 
 A task whose newest main session ended while an order of it is `ordered` (never handed, or `lost`) is woken by the hub like a person's prompt would wake it (`agent_hub.autofix.wake`, from the outcome and from the job of section 11):
 
 - the hub starts a new main session of the open task (`contexts.watch._start` with the reason `platform_conflict_fix`, one of `prompts.RETRY_REASONS`, so it takes over the prompts its predecessor did not deliver), also after a person's stop and after a failure HOT-51 would not retry, because a person's prompt starts one then too;
-- at most once per pull request and `head_sha` (`hub.pr_fix.started_session_id`): a session the hub started for an order of the same head that ended without taking it is not followed by another start, so a failing task never loops; the order then is `blocked` with reason `wake_failed` and reported (section 8), and no new order is made for that head;
+- at most once per pull request and `head_sha` (`hub.pr_fix.started_session_id`, decision 5): once the hub started a session for an order of that head, it starts no other one for that head, whether or not the started session took its order, so a failing task never loops; the order then is `blocked` with reason `wake_failed` and reported (section 8), and no new order is made for that head;
 - a credit, budget or quota stop holds the new session as it holds a person's prompt;
 - a closed task is never woken (ADR-608 section 4).
 
@@ -184,7 +185,8 @@ A live session on a device that is away is not woken: the failover of ADR-087 mo
 - A person sets it with `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` `{setting}` (`auth=browser`, `wg:write` on the pull request's workgroup, I-1; `agent_hub.autofix.routes`), from the agent tool (`pr auto-fix <owner/name#n> on|off`) or the web.
   A pull request the central state does not hold in the organization, or one without a task link, is `404 not_found`.
   A session's request is refused (`forbidden`): a session neither switches it on nor off.
-- `off` takes effect at once: no new order, an open order not handed yet becomes `outdated`, and a handed one runs to its end.
+- `off` takes effect at once: no new order, an open order not handed yet becomes `outdated` (and, never sent, cleared: section 4), and a handed one runs to its end.
+- `on` again takes effect with the next decision (the sweep of section 11): a conflict that is still open is ordered again, also on the same head and base, unless an order of that head and base was handed before (section 4).
   ADR-608's telling applies to such a pull request as before.
 - Every change is audited `pr.auto_fix_setting {pull_id, setting}`; the row is updated in place and never deleted (E-66).
 - The owner's exclusions DFXswiss/agent#842 and DFXswiss/agent#947 are set `off` by a person with the agent tool once the feature is on in an environment; no list of pull requests is built into the code.

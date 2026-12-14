@@ -274,10 +274,16 @@ def _insert(connection: Connection, pull: port.Pull, values: dict[str, Any], now
 
 
 def end(decision: Decision, found: Iterable[Order], states: tuple[str, ...], into: str) -> None:
-    """End the orders in `states` as `into` (`outdated`, `superseded`), audited."""
+    """End the orders in `states` as `into` (`outdated`, `superseded`), audited. An order that ends before it was handed
+    (`ordered`) was never sent: it is cleared too (`cleared_at`), so it does not use up the one order per pull request,
+    head and base (`pr_fix_once`, `_may_order`) - after `off` and `on` again, or a task link that came back, the
+    conflict that is still open is ordered again."""
+    now = decision.now
     for order in found:
         if order.state in states:
-            decision.audit(set_row(decision.connection, order, state=into, ended_at=decision.now), into)
+            cleared = (order.cleared_at or now) if order.state == ORDERED else order.cleared_at
+            row = set_row(decision.connection, order, state=into, ended_at=now, cleared_at=cleared)
+            decision.audit(row, into)
 
 
 def notify(decision: Decision, order: Order) -> None:

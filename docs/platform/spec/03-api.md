@@ -607,7 +607,8 @@ New audit actions: `auth.method_add`,
   - Right: wg:write on the workgroup of the pull request's newest task link
   - Request → Response: `{setting}` (`on` or `off`) → the pull request's `auto_fix` (as the read above): a person switches auto-fix of one pull request of the hub's central state on or off (`hub.pr_fix_setting`, updated in place; a pull request without a row is `on`).
     A session's request (an agent whose pairing belongs to a session) is `403 forbidden`.
-    `off` outdates an open order that was not handed yet; a handed one runs to its end.
+    `off` outdates an open order that was not handed yet (never sent, it is cleared and uses up nothing); a handed one runs to its end.
+    `on` again makes the hub's next decision order a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before (ADR-1088 §4).
     The same setting changes nothing; audit `pr.auto_fix_setting {pull_id, setting}`; a pull request the central state does not hold in the organization, or one no task is linked to, `404`; while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` **(ADR-650)**
   - Right: wg:read

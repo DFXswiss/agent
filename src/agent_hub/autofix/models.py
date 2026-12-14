@@ -30,7 +30,7 @@ class OutcomeRequest(BaseModel):
 
 
 class SettingRequest(BaseModel):
-    """Body of `PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix`."""
+    """Body of `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     setting: Literal["on", "off"]
