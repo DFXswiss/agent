@@ -359,7 +359,8 @@ For a change that adds or changes a hub route or a database statement of the hub
 - The change adds an exemption the owner did not decide: an entry of an exemption list, a route left out of a check, or a text that grants a call more time.
 - A repair of a call over the bound comes without its figures before and after, or together with other work in the same pull request.
 
-Not a defect: a call that is listed as open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) under E-87 and that the change does not make slower.
+Not a defect of a change: a call listed as open under E-87 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change does not touch.
+A change that touches such a call shows its figures before and after, must not make it slower, and repairs it where the change's topic is that call, so that it then meets the first point above; every other point above applies to it as to any other call.
 
 ## Test coverage
 

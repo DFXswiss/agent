@@ -100,7 +100,7 @@ The calls known at the time of this decision:
   - Reason: the whole package in one answer.
   - Proposal: the start of the response within 100 ms, the transfer bounded by its size and the network.
 - The chunked transfers: `PUT` and `GET` of `/v1/device/contexts/{object}/chunks/{index}`, `PUT` and `GET` of `/v1/workgroups/{wg}/attachments/{object}/chunks/{index}`, `GET /v1/device/attachments/{object}/chunks/{index}` and `GET /v1/tasks/{task}/logs/{object}/chunks/{index}`.
-  - Reason: a chunk holds up to 2 MiB and 28 B, and the body of a `PUT` may be up to 4 MiB (`EVENT_BATCH_BYTES`).
+  - Reason: a chunk of a context holds up to 2 MiB of plaintext (`agent_hub.crypto.context.CHUNK_BYTES`), one of an attachment up to 1 MiB (`agent_hub.crypto.attachment.CHUNK_BYTES`) and one of a run log up to 256 KiB (`agent_hub.crypto.runlog.CHUNK_BYTES`), each sealed with 28 B more, and the body of a `PUT` may be up to 4 MiB (`EVENT_BATCH_BYTES`).
   - Proposal: a chunk size at which the hub's whole time, the body included, stays within 100 ms.
 - The other routes whose request body may be up to 4 MiB (`max_body=EVENT_BATCH_BYTES`, `agent_hub.http.routing`; `event_batch_bytes` in `agent_hub.config`), against the default of 1 MiB.
   They are `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps`, `POST /v1/device/pr-watch`, `POST /v1/device/renewal-handovers`, `POST /v1/device/platform-key/wraps` and `POST /v1/platform/key`.
@@ -116,10 +116,24 @@ The calls known at the time of this decision:
 - `GET /v1/wraps`, `GET /v1/orgs/{org}/catch-up`, `GET /v1/device/wraps` and the membership of `GET /v1/orgs/{org}`.
   - Reason: key material and the membership answer complete, without a page bound, by design (03-api.md section 1, "Pagination").
   - Proposal: pages that each answer within 100 ms, or a bound that keeps the complete answer within 100 ms.
-- The lists answered without paging up to a hard cap (03-api.md section 1, "Pagination").
-  They are `GET /v1/whiteboards/{entry}/history` (10 000 events), `GET /v1/orgs/{org}/devices` and `GET /v1/workgroups/{wg}/device-candidates` (10 000), `GET /v1/platform/enrollments` (10 000 log entries), `GET /v1/orgs/{org}/invites` and `GET /v1/platform/invites` (1 000), `GET /v1/monitoring/overview` (2 000 sessions).
-  - Reason: an answer of that many rows can exceed the bound at production volume.
-  - Proposal: paging, which these routes take already, required, or a cap at which the answer stays within 100 ms.
+- The answers that may hold 1 000 entries or more in one answer, up to a cap; derived from search E of the pull request that wrote this list (every cap constant of 1 000 or more in `src/agent_hub`, every use of `paging.CAP_*`, every SQL `LIMIT` of 1 000 or more), each hit checked for a route that answers that many entries at once.
+  Without paging (03-api.md section 1, "Pagination"): `GET /v1/whiteboards/{entry}/history` (10 000 events, `agent_hub.whiteboards.read.HISTORY_MAX`), `GET /v1/orgs/{org}/devices` and `GET /v1/workgroups/{wg}/device-candidates` (10 000 by 03-api.md; for the candidates `agent_hub.workgroups.read.DEVICES_MAX`), `GET /v1/monitoring/overview` (2 000 sessions, `agent_hub.monitoring.read.SESSIONS_MAX`).
+  Likewise `GET /v1/platform/enrollments` (10 000 log entries unpaged, `paging.CAP_LARGE` in `agent_hub.platform.routes`; 1 000 enrollments, `agent_hub.platform.enrollments.MAX_ENROLLMENTS`), `GET /v1/orgs/{org}/invites` and `GET /v1/platform/invites` (1 000, `MAX_LISTED`).
+  Likewise `GET /v1/tasks/{task}/charges` (10 000 sessions, `agent_hub.billing.routes.SESSIONS`), `GET /v1/platform/fleet` (10 000 devices, 10 000 VMs, 30 000 organizations, `agent_hub.platform.fleet`), `GET /v1/tasks/{task}/queue` (10 000 prompts, `agent_hub.tasks.queue.QUEUE_MAX`), `GET /v1/platform/waiting` (10 000 workgroups, `agent_hub.scheduler.waiting.WAITING_MAX`).
+  Likewise `GET /v1/platform/ui-health` (10 000 rows, `agent_hub.telemetry.store.ROWS_MAX`), `GET /v1/me` (up to 10 000 holders of the caller's credentials, `agent_hub.me.routes.MAX_HOLDERS`), `GET /v1/orgs/{org}/costs` (10 000 people with `people=all`, 1 000 tasks with `tasks=all`, 1 000 models, `agent_hub.costs.read`).
+  Likewise `GET /v1/tasks/{task}/consumption` (1 000 sessions and 1 000 work VMs, `agent_hub.consumption.read.ROWS_MAX`, each session with up to 1 000 served entries, `agent_hub.subscriptions.sessions.SERVED_MAX`), `GET /v1/orgs/{org}/session-starts` (5 000 sessions, `agent_hub.sessions.starts.SESSIONS_MAX`).
+  Likewise `GET /v1/sessions/{session}` (1 000 transitions and 1 000 children, `agent_hub.tasks.read`), `GET /v1/support/releases` (1 000, `RELEASES_MAX`), `GET /v1/me/invitees` (1 000, `agent_hub.users.identity.MAX_INVITEES`), `GET /v1/tasks/{task}/links` (1 000, `agent_hub.tasks.links.LIST_MAX`).
+  Likewise `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (1 000 rows, `agent_hub.contexts.involvement.INVOLVED_MAX`), `GET /v1/orgs/{org}/repo-overview` with its change feed (1 000, `agent_hub.repos.store.CHANGES_MAX`), `GET /v1/device/state` (1 000 undelivered pings and 1 000 requested VM switches, `agent_hub.notifications.pings.STATE_LIMIT`, `agent_hub.vmswitch.service.REQUESTED_MAX`).
+  Likewise the series of `GET /v1/monitoring/series` (20 000 points, `agent_hub.monitoring.read.MAX_POINTS`) and of the workgroup reads of `agent_hub.analysis.reads` (1 000 points, `MAX_POINTS`).
+  Paged, with a page of up to 1 000 entries: `GET /v1/scopes/{scope_id}/events` (`agent_hub.events.read.PAGE_MAX`) and `GET /v1/device/pull` (`agent_hub.device.pull.PAGE_MAX`, and up to 10 000 cursors in one request, `agent_hub.device.routes.MAX_CURSORS`).
+  Likewise `GET /v1/device/logs` (`agent_hub.device.logs.PAGE_MAX`), `GET /v1/orgs/{org}/log` (`LOG_PAGE_MAX`), `GET /v1/workgroups/{wg}/pr-links` (`agent_hub.contexts.routes.LIST_MAX`).
+  - Reason: an answer of that many entries can exceed the bound at production volume.
+  - Proposal: paging with a page size at which every answer stays within 100 ms, or a cap at which the answer stays within 100 ms.
+- The requests that write up to 2 000 rows at once.
+  A change of the work configuration that moves tasks (a workflow that archives a status, or a topic that gets another workflow) moves up to 2 000 tasks inside the request (`agent_hub.workflows.store.MOVE_MAX`; the job `workflows.moves` moves the rest).
+  `POST /v1/orgs/{org}/topics/{topic}/keys/start` takes up to 2 000 items (`agent_hub.workitems.store.START_ITEMS_MAX`).
+  - Reason: that many rows written in one request can exceed the bound.
+  - Proposal: the request moves or writes no more than fits the bound and leaves the rest to the job that exists for it.
 - `POST /v1/device/loki/query` (production logs, 03-api.md section 6.1, ADR-775).
   - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, used in `agent_hub.loki.routes`); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
@@ -133,6 +147,7 @@ A call or a statement over the bound is a bug.
 It is repaired as a bug fix in a pull request of its own, with the figures before and after, measured as section 2 says.
 It is never repaired behind a feature switch, and the repair never waits for another feature.
 A pull request that adds or changes a route or a statement shows that the call holds the bound at a volume like production's (the number of rows of the tables it reads, as production has them); a measurement on an empty or small database is no proof.
+A call that section 5 or section 9 lists as open has no more room than any other: a pull request that touches it shows its figures before and after, must not make it slower, and repairs it where the pull request's topic is that call.
 
 ### 7. What the rule requires of its enforcement
 
@@ -202,4 +217,4 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 
 - `CONTRIBUTING.md` states the rule in its section "Every hub call within 100 ms", and every review asks for it (`REVIEW.md`, section "Every hub call within 100 ms (E-87)").
 - A route or statement that is slow today is no permission: it is a bug until it is repaired.
-- A call whose nature does not fit stays open in part D until the owner decides; nobody else grants an exemption, also not in a pull request, a runbook or a test.
+- A call whose nature does not fit stays open in part D until the owner decides, with the duties of section 6 for every change that touches it; nobody else grants an exemption, also not in a pull request, a runbook or a test.
