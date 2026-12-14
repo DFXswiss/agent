@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/issue_type.archive.json",
+  "title": "audit detail issue_type.archive",
+  "description": "detail of audit rows with action issue_type.archive: an admin archived an own issue type; it stays on the tasks that hold it and is offered no more (ADR-906 section 2); the target is the type. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "$ref": "../common.json#/$defs/empty"
+}

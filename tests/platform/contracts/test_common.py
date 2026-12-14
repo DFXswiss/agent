@@ -156,6 +156,12 @@ CASES: list[tuple[str, object, bool]] = [
     ("seq", 1.0, False),
     ("positive", 0, False),
     ("positive", 1, True),
+    # ADR-906 section 2: the number of a key, 1 to the one highest key number of every writer
+    ("task_key_number", 1, True),
+    ("task_key_number", 999999999, True),
+    ("task_key_number", 0, False),
+    ("task_key_number", 1000000000, False),
+    ("task_key_number", 9007199254740991, False),
     # ADR-706: a counter of a Telegram bot (refused updates, blocked messages), the bound of its tables
     ("telegram_counter", 0, True),
     ("telegram_counter", 2147483647, True),

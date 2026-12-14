@@ -27,6 +27,9 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // the names of a workflow with its statuses and transitions and of a resolution (ADR-906 section 1)
   'workflow.profile': WORK_MANAGEMENT,
   'resolution.profile': WORK_MANAGEMENT,
+  // the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
+  'type.profile': WORK_MANAGEMENT,
+  'topic.key': WORK_MANAGEMENT,
   // the title and goal of a milestone and its checklist texts (ADR-1049 section 2)
   [MILESTONE_PROFILE]: MILESTONES,
   [MILESTONE_ITEM]: MILESTONES,

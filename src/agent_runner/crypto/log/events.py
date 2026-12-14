@@ -133,7 +133,7 @@ KIND_RULES: tuple[KindRule, ...] = (
     # (ADR-906 section 1)
     *(
         KindRule(kind, "org", (USER,), ORG_ADMIN, {"wg": "empty", "task": "empty", "ref": "set"})
-        for kind in ("workflow.profile", "resolution.profile")
+        for kind in ("workflow.profile", "resolution.profile", "type.profile", "topic.key")
     ),
     # the title and goal of a milestone and the text of its checklist items (ADR-1049 section 2): the org scope for a
     # milestone of the organization, its workgroup's scope otherwise; taken only through the milestone routes, which

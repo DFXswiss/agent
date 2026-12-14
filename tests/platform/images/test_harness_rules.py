@@ -171,7 +171,8 @@ MANDATORY = [
     "The work VM is temporary",
     "after 30 minutes without use and when the session ends",
     "Request a new one any time",
-    "Files that must survive belong in your workspace",
+    "what must survive belongs in a repository (committed and pushed), in your answer or in the task",
+    "gives its results in its answer (or on the task's whiteboard), never as files only",
     # ADR-080: tests, lint and formatting go through `test.run`; everything else stays free in the work VM
     "Run tests, lint and formatting checks with the operation `test.run`",
     "its state, summary, exit code and complete log are kept and visible to the user (the tail",

@@ -4,6 +4,8 @@
     "filter.profile": "work_management",
     "workflow.profile": "work_management",
     "resolution.profile": "work_management",
+    "type.profile": "work_management",
+    "topic.key": "work_management",
     "milestone.profile": "milestones",
     "milestone.item": "milestones"
   },
@@ -43,6 +45,8 @@
       "whiteboard.edit",
       "whiteboard.entry",
       "resolution.profile",
+      "topic.key",
+      "type.profile",
       "workflow.profile",
       "workvm.state"
     ],

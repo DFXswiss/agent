@@ -184,6 +184,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/resolutions": "capped:100",  # STORED_RESOLUTIONS, the query's LIMIT
     "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
     "/v1/orgs/{org}/topics/{topic}/work": ONE,
+    # ADR-906 section 2 (WM-03), agent_hub.workitems.store: the stored bound of own types, archived ones included
+    "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
+    "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
+    "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
     # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
