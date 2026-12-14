@@ -27,9 +27,7 @@ Runner = Callable[..., FakeRunner]
 CATALOGUE: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
-SIZES = tuple(
-    sorted({int(size["cpus"]) for found in CATALOGUE["classes"].values() for size in found["sizes"]})
-)
+SIZES = tuple(sorted({int(size["cpus"]) for found in CATALOGUE["classes"].values() for size in found["sizes"]}))
 LOW, HIGH = min(SIZES), max(SIZES)
 NOT_OFFERED = tuple(cpus for cpus in range(LOW, HIGH + 1) if cpus not in SIZES)
 SENTENCE = str(CATALOGUE["message"])

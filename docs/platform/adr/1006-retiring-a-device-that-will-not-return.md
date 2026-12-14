@@ -332,7 +332,8 @@ Idempotency: the call is idempotent by its effect (step 6 above); it carries no 
 Created with `python scripts/new_migration.py hub device_retirement --purpose "the retirement of a device: who, when
 and why; final"`; the stem is `20261212091414_device_retirement`, referred to by that full stem everywhere.
 The
-migration files of the hub are formatted with `{writer}`, so braces in its SQL are doubled.
+migration files of the hub are formatted with `{writer}`, so braces in its SQL are doubled (since #1236 a single brace
+that is no placeholder also stays as written; `{{` and `}}` still become one brace).
 
 ```sql
 ALTER TABLE hub.device

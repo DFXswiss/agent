@@ -42,7 +42,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 ## 2. Operations (03-api.md §9, ADR-012)
 
 - Type: `workvm.request`
-  - Params: `{cpus?: 1..12, scope?: "task"|"session", command?, cwd?}` (`cpus` is required unless the declaration of `command` names it)
+  - Params: `{cpus?, scope?: "task"|"session", command?, cwd?}` (`cpus` a size of the table of the device's class - M6: 1, 2, 4, 8, 12; M5: 1, 2, 4, 8, 16 -, required unless the declaration of `command` names it)
   - Result: `{workvm_id, state, scope, cpus, memory_mib, disk_gib, created, ready_ms, resources?}`
   - Dedupe: none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`)
 - Type: `workvm.release`
@@ -58,10 +58,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   - Result: `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}`
   - Dedupe: none (idempotent per session, §13.1)
 
-> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a person chooses the CPU
-> cores and RAM of a VM freely, up to what fits on an M6 Mac mini with 32 GB.
-> What follows
-> is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
+> Rule [E-84](../KONZEPT.md#e-84) (2026-12-14) changed [E-79](../KONZEPT.md#e-79): a person chooses only the number of
+> CPU cores, a size of the table of the device's class; RAM and disk follow from that row.
+> What [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) "What stays open" lists is an open deviation
+> ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
 - Sizes (rule E-84, ADR-1085, `agent_runner.vm_size`, the catalogue `contracts/vm/packages.json`): a VM has N CPU cores, N a size of the table of its device's class; RAM and disk follow from that row and are never chosen on their own.
   Class `M6`, sold to every organization: 1/2048 MiB/15 GiB, 2/4096/30, 4/8192/60, 8/16384/120 and 12 cores with all the VM memory of the device and 180 GiB (the runner gives the 12-core VM 24576 MiB today, ADR-1085 "What stays open").
@@ -148,7 +148,7 @@ agent-resources: cpus=8 memory=16GiB disk=120GiB
 - Where: Makefile
   - How: a comment line in the comment block directly above the target's rule line (a recipe line, which starts with a tab, is shell and no part of it); a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own
 
-`cpus` (1-12) is required; `memory` (`<n>MiB` or `<n>GiB`) is optional and exactly twice the cores in GiB; `disk` (`<n>GiB`) is optional and exactly 15 GiB per core (§2);
+`cpus` (a size of the table of the device's class, §2) is required; `memory` (`<n>MiB` or `<n>GiB`) is optional and exactly the RAM of that row; `disk` (`<n>GiB`) is optional and exactly the disk of that row (§2);
 every key at most once, nothing else.
 **Strict**: a line that starts like a declaration but does not follow the
 format (also a missing colon, `agent-resources=` or another casing such as `Agent-Resources:`), two declarations in
@@ -1203,7 +1203,7 @@ The work VM stays unrestricted (E-08).
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–86400,
-  default 3600), `cpus` (1-12, RAM twice the cores in GiB; required unless the declaration of `command` names the cores, no default; capped by `WORKVM_MAX_CPUS`; a `size` is `vm_size_invalid`), `vault` (ADR-904
+  default 3600), `cpus` (a size of the table of the device's class with the RAM and disk of its row, §2; required unless the declaration of `command` names the cores, no default; capped by `WORKVM_MAX_CPUS`; a `size` is `vm_size_invalid`), `vault` (ADR-904
   stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file).
 - Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
   obtained, without opening any (`vault.vm.precheck`), so a refusal (`rights_denied`, `not_found`, `params_invalid`;
