@@ -60,6 +60,7 @@ import {
   type Variant,
 } from '../../../core/subscriptions/summary';
 import { Disclosure } from '../../calm/Disclosure';
+import { useChartCode } from '../../charts/Chart';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -102,7 +103,8 @@ function useSubscriptionsPage(rangeId: string | null) {
   const [fableValue, setFableValue] = useQueryParam(FABLE_KEY);
   const fable = fableValue === '1';
   const setFable = useCallback((on: boolean) => setFableValue(on ? '1' : null), [setFableValue]);
-  const read = useSummary(rows, rangeId);
+  // only the variant the switch shows is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
+  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general');
   if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
   // the list joined with the figures of the variant of the switch "Fable", once both are there
@@ -432,6 +434,8 @@ export function SubscriptionsScreen() {
   // the token use per hour is read with the list and the figures, not once the charts stand (owner rule 2026-12-12)
   // (the whole workspace's with `workspace_usage`, else the listed subscriptions' - `useTokenUse`)
   const use = useTokenUse(historyRange(rangeId));
+  // the charts' code is read beside their data, not after it (06-web.md section 12.2a)
+  useChartCode();
   const { page, rows } = state;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (

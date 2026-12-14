@@ -62,7 +62,8 @@ in the step or at most `STALE_MS` before its end and for a step that starts afte
 transaction (`read`) and computes afterwards (`compute`).
 
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
-left for Fable counts). Times are those of the hub's clock (`at`).
+left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is computed and the other one is null: the
+page shows one at a time (06-web.md section 12.2a). Times are those of the hub's clock (`at`).
 """
 
 from __future__ import annotations
@@ -150,6 +151,9 @@ class Query:
     span: history.Query | None
     ahead: int | None = None
     """The length of the chart's preview in ms (`ahead`, only with a span), None: none."""
+    variants: tuple[bool, ...] = (False, True)
+    """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
+    the other one is null in the answer."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -184,7 +188,19 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(names, span, _ahead(params.get("ahead"), span))
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")))
+
+
+VARIANTS = {"general": (False,), "fable": (True,)}
+"""`variant`: the one variant of the switch "Fable" a page shows (module docstring, "Every figure comes twice")."""
+
+
+def _variants(value: str | None) -> tuple[bool, ...]:
+    if value is None:
+        return (False, True)
+    if value not in VARIANTS:
+        raise HubError("request_invalid", detail={"pointers": ["/variant"]})
+    return VARIANTS[value]
 
 
 # --- one subscription ---
@@ -1400,6 +1416,6 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
         charts = {**course_charts(course, countable, lines_of(rows, at), query.span, at)}
     return {
         "at": when(at),
-        "general": variant(rows, False, at, charts[False], query.ahead),
-        "fable": variant(rows, True, at, charts[True], query.ahead),
+        "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
+        "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
     }

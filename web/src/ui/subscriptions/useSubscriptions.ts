@@ -20,7 +20,7 @@ import {
   type SubscriptionList,
   type SubscriptionRow,
 } from '../../core/subscriptions/subscriptions';
-import { historyRange, loadSummary, type Summary } from '../../core/subscriptions/summary';
+import { historyRange, loadSummary, type Summary, type VariantName } from '../../core/subscriptions/summary';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 
@@ -103,7 +103,11 @@ export interface SummaryState {
  *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
  *  opened `rows` (null or still `opening`: nothing is read yet) and are read again with every new list. An answer that
  *  arrives after the rows, the range or the view changed is dropped. */
-export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: string | null): SummaryState {
+export function useSummary(
+  rows: readonly SubscriptionRow[] | null,
+  rangeId: string | null,
+  only: VariantName | null = null,
+): SummaryState {
   const { app } = useAppEnv();
   const [found, setFound] = useState<{ readonly summary: Summary; readonly range: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,7 +127,7 @@ export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: str
     let live = true;
     const read = () => {
       const range = rangeId === null ? null : historyRange(rangeId);
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now()).then(
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId });
@@ -138,6 +142,6 @@ export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: str
       live = false;
       if (timer !== null) clearInterval(timer);
     };
-  }, [app, basis, rangeId, round, trigger]);
+  }, [app, basis, rangeId, round, trigger, only]);
   return { summary: found?.summary ?? null, range: found?.range ?? null, error, reload };
 }
