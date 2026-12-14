@@ -377,6 +377,34 @@ describe('reading', () => {
     expect(hub.calls).toEqual(['GET /v1/community/messages?after=0&limit=100']);
   });
 
+  it('reads the shown messages again from the oldest one on, and like a pull without one (a visit)', async () => {
+    const hub = new CommunityHub();
+    const a = await hub.user();
+    await seedKey(hub, a, random(32));
+    const A = connect(hub, a);
+    await A.engine.readShown();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?after=0&limit=100']);
+    for (let i = 0; i < 60; i += 1) hub.insert(a.id, null);
+    await A.engine.start();
+    expect(state(A).messages[0]!.seq).toBe(11);
+    // the shown window from its oldest message on, newer ones included
+    hub.insert(a.id, null);
+    hub.calls.length = 0;
+    await A.engine.readShown();
+    expect(hub.calls).toEqual(['GET /v1/community/messages?after=10&limit=100']);
+    expect(state(A).messages.map((m) => m.seq)).toEqual(Array.from({ length: 51 }, (_, index) => 11 + index));
+  });
+
+  it('shows a removal another browser made while no frame arrived once the shown messages are read again', async () => {
+    const { hub, a, A, raw } = await withHolder();
+    const row = await hub.sealed(a, raw, body('Anna', 'x'));
+    await A.engine.pullNew();
+    expect(state(A).messages[0]).toMatchObject({ removed: false, text: 'x' });
+    row.deleted = 'moderator';
+    await A.engine.readShown();
+    expect(state(A).messages[0]).toMatchObject({ removed: true, text: null });
+  });
+
   it('pins author keys on first sight and refuses a changed key', async () => {
     const { hub, a, A, b, B, raw } = await withRequester();
     await A.engine.serve();

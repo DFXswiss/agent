@@ -88,7 +88,7 @@ function world(options: { phase?: 'unlocked' | 'locked'; landing?: string | null
   const spies = {
     start: vi.spyOn(engine, 'start').mockResolvedValue(),
     refresh: vi.spyOn(engine, 'refresh').mockResolvedValue(),
-    pullNew: vi.spyOn(engine, 'pullNew').mockResolvedValue(),
+    readShown: vi.spyOn(engine, 'readShown').mockResolvedValue(),
     markRead: vi.spyOn(engine, 'markRead').mockResolvedValue(),
     post: vi.spyOn(engine, 'post').mockResolvedValue(),
     remove: vi.spyOn(engine, 'remove').mockResolvedValue(),
@@ -176,25 +176,37 @@ describe('community screen states', () => {
     expect(screen.getByTestId('community.retry')).toHaveTextContent('Erneut versuchen');
   });
 
-  it('marks the screen read once the start of a new client is back', async () => {
+  it('marks the screen read once the start of a new client is back and ready', async () => {
     const w = world();
+    w.spies.start.mockImplementation(async () => ready(w.store));
     mount(w);
     expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'false');
     await waitFor(() => expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'true'));
     expect(w.spies.start).toHaveBeenCalledTimes(1);
     expect(w.spies.refresh).not.toHaveBeenCalled();
-    expect(w.spies.pullNew).not.toHaveBeenCalled();
+    expect(w.spies.readShown).not.toHaveBeenCalled();
   });
 
-  it('reads the state and the new messages again at every visit of a running client, showing what it holds meanwhile', async () => {
+  it('does not mark a failed start read', async () => {
+    const w = world();
+    w.spies.start.mockImplementation(async () => patchCommunity(w.store, { phase: 'error', code: 'unavailable' }));
+    mount(w);
+    await screen.findByTestId('community.error');
+    await act(async () => undefined);
+    expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'false');
+    // the start error carries the catalog's title and text, like the failed read of a visit
+    expect(screen.getByTestId('community.error').querySelectorAll('p')).toHaveLength(2);
+  });
+
+  it('reads the state and the shown messages again at every visit of a running client, showing what it holds meanwhile', async () => {
     const w = world();
     ready(w.store, { messages: [message(1)] });
     let back: () => void = () => undefined;
-    w.spies.pullNew.mockImplementation(() => new Promise<void>((resolve) => (back = resolve)));
+    w.spies.readShown.mockImplementation(() => new Promise<void>((resolve) => (back = resolve)));
     mount(w);
     expect(w.spies.start).not.toHaveBeenCalled();
     expect(w.spies.refresh).toHaveBeenCalledTimes(1);
-    expect(w.spies.pullNew).toHaveBeenCalledTimes(1);
+    expect(w.spies.readShown).toHaveBeenCalledTimes(1);
     // what the store holds shows while the read of the visit runs; the screen is marked read once it is back
     expect(screen.getByTestId('community.message')).toHaveTextContent('hello 1');
     expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'false');
@@ -210,24 +222,39 @@ describe('community screen states', () => {
     mount(w);
     const failure = await screen.findByTestId('community.read-error');
     expect(failure).toHaveAttribute('data-code', 'unavailable');
+    expect(failure.querySelectorAll('p')).toHaveLength(2);
     expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'false');
     fireEvent.click(within(failure).getByTestId('community.read-retry'));
     expect(screen.queryByTestId('community.read-error')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'true'));
     expect(w.spies.refresh).toHaveBeenCalledTimes(2);
-    expect(w.spies.pullNew).toHaveBeenCalledTimes(2);
+    expect(w.spies.readShown).toHaveBeenCalledTimes(2);
   });
 
-  it('drops the answer of a visit that was left', async () => {
+  it('lets a late answer of an earlier read change nothing', async () => {
     const w = world();
     ready(w.store);
-    let back: () => void = () => undefined;
-    w.spies.refresh.mockImplementation(() => new Promise<void>((resolve) => (back = resolve)));
-    const router = mount(w);
-    await act(async () => router.navigate('/elsewhere'));
-    expect(screen.getByTestId('elsewhere')).toBeInTheDocument();
-    await act(async () => back());
-    expect(screen.queryByTestId('community.screen')).toBeNull();
+    // the first read hangs; a new read starts (a new app environment), succeeds, and then the first one fails
+    let late: (error: unknown) => void = () => undefined;
+    w.spies.refresh.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => (late = reject)));
+    const router = createMemoryRouter([{ path: '/community', element: <CommunityScreen /> }], {
+      initialEntries: ['/community'],
+    });
+    const tree = (app: unknown) => (
+      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>
+    );
+    const { rerender } = render(tree(w.app));
+    expect(w.spies.refresh).toHaveBeenCalledTimes(1);
+    rerender(tree({ ...w.app }));
+    await waitFor(() => expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'true'));
+    expect(w.spies.refresh).toHaveBeenCalledTimes(2);
+    await act(async () => late(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('community.screen')).toHaveAttribute('data-read', 'true');
+    expect(screen.queryByTestId('community.read-error')).toBeNull();
   });
 
   it('waits for the key, and says after two minutes that another user must be online', () => {

@@ -1,8 +1,8 @@
 // The community screen (14-community.md sections 4.2 and 6), route `/community`: one group chat of every user of the
 // platform, independent of the org in view. The screen starts the community client of this sign-in if the background
 // job has not (`Community.start` runs once) and keeps a live channel open (the landing org's, if no org is active), so
-// new messages, removals and mutes arrive without a reload. Every visit of a running client reads the state and the
-// new messages again (`useVisitRead`); `data-read` marks the screen once that read is back (06-web.md section 12.2a).
+// new messages, removals and mutes arrive without a reload. Every visit of a running client reads the state, the shown
+// messages and every newer one again (`useVisitRead`); `data-read` marks the screen once that read is back (06-web.md section 12.2a).
 //
 // States: loading; a hub without the community; errors through the error catalog with "Try again"; waiting for the
 // key ("Community is being unlocked …", after two minutes "… as soon as another user is online"); a failed key; empty;
@@ -144,13 +144,44 @@ function Ready({ engine }: { readonly engine: Community }) {
   );
 }
 
+/** A failure from the error catalog with "Try again": a failed start, or a failed read of a visit. */
+function Failure(props: {
+  readonly code: string;
+  readonly onRetry: () => void;
+  readonly testId: string;
+  readonly retryId: string;
+}) {
+  const { t, error } = useI18n();
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-2 rounded border border-red-200 bg-red-50 p-3 text-red-900"
+      data-testid={props.testId}
+      data-code={props.code}
+    >
+      <p className="font-semibold">{error(props.code).title}</p>
+      <p>{error(props.code).body}</p>
+      <button
+        type="button"
+        className="min-h-11 self-start rounded border border-red-300 bg-white px-4"
+        onClick={props.onRetry}
+        data-testid={props.retryId}
+      >
+        {t('community.retry')}
+      </button>
+    </div>
+  );
+}
+
 /** The read of one visit: running, back (`read`), or failed with its catalog code. */
 type VisitRead = 'reading' | 'read' | { readonly code: string };
 
 /**
  * The read of this visit (06-web.md section 12.2a, CONTRIBUTING.md "The frontend shows what the database holds"): a
- * client that already runs reads `GET /v1/community` and the messages after the newest one again, a new one starts
- * (which reads both); what the store holds shows meanwhile. A failed read is shown with "Try again".
+ * client that already runs reads `GET /v1/community` and the shown messages with every newer one again
+ * (`readShown`), a new one starts (which reads both); what the store holds shows meanwhile. The visit is read once
+ * that is back and the client is ready (a failed start shows the start error); a failed read is shown with "Try
+ * again". An answer of an earlier attempt or of a left screen changes nothing.
  */
 function useVisitRead(engine: Community, unlocked: boolean): { readonly read: VisitRead; readonly retry: () => void } {
   const { app } = useAppEnv();
@@ -163,9 +194,9 @@ function useVisitRead(engine: Community, unlocked: boolean): { readonly read: Vi
       if (live) setRead(next);
     };
     const running = app.store.getState().community.phase === 'ready';
-    const reading = running ? Promise.all([engine.refresh(), engine.pullNew()]) : engine.start();
+    const reading = running ? Promise.all([engine.refresh(), engine.readShown()]) : engine.start();
     reading.then(
-      () => done('read'),
+      () => done(app.store.getState().community.phase === 'ready' ? 'read' : 'reading'),
       (caught: unknown) => done({ code: codeOf(caught) }),
     );
     return () => {
@@ -181,7 +212,7 @@ function useVisitRead(engine: Community, unlocked: boolean): { readonly read: Vi
 
 export function CommunityScreen() {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const phase = useStore((state) => state.community.phase, app.store);
@@ -215,41 +246,10 @@ export function CommunityScreen() {
       )}
       {phase === 'absent' && <p data-testid="community.absent">{t('community.absent')}</p>}
       {phase === 'error' && (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded border border-red-200 bg-red-50 p-3 text-red-900"
-          data-testid="community.error"
-          data-code={code}
-        >
-          <p className="font-semibold">{error(code!).title}</p>
-          <p>{error(code!).body}</p>
-          <button
-            type="button"
-            className="min-h-11 self-start rounded border border-red-300 bg-white px-4"
-            onClick={() => void engine.start()}
-            data-testid="community.retry"
-          >
-            {t('community.retry')}
-          </button>
-        </div>
+        <Failure code={code!} onRetry={() => void engine.start()} testId="community.error" retryId="community.retry" />
       )}
       {phase === 'ready' && failed !== null && (
-        <div
-          role="alert"
-          className="flex flex-col gap-2 rounded border border-red-200 bg-red-50 p-3 text-red-900"
-          data-testid="community.read-error"
-          data-code={failed}
-        >
-          <p className="font-semibold">{error(failed).title}</p>
-          <button
-            type="button"
-            className="min-h-11 self-start rounded border border-red-300 bg-white px-4"
-            onClick={visit.retry}
-            data-testid="community.read-retry"
-          >
-            {t('community.retry')}
-          </button>
-        </div>
+        <Failure code={failed} onRetry={visit.retry} testId="community.read-error" retryId="community.read-retry" />
       )}
       {phase === 'ready' && <Ready engine={engine} />}
     </main>

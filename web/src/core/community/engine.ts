@@ -619,10 +619,24 @@ export class Community {
 
   /** Pulls every message after the newest one known (one pull at a time). */
   pullNew(): Promise<void> {
+    return this.#pulling(() => this.#newest());
+  }
+
+  /**
+   * Reads the shown messages again from the oldest one on, and every newer one (a visit of the screen, 06-web.md
+   * section 12.2a: removals, actions and figures as the hub holds them now); without a shown message, like `pullNew`.
+   */
+  readShown(): Promise<void> {
     return this.#pulling(() => {
-      const state = this.#state;
-      return Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
+      const oldest = this.#state.messages[0]?.seq;
+      return oldest === undefined ? this.#newest() : oldest - 1;
     });
+  }
+
+  /** The `seq` after which new messages start: the newest one known, before the first page the hub's head. */
+  #newest(): number {
+    const state = this.#state;
+    return Math.max(state.messages[state.messages.length - 1]?.seq ?? 0, state.loaded ? 0 : state.head);
   }
 
   /**
