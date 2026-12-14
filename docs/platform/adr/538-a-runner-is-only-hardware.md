@@ -185,7 +185,7 @@ sentence names devices of an organization itself, that sentence holds.
   central executor (section 2). They plug into the relay's interface per provider family (section 3a, pull request
   #1030, P3 part 2), which must land before a session of these families can run; until then the hub fails such a start with `combination_unavailable`, detail `relay`.*
 - *Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), section "Amendment (2026-12-14,
-  pull request #1069)" (owner decision 14.12.2026: „codex und claude vollständig identisch machen"; it supersedes owner
+  pull request #1069)" (owner decision 14.12.2026: „codex und claude vollständig identisch machen“; it supersedes owner
   decision 1 of 12.12.2026 in ADR-1027 for the family `openai`): the second agent program (`codex-app-server`, family
   `openai`) runs exactly like the first. Its credentials `openai_api_key` and `openai_subscription` are records of
   the owner under the owner's credential key `CK`, like `claude_subscription` and `anthropic_api_key` (no longer

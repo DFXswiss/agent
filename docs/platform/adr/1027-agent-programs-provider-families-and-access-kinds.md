@@ -455,7 +455,7 @@ the control `control:edit_inside`) and the read-only binds (`unit:protected_name
 
 ## Amendment (2026-12-14, pull request #1069): the second agent program runs exactly like the first
 
-Owner decision 14.12.2026, verbatim: „codex und claude vollständig identisch machen". It builds on the owner's
+Owner decision 14.12.2026, verbatim: „codex und claude vollständig identisch machen“. It builds on the owner's
 requirement of 12.12.2026 (decision 5: the second program by a ChatGPT plan login or an OpenAI API key) and supersedes
 decision 1 of 12.12.2026 for the family `openai`. It concerns the second program (`codex-app-server`, family `openai`)
 only; the third program (`antigravity-cli`, family `google`) keeps every section above unchanged.
