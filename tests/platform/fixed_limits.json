@@ -190,7 +190,9 @@
   },
   "src/agent_guest/mcp.py": {
    "MAX_BUCKETS": "rate",
-   "MAX_DEREF_DEPTH": "structure"
+   "MAX_DEREF_DEPTH": "structure",
+   "MAX_PICTURES": "answer",
+   "MAX_PICTURE_CHARS": "size"
   },
   "src/agent_guest/mcp_tools/_forward/__init__.py": {
    "MAX_DEPTH": "structure",
@@ -269,6 +271,7 @@
    "TMP_SIZE_MAX": "resource"
   },
   "src/agent_guest/transcript.py": {
+   "COMPANION_CLEAN_MAX": "size",
    "MAX_COUNT": "integer",
    "MAX_LINE": "size",
    "MAX_READ": "size",
