@@ -2710,6 +2710,7 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
         "images/harness/RULES.md",
         "tests/platform/pytest.ini",
         "tests/platform/hub/conftest.py",
+        "web/tests/ui/setup.ts",
         "tests/platform/runner/crypto/copy_tool.py",
         "tests/platform/runner_decisions/allowed.json",
         "tests/platform/fixed_limits.json",

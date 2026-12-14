@@ -20,6 +20,9 @@
       ],
       "except": [
         "**/conftest.py",
+        "**/setup*.ts",
+        "**/global-setup*",
+        "**/global-teardown*",
         "**/*.ini",
         "**/*.config.*",
         "**/tsconfig*.json",
