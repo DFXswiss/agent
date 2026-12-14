@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-monitor-check.request.json",
+  "title": "guest POST /v1/sessions/{id}/monitor/check request",
+  "description": "The file of a monitor's check in the session's workspace (ADR-940 section 2): a relative path without an empty, . or .. segment.",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^/\u0000-\u001f\u007f\\\\][^\u0000-\u001f\u007f\\\\]*$"
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "additionalProperties": false
+}

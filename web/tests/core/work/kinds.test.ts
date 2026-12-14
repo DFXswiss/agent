@@ -6,8 +6,14 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { OTHER_KINDS } from '../../../src/core/store/focus';
-import { WORK_MANAGEMENT } from '../../../src/core/work/features';
-import { KIND_FEATURES, kindServed, servedKinds } from '../../../src/core/work/kinds';
+import { MILESTONES, WORK_MANAGEMENT } from '../../../src/core/work/features';
+import {
+  KIND_FEATURES,
+  kindServed,
+  MILESTONE_ITEM,
+  MILESTONE_PROFILE,
+  servedKinds,
+} from '../../../src/core/work/kinds';
 import older from '../../../../contracts/fixtures/api/config.response/valid/basic.json';
 import off from '../../../../contracts/fixtures/api/config.response/valid/features-off.json';
 import on from '../../../../contracts/fixtures/api/config.response/valid/features-on.json';
@@ -26,7 +32,12 @@ function sources(directory: string): string[] {
 describe('the event kinds of a feature (ADR-906 section 11)', () => {
   it('holds the table of the shared vectors, which the hub holds too', () => {
     expect(KIND_FEATURES).toEqual(vectors.kind_features);
-    expect(new Set(Object.values(KIND_FEATURES))).toEqual(new Set([WORK_MANAGEMENT]));
+    expect(new Set(Object.values(KIND_FEATURES))).toEqual(new Set([WORK_MANAGEMENT, MILESTONES]));
+    // the kinds of milestones (ADR-1049 section 2), named by the code of milestones through these constants
+    expect([KIND_FEATURES[MILESTONE_PROFILE], KIND_FEATURES[MILESTONE_ITEM]]).toEqual([MILESTONES, MILESTONES]);
+    const milestones = { ...older, features: { milestones: true } } as PlatformConfig;
+    expect([kindServed(milestones, MILESTONE_PROFILE), kindServed(milestones, MILESTONE_ITEM)]).toEqual([true, true]);
+    expect([kindServed(milestones, 'filter.profile'), kindServed(off, MILESTONE_ITEM)]).toEqual([false, false]);
     // every kind of the table is a kind the resync pull would name
     for (const kind of Object.keys(KIND_FEATURES)) expect(OTHER_KINDS).toContain(kind);
   });

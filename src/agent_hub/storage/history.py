@@ -311,6 +311,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
         "github_enablement": (Kept(WG, ("identity_id", "wg_id")),),
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
+        # the org's role models and preselected handling, overwritten by an admin's change (ADR-1012 section 4)
+        "org_task_handling": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -399,6 +401,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "cap_since",
                     "cost_day",
                     "cost_base_micro_usd",
+                    "asked_at",
+                    "asked_event",
+                    "asked_session",
+                    "asked_ended_at",
+                    "asked_end_reason",
                 ),
             ),
         ),
@@ -411,6 +418,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
+        # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
+        # person, the hub sets reached and cancelled; unlinking and removing end a row, a tick taken back clears it
+        # (milestones/service.py); `milestone_transition` is append-only
+        "milestone": (
+            Kept(
+                ORG,
+                ("id",),
+                watched=(
+                    "responsible_id",
+                    "target_day",
+                    "target_time",
+                    "target_zone",
+                    "due_at",
+                    "reached_at",
+                    "cancelled_at",
+                    "cancelled_by",
+                ),
+            ),
+        ),
+        "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
+        "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
+        "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
         "prompt_withdrawal": (Kept(TASK, ("event_id",)),),
@@ -521,6 +550,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_epoch": ("kept", "never deleted or changed"),
         "community_wrap": ("kept", "never deleted or changed"),
         "community_reject": ("kept", "never deleted or changed"),
+        "direct_message": (
+            "kept",
+            "never deleted; read_at is set once, the trigger direct_message_kept refuses every other change"
+            " (20261212154500_direct_messages, ADR-1050)",
+        ),
         "platform_key": ("kept", "never deleted or changed"),
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
@@ -642,8 +676,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "monitor_wake": (
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
-            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141501_monitor,"
-            " monitor/store.py)",
+            " when the mode went off or the task closed, turn_session with the delivery, turn_ended_at and"
+            " turn_end_reason once by the device's report of the end of the turn the wake started or by the sweep when"
+            " that session ended; the order is audited (monitor.wake; 20261211141501_monitor, monitor/store.py;"
+            " 20261212065926_monitor_turn_end, monitorops/notices.py)",
+        ),
+        "monitor_notice": (
+            "kept",
+            "never deleted; delivered_at and delivered_by are set once by the device that served the owner's hosted"
+            " orchestrator, audited (monitor.notice; 20261211195311_monitor_notice, monitorops/notices.py)",
         ),
         "log_query": (
             "kept",

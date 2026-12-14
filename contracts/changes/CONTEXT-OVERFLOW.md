@@ -1,6 +1,7 @@
 # CONTEXT-OVERFLOW – contract changes
 
-ADR-027 section 3 (additive: every message that was valid stays valid). ADR-064 section 1a: Claude Code's compaction
+ADR-027 section 3 (additive: every message that was valid stays valid).
+ADR-064 section 1a: Claude Code's compaction
 outside a confirmed turn goes out in the compaction window of the `PreCompact` hook; the device only reports the facts
 of a conversation that no longer fits, and the hub ends such a session and starts it again with a new conversation.
 
@@ -9,13 +10,17 @@ of a conversation that no longer fits, and the hub ends such a session and start
 Producer: the guest; consumer: the runner (`src/agent_guest/contract_changes/CONTEXT-OVERFLOW.json`).
 
 - `guest/journal/record.json` `guest.error` codes: `context_overflow` - the provider refused a model request of the
-  session because its prompt is too long for the model's context window. It reaches the task as `session.error` (web
-  text in `guest-error.*.json`). An older runner records the code only in its log.
+  session because its prompt is too long for the model's context window.
+  It reaches the task as `session.error` (web
+  text in `guest-error.*.json`).
+  An older runner records the code only in its log.
 - `guest/journal/record.json` `usage`: the new optional `context_answered` (`true` only) - the session's first accepted
   request of the agent's own loop (it carries tools, outside the compaction window) since the guest's API process
-  started and since the session's last `context_overflow`: the conversation fit again. An older runner ignores it.
+  started and since the session's last `context_overflow`: the conversation fit again.
+  An older runner ignores it.
   Fixtures: `fixtures/guest/journal/usage/{valid/context-answered,invalid/context-answered-false}`.
-- `common.json#/$defs/session_failure_reason`, which the guest contracts reference: the new value below. The guest
+- `common.json#/$defs/session_failure_reason`, which the guest contracts reference: the new value below.
+  The guest
   never reports it.
 
 ## Outbox
@@ -27,7 +32,10 @@ Producer: the runner; consumer: the hub.
   `overflow` (the guest error above), `compaction_started` / `compaction_finished` (a `session.hook` record of
   `PreCompact` / `PostCompact`), `turn_failed` / `turn_finished` (a `session.state idle` with / without `stop_error`),
   `answered` (a `usage` with `context_answered`; fixture `fixtures/audit/session.context_fact/valid/answered`),
-  `at` the time of the guest's record, by which the hub orders the facts. Never a message or content. An older hub rejects that one item (`outbox.rejected`); nothing else changes. Fixtures:
+  `at` the time of the guest's record, by which the hub orders the facts.
+  Never a message or content.
+  An older hub rejects that one item (`outbox.rejected`); nothing else changes.
+  Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.
 
 ## Device API and reasons
@@ -37,13 +45,17 @@ Producer: the hub; consumer: the runner and the web.
 - `common.json#/$defs/session_failure_reason`, `enums/session-failure-reasons.json`: `context_overflow` - the hub
   ended the session because its conversation stayed too long for the model (`agent_hub.sessions.overflow`).
 - `api/device-state.response.json`, desired session `context_refused`: `reason` `context_overflow` - the checkpoint's
-  own session failed so; the runner starts a new conversation at once (emergency path `context_overflow`). An older
+  own session failed so; the runner starts a new conversation at once (emergency path `context_overflow`).
+  An older
   runner reads an unknown reason as a failed start (`restore_failed`).
 - `api/device-state.response.json`, desired session: the new optional `overflowed_sessions` (main sessions only, UUIDs,
   1 to 100): the task's sessions that failed `context_overflow`, sent whatever the entry offers or refuses (also with
-  neither `context` nor `context_refused`). The runner restores none of their checkpoints, cached ones included, waits
-  for no final checkpoint of them, and starts a new conversation when nothing else is left. An older runner ignores the
-  field. Fixtures: `fixtures/api/device-state.response/{valid/overflowed-sessions,invalid/overflowed-sessions-empty}`.
+  neither `context` nor `context_refused`).
+  The runner restores none of their checkpoints, cached ones included, waits
+  for no final checkpoint of them, and starts a new conversation when nothing else is left.
+  An older runner ignores the
+  field.
+  Fixtures: `fixtures/api/device-state.response/{valid/overflowed-sessions,invalid/overflowed-sessions-empty}`.
 - `common.json#/$defs/context_fallback_reason` and `context_reason`: `context_overflow` (audit
   `session.context_fallback`, the session row's `context_reason`; hub migration
   `20261210234751_context_overflow_fallback`, which also adds the session row's fact columns).
@@ -57,4 +69,6 @@ Producer: the hub; consumer: the web.
 
 - `api/objects.json` `session_row`: the new optional `recovery_not_before` (a time or null) - while the hub's
   automatic next attempt waits for its time unplaced, when it continues by itself; null once a device has it and for
-  every other session. The web shows it in the attempt's note (`resume.recovered.at`). An older web ignores it.
+  every other session.
+  The web shows it in the attempt's note (`resume.recovered.at`).
+  An older web ignores it.

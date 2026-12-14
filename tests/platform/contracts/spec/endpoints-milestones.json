@@ -1,0 +1,107 @@
+{
+  "description": "Endpoints of milestones (03-api.md section 4.18, ADR-1049 section 7): every route on an organization's milestones, behind the feature milestones; right org:member on the organization, the finer rights of ADR-1049 section 5 checked by the hub.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/milestones",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/milestones/{milestone}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/milestones/{milestone}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/cancel",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/prs",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/prs/{link}/end",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/tasks",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/items",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/items/{item}/done",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/items/{item}/end",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.18"
+    }
+  ]
+}

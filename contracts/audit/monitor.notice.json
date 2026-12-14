@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.notice.json",
+  "title": "audit detail monitor.notice",
+  "description": "detail of audit rows with action monitor.notice: the device that serves the owner's hosted orchestrator delivered a notice of a monitor to it (PUT /v1/device/monitor/notices/{notice}, one row per listed notice of the one prompt; target the monitor's task; ADR-940 section 7): the notice, its event, the delivery (the newest notice of the prompt) and how many older undelivered notices of the task it superseded. Never content. Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "notice_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "delivery_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "superseded": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "degraded",
+        "stale",
+        "wake_cap",
+        "cost_cap",
+        "recovered",
+        "turn_end"
+      ]
+    }
+  },
+  "required": [
+    "notice_id",
+    "event",
+    "delivery_id",
+    "superseded"
+  ],
+  "additionalProperties": false
+}

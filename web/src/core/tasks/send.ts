@@ -7,9 +7,10 @@
 //    analysis task (ADR-097, `core/analysis/`) brings its fixed `title` instead of the derived one and its plaintext
 //    `analysis` (scope and period) for the body. The working modes the person chose go along as `modes` (ADR-098
 //    section 3); the field is left out when none was chosen. A model chosen for the task goes along as `model_id`
-//    (ADR-641 section 1; without it: the person's default, `settings.model_id`). Where the hub has `multi_agent` on,
-//    the agent combination the person chose goes along as `agent_program`, `provider_family` and `access_kind`
-//    (ADR-1027 section 4; without them: the workgroup's default, taken by the hub at creation).
+//    (ADR-641 section 1; without it: the person's default, `settings.model_id`). The handling the person chose goes
+//    along as `handling` (ADR-1012, `handling.ts`; only while the hub has the feature on). Where the hub has
+//    `multi_agent` on, the agent combination the person chose goes along as `agent_program`, `provider_family` and
+//    `access_kind` (ADR-1027 section 4; without them: the workgroup's default, taken by the hub at creation).
 // 2. `ensureDevice` (step 1 of the first-task flow): if the workgroup has no assigned device, an admin of an org with
 //    platform access (ADR-026; in a private org the single member is the admin) assigns the first platform candidate
 //    that the verified platform log certifies with the same keys (`GET …/device-candidates`, compiled root key): one
@@ -195,6 +196,12 @@ export interface PreparedTask {
     readonly orchestrator?: boolean;
     /** The model chosen for the task (ADR-641 section 1); absent for the person's default. */
     readonly model_id?: string;
+    /** How the task is handled (ADR-1012, `handling.ts`); absent while the hub has the feature off. */
+    readonly handling?: 'session' | 'orchestrator';
+    /** The ticket fields of a task the capture form starts at once (ADR-107, `handling.ts` `prepareStarted`). */
+    readonly urgency?: string;
+    readonly assignee_id?: string;
+    readonly topic_id?: string;
     /** The agent combination chosen for the task (ADR-1027 section 4); all three absent: the workgroup's default. */
     readonly agent_program?: string;
     readonly provider_family?: string;
@@ -219,6 +226,7 @@ export async function prepareTask(
     readonly analysis?: TaskAnalysis;
     readonly modes?: readonly string[];
     readonly modelId?: string;
+    readonly handling?: 'session' | 'orchestrator';
     /** Program, family and access kind chosen in the composer (ADR-1027); the model stays `modelId`. */
     readonly agent?: AgentTriple;
   },
@@ -246,6 +254,7 @@ export async function prepareTask(
       ...(input.analysis !== undefined && { analysis: input.analysis }),
       ...(input.modes !== undefined && input.modes.length > 0 && { modes: [...input.modes] }),
       ...(input.modelId !== undefined && { model_id: input.modelId }),
+      ...(input.handling !== undefined && { handling: input.handling }),
       ...(input.agent !== undefined && {
         agent_program: input.agent.agent_program,
         provider_family: input.agent.provider_family,
