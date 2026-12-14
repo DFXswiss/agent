@@ -289,6 +289,7 @@
   "src/agent_hub/analysis/reads.py": {
    "LIST_MAX": "page",
    "MAX_DAYS": "page",
+   "MAX_DETAIL_KEYS": "answer",
    "MAX_POINTS": "page"
   },
   "src/agent_hub/analysis/request.py": {
@@ -2445,6 +2446,7 @@
    "/properties/sessions/maxItems": "answer"
   },
   "contracts/api/device-workgroup-audit.response.json": {
+   "/anyOf/0/properties/rows/items/properties/detail/maxProperties": "answer",
    "/anyOf/0/properties/rows/maxItems": "page",
    "/anyOf/1/properties/groups/maxItems": "page"
   },
@@ -3124,6 +3126,8 @@
    "/$defs/error/properties/detail/properties/readers/maxItems": "answer",
    "/$defs/agent_gen/maximum": "integer",
    "/$defs/agent_profile/properties/operations/maxItems": "answer",
+   "/$defs/device_agent_profile/properties/operations/maxItems": "answer",
+   "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/capacity_reasons/maxItems": "answer",
    "/$defs/central_credential_record/properties/header/properties/recipients/maxItems": "answer",
    "/$defs/context_manifest/properties/chunks/maximum": "integer",

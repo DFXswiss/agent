@@ -120,10 +120,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
     reason: 'the audit of the organization and, on the task page, the rows of that task only',
   },
-  LinkList: {
-    modules: ['src/ui/screens/pulls/PullsScreen.tsx', 'src/ui/task-tabs/pulls/PullsTab.tsx'],
-    reason: 'the pull requests of a workgroup and, on the task page, those of that task only',
-  },
   Board: {
     modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
     reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
@@ -457,6 +453,9 @@ const SUB_PAGES: Readonly<
     // every task of one workgroup with its filters
     module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
+  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
+  '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {
     landing: '/o/:org/milestones',

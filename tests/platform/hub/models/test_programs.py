@@ -6,9 +6,10 @@ and how it reaches the runner and the guest.
 - the chain hub -> runner -> guest for both families, with a model and without one (the program's own default): the
   device state's `program`, the runner's reading of it (no catalog of the first program, no choice of its own), the
   relay form's allow-list and the guest gateway's check of a model against it, and the tool lists of the guest's start;
-- what the further programs do not run yet (ADR-1027 section 13): a subagent (`subagent.request` rejected), a session
+- what the third program does not run yet (ADR-1027 section 13): a subagent (`subagent.request` rejected), a session
   with a rights profile and a re-placement that would restore a checkpoint - refused by the hub with
-  `combination_unavailable` and a named detail before any device is asked.
+  `combination_unavailable` and a named detail before any device is asked; the second program runs them all (the
+  owner's decision of 2026-12-14).
 """
 
 from __future__ import annotations
@@ -147,11 +148,13 @@ def test_the_chain_from_the_hub_to_the_guest_carries_the_hubs_model_list_and_too
     assert policy.context_window(other) is None
 
 
-def _limited(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str]:
+def _limited(keys: Keys, monkeypatch: pytest.MonkeyPatch, combination: dict[str, str] = GOOGLE_KEY) -> tuple[str, str]:
+    """A started session of a task pinned to `combination` (the third program by default) that runs as it is."""
     desk = _desk(keys)
     _pooled(keys)
-    assert _put(keys, CODEX_KEY).status_code == 200
-    _relay_ready(keys, monkeypatch, "agent.codex-app-server", relay.RUNNER_FEATURE)
+    assert _put(keys, combination).status_code == 200
+    program = combination["agent_program"]
+    _relay_ready(keys, monkeypatch, combinations.RUNTIME_FEATURES[program], relay.RUNNER_FEATURE)
     _platform(monkeypatch)
     task, session = desk.started()
     assert _order(keys, session)[0] == "api_key"  # runs as it is
@@ -162,10 +165,12 @@ def _failed(detail: str) -> dict[str, Any]:
     return {"trigger": "start", "reason": "combination_unavailable", "detail": detail}
 
 
+PROFILE = '{"name": "review", "operations": [], "reads": "task"}'
+
+
 def test_a_session_with_a_rights_profile_is_refused_with_profile(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     task, session = _limited(keys, monkeypatch)
-    profile = '{"name": "review", "operations": [], "reads": "task"}'
-    keys.execute("UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", profile, task)
+    keys.execute("UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", PROFILE, task)
     _decide(keys, session, T0)
     assert _order(keys, session) == (None, None, None, _failed("profile"))
 
@@ -177,7 +182,7 @@ def test_a_re_placement_that_restores_a_checkpoint_is_refused_with_restore(
     keys.execute("UPDATE hub.session SET failover_of = id WHERE id = %s", session)
     _decide(keys, session, T0)
     assert _order(keys, session) == (None, None, None, _failed("restore"))
-    assert combinations.limit("codex-app-server", depth=0, profile=False, continues=True) == "restore"
+    assert combinations.limit("antigravity-cli", depth=0, profile=False, continues=True) == "restore"
 
 
 def test_a_subagent_request_is_rejected_before_any_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,18 +194,50 @@ def test_a_subagent_request_is_rejected_before_any_child(keys: Keys, monkeypatch
     assert combinations.limit("antigravity-cli", depth=1, profile=True, continues=True) == "subagents"
 
 
+def test_the_second_program_runs_a_rights_profile_and_a_re_placement(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's decision of 2026-12-14 (ADR-1027): a session of the second program with a rights profile and its
+    successor that restores a checkpoint get their access as the first program's would - no detail, no refusal."""
+    task, session = _limited(keys, monkeypatch, CODEX_KEY)
+    keys.execute("UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", PROFILE, task)
+    keys.execute("UPDATE hub.session SET failover_of = id WHERE id = %s", session)
+    _decide(keys, session, T0)
+    kind, _source, _key, cause = _order(keys, session)
+    assert kind == "api_key"
+    assert (cause or {}).get("reason") is None  # no `combination_unavailable`, no detail
+
+
+def test_a_subagent_request_of_the_second_program_reaches_its_model_check(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `subagent.request` of a task pinned to the second program is no `combination_unavailable` any more: the child
+    is a session of the same program at depth + 1, and only a model outside the combination is refused."""
+    task, _session = _limited(keys, monkeypatch, CODEX_KEY)
+    row: Any = SimpleNamespace(id=task)
+    with keys.hub.pool.connection() as connection:
+        for model, refused in ((None, None), ("gpt-5.2-codex", None), (FIRST_MODEL, ("rejected", "params_invalid"))):
+            request: Any = SimpleNamespace(type="subagent.request", child_model=model)
+            assert register._combination_refusal(connection, request, row) == refused
+
+
 @pytest.mark.parametrize(
     ("program", "depth", "profile", "continues", "found"),
     [
         ("claude-code", 1, True, True, None),
         ("codex-app-server", 0, False, False, None),
-        ("codex-app-server", 2, False, False, "subagents"),
+        ("codex-app-server", 2, True, True, None),
+        ("codex-app-server", 0, True, False, None),
+        ("codex-app-server", 0, False, True, None),
+        ("antigravity-cli", 2, False, False, "subagents"),
         ("antigravity-cli", 0, True, True, "profile"),
         ("antigravity-cli", 0, False, True, "restore"),
+        ("antigravity-cli", 0, False, False, None),
     ],
 )
-def test_what_a_further_program_does_not_run_yet(
+def test_what_the_third_program_does_not_run_yet(
     program: str, depth: int, profile: bool, continues: bool, found: str | None
 ) -> None:
     assert combinations.limit(program, depth=depth, profile=profile, continues=continues) == found
     assert set(combinations.LIMITED) <= set(combinations.DETAILS)
+    assert {"claude-code", "codex-app-server"} == combinations.FULL_PROGRAMS

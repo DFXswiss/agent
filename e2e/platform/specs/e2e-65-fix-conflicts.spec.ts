@@ -207,10 +207,16 @@ async function expectMergeCommit(
 const pullRow = (page: Page, label: string): Locator =>
   page.locator(`[data-testid="pulls.item"][data-pull="${label}"]`);
 
+/** Opens the row's action menu ("Check again", and "Unlink" apart) when it is not open. */
+async function openMenu(row: Locator): Promise<void> {
+  const more = row.getByTestId('pulls.actions.more');
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
+}
+
 /**
  * Waits until the row's conflict state is `want`; records every state seen ("being checked" while the device read
- * `mergeable: null`, `state:checking` while a read is under way). "Check again" is pressed only when a read state
- * other than `want` stayed for more than 12 s (the view's own second read comes after 10 s).
+ * `mergeable: null`, `state:checking` while a read is under way). "Check again" (in the row's action menu) is pressed
+ * only when a read state other than `want` stayed for more than 12 s (the view's own second read comes after 10 s).
  */
 async function untilConflictState(row: Locator, want: 'conflict' | 'clean', seen: Set<string>): Promise<void> {
   let since = Date.now();
@@ -220,9 +226,13 @@ async function untilConflictState(row: Locator, want: 'conflict' | 'clean', seen
         const conflict = (await row.getAttribute('data-conflict')) ?? '';
         const state = (await row.getAttribute('data-state')) ?? '';
         seen.add(conflict === '' ? `state:${state}` : conflict);
-        const recheck = row.getByTestId('pulls.recheck');
-        if (conflict !== want && Date.now() - since > 12_000 && (await recheck.isVisible())) {
-          await recheck.click();
+        const more = row.getByTestId('pulls.actions.more');
+        if (conflict !== want && Date.now() - since > 12_000 && (await more.isVisible())) {
+          await openMenu(row);
+          const recheck = row.getByTestId('pulls.recheck');
+          // while a read runs the menu holds no "Check again": it closes again
+          if (await recheck.isVisible()) await recheck.click();
+          else await more.click();
           since = Date.now();
         }
         return conflict;
@@ -417,6 +427,8 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   // 7a. The foreign pull request is linked to the task by pasting its address in the workgroup's view.
   await navTo(page, 'pulls');
   await expect(page.getByTestId('pulls.screen')).toBeVisible({ timeout: 30_000 });
+  // "Link a pull request" is one control that opens the form in a dialog
+  await page.getByTestId('pulls.link.open').click();
   const form = page.getByTestId('pulls.link');
   await form.getByTestId('pulls.link.input').fill(THEIRS);
   const choice = form.getByTestId('pulls.link.task');
@@ -424,13 +436,20 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   await choice.selectOption(task);
   await form.getByTestId('pulls.link.submit').click();
   await expect(form.getByTestId('pulls.link.created')).toBeVisible({ timeout: 60_000 });
+  await page.getByTestId('pulls.link.close').click();
   const theirs = pullRow(page, THEIRS);
   await expect(theirs).toBeVisible({ timeout: 60_000 });
   await expect(theirs).toHaveAttribute('data-task', task);
   await untilConflictState(theirs, 'conflict', new Set());
+  // a person's link can be unlinked, apart in the row's menu; the device's link cannot
+  await openMenu(theirs);
   await expect(theirs.getByTestId('pulls.unlink')).toBeVisible();
+  await theirs.getByTestId('pulls.actions.more').click();
   await expect(pullRow(page, OURS)).toHaveAttribute('data-task', task);
+  await openMenu(pullRow(page, OURS));
+  await expect(pullRow(page, OURS).getByTestId('pulls.recheck')).toBeVisible();
   await expect(pullRow(page, OURS).getByTestId('pulls.unlink')).toHaveCount(0);
+  await pullRow(page, OURS).getByTestId('pulls.actions.more').click();
 
   // 8a. The hub holds both links as opaque tags with sealed bodies of fixed length: one of the device (the session
   // that created #2), one of the person who pasted #1.

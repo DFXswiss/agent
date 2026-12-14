@@ -2057,7 +2057,7 @@ The names below are that pull request's; they are on `develop` once it is merged
 - **One versioned file.**
   `src/agent_hub/features.json` names per feature one switch per environment: `dev`, `stg`
   and `prd` of ADR-758, and `local` for a hub outside the three (development and the test suites).
-  `work_management` is on in `dev` and `local` and off in `stg` and `prd`.
+  The line of `work_management` there is its switch in each environment; no document states its position.
   Switching it on in an environment is a
   one-line change of that file in a pull request; the release pull requests carry it along the branches.
 - **The hub is the switch, and nothing else is.**

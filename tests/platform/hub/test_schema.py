@@ -54,6 +54,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("theme", T),  # WM-04, migration 20261211172650_user_theme (ADR-906 section 10)
         # the notification preferences of work management (ADR-906 section 9, migration 20261211180947_work_watchers)
         ("work_notifications", J),
+        ("subagent_model_id", T),  # ADR-1032, migration 20261212110636_subagent_model: the model of the subagents
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
@@ -627,6 +628,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # ADR-1012 section 4, migration 20261212092241_task_handling: the requested model is the executor model the hub
         # chose for a subagent of an orchestrator task at any depth, a preference
         ("requested_by_role", BOOL),
+        # ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting
+        ("subagent_setting_model", T),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

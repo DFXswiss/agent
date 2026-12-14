@@ -136,11 +136,17 @@ def test_the_main_session_of_the_hosted_orchestrator_is_told_to_orchestrate_only
     assert harness.fact_lines(facts(profile_name="orchestrator"), CONTEXT) == harness.fact_lines(facts(), CONTEXT)
 
 
+BRIEFED = {"profile_name": "task_orchestrator", "brief": "orchestrator_session"}
+"""The facts of a main session whose profile carries the hub's brief (rule E-76, ADR-1012 section 2)."""
+
+
 def test_the_main_session_of_a_task_orchestrator_is_told_to_coordinate() -> None:
-    """ADR-1012 section 2: the main session of the profile ``task_orchestrator`` gets the brief that names the section
-    "Orchestrator session" of the rules (before a restart notice); its subagents and every other profile get none, and
-    it is no fact line."""
-    text = harness.render(RULES, facts(profile_name="task_orchestrator", restarted=True), CONTEXT)
+    """ADR-1012 section 2: the main session whose profile carries the brief ``orchestrator_session`` gets the brief that
+    names the section "Orchestrator session" of the rules (before a restart notice); its subagents and every profile
+    without the brief - also one named ``task_orchestrator``, the form of an older runner or hub (rule E-76) - get
+    none, a profile of another name with the brief gets it, and it is no fact line."""
+    assert harness.TASK_ORCHESTRATOR_BRIEF_NAME == "orchestrator_session"
+    text = harness.render(RULES, facts(**BRIEFED, restarted=True), CONTEXT)
     block = text.split("## Platform tools\n\n", 1)[1].split("\n\n## Orchestrator session\n\n", 1)[1]
     assert block.startswith(harness.TASK_ORCHESTRATOR_BRIEF + "\n\n## Restarted session\n\n")
     assert "## Hosted orchestrator" not in text
@@ -150,13 +156,16 @@ def test_the_main_session_of_a_task_orchestrator_is_told_to_coordinate() -> None
     assert "reviewed by review subagents" in harness.TASK_ORCHESTRATOR_BRIEF
     assert "merge only under the repository's merge rule" in harness.TASK_ORCHESTRATOR_BRIEF
     for changes in (
-        {"profile_name": "task_orchestrator", "parent_session_id": PARENT, "depth": 1},
+        {**BRIEFED, "parent_session_id": PARENT, "depth": 1},
+        {"profile_name": "task_orchestrator"},
         {"profile_name": "orchestrator"},
         {"profile_name": "development"},
         {},
     ):
         assert "## Orchestrator session" not in harness.render(RULES, facts(**changes), CONTEXT)
-    assert harness.fact_lines(facts(profile_name="task_orchestrator"), CONTEXT) == harness.fact_lines(facts(), CONTEXT)
+    renamed = harness.render(RULES, facts(profile_name="development", brief="orchestrator_session"), CONTEXT)
+    assert renamed.endswith("\n\n## Orchestrator session\n\n" + harness.TASK_ORCHESTRATOR_BRIEF + "\n")
+    assert harness.fact_lines(facts(**BRIEFED), CONTEXT) == harness.fact_lines(facts(), CONTEXT)
 
 
 def test_the_rules_of_the_image_have_the_section_of_the_task_orchestrator(repo_root: Path) -> None:
