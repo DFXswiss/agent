@@ -65,15 +65,21 @@ audited `task.close {by: "agent", reason: "agent_done", operation}`.
 **Obligations** (ADR-1153, `agent_hub.tasks.obligations`): a merge never waives Review 2 or its fixes. An item
 `merged` carries the review facts at the merged head (`reviews {review1, review2}`); a merged link whose reviews were
 not complete and clean opens an obligation, whoever merged it, and a later pull request of the task that merged is the
-fix it waits for. A task with an open obligation is not booked by the rule above (step 2 holds, then `obligation`) nor
-by its agent's report (`agent_done`). An item may name the obligation whose instruction the device handed to the task's
-session (`instructed`). A merged item of a core repository (ADR-1137) names its pull request in the clear (`pull
-{repo, number}`), so the link and the obligation the hub opened from its own state of that pull request are one.
+fix it waits for. The facts are `unread` until the device read them where the hub's answer asked for them
+(`read_reviews`), and `none` for a base without A38 reviews. A task with an open obligation, or with a merged link
+whose facts were never read (`obligations.waits_for_facts`), is not booked by the rule above (step 2 holds, then
+`obligation` or `reviews`) nor by its agent's report (`agent_done`). An item may name the obligation whose
+instruction the device handed to the task's session (`instructed`). A merged item of a core repository (ADR-1137)
+names its pull request in the clear (`pull {repo, number}`), so the link and the obligation the hub opened from its
+own state of that pull request are one.
 
-The answer is `{items: [{epoch, tag, found, task?, obligation?}], core_repos?}` in the order asked; `task` (only for
-`found`) is `{task_id, state}` with `state` `completed` (booked by this request), `closed` (already closed) or `open`
-with `waiting` (the rule's step that did not hold: `pulls_open`, `obligation`, `agent` or `reopened`); `obligation`
-(only for a link that has one) is `{id, state, instruct}` (`obligations.answer`); `core_repos` (only when there are
+The answer is `{items: [{epoch, tag, found, task?, obligation?, read_reviews?}], core_repos?}` in the order asked;
+`task` (only for `found`) is `{task_id, state}` with `state` `completed` (booked by this request), `closed` (already
+closed) or `open` with `waiting` (the rule's step that did not hold: `pulls_open`, `obligation`, `reviews`, `agent` or
+`reopened`); `obligation` (only for a link that has one) is `{id, state, instruct, session_id?}`
+(`obligations.answer`: `session_id` names the session the device hands the instruction to); `read_reviews` (only for
+a merged item that carried `reviews`) asks the device to read the link's review facts for its next report
+(`obligations.wants_facts`, at most `obligations.FACTS_PER_ANSWER` per answer); `core_repos` (only when there are
 some) lists the core repositories of the organizations of the found items whose pull requests the device names with
 `pull`. The device asks again for a task that stays open: the evaluation repeats at no cost of GitHub.
 """
@@ -132,7 +138,8 @@ AGENT_REASON = "agent_done"
 REPORTED = ("accepted", "executing", "succeeded")
 """States of a `task.complete` the hub accepted and that was not refused afterwards."""
 IDLE = "idle"
-PULLS_OPEN, AGENT, REOPENED, OBLIGATION = "pulls_open", "agent", "reopened", "obligation"
+PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
+"""The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 
 
 @dataclass(frozen=True)
@@ -286,8 +293,9 @@ def complete_if_done(connection: Connection, task_id: UUID, now: datetime, effec
     pulls = _pulls(connection, task.id)
     if not pulls or any(row[2] not in FINAL_OUTCOMES for row in pulls):
         return Verdict(OPEN, PULLS_OPEN)
-    if obligations.open_for(connection, task.id):  # ADR-1153: a merge never waives Review 2 or its fixes
-        return Verdict(OPEN, OBLIGATION)
+    owed = obligations.holds(connection, task.id)  # ADR-1153: a merge never waives Review 2 or its fixes
+    if owed is not None:
+        return Verdict(OPEN, owed)
     if _busy(connection, task):
         return Verdict(OPEN, AGENT)
     reopened = _reopened_at(connection, task.id)
@@ -383,8 +391,8 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     if _unanswered(connection, task.id) or _link_pending(connection, task.id):
         return None
     pulls = _pulls(connection, task.id)
-    # ADR-1153: an open obligation of a merge is no done task either
-    if any(row[2] not in FINAL_OUTCOMES for row in pulls) or obligations.open_for(connection, task.id):
+    # ADR-1153: an open obligation of a merge, or a merge whose review facts were never read, is no done task either
+    if any(row[2] not in FINAL_OUTCOMES for row in pulls) or obligations.holds(connection, task.id) is not None:
         return None
     category = connection.execute(
         "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)
@@ -437,13 +445,22 @@ def report(
     if not any(verdict.state == COMPLETED for verdict in verdicts.values()):
         unchanged()
     answers = []
+    reads = 0
     for item, scope in zip(items, scopes, strict=True):
         answer: dict[str, Any] = {"epoch": item.epoch, "tag": item.tag, "found": scope is not None}
         if scope is not None:
             answer["task"] = verdicts[scope[2]].json(scope[2])
-            found = obligations.answer(obligations.find(connection, scope[1], item.epoch, item.tag))
+            owed = obligations.find(connection, scope[1], item.epoch, item.tag)
+            found = obligations.answer(connection, owed, device)
             if found is not None:
                 answer["obligation"] = found
+            # the facts the device reads for the next report (module docstring, "Obligations"); only a device that
+            # reads them carries `reviews`
+            link = obligations.Link(*scope, item.epoch, item.tag)
+            wanted = item.outcome == "merged" and item.reviews is not None and reads < obligations.FACTS_PER_ANSWER
+            if wanted and obligations.wants_facts(connection, link):
+                answer["read_reviews"] = True
+                reads += 1
         answers.append(answer)
     core = obligations.core_repos(connection, {scope[0] for scope in scopes if scope is not None})
     return {"items": answers, **({"core_repos": core} if core else {})}

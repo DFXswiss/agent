@@ -275,6 +275,15 @@ def _row(table: str) -> dict[str, Any]:
             "tag": None,
             "number": None,
         },
+        "merge_review": {
+            "wg_id": new(),
+            "epoch": 1,
+            "tag": "t",
+            "seq": 1,
+            "at": NOW,
+            "review1": None,
+            "review2": None,
+        },
     }
     return rows[table]
 

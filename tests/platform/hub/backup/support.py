@@ -451,6 +451,11 @@ class Estate:
                 (merge_obligation, now),
             ),
             (
+                # a merged link whose review facts the device has not read yet (ADR-1153)
+                "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at) VALUES (%s, 1, 'merged-link', 1, %s)",
+                (wg, now),
+            ),
+            (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
                 "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
                 " VALUES (%s, %s, %s, %s, %s, 'creator')",

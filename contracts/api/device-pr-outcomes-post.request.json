@@ -33,7 +33,7 @@
             "$ref": "../common.json#/$defs/time"
           },
           "reviews": {
-            "description": "ADR-1153: the A38 review facts at the merged head (only with merged): Review 1 and Review 2 as the review rule of every merge reads them, two words, never a comment",
+            "description": "ADR-1153: the A38 review facts at the merged head (only with merged; a runner of this change sends them with every merged item): Review 1 and Review 2 as the review rule of every merge reads them, two words, never a comment; unread while the device has not read them, none for a base whose rule asks no A38 reviews",
             "type": "object",
             "properties": {
               "review1": {
@@ -42,7 +42,8 @@
                   "ok",
                   "missing",
                   "stale",
-                  "unread"
+                  "unread",
+                  "none"
                 ]
               },
               "review2": {
@@ -54,7 +55,8 @@
                   "stale",
                   "waived",
                   "model",
-                  "unread"
+                  "unread",
+                  "none"
                 ]
               }
             },

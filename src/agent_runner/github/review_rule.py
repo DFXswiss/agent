@@ -51,6 +51,8 @@ NO_GUARD = 0
 """The guard user of the selection: GitHub has no user 0, so no comment is skipped as the guard's own."""
 OK, MISSING, STALE, UNREAD = "ok", "missing", "stale", "unread"
 CLEAN, DEFECTS, MODEL = "clean", "defects", "model"
+NONE = "none"
+"""Both words of a merge into a base whose rule asks no A38 reviews (`agent_runner.contexts.obligations`)."""
 PASSING = frozenset({CLEAN})
 """The values of `review2` that let a merge pass."""
 CODES: Mapping[str, str] = {

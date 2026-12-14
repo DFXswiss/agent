@@ -16,9 +16,9 @@
 -- with their source, when they differ from the newest ones of that source), `linked` (the link of a device's report:
 -- `epoch`, `tag`), `instructed` (the device handed the instruction to the task's session), `fixed` (a later pull request
 -- of the task merged after Review 2 found a defect: its link `epoch`, `tag` or its core pull request `number` in the
--- same repository) and `met` (the obligation closed). Both tables are append-only (E-66: the hub never deletes or
--- overwrites them); the state is the newest steps. Nothing exists before the first report or merge: the migration
--- changes nothing for anybody.
+-- same repository) and `met` (the obligation closed). `merge_review` keeps the review facts a device reported per
+-- merged link (below). The three tables are append-only (E-66: the hub never deletes or overwrites them); the state is
+-- the newest rows. Nothing exists before the first report or merge: the migration changes nothing for anybody.
 
 CREATE TABLE hub.merge_obligation (
   id         uuid        PRIMARY KEY,
@@ -60,8 +60,23 @@ CREATE TABLE hub.merge_obligation_step (
 );
 CREATE INDEX merge_obligation_step_link ON hub.merge_obligation_step (epoch, tag) WHERE kind = 'linked';
 
-REVOKE ALL ON hub.merge_obligation, hub.merge_obligation_step FROM PUBLIC;
-GRANT SELECT, INSERT ON hub.merge_obligation, hub.merge_obligation_step TO {writer};
+-- `merge_review` keeps the review facts a device of this change reported with a merged link: a first row without
+-- words while it has read none (the link waits for its facts and keeps its task open), then every change of the read
+-- words (`none` for a base without A38 reviews). The hub asks the device to read them (`read_reviews`).
+CREATE TABLE hub.merge_review (
+  wg_id    uuid        NOT NULL,
+  epoch    integer     NOT NULL,
+  tag      text        NOT NULL,
+  seq      integer     NOT NULL CHECK (seq >= 1),
+  at       timestamptz NOT NULL,
+  review1  text        NULL CHECK (review1 IN ('ok', 'missing', 'stale', 'none')),
+  review2  text        NULL CHECK (review2 IN ('clean', 'defects', 'missing', 'stale', 'waived', 'model', 'none')),
+  PRIMARY KEY (wg_id, epoch, tag, seq),
+  CHECK ((review1 IS NULL) = (review2 IS NULL))
+);
+
+REVOKE ALL ON hub.merge_obligation, hub.merge_obligation_step, hub.merge_review FROM PUBLIC;
+GRANT SELECT, INSERT ON hub.merge_obligation, hub.merge_obligation_step, hub.merge_review TO {writer};
 
 CREATE TRIGGER merge_obligation_no_change BEFORE UPDATE OR DELETE ON hub.merge_obligation
   FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
@@ -75,3 +90,9 @@ CREATE TRIGGER merge_obligation_step_no_truncate BEFORE TRUNCATE ON hub.merge_ob
   FOR EACH STATEMENT EXECUTE FUNCTION hub.refuse_change();
 ALTER TABLE hub.merge_obligation_step ENABLE ALWAYS TRIGGER merge_obligation_step_no_change;
 ALTER TABLE hub.merge_obligation_step ENABLE ALWAYS TRIGGER merge_obligation_step_no_truncate;
+CREATE TRIGGER merge_review_no_change BEFORE UPDATE OR DELETE ON hub.merge_review
+  FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
+CREATE TRIGGER merge_review_no_truncate BEFORE TRUNCATE ON hub.merge_review
+  FOR EACH STATEMENT EXECUTE FUNCTION hub.refuse_change();
+ALTER TABLE hub.merge_review ENABLE ALWAYS TRIGGER merge_review_no_change;
+ALTER TABLE hub.merge_review ENABLE ALWAYS TRIGGER merge_review_no_truncate;

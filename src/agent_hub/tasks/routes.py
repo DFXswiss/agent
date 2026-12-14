@@ -160,8 +160,8 @@ class ReviewFacts(BaseModel):
     """The review facts at a merged head (ADR-1153, `agent_hub.tasks.obligations`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    review1: Literal["ok", "missing", "stale", "unread"]
-    review2: Literal["clean", "defects", "missing", "stale", "waived", "model", "unread"]
+    review1: Literal["ok", "missing", "stale", "unread", "none"]
+    review2: Literal["clean", "defects", "missing", "stale", "waived", "model", "unread", "none"]
 
 
 class CorePull(BaseModel):

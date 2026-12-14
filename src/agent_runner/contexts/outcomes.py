@@ -19,21 +19,22 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    the read is `owner_gone` and nobody's connection is used -, within the workgroup's repository list). The reads are
    background work of type `outcomes` (ADR-798: they never use the last 30 % of the account's budget; below it the read
    fails `rate_limited` and is retried). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
-   failed read is retried after `RECHECK` (logged with its kind, never with repository or number); then the **review
-   facts** (ADR-1153, `obligations`) of a merged pull request, with the same identity: the A38 review facts at its
-   merged head, while the hub has not answered about it in this run of the daemon or answers that its obligation is
-   open (`obligations.wanted`), at most `READS_PER_ROUND` per round; a read that fails keeps what was read before;
+   failed read is retried after `RECHECK` (logged with its kind, never with repository or number);
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
    pull request of the task in the work (`task_state`, `waiting`): `completed` and `closed` end the reports of the
    task, `open` repeats them next round (the agent may stop working) at no cost of GitHub; a pull request the hub
    never finds is `unknown` and not reported again. A hub that cannot be reached or refuses is retried next round.
-   A merged item carries the review facts (`reviews`), for a core repository the hub's answer named its pull request
-   in the clear (`pull`), and the obligation whose instruction reached the session (`instructed`); the hub's answer
-   names the link's obligation and the core repositories, which the device keeps (`obligations.remember`,
-   `obligations.remember_core`);
-4. **instruction**: the instruction of every obligation the hub orders goes to the task's main session
+   A merged item always carries the review facts (`reviews`: those read, else `unread`; ADR-1153, `obligations`), for
+   a core repository the hub's answer named its pull request in the clear (`pull`), and the obligation whose
+   instruction reached the session (`instructed`); the hub's answer names the link's obligation with the session to
+   instruct, whether to read the link's review facts (`read_reviews`) and the core repositories, which the device
+   keeps (`obligations.remember`, `obligations.remember_core`);
+4. **review facts** (`read_reviews`): the A38 review facts at the merged head of every pull request the hub's answer
+   asked for, with the same identity as the state (`obligations.read`); they go with the next report, and a read that
+   fails keeps what was read before;
+5. **instruction**: the instruction of every obligation the hub orders goes to the session it names
    (`obligations.instruct`).
 """
 
@@ -157,7 +158,7 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
 
 
 async def _reviews(env: ContextEnv, pull: Pull) -> None:
-    """The review facts at the merged head of a pull request (module docstring, step 2b; `obligations.read`);
+    """The review facts at the merged head of a pull request (module docstring, step 4; `obligations.read`);
     `Unread` when they cannot be read."""
 
     async def read(client: GitHubClient) -> None:
@@ -220,8 +221,7 @@ async def _store_read(env: ContextEnv, pull: Pull, outcome: str | None, at: date
 
 
 async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
-    """Step 2 of the module docstring: the work with the states read this round, and the review facts of the merged
-    pull requests that are due (step 2b)."""
+    """Step 2 of the module docstring: the work with the states read this round."""
     found = {pull.operation_id: pull for pull in pulls}
     for pull in due(pulls, env.now()):
         try:
@@ -232,13 +232,18 @@ async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
             continue
         await _store_read(env, pull, outcome, at)
         found[pull.operation_id] = replace(pull, outcome=outcome, outcome_at=at)
-    merged = [pull for pull in found.values() if pull.outcome == "merged"]
-    for pull in [pull for pull in merged if obligations.wanted(env, pull.operation_id)][:READS_PER_ROUND]:
+    return list(found.values())
+
+
+async def read_reviews(env: ContextEnv, pulls: Sequence[Pull]) -> None:
+    """Step 4 of the module docstring: the review facts of every merged pull request the hub's answer asked for."""
+    for pull in pulls:
+        if pull.outcome != "merged" or not obligations.wanted(env, pull.operation_id):
+            continue
         try:
             await _reviews(env, pull)
         except Unread as unread:  # the facts kept stay; the hub keeps what it has
             env.line(f"pr_reviews_unread operation_id={pull.operation_id} reason={unread}")
-    return list(found.values())
 
 
 async def _links(env: ContextEnv, pull: Pull) -> list[tuple[int, str]]:
@@ -353,6 +358,7 @@ async def round(env: ContextEnv) -> int:
 
     found = await read_due(env, pulls)
     sent = await report(env, found)
-    # step 4: the instruction of every obligation the hub orders (ADR-1153)
+    # steps 4 and 5: the review facts the hub asked for and the instruction of every obligation it orders (ADR-1153)
+    await read_reviews(env, found)
     await obligations.instruct(env, lambda: deliverer_for(env.sessions.context), found)
     return sent

@@ -120,6 +120,21 @@ def test_an_open_merge_obligation_keeps_the_task_open_against_its_own_report(ops
     assert _task(ops, task) == ("closed", "completed", "system")
 
 
+def test_a_merge_whose_review_facts_were_never_read_keeps_the_task_open_against_its_own_report(ops: Ops) -> None:
+    """ADR-1153: the device reported the merge before it read its review facts (`unread`, the first round after its
+    restart); the agent's `task.complete` books nothing until the read facts arrive."""
+    task, session = ops.session()
+    _link(ops, session)
+    unread = {"review1": "unread", "review2": "unread"}
+    assert _outcome(ops, session, reviews=unread) == {"task_id": task, "state": "open", "waiting": "reviews"}
+    operation, _answer = ops.decide(session, COMPLETE)
+    ops.finish(operation)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "idle"  # its own report does not close it
+    assert _closes(ops, task) == []
+    assert _outcome(ops, session, reviews={"review1": "ok", "review2": "clean"})["state"] == "completed"
+
+
 def test_a_question_of_the_same_turn_keeps_the_task_open(ops: Ops) -> None:
     task, session = ops.session()
     done, _answer = ops.decide(session, COMPLETE)

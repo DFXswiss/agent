@@ -11,6 +11,7 @@ of the same core pull request joins it."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -74,14 +75,18 @@ def test_a_merge_without_review_2_opens_an_obligation_and_instructs_the_task(che
     assert status == 200
     assert body["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "obligation"}
     owed = obligation(body)
-    assert (owed["state"], owed["instruct"]) == ("review", True)
+    # the hub names the session to instruct (the task's main session on the reporting device) and asks the device to
+    # read the facts again while the reviews are owed
+    assert (owed["state"], owed["instruct"], owed["session_id"]) == ("review", True, session)
+    assert body["items"][0]["read_reviews"] is True
     assert task_row(checkpoints, task)["state"] == "idle"
     assert [row[:4] for row in steps(checkpoints)] == [(1, "facts", "ok", "missing")]
     # the same facts again change nothing; the device names the instruction it handed, which stops the order
     assert obligation(report(checkpoints, merged(session, review2="missing"))[1])["instruct"] is True
     handed = merged(session, review2="missing", instructed=owed["id"])
-    assert obligation(report(checkpoints, handed)[1]) == {**owed, "instruct": False}
-    assert obligation(report(checkpoints, handed)[1]) == {**owed, "instruct": False}  # recorded once
+    told = {"id": owed["id"], "state": "review", "instruct": False}
+    assert obligation(report(checkpoints, handed)[1]) == told
+    assert obligation(report(checkpoints, handed)[1]) == told  # recorded once
     assert [row[1] for row in steps(checkpoints)] == ["facts", "instructed"]
     # the owner's list: "merged, review pending"
     [entry] = listed(checkpoints, "obligation")
@@ -89,7 +94,8 @@ def test_a_merge_without_review_2_opens_an_obligation_and_instructs_the_task(che
     # Review 2 posted at the merged head and clean: met, the task is booked
     status, body = report(checkpoints, merged(session))
     assert body["items"][0]["task"] == {"task_id": task, "state": "completed"}
-    assert obligation(body) == {**owed, "state": "met", "instruct": False}
+    assert obligation(body) == {**told, "state": "met"}
+    assert "read_reviews" not in body["items"][0]
     assert listed(checkpoints, "obligation") == []
     assert [row[1] for row in steps(checkpoints)] == ["facts", "instructed", "facts", "met"]
     # met stays met: later facts change nothing
@@ -145,7 +151,6 @@ def test_a_review_2_defect_needs_a_merged_fix_pull_request_of_the_task(checkpoin
         ("stale", "clean", "review"),  # #947, #1137: reviews of an older head
         ("ok", "stale", "review"),
         ("ok", "model", "review"),  # #1087: Review 2 of another model than the rules name
-        ("ok", "unread", "review"),
         ("ok", "waived", "review"),  # an older runner's word for a one-review opener: no Review 2 (ADR-1153)
         ("ok", "defects", "fix"),
     ],
@@ -173,6 +178,135 @@ def test_an_older_device_without_facts_opens_nothing_and_an_open_obligation_keep
     assert [row[1] for row in steps(checkpoints)] == ["facts"]
     # a fix merged before the obligation opened is no fix of it
     assert obligation(report(checkpoints, merged(session, review2="defects"))[1])["state"] == "fix"
+
+
+def reviews_kept(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    return [
+        tuple(row)
+        for row in checkpoints.outbox.desk.rows(
+            "SELECT tag, seq, review1, review2 FROM hub.merge_review ORDER BY tag, seq"
+        )
+    ]
+
+
+def test_a_merge_whose_facts_were_never_read_keeps_the_task_open(checkpoints: Checkpoints) -> None:
+    """The first round of a device after its restart: the merge is reported before the device read its facts
+    (`unread`). The absence of facts is no clean review: the task stays open (`reviews`), the hub asks for the facts,
+    opens nothing and instructs nobody; the facts the device then reads decide."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    for _round in range(2):
+        status, body = report(checkpoints, merged(session, "unread", "unread"))
+        assert status == 200
+        assert body["items"][0] == {**answer(TAG, task, "open", "reviews"), "read_reviews": True}
+        assert task_row(checkpoints, task)["state"] == "idle"
+    assert steps(checkpoints) == []
+    assert reviews_kept(checkpoints) == [(TAG, 1, None, None)]  # kept once: the link waits for its facts
+    # one word unread, or `none` for one review only, is no read fact either
+    for facts in (("ok", "unread"), ("none", "clean")):
+        assert report(checkpoints, merged(session, *facts))[1]["items"][0]["task"]["waiting"] == "reviews"
+    assert reviews_kept(checkpoints) == [(TAG, 1, None, None)]
+    # the facts arrive, complete and clean: the task is booked
+    status, body = report(checkpoints, merged(session))
+    assert body["items"][0] == answer(TAG, task, "completed")
+    assert reviews_kept(checkpoints) == [(TAG, 1, None, None), (TAG, 2, "ok", "clean")]
+    # a later report without read facts (the device started again) keeps what was read and asks for nothing
+    body = report(checkpoints, merged(session, "unread", "unread"))[1]
+    assert "read_reviews" not in body["items"][0]
+    assert reviews_kept(checkpoints) == [(TAG, 1, None, None), (TAG, 2, "ok", "clean")]
+
+
+def test_a_merge_into_a_base_without_a38_reviews_opens_nothing(checkpoints: Checkpoints) -> None:
+    """Both words `none`: the base's rule asks no A38 reviews (a release pull request, a repository the approval
+    policy does not serve); the hub decides that nothing is owed."""
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    assert report(checkpoints, merged(session, "none", "none")) == (200, {"items": [answer(TAG, task, "completed")]})
+    assert steps(checkpoints) == []
+    assert reviews_kept(checkpoints) == [(TAG, 1, "none", "none")]
+
+
+def test_facts_not_read_change_no_obligation(checkpoints: Checkpoints) -> None:
+    """An open obligation keeps its facts when a report carries none read (a restart of the device); the hub asks
+    for the facts again while the reviews are owed."""
+    _task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    owed = obligation(report(checkpoints, merged(session, review2="missing"))[1])
+    body = report(checkpoints, merged(session, "unread", "unread"))[1]
+    assert obligation(body)["state"] == owed["state"] == "review"
+    assert body["items"][0]["read_reviews"] is True
+    assert [row[1] for row in steps(checkpoints)] == ["facts"]
+
+
+def test_an_answer_asks_for_a_bounded_number_of_facts(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At most `FACTS_PER_ANSWER` merged links per answer; an older device (no `reviews`) is asked for none."""
+    monkeypatch.setattr(obligations, "FACTS_PER_ANSWER", 1)
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    assert link(checkpoints, session, tag=OTHER)[0] == 200
+    unread = ("unread", "unread")
+    body = report(checkpoints, item(session, tag=OTHER), merged(session, *unread), merged(session, *unread, tag=OTHER))[
+        1
+    ]
+    assert ["read_reviews" in entry for entry in body["items"]] == [False, True, False]
+    assert body["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "reviews"}
+
+
+def test_the_instruction_names_a_session_only_on_the_reporting_device(checkpoints: Checkpoints) -> None:
+    task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    report(checkpoints, merged(session, review2="missing"))
+    elsewhere = UUID(str(new_id()))
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        [owed] = obligations.of_task(connection, UUID(task))
+        assert obligations.main_session(connection, UUID(task), elsewhere) is None
+        assert obligations.answer(connection, owed, elsewhere) == {
+            "id": str(owed.id),
+            "state": "review",
+            "instruct": True,
+        }
+        assert obligations.answer(connection, None, elsewhere) is None
+        assert obligations.holds(connection, UUID(task)) == "obligation"
+
+
+def test_a_conflict_of_two_requests_opens_one_obligation(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another request opened the obligation of the same link or core pull request first: `_open` answers None and
+    the caller reads the one that exists; when it cannot read one either, nothing is opened."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    report(checkpoints, merged(session, review2="missing"))
+    now = checkpoints.outbox.hub.clock()
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        [owed] = obligations.of_task(connection, UUID(task))
+        owner = (owed.org_id, owed.wg_id, owed.task_id)
+        assert obligations._open(connection, owner, (1, TAG), None, now) is None
+        link_of = obligations.Link(*owner, 1, OTHER)
+        monkeypatch.setattr(obligations, "_open", lambda *args: None)
+        assert obligations.observe(connection, link_of, obligations.Facts("ok", "missing"), now) is None
+        # the core pull request: a merge the reader recorded, its obligation opened meanwhile by another pass
+        core_pull(checkpoints, repo, 7, review1=NONE)
+        core_task(checkpoints, repo, 7, task)
+        assert obligations.observe_core(connection, (repo, 7), now) is None
+        connection.rollback()
+
+
+def test_the_hub_reads_every_word_of_its_review_state() -> None:
+    """`core_facts` of `hub.core_pull` (ADR-1137 section 5): a result it could not parse is `unread`, a review of an
+    older head `stale`; and the view of an obligation whose fix is a core pull request names its number."""
+    assert obligations.core_facts((1, "no_defect", True, 1, "invalid", True)) == obligations.Facts("ok", "unread")
+    assert obligations.core_facts((1, None, True, 1, "no_defect", False)) == obligations.Facts("unread", "stale")
+    assert obligations.core_facts((1, "no_defect", False, 0, None, False)) == obligations.Facts("stale", "missing")
+    at = datetime(2026, 12, 14, tzinfo=UTC)
+    some = UUID(int=1)
+    owed = obligations.Obligation(some, some, some, some, None, (some, 7), at, None, None, True, 10, False, True, 3)
+    assert obligations.view(owed) == {"state": "met", "opened_at": "2026-12-14T00:00:00.000Z", "fix": {"number": 10}}
 
 
 def test_an_obligation_of_a_closed_task_is_kept_and_listed(checkpoints: Checkpoints) -> None:
@@ -255,20 +389,23 @@ def core_pull(
     state: str = "merged",
     base: str = "develop",
     release: bool = False,
+    written_by: str = "read",
 ) -> None:
-    """The hub's row of a core pull request as the reader of ADR-1137 writes it, and its change `merged`."""
+    """The hub's row of a core pull request as the reader of ADR-1137 writes it (`written_by`), and its change
+    `merged`."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     org = desk.rows("SELECT org_id FROM hub.core_repo WHERE id = %s", repo)[0][0]
     desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, merged_at, review1_count, review1_result, review1_on_head, review2_count,"
-        " review2_result, review2_on_head, class, counted, merge_ready, release, read_at, written_by)"
+        " review2_result, review2_on_head, class, counted, merge_ready, release, read_at, written_by, delivery_seq)"
         " VALUES (%s, %s, %s, %s, 'A change', 'someone', false, %s, %s, 'feature', %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " %s, 'waiting', false, false, %s, %s, 'read') ON CONFLICT (repo_id, number) DO UPDATE SET"
+        " %s, 'waiting', false, false, %s, %s, %s, %s) ON CONFLICT (repo_id, number) DO UPDATE SET"
         " state = EXCLUDED.state, merged_at = EXCLUDED.merged_at, review1_count = EXCLUDED.review1_count,"
         " review1_result = EXCLUDED.review1_result, review1_on_head = EXCLUDED.review1_on_head,"
         " review2_count = EXCLUDED.review2_count, review2_result = EXCLUDED.review2_result,"
-        " review2_on_head = EXCLUDED.review2_on_head, read_at = EXCLUDED.read_at",
+        " review2_on_head = EXCLUDED.review2_on_head, read_at = EXCLUDED.read_at, written_by = EXCLUDED.written_by,"
+        " delivery_seq = EXCLUDED.delivery_seq",
         new_id(),
         org,
         repo,
@@ -283,6 +420,8 @@ def core_pull(
         *review2,
         release,
         now,
+        written_by,
+        1 if written_by == "delivery" else None,
     )
     if state == "merged":
         desk.execute(
@@ -469,6 +608,20 @@ def test_the_hub_opens_nothing_where_its_facts_do_not_decide(
         core_task(checkpoints, repo, 7, task)
     assert sweep(checkpoints) == 0
     assert kept(checkpoints) == []
+
+
+def test_review_counts_nobody_read_after_the_merge_open_nothing(checkpoints: Checkpoints) -> None:
+    """A row written only from the merge's delivery has review counts 0 that nobody read: no false "merged, review
+    pending". Once the reader wrote the row at or after the merge, its counts decide."""
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE, written_by="delivery")
+    core_task(checkpoints, repo, 7, task)
+    assert sweep(checkpoints) == 0
+    assert kept(checkpoints) == []
+    core_pull(checkpoints, repo, 7, review1=NONE, review2=NONE, written_by="reconcile")
+    assert sweep(checkpoints) == 1
+    assert kinds(checkpoints) == [("facts", "hub", "missing", "missing", None, None)]
 
 
 def test_one_merge_has_one_obligation_when_the_device_reports_first(checkpoints: Checkpoints) -> None:

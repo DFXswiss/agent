@@ -39,6 +39,7 @@
                 "enum": [
                   "pulls_open",
                   "obligation",
+                  "reviews",
                   "agent",
                   "reopened"
                 ]
@@ -51,7 +52,7 @@
             "additionalProperties": false
           },
           "obligation": {
-            "description": "ADR-1153: the obligation of this link (only for a link that has one): review (merged, review pending), fix (merged, fix pending) or met; instruct while the task's session has not been handed its instruction",
+            "description": "ADR-1153: the obligation of this link (only for a link that has one): review (merged, review pending), fix (merged, fix pending) or met; instruct while the task's session has not been handed its instruction, with the session the device hands it to (session_id: the task's newest main session on the reporting device, when there is one)",
             "type": "object",
             "properties": {
               "id": {
@@ -67,6 +68,9 @@
               },
               "instruct": {
                 "type": "boolean"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
               }
             },
             "required": [
@@ -75,6 +79,11 @@
               "instruct"
             ],
             "additionalProperties": false
+          },
+          "read_reviews": {
+            "description": "ADR-1153: the device reads the A38 review facts at the merged head of this link for its next report (only true, only for a merged item that carried reviews)",
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [

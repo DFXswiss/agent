@@ -310,6 +310,7 @@ RULES: tuple[TableRule, ...] = (
     # what a merge of a task's pull request left open and every change of it (ADR-1153), after the task rows
     TableRule("merge_obligation", WG_ROWS, append_only=True),
     TableRule("merge_obligation_step", OBLIGATION_ROWS, append_only=True),
+    TableRule("merge_review", WG_ROWS, append_only=True),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)

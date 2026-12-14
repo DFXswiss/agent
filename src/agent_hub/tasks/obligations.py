@@ -18,22 +18,35 @@ sources. Whoever merged does not matter: the facts decide.
   review, so it opens an obligation only on facts no such rule can lift (`decisive`): no Review 1 comment at all, no
   Review 2 comment at all - `one_review_authors` waives none -, or a Review 2 of the merged head that found a defect.
   It does so only for a merge into a base the approval policy asks A38 reviews for (`REVIEWED_BASES`), never for a
-  release pull request.
+  release pull request, and only from a row whose review counts are known at the merge: the reader or the
+  reconciliation of ADR-1137 wrote it at or after the merge (`written_by` not `delivery`, `read_at` not before
+  `merged_at`). A row written only from the merge's delivery, with counts 0 that nobody read, opens nothing.
+
+**Read** (`wants_facts`, `waits_for_facts`, `hub.merge_review`): the hub decides which facts the device reads. The
+device of this change carries `reviews` with every merged item: the facts it read when the hub asked for them, else
+`unread`; for a base whose rule asks no A38 reviews both words are `none` (the release pull requests, a repository
+the approval policy does not serve). The hub keeps them per link (`hub.merge_review`, append-only: a first row without
+words while nothing was read, then every change of the read words). Its answer asks the device to read the facts of a
+merged link (`read_reviews`) while none were read, and again while the link's obligation waits for its reviews or its
+instruction - at most `FACTS_PER_ANSWER` links per answer. A merged link of a device that reads facts and whose facts
+were never read keeps its task open (`waits_for_facts`, waiting `reviews`): the absence of facts is never taken as
+clean reviews. An older device sends no `reviews`; its merged link opens nothing and keeps nothing open.
 
 **Opened** (`observe`, `observe_core`): a merged pull request of a task whose facts are not complete and clean -
 `review1` other than `ok`, or `review2` other than `clean` - opens one obligation (`hub.merge_obligation`;
 the append-only rows with their times are its record). A merge whose reviews were complete and clean opens none; a
-merged link reported without facts (an older device) opens none either. One merge has one obligation: it names the
-link of the device's report and the core pull request when known, and a device's report of a core pull request whose
-obligation the hub opened attaches its link to it (step `linked`). Facts that differ from the newest ones of their
-source are appended (`hub.merge_obligation_step` `facts` with its `source`).
+merged link whose facts are not read, or of a base without A38 reviews, opens none either (and changes no
+obligation). One merge has one obligation: it names the link of the device's report and the core pull request when
+known, and a device's report of a core pull request whose obligation the hub opened attaches its link to it (step
+`linked`). Facts that differ from the newest ones of their source are appended (`hub.merge_obligation_step` `facts`
+with its `source`).
 
 **State** (`state_of`), from the newest facts - those of the device when there are any, as they read every rule; else
 those of the hub - and the steps:
 
-- `review` ("merged, review pending"): Review 1 or Review 2 of the merged head is missing, stale, unread or of another
-  model than the rules name (`waived`, the word of an older runner for an opener of `one_review_authors` without
-  Review 2, is missing too);
+- `review` ("merged, review pending"): Review 1 or Review 2 of the merged head is missing, stale, unread (the hub's
+  facts of a review it could not parse) or of another model than the rules name (`waived`, the word of an older
+  runner for an opener of `one_review_authors` without Review 2, is missing too);
 - `fix` ("merged, fix pending"): both reviews are there and Review 2 found a defect - now or in any earlier facts -,
   and no fix pull request merged yet;
 - `met`: both reviews are there and, when Review 2 found a defect, a fix pull request merged (`fixed`).
@@ -43,12 +56,14 @@ task, or a core pull request of the same repository into the same base whose tas
 pull requests target the base branch (CONTRIBUTING.md). The obligation closes (`met`) only in that state; it is never
 removed.
 
-**The task** (`open_for`): a task with an obligation that is not `met` is not done - the system does not book it as
-completed (`completion.complete_if_done`, waiting `obligation`), and its own `task.complete` does not close it
-(`completion.agent_done`).
+**The task** (`open_for`, `waits_for_facts`): a task with an obligation that is not `met`, or with a merged link that
+waits for its facts, is not done - the system does not book it as completed (`completion.complete_if_done`, waiting
+`obligation` or `reviews`), and its own `task.complete` does not close it (`completion.agent_done`).
 
 **The instruction** (`answer`): the answer of the report names the obligation of each item's link with its state and
-`instruct` while no `instructed` step exists; the device then hands the task's session the platform's instruction to
+`instruct` while no `instructed` step exists, and with it the session the instruction goes to (`session_id`,
+`main_session`: the task's newest main session on the reporting device); the device then hands that session the
+platform's instruction to
 run the missing reviews at the merged head, post them on the merged pull request and fix every defect in a follow-up
 pull request into the base branch (`agent_runner.contexts.obligations`), and names the obligation as `instructed` in its
 next report (`instructed`). An obligation the hub opened reaches the task this way once a device reports the task's
@@ -76,9 +91,13 @@ from agent_hub.sessions.taskstate import lock_task
 
 Connection = psycopg.Connection[Any]
 
-REVIEW1 = ("ok", "missing", "stale", "unread")
-REVIEW2 = ("clean", "defects", "missing", "stale", "waived", "model", "unread")
-"""The words of the review facts (`agent_runner.github.review_rule`)."""
+UNREAD, NONE = "unread", "none"
+REVIEW1 = ("ok", "missing", "stale", UNREAD, NONE)
+REVIEW2 = ("clean", "defects", "missing", "stale", "waived", "model", UNREAD, NONE)
+"""The words of the review facts (`agent_runner.github.review_rule`); `none` for a base without A38 reviews."""
+FACTS_PER_ANSWER = 10
+"""How many merged links one answer asks the device to read the review facts of (`read_reviews`, module docstring,
+"Read"); the rest are asked in a later answer."""
 REVIEWED2 = ("clean", "defects")
 """Review 2 is there (with or without a defect); `waived` (an older runner's word) is no Review 2 (ADR-1153)."""
 PASSING2 = ("clean",)
@@ -104,6 +123,16 @@ class Facts:
 
     review1: str
     review2: str
+
+    @property
+    def exempt(self) -> bool:
+        """The base of the merge asks no A38 reviews (module docstring, "Read"): both words `none`."""
+        return self.review1 == NONE and self.review2 == NONE
+
+    @property
+    def unknown(self) -> bool:
+        """The facts are not read (module docstring, "Read"): a word `unread`, or `none` for one review only."""
+        return not self.exempt and bool({self.review1, self.review2} & {UNREAD, NONE})
 
     @property
     def clean(self) -> bool:
@@ -309,7 +338,12 @@ def observe(
 ) -> Obligation | None:
     """The review facts a device's report carried with `merged` for a task's link (module docstring, "Opened"), with
     the core pull request it named (`pull`, None for another repository): the obligation it opened or that the link
-    has, None when it has none. Its task is locked."""
+    has, None when it has none. Facts that are not read or of a base without A38 reviews ("Read") open and change no
+    obligation. Its task is locked."""
+    if facts is not None:
+        _remember(connection, link, facts, now)
+        if facts.unknown or facts.exempt:
+            facts = None
     found = find(connection, link.wg_id, link.epoch, link.tag)
     if found is None and pull is not None:
         owned = find_pull(connection, pull)
@@ -327,6 +361,80 @@ def observe(
         if found is None:
             return None
     return found if facts is None else _facts(connection, found, DEVICE, facts, now)
+
+
+_REVIEWS = (
+    "SELECT seq, review1, review2 FROM hub.merge_review WHERE wg_id = %s AND epoch = %s AND tag = %s"
+    " ORDER BY seq DESC LIMIT 1"
+)
+
+
+def _remember(connection: Connection, link: Link, facts: Facts, now: datetime) -> None:
+    """Keep the facts of a merged link a device reported (`hub.merge_review`, module docstring, "Read"): facts that
+    are not read only as the first row of the link (it waits for its facts; NULL words), read facts when they differ
+    from the newest row."""
+    newest = connection.execute(_REVIEWS, (link.wg_id, link.epoch, link.tag)).fetchone()
+    words = (None, None) if facts.unknown else (facts.review1, facts.review2)
+    if newest is not None and (facts.unknown or tuple(newest[1:]) == words):
+        return
+    connection.execute(
+        "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (link.wg_id, link.epoch, link.tag, 1 if newest is None else int(newest[0]) + 1, now, *words),
+    )
+
+
+_KNOWN = (
+    "EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag"
+    " AND r.review1 IS NOT NULL)"
+)
+_WAITING = (
+    "SELECT 1 FROM hub.pr_link l WHERE l.task_id = %s AND l.session_id IS NOT NULL AND l.outcome = 'merged'"
+    " AND EXISTS (SELECT 1 FROM hub.merge_review r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag)"
+    f" AND NOT {_KNOWN} LIMIT 1"
+)
+
+
+def waits_for_facts(connection: Connection, task_id: UUID) -> bool:
+    """Whether a merged link of the task waits for its review facts (module docstring, "Read"): a device that reads
+    them reported the merge, and no read facts arrived yet."""
+    return connection.execute(_WAITING, (task_id,)).fetchone() is not None
+
+
+OBLIGATION, FACTS = "obligation", "reviews"
+"""What keeps a task open (`holds`; `waiting` of the report's answer)."""
+
+
+def holds(connection: Connection, task_id: UUID) -> str | None:
+    """What of a merge keeps the task open (module docstring, "The task"): `obligation` (`open_for`), `reviews`
+    (`waits_for_facts`) or None."""
+    if open_for(connection, task_id):
+        return OBLIGATION
+    return FACTS if waits_for_facts(connection, task_id) else None
+
+
+def wants_facts(connection: Connection, link: Link) -> bool:
+    """Whether the answer asks the device to read the review facts of a merged link (`read_reviews`, module docstring,
+    "Read"): none were read yet, or its obligation waits for its reviews or its instruction."""
+    newest = connection.execute(
+        "SELECT 1 FROM hub.merge_review WHERE wg_id = %s AND epoch = %s AND tag = %s AND review1 IS NOT NULL LIMIT 1",
+        (link.wg_id, link.epoch, link.tag),
+    ).fetchone()
+    if newest is None:
+        return True
+    found = find(connection, link.wg_id, link.epoch, link.tag)
+    return found is not None and (found.state == REVIEW or (found.state in OPEN_STATES and not found.instructed))
+
+
+def main_session(connection: Connection, task_id: UUID, device: UUID) -> UUID | None:
+    """The session the instruction of an obligation goes to (module docstring, "The instruction"): the task's newest
+    main session on the reporting device, None without one."""
+    found = connection.execute(
+        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 AND device_id = %s"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (task_id, device),
+    ).fetchone()
+    return None if found is None else cast(UUID, found[0])
 
 
 def core_facts(row: Sequence[Any]) -> Facts:
@@ -348,8 +456,11 @@ def core_facts(row: Sequence[Any]) -> Facts:
 
 _CORE_PULL = (
     "SELECT p.state, p.base, p.release, p.merged_at, p.review1_count, p.review1_result, p.review1_on_head,"
-    " p.review2_count, p.review2_result, p.review2_on_head FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    " p.review2_count, p.review2_result, p.review2_on_head, p.written_by <> 'delivery' AND p.read_at >= p.merged_at"
+    " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
 )
+"""The row of a core pull request; its last column says whether its review counts are known at the merge (module
+docstring, "The hub"): the reader or the reconciliation of ADR-1137 wrote the row at or after the merge."""
 _RESPONSIBLE = (
     "SELECT t.org_id, t.wg_id, t.id FROM hub.core_pull_task l JOIN hub.task t ON t.id = l.task_id"
     " WHERE l.repo_id = %s AND l.number = %s"
@@ -363,9 +474,9 @@ def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligatio
     """The hub's facts of a merged core pull request (module docstring, "The hub"): the obligation it opened or that
     the pull request has, None when it has none. Locks the task."""
     row = connection.execute(_CORE_PULL, pull).fetchone()
-    if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES:
+    if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
         return None
-    facts = core_facts(row[4:])
+    facts = core_facts(row[4:10])
     found = find_pull(connection, pull)
     if found is None:
         if not facts.decisive:
@@ -444,13 +555,19 @@ def instructed(connection: Connection, link: Link, obligation_id: UUID, now: dat
     return True
 
 
-def answer(obligation: Obligation | None) -> dict[str, Any] | None:
-    """The obligation of an item's link as the answer of the report names it (module docstring, "The
-    instruction")."""
+def answer(connection: Connection, obligation: Obligation | None, device: UUID) -> dict[str, Any] | None:
+    """The obligation of an item's link as the answer of the report names it (module docstring, "The instruction"):
+    with `instruct` the session to hand the instruction to (`session_id`, `main_session` on the reporting device),
+    when there is one."""
     if obligation is None:
         return None
     state = obligation.state
-    return {"id": str(obligation.id), "state": state, "instruct": state in OPEN_STATES and not obligation.instructed}
+    instruct = state in OPEN_STATES and not obligation.instructed
+    found: dict[str, Any] = {"id": str(obligation.id), "state": state, "instruct": instruct}
+    session = main_session(connection, obligation.task_id, device) if instruct else None
+    if session is not None:
+        found["session_id"] = str(session)
+    return found
 
 
 def view(obligation: Obligation) -> dict[str, Any]:
@@ -483,8 +600,8 @@ def views(connection: Connection, wg_id: UUID, keys: Iterable[tuple[int, str]]) 
     ).fetchall()
     for row in rows:
         built = _built(connection, row)
-        if built.link is not None and built.link in found:
-            found[built.link] = view(built)
+        # every obligation the query finds has a link of the list: its own or the attached one (`linked`)
+        found[cast(tuple[int, str], built.link)] = view(built)
     return found
 
 

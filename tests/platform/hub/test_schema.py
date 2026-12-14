@@ -1496,6 +1496,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("tag", T),
         ("number", INT),
     ],
+    "merge_review": [
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("seq", INT),
+        ("at", TS),
+        ("review1", T),
+        ("review2", T),
+    ],
     "milestone_transition": [
         ("milestone_id", U),
         ("seq", INT),
@@ -2269,6 +2278,7 @@ APPEND_ONLY = (
     # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
     "merge_obligation",
     "merge_obligation_step",
+    "merge_review",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2319,6 +2329,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "milestone_operation": ("operation_id",),  # ADR-1049, migration 20261212151830_milestones
     "merge_obligation": ("id",),  # ADR-1153, migration 20261214132141_merge_obligation
     "merge_obligation_step": ("obligation_id", "seq"),  # ADR-1153, migration 20261214132141_merge_obligation
+    "merge_review": ("wg_id", "epoch", "tag", "seq"),  # ADR-1153, migration 20261214132141_merge_obligation
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
