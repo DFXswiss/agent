@@ -129,7 +129,7 @@ removed it until the pin moved); its pull requests need no author report, and th
 - A public repository needs GitHub workflows that cover its tests, run on GitHub-hosted runners and finish quickly; a
   repository whose Actions are off gets no test evidence until they are on.
 - This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): four
-  legacy shards, twenty-eight platform shards with the PostgreSQL server of the hub tests, the guest tests, the static
+  legacy shards, thirty-nine platform shards with the PostgreSQL server of the hub tests, the guest tests, the static
   gate and the quick web checks.
   A shard takes whole test files, dealt out by their measured seconds (the committed
   table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
@@ -142,13 +142,13 @@ removed it until the pin moved); its pull requests need no author report, and th
   The platform suite
   therefore runs in the fewest shards that keep each within 490 measured worker-seconds, about 365 s on the slowest
   runner seen, 6 % below the 390 s a 9-minute job leaves after 2.5 minutes of setup (`SHARD_SECONDS` and `SHARDS` of
-  `scripts/affected_tests.py`: twenty-eight for the whole suite, and a pull request's selection in as few as its files
+  `scripts/affected_tests.py`: thirty-nine for the whole suite, and a pull request's selection in as few as its files
   need).
   Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes.
   Waiting for a runner is not bounded
-  by a time limit: a full run of one head starts about 43 jobs (2 `review 1` jobs, 2 scope jobs, `plan`, 28 platform
+  by a time limit: a full run of one head starts about 54 jobs (2 `review 1` jobs, 2 scope jobs, `plan`, 39 platform
   shards, guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
   many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,
   for example 20 on Free and 60 on Team).
@@ -158,7 +158,7 @@ removed it until the pin moved); its pull requests need no author report, and th
   and longer jobs.
   Since #621 a pull request that changes code runs only the platform shards its selection needs (job
   `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a manual run (ADR-854:
-  a push to `develop` no longer starts the suite) runs all twenty-eight platform shards and the guest tests.
+  a push to `develop` no longer starts the suite) runs all thirty-nine platform shards and the guest tests.
   The Playwright suite of the web client takes far
   longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand

@@ -304,18 +304,22 @@ def test_the_fewest_shards_that_keep_each_within_the_limit() -> None:
     assert SCRIPT.shard_count(files, dict.fromkeys(files, limit)) == SCRIPT.SHARDS  # capped
 
 
-def _largest_shard(seconds: dict[str, float], count: int) -> float:
+def _largest_shard(files: list[str], seconds: dict[str, float], count: int) -> float:
     loads = [0.0] * count
-    for name, shard in SCRIPT.SHARD_PLUGIN.assign(seconds, count, seconds).items():
-        loads[shard - 1] += seconds[name]
+    for name, shard in SCRIPT.SHARD_PLUGIN.assign(files, count, seconds).items():
+        loads[shard - 1] += seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS)
     return max(loads)
 
 
 def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> None:
-    """`SHARDS` is the smallest count that keeps every shard of the committed table within `SHARD_SECONDS` (renew it
-    with the table)."""
+    """`SHARDS` is the smallest count that keeps every shard of the whole suite within `SHARD_SECONDS`: every test file
+    of `tests/platform` as the shard plugin deals them out, a file the committed table lacks at the plugin's default
+    (renew the table, then this count). On 14 December 388 files the table lacked put 28 shards at up to 672
+    worker-seconds, and every shard of the manual run 49248094058 on develop ran out of its 9 minutes."""
+    files = SCRIPT._test_files(REPO_ROOT, [SCRIPT.TESTS])
     seconds = SCRIPT._seconds(REPO_ROOT)
-    assert _largest_shard(seconds, SCRIPT.SHARDS) <= SCRIPT.SHARD_SECONDS < _largest_shard(seconds, SCRIPT.SHARDS - 1)
+    largest = _largest_shard(files, seconds, SCRIPT.SHARDS)
+    assert largest <= SCRIPT.SHARD_SECONDS < _largest_shard(files, seconds, SCRIPT.SHARDS - 1)
     # 10 % below the 360 s of tests estimated on 8 December, by the fit and by the plain ratio of that day
     assert max(112 + 0.313 * SCRIPT.SHARD_SECONDS, 0.442 * SCRIPT.SHARD_SECONDS) <= 0.9 * 360
     # within the 390 s of tests a 9-minute job leaves after 2.5 minutes of setup, also on the slowest runner of

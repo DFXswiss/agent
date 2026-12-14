@@ -105,10 +105,12 @@ platform shard may hold. GitHub's runners differ in speed by up to 1.6 times: in
 day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. 490 stay within the
 390 s of tests the 9-minute job leaves after about 2.5 minutes of setup also at the slowest rate seen, 0.745 s per
 worker-second (365 s, 6 % below); on the 8 December fit (112 s + 0.313 s per worker-second) they take about 265 s."""
-SHARDS = 28
+SHARDS = 39
 """The shards of the whole platform suite (`.github/workflows/platform-runner.yml`: a push, and every run that tests
-everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (482 worker-seconds each;
-twenty-seven would hold 499). It is also the most a pull request gets. A full run then starts more jobs than the
+everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (490 worker-seconds each;
+thirty-eight would hold 495). On 14 December the table renewed from 10 December lacked 388 test files, which put each
+of twenty-eight shards at up to 672 worker-seconds, and every shard of the manual run 49248094058 on develop ran out of
+its 9 minutes. It is also the most a pull request gets. A full run then starts more jobs than the
 organization's 20 concurrent GitHub jobs; the rest wait for a runner, which no job's time limit counts (ADR-552)."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
