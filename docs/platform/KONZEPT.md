@@ -3975,17 +3975,15 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
-- Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art oder ihrem heutigen Bau nach nicht mit einer Antwort in 100 ms enden
+- Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
-    Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s.
+    Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
     `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
     `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`); es ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
     Grosse Körper: der Download des Runner-Pakets; die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
     Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
-    Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (bis 4 MiB gespeicherter Ereignisbytes je Seite, `agent_hub.events.read.PAGE_BYTES`).
-    Ebenso die vollständigen Antworten von `GET /v1/wraps`, `GET /v1/orgs/{org}/catch-up`, `GET /v1/device/wraps` und der Mitgliedschaft von `GET /v1/orgs/{org}`.
-    Ebenso die Antworten mit 1 000 oder mehr Einträgen bis zu einer Obergrenze (bis 10 000 Einträge je Liste, bei `GET /v1/platform/fleet` bis 30 000 Organisationen, bei `GET /v1/monitoring/series` bis 20 000 Punkte), darunter `GET /v1/tasks/{task}/charges`, `GET /v1/tasks/{task}/queue` und `GET /v1/platform/waiting`.
-    Ebenso die Anfragen, die bis zu 2 000 Zeilen auf einmal schreiben (`agent_hub.workflows.store.MOVE_MAX`, `agent_hub.workitems.store.START_ITEMS_MAX`).
+    Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (bis 4 MiB gespeicherter Ereignisbytes je Seite, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
+    Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel und halten die Grenze oder werden umgebaut (ADR-1191 Abschnitt 4).
     Keine Ausnahme ist erteilt oder angedeutet; jede Route, Grund und Vorschlag stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
   - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
 - Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen

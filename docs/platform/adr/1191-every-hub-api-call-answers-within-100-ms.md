@@ -75,14 +75,19 @@ Not allowed:
 - Dropping data to be faster: deleting or no longer storing what the hub receives is forbidden by rule [E-66](../KONZEPT.md#e-66) ("The hub does not delete").
 - Cutting what an answer contains below what the caller needs, so that a second call or a client computation has to make up for it.
 
+A list answered without a page or with a large page, and a request that writes many rows, are ordinary calls of this rule.
+They hold the bound at a volume like production's, or they are rebuilt: a page, a smaller batch, accept and return.
+They are not among the calls of section 5, and no exemption applies to them.
+
 ### 5. Calls whose nature does not fit a 100 ms answer
 
-Some calls do not end with one answer within 100 ms by their nature or by their present design: a live channel that stays open, a long poll or a held request that waits on purpose, a large upload or download, and a call to another system inside the request.
+Four kinds of calls cannot answer within 100 ms by their nature: a live channel that stays open, a held request or long poll that waits on purpose, a transfer whose body or answer is declared large in bytes, and a call to another system inside the request.
 Only the owner decides an exemption for such a call; for a call to another system the way of section 4 (accept and return, or a job) is the proposal, and nothing here implies an exemption.
 No exemption is granted by this decision.
 Until the owner decides, each such call is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-87.
-The list is derived from the code with the searches named in the pull request that wrote it (routes with a body limit above the default of 1 MiB, answers bounded in MiB or not bounded, holds and waits, outbound clients).
-The calls known at the time of this decision:
+The list of each kind is derived from the code with the searches named in the pull request that wrote it.
+The live channels come from the streaming and WebSocket routes, the held requests from the waits inside requests, the large transfers from every route with a body limit above the default of 1 MiB, the chunk and download routes and the answers bounded in bytes, and the calls to another system from the outbound clients.
+The calls of these kinds:
 
 - `GET /v1/stream` (the browser live channel, server-sent events, 03-api.md section 5).
   - Reason: it stays open and sends frames as events arrive; a heartbeat every 15 s.
@@ -113,33 +118,12 @@ The calls known at the time of this decision:
 - `GET /v1/device/pull` and `GET /v1/scopes/{scope_id}/events`.
   - Reason: a page holds up to 4 MiB of stored event bytes (`agent_hub.events.read.PAGE_BYTES`, used by `agent_hub.device.pull`), below 6 MiB of JSON by the comment of that constant.
   - Proposal: a page bound in bytes at which the hub's whole time, the body included, stays within 100 ms.
-- `GET /v1/wraps`, `GET /v1/orgs/{org}/catch-up`, `GET /v1/device/wraps` and the membership of `GET /v1/orgs/{org}`.
-  - Reason: key material and the membership answer complete, without a page bound, by design (03-api.md section 1, "Pagination").
-  - Proposal: pages that each answer within 100 ms, or a bound that keeps the complete answer within 100 ms.
-- The answers that may hold 1 000 entries or more in one answer, up to a cap; derived from search E of the pull request that wrote this list (every cap constant of 1 000 or more in `src/agent_hub`, every use of `paging.CAP_*`, every SQL `LIMIT` of 1 000 or more), each hit checked for a route that answers that many entries at once.
-  Without paging (03-api.md section 1, "Pagination"): `GET /v1/whiteboards/{entry}/history` (10 000 events, `agent_hub.whiteboards.read.HISTORY_MAX`), `GET /v1/orgs/{org}/devices` and `GET /v1/workgroups/{wg}/device-candidates` (10 000 by 03-api.md; for the candidates `agent_hub.workgroups.read.DEVICES_MAX`), `GET /v1/monitoring/overview` (2 000 sessions, `agent_hub.monitoring.read.SESSIONS_MAX`).
-  Likewise `GET /v1/platform/enrollments` (10 000 log entries unpaged, `paging.CAP_LARGE` in `agent_hub.platform.routes`; 1 000 enrollments, `agent_hub.platform.enrollments.MAX_ENROLLMENTS`), `GET /v1/orgs/{org}/invites` and `GET /v1/platform/invites` (1 000, `MAX_LISTED`).
-  Likewise `GET /v1/tasks/{task}/charges` (10 000 sessions, `agent_hub.billing.routes.SESSIONS`), `GET /v1/platform/fleet` (10 000 devices, 10 000 VMs, 30 000 organizations, `agent_hub.platform.fleet`), `GET /v1/tasks/{task}/queue` (10 000 prompts, `agent_hub.tasks.queue.QUEUE_MAX`), `GET /v1/platform/waiting` (10 000 workgroups, `agent_hub.scheduler.waiting.WAITING_MAX`).
-  Likewise `GET /v1/platform/ui-health` (10 000 rows, `agent_hub.telemetry.store.ROWS_MAX`), `GET /v1/me` (up to 10 000 holders of the caller's credentials, `agent_hub.me.routes.MAX_HOLDERS`), `GET /v1/orgs/{org}/costs` (10 000 people with `people=all`, 1 000 tasks with `tasks=all`, 1 000 models, `agent_hub.costs.read`).
-  Likewise `GET /v1/tasks/{task}/consumption` (1 000 sessions and 1 000 work VMs, `agent_hub.consumption.read.ROWS_MAX`, each session with up to 1 000 served entries, `agent_hub.subscriptions.sessions.SERVED_MAX`), `GET /v1/orgs/{org}/session-starts` (5 000 sessions, `agent_hub.sessions.starts.SESSIONS_MAX`).
-  Likewise `GET /v1/sessions/{session}` (1 000 transitions and 1 000 children, `agent_hub.tasks.read`), `GET /v1/support/releases` (1 000, `RELEASES_MAX`), `GET /v1/me/invitees` (1 000, `agent_hub.users.identity.MAX_INVITEES`), `GET /v1/tasks/{task}/links` (1 000, `agent_hub.tasks.links.LIST_MAX`).
-  Likewise `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (1 000 rows, `agent_hub.contexts.involvement.INVOLVED_MAX`), `GET /v1/orgs/{org}/repo-overview` with its change feed (1 000, `agent_hub.repos.store.CHANGES_MAX`), `GET /v1/device/state` (1 000 undelivered pings and 1 000 requested VM switches, `agent_hub.notifications.pings.STATE_LIMIT`, `agent_hub.vmswitch.service.REQUESTED_MAX`).
-  Likewise the series of `GET /v1/monitoring/series` (20 000 points, `agent_hub.monitoring.read.MAX_POINTS`) and of the workgroup reads of `agent_hub.analysis.reads` (1 000 points, `MAX_POINTS`).
-  Paged, with a page of up to 1 000 entries: `GET /v1/scopes/{scope_id}/events` (`agent_hub.events.read.PAGE_MAX`) and `GET /v1/device/pull` (`agent_hub.device.pull.PAGE_MAX`, and up to 10 000 cursors in one request, `agent_hub.device.routes.MAX_CURSORS`).
-  Likewise `GET /v1/device/logs` (`agent_hub.device.logs.PAGE_MAX`), `GET /v1/orgs/{org}/log` (`LOG_PAGE_MAX`), `GET /v1/workgroups/{wg}/pr-links` (`agent_hub.contexts.routes.LIST_MAX`).
-  - Reason: an answer of that many entries can exceed the bound at production volume.
-  - Proposal: paging with a page size at which every answer stays within 100 ms, or a cap at which the answer stays within 100 ms.
-- The requests that write up to 2 000 rows at once.
-  A change of the work configuration that moves tasks (a workflow that archives a status, or a topic that gets another workflow) moves up to 2 000 tasks inside the request (`agent_hub.workflows.store.MOVE_MAX`; the job `workflows.moves` moves the rest).
-  `POST /v1/orgs/{org}/topics/{topic}/keys/start` takes up to 2 000 items (`agent_hub.workitems.store.START_ITEMS_MAX`).
-  - Reason: that many rows written in one request can exceed the bound.
-  - Proposal: the request moves or writes no more than fits the bound and leaves the rest to the job that exists for it.
 - `POST /v1/device/loki/query` (production logs, 03-api.md section 6.1, ADR-775).
   - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, used in `agent_hub.loki.routes`); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
-A call found later that belongs to this kind is added to the same place, as open, in the pull request that finds it.
+A call found later that belongs to one of these kinds is added to the same place, as open, in the pull request that finds it.
 
 ### 6. A violation is a bug
 
