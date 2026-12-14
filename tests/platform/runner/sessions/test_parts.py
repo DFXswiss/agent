@@ -128,7 +128,8 @@ def test_desired_sessions_are_parsed() -> None:
     assert desired_module.vm_choice(parsed) == {"cpus": 4}
     # a session the hub does not list: no size named, so no new VM of a guessed size (Review 2 of #1085)
     assert desired_module.vm_choice(replace(parsed, vm_cpus=None)) == {"size_named": False}
-    assert desired_module.vm_choice(replace(tested, vm_cpus=None)) == {"size_named": False, "dedicated": tested.task_id}
+    unsized = replace(tested, vm_cpus=None)
+    assert desired_module.vm_choice(unsized) == {"size_named": False, "dedicated": tested.task_id}
     # ADR-641 section 2: the task's model is a required model (absent, as from an older hub: a preference)
     required = replace(desired(6), model_id_pref="claude-sonnet-5-5", model_required=True)
     assert wire(required)["model_required"] is True

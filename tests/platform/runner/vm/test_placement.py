@@ -507,10 +507,10 @@ def test_a_session_whose_size_the_hub_named_nowhere_keeps_its_preferred_vm(harne
 
 
 def test_a_test_task_session_whose_size_the_hub_named_nowhere_gets_only_the_tasks_vm(harness: Harness) -> None:
-    """Review 1 of #1226 (ADR-112, ADR-1085): a session of a test workgroup's task whose size the hub named nowhere
-    (`dedicated` with `size_named` False) goes to the preferred VM of its task; without a usable one of the task a fresh
-    VM would need the size the hub did not name - refused `vm_start_failed` `vm_size_invalid`, logged, nothing
-    started."""
+    """Review 1 of #1226 (ADR-112, ADR-1085): a session of a test workgroup's task whose size the hub named
+    nowhere (`dedicated` with `size_named` False) goes to the preferred VM of its task; without a usable one
+    of the task a fresh VM would need the size the hub did not name - refused `vm_start_failed`
+    `vm_size_invalid`, logged, nothing started."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     task = str(uuid.uuid4())
