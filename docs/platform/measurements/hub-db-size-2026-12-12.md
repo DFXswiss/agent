@@ -28,6 +28,53 @@ Total means the table with its TOAST table and its indexes.
 
 Consequences on that day: a full backup was 89 GB and a dump before a release about 53 GB; a production release failed for lack of backup space.
 
+### 1.1 Figures from the platform audit (read 2026-12-14)
+
+Source: the platform's audit view of the production `hub.audit`, read on 2026-12-14.
+It shows only the rows of the workgroup DFX, except the global row counts, which follow from the running row number `seq`.
+Bytes are sampled from the `size` of a sample of `session.context_saved` rows and are uncertain by about ±50 %.
+
+Checkpoint commits of the workgroup DFX (`session.context_saved`):
+
+| Day | Rows | Archived checkpoint bytes (estimate) |
+|---|---|---|
+| 2026-12-08 | 8,609 | 5.8 GB |
+| 2026-12-09 | 7,490 | 7.9 GB |
+| 2026-12-10 | 6,254 | 6.2 GB |
+| 2026-12-11 | 8,316 | 13.1 GB |
+| 2026-12-12 | 7,529 | 13.9 GB |
+
+- 151 of 155 sampled commits name `pruned` 1: almost every commit moves the previous checkpoint of its task into the archive.
+- Estimated archived checkpoint bytes from 2026-12-08 to 2026-12-14: about 53 GB in this workgroup alone.
+- Consecutive checkpoints of one session differ by 0.01 to 2 % in size.
+- Session `01a26adf`: 14 commits of about 30 MB in 5 hours, 421 MB archived, for 10 to 80 KB of new content each.
+- Session `01a26b63`: the commits come in pairs 15 to 64 s apart at each end of a turn, two nearly identical copies of 5 MB.
+
+Audit rows per day, all workgroups (from `seq`):
+
+| Day | Rows |
+|---|---|
+| 2026-12-08 | about 1.36 M |
+| 2026-12-09 | about 1.32 M |
+| 2026-12-10 | about 0.90 M |
+| 2026-12-11 | about 1.20 M |
+| 2026-12-12 | about 1.33 M |
+| 2026-12-13 (a quiet day) | about 0.29 M |
+
+Audit rows of the workgroup DFX on 2026-12-12, by action:
+
+| Action | Rows |
+|---|---|
+| `event.append` | 157k |
+| `read.scope.events` | 64k |
+| `audit.repeat` | 50k |
+| `event.append_batch` | 38k |
+| `operation.accepted`, `operation.executing`, `operation.succeeded` | about 25k each |
+
+- The `event.append` rows are mostly `workvm.run` events of about 550 B of ciphertext each.
+- After #1019 and #1020, `read.session.get_subagent_result` fell from 30k to 3.8k rows a day and `read.session.get_operation` from 17.7k to 5.2k.
+- `read.scope.events` and `audit.repeat` stay at about 43k rows a day even on the quiet 2026-12-13: they come from polling, not from work.
+
 The classes used below:
 
 - **Information**: data a person or the platform can use; E-66 protects it and it stays.
@@ -55,7 +102,15 @@ Root cause of the archive, with evidence:
 4. So every superseded checkpoint is kept for ever, although its transcript is a prefix of its successor's in the same session.
    Evidence from the production audit (`session.context_saved`, 2026-12-12): one session saved six copies of about 1.6 MB in 8 minutes for about 22 KB of new content.
    Rate: about 14 GB a day into the archive; 29 GB in the two days since the migration.
+   The audit of the workgroup DFX alone confirms the order of magnitude (section 1.1): 6,000 to 8,600 commits a day, 151 of 155 sampled with `pruned` 1, and an estimated 5.8 to 13.9 GB archived a day.
+   Consecutive checkpoints of a session are 0.01 to 2 % apart in size, and one session archived 421 MB in 5 hours for 10 to 80 KB of new content per commit.
    This conflicts with E-67 ("nichts doppelt").
+5. **Checkpoint cadence: a double commit at the end of a turn.**
+   Some sessions commit two checkpoints 15 to 64 s apart at each end of a turn (session `01a26b63`, section 1.1), two nearly identical full copies.
+   The cause is not traced yet.
+   Candidates: the end of the turn and a second report of the session's state (`idle` after `_missed_end`, or `mark_periodic` falling due right after it) each make a checkpoint due.
+   The guard against an unchanged archive (`identical`, `checkpoint.py` step 3) compares the whole content, so a copy with a few changed bytes passes it.
+   With decision a the second copy is no longer archived; a fix of the cadence (at most one checkpoint per session within a short time after the end of a turn) is a separate bug fix.
 
 Root cause of the live table, with evidence:
 
@@ -110,15 +165,18 @@ Parts:
 1. **Feed polls with a moving position (owner decision d, about 60 % of the rows).**
    The read key of the 300 s read window holds a fingerprint of the whole query (`src/agent_hub/http/readlog.py:111-113`: "pages, cursors and filters are different reads"; ADR-063 section 3).
    A feed polled with a moving position (`GET /v1/device/pull?cursor=`, `GET /v1/device/github-events?after=`, `GET /v1/scopes/{id}/events?after=`) never repeats a key, so every poll of every device is one row.
+   Measured (section 1.1): `read.scope.events` and `audit.repeat` stay at about 43k rows a day in the workgroup DFX even on the quiet 2026-12-13, when all workgroups wrote only about 0.29 M rows.
    The fix needs an amendment of ADR-063 section 3: #1128 (branch `fix/hub-audit-feed-position-not-a-read-key`), a draft until the owner decides.
 2. **`event.append` for every stored event, including a duplicate for `platform.read` (bug, fixed).**
    `src/agent_hub/events/store.py:471` writes one audit row per event unless its kind is summarised (`BATCHED_KINDS`, `src/agent_hub/audit/eventbatch.py:27`).
    A platform read of a session wrote the event `platform.read` and the read row `read.session.<tool>`: two rows for one read.
    Fixed by #1020 (merged): `platform.read` is summarised in `event.append_batch`.
+   Measured (section 1.1): 157k `event.append` rows in the workgroup DFX on 2026-12-12, mostly for `workvm.run` events of about 550 B of ciphertext each.
    Summarising more bulk kinds (`workvm.run`, `workvm.state`, `operation.params`, `operation.result`) is owner decision e.
 3. **Read polls from the runner outbox outside the read window (bug, fixed).**
    Repeated `read.session.get_operation` and `read.session.get_subagent_result` rows bypassed the 300 s window that every read over HTTP gets (about 0.33 GB).
    Fixed by #1019 (merged).
+   Measured after #1019 and #1020 (section 1.1): `read.session.get_subagent_result` fell from 30k to 3.8k rows a day and `read.session.get_operation` from 17.7k to 5.2k in the workgroup DFX.
 4. **`UNIQUE(hash)` (owner decision f).**
    The index of `hash text NOT NULL UNIQUE` (`0001_hub.sql:647`) is estimated at about 1 GB; no code looks a row up by its hash, and the chain is secured by `seq` and `prev_hash`.
    It is an integrity constraint, so dropping it is the owner's decision, after `idx_scan` confirms it is unused.
@@ -226,7 +284,7 @@ Decisions f and i give back about 1 GB of indexes of `audit` and a few hundred M
 
 Growth per day:
 
-- Before the fixes: about 14 GB of checkpoint archive, about 1 GB of audit, about 1.5 GB of events, about 1 GB of nonce, receipt and sample archives.
+- Before the fixes: about 14 GB of checkpoint archive, about 1 GB of audit (0.9 to 1.36 M rows a day from 2026-12-08 to 2026-12-12, section 1.1), about 1.5 GB of events, about 1 GB of nonce, receipt and sample archives.
 - After a, b and c: the archives grow by the checkpoints of tasks that end (one per session) and by nothing else of the above.
 - After #1019, #1020 and d: the audit grows by about 0.4 GB a day or less (the 60 % of feed polls become one row per reader and feed in 300 s).
 - `event` is the open part: its growth of about 1.5 GB a day from 2026-12-08 to 2026-12-12 is not explained by the browser pictures (1.13 GB in all), so its kinds per day decide; with e and g it is expected to fall, not measured yet.
