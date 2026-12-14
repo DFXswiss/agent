@@ -1,6 +1,9 @@
 """U-HUB-worklogs (ADR-906 section 9; work package WM-16b): two writers of one task's time at the same time - logs,
 voids, edits and the fields route's write of the estimates - never count a log twice, never lose a change of the
-remaining estimate and never void or replace one log twice; the loser is answered `409 conflict`, never a failure.
+remaining estimate and never void or replace one log twice; the loser is answered `409 conflict`, never a failure. A
+writer outside the task's row lock - a log of another task with the same client-chosen ID, the same log sent twice, a
+replacement of the same log - meets the route at the table's unique keys: a repetition, `409 id_conflict` or `409
+conflict`, never a unique violation answered `5xx`.
 
 Every case is deterministic: the first writer holds the task's row lock in an open transaction, as every write of the
 time takes it first (step 3 of `agent_hub.workitems.store.LOCK_ORDER`), and makes its change; the second writer - a
@@ -19,7 +22,7 @@ import pytest
 
 from tests.platform.hub.watchers.support import execute
 from tests.platform.hub.whiteboards.support import Board
-from tests.platform.hub.worklogs.support import capture, estimates, log, logged, spent
+from tests.platform.hub.worklogs.support import START, capture, estimates, log, logged, new_id, spent
 
 VOIDED = (409, "conflict", {"reason": "voided"})
 
@@ -52,6 +55,94 @@ def _race(board: Board, task: str, first: Callable[[Any], None], second: Callabl
     answer = out["answer"]
     body = answer.json()
     return answer.status_code, body.get("error"), body.get("detail")
+
+
+def _outside(board: Board, first: Callable[[Any], None], second: Callable[[], httpx.Response]) -> Any:
+    """`first(connection)` in an open transaction that holds no task's row lock (a writer of another task, or the
+    previous hub code), then `second()` in a thread, which must wait for what `first` wrote; then `first` commits. The
+    answer of `second` as `(status, error, detail, body)`."""
+    out: dict[str, Any] = {}
+
+    def run() -> None:
+        out["answer"] = second()
+
+    with board.scene.world.hub.pool.connection() as connection:
+        with connection.transaction():
+            first(connection)
+            thread = threading.Thread(target=run)
+            thread.start()
+            deadline = time.monotonic() + 10
+            while _waiters(board) == 0:
+                assert time.monotonic() < deadline, "the second writer never waited for the first one's row"
+                time.sleep(0.02)
+        thread.join(10)
+    assert not thread.is_alive()
+    answer = out["answer"]
+    body = answer.json()
+    return answer.status_code, body.get("error"), body.get("detail"), body
+
+
+def _insert(worklog: str, task: str, user: str, seconds: int, replaces: str | None = None) -> Callable[[Any], None]:
+    """A log written straight into the table: what a concurrent writer of another task's row lock stores."""
+
+    def run(connection: Any) -> None:
+        connection.execute(
+            "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by,"
+            " replaces_id) SELECT %s, org_id, id, %s, %s, %s, now(), %s, %s FROM hub.task WHERE id = %s",
+            (worklog, user, START, seconds, user, replaces, task),
+        )
+
+    return run
+
+
+def test_one_id_on_two_tasks_at_once_is_an_id_conflict(board: Board) -> None:
+    """The ID of a log is unique over every task: a log of another task with the same client-chosen ID that commits
+    while this one waits for it is `409 id_conflict`, never a unique violation answered `5xx`; nothing is stored on
+    this task."""
+    writer = board.scene.writer
+    first, second = capture(board, writer), capture(board, writer)
+    worklog = new_id()
+    found = _outside(
+        board, _insert(worklog, first, writer.id, 3600), lambda: logged(writer, second, 3600, worklog_id=worklog)
+    )
+    assert found[:2] == (409, "id_conflict")
+    assert spent(board, second) == 0
+    assert board.rows("SELECT task_id::text FROM hub.work_log WHERE id = %s", worklog) == [(first,)]
+    assert board.rows("SELECT count(*) FROM hub.audit WHERE task_id = %s AND action = 'task.worklog'", second) == [(0,)]
+
+
+def test_one_id_with_the_same_values_on_one_task_at_once_is_a_repetition(board: Board) -> None:
+    """The same log sent twice at once, the first by a writer that holds no row lock of the task: the second waits for
+    the ID, finds the same values and answers the stored log as a repetition, which changes nothing."""
+    writer = board.scene.writer
+    task = capture(board, writer)
+    execute(board, "UPDATE hub.task SET remaining_seconds = 7200 WHERE id = %s", task)
+    worklog = new_id()
+    found = _outside(
+        board, _insert(worklog, task, writer.id, 3600), lambda: logged(writer, task, 3600, worklog_id=worklog)
+    )
+    assert found[0] == 200
+    assert found[3]["worklog"]["worklog_id"] == worklog
+    assert spent(board, task) == 3600
+    # the repetition lowered nothing and wrote no audit row
+    assert estimates(board, task) == (None, 7200)
+    assert board.rows("SELECT count(*) FROM hub.audit WHERE task_id = %s AND action = 'task.worklog'", task) == [(0,)]
+
+
+def test_two_replacements_of_one_log_at_once_give_one_conflict(board: Board) -> None:
+    """A replacement of the log committed by a writer outside the task's row lock while an edit of the same log waits:
+    the edit is `409 conflict` `voided`, never a unique violation answered `5xx`; it stores and voids nothing."""
+    writer = board.scene.writer
+    task = capture(board, writer)
+    worklog = log(board, writer, task, 3600)["worklog"]["worklog_id"]
+    other = new_id()
+    found = _outside(
+        board, _insert(other, task, writer.id, 600, worklog), lambda: logged(writer, task, 900, replaces_id=worklog)
+    )
+    assert found[:3] == VOIDED
+    assert board.rows("SELECT count(*) FROM hub.work_log WHERE task_id = %s", task) == [(2,)]
+    # the edit voided nothing: the first log is still live beside the replacement the other writer stored
+    assert spent(board, task) == 3600 + 600
 
 
 def _void_now(worklog: str, user: str) -> Callable[[Any], None]:

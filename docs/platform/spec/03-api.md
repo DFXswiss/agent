@@ -762,7 +762,8 @@ New audit actions: `auth.method_add`,
     `time {original,remaining,spent}` of the task (§4.6.10); read log `read.task.worklogs`; `404 not_found` for a task the caller cannot read
 - Endpoint: `POST /v1/tasks/{task}/worklogs` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
   - Right: task:write
-  - Request → Response: `{worklog_id,started_at,seconds,user_id?,adjust?,remaining_seconds?,replaces_id?}` → `{worklog,time}`: work logged on the task (§4.6.10): `seconds` 60–604800, `started_at` in the years 1900–2999, `user_id` whose work (default the caller; another person: an admin of the organization, `403 forbidden` otherwise;
+  - Request → Response: `{worklog_id,started_at,seconds,user_id?,adjust?,remaining_seconds?,replaces_id?}` → `{worklog,time}`: work logged on the task (§4.6.10): `seconds` 60–604800, `started_at` in the years 1900–2999, `user_id` whose work (default the caller, and for an edit the person of the replaced log, so an admin's correction stays that person's work;
+    another person: an admin of the organization, `403 forbidden` otherwise;
     the person is an active member with access to the task's workgroup, else `400 request_invalid` at `/user_id`), `adjust` `auto` (default) | `set` (with `remaining_seconds`, 0–999999999, and only with it: `400` at `/remaining_seconds`) | `leave`, `replaces_id` the live log of this task the new one corrects (it is voided in the same transaction;
     another task's or an unknown one `400` at `/replaces_id`, a voided one `409 conflict` `detail.reason: voided`).
     A repetition of `worklog_id` with the same values changes nothing; other values are `409 id_conflict`.
@@ -2099,6 +2100,7 @@ The tables are
   twice, and no change of the remaining estimate is lost.
   A deadlock or serialization failure the database still chooses such a write for (the previous hub code during a
   rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, never a `5xx`.
+  The ID of a log is unique over every task, and the insert takes a conflict as an answer (`ON CONFLICT DO NOTHING`): an ID or a replacement that a writer outside the task's row lock committed meanwhile is answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
 - **Watchers** (§4.9): a log, an edit and a void tell the task's watchers `task.changed` with the fields `worklogs`,
   and `remaining_seconds` when the remaining estimate changed; a change of an estimate through the fields route tells
   `task.changed` with the field's name.

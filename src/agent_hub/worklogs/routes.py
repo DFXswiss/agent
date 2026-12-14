@@ -1,5 +1,6 @@
-"""Routes of the time area (03-api.md section 4.6.11; ADR-906 section 9, work package WM-16b). Every route belongs to
-the feature `work_management`: while it is off the route does not exist (`404 not_found`, ADR-906 section 11).
+"""Routes of the time area (03-api.md sections 4.6 and 4.6.10; ADR-906 section 9, work package WM-16b). Every route
+belongs to the feature `work_management`: while it is off the route does not exist (`404 not_found`, ADR-906 section
+11).
 
 | Route | Right | |
 |---|---|---|
@@ -79,7 +80,7 @@ def _log(context: HubContext, user: UUID, task_id: UUID, body: WorklogRequest) -
     store.adjusted(body.adjust, body.remaining_seconds)
     entry = store.Entry(
         id=UUID(body.worklog_id),
-        user_id=user if body.user_id is None else UUID(body.user_id),
+        user_id=None if body.user_id is None else UUID(body.user_id),
         started_at=store.started(body.started_at),
         seconds=body.seconds,
         adjust=body.adjust,

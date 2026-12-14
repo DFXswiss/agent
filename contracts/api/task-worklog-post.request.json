@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-worklog-post.request.json",
   "title": "POST /v1/tasks/{task}/worklogs request",
-  "description": "A work log (ADR-906 section 9): worklog_id chosen by the client (a repetition with the same values changes nothing, other values are 409 id_conflict), started_at in the years 1900 to 2999, seconds, user_id the person whose work it is (default the caller; another person: an admin of the organization), adjust how the remaining estimate follows (remaining_seconds only and always with set), replaces_id the live log of the task this one replaces (the edit: it voids that log in the same transaction).",
+  "description": "A work log (ADR-906 section 9): worklog_id chosen by the client (a repetition with the same values changes nothing, other values are 409 id_conflict), started_at in the years 1900 to 2999, seconds, user_id the person whose work it is (default the caller, for an edit the person of the replaced log; another person: an admin of the organization), adjust how the remaining estimate follows (remaining_seconds only and always with set), replaces_id the live log of the task this one replaces (the edit: it voids that log in the same transaction).",
   "type": "object",
   "properties": {
     "worklog_id": {

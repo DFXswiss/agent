@@ -439,13 +439,19 @@ def test_work_of_another_person_is_an_admins(board: Board) -> None:
     # the admin logs for the writer, edits and voids the writer's work
     theirs = log(board, admin, task, 1200, user_id=writer.id)["worklog"]
     assert (theirs["user_id"], theirs["created_by"]) == (writer.id, admin.id)
-    edited = log(board, admin, task, 900, replaces_id=theirs["worklog_id"], user_id=writer.id)["worklog"]
+    # an edit that names no person keeps the person of the replaced log: the admin's correction stays the writer's work
+    kept = log(board, admin, task, 1000, replaces_id=theirs["worklog_id"])["worklog"]
+    assert (kept["user_id"], kept["created_by"]) == (writer.id, admin.id)
+    edited = log(board, admin, task, 900, replaces_id=kept["worklog_id"], user_id=writer.id)["worklog"]
     void(board, admin, task, edited["worklog_id"])
+    # the writer's own edit of the writer's log keeps the writer as well
+    own = log(board, writer, task, 300)["worklog"]["worklog_id"]
+    assert log(board, writer, task, 360, replaces_id=own)["worklog"]["user_id"] == writer.id
     # a person named for a log is a member who reads the workgroup: a reader may be logged for, a stranger not
     log(board, admin, task, 60, user_id=scene.reader.id)
     stranger = logged(admin, task, user_id=scene.stranger.id)
     assert _refusal(stranger) == _invalid("/user_id")
-    assert spent(board, task) == 600 + 60
+    assert spent(board, task) == 600 + 360 + 60
 
 
 def test_a_support_person_logs_no_work(board: Board) -> None:

@@ -347,7 +347,11 @@ def register(tree: Tree) -> None:
     sub.add_argument("--user", help="whose work (default yours; another person's needs an admin)")
     sub.add_argument("--remaining", help="set the remaining estimate to this (default: lowered by --time)")
     sub.add_argument("--leave", action="store_true", help="leave the remaining estimate as it is")
-    sub.add_argument("--replaces", metavar="WORKLOG", help="this log corrects that one, which is voided")
+    sub.add_argument(
+        "--replaces",
+        metavar="WORKLOG",
+        help="this log corrects that one, which is voided; it stays that log's person's work unless --user names one",
+    )
     sub.add_argument("--note", help="a note, sealed on this computer (at most 500 characters)")
     sub = tree.command(
         group,

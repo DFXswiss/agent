@@ -22,10 +22,13 @@ The hub holds seconds (units are presentation): a log is who worked (`user_id`),
   an edit of another person's log need an admin of the organization who may write the task (D-906-2: what is more than
   one's own is an admin's). The person of a log is an active member with access to the task's workgroup - a support
   person, who reads a released workgroup without being a member, logs nothing and is logged for by nobody (invariant
-  16); anybody else named is `400 request_invalid` at `/user_id`.
+  16); anybody else named is `400 request_invalid` at `/user_id`. An edit that names no person keeps the person of
+  the log it replaces, so an admin's correction of another person's log stays that person's work.
 - **Bounds:** at most `LIVE_MAX` live logs per task (`413 quota_exceeded`, the existing scope `task`, in logs); an edit
   adds no live log. A repetition of a log with its ID and the same values changes nothing; the same ID with other
-  values is `409 id_conflict`.
+  values is `409 id_conflict`. The ID is unique over every task, and the insert takes no row conflict as a failure
+  (`ON CONFLICT DO NOTHING`): an ID or a replacement a concurrent writer outside this task's row lock committed is read
+  again and answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
 - **Concurrency:** every write takes the task's row lock first (step 3 of `agent_hub.workitems.store.LOCK_ORDER`, after
   the right is checked without a lock) and the audit lock last, so the logs, voids and edits of a task and the fields
   route's write of its estimates run one after the other: no log is voided twice, no two edits replace one log, and no
@@ -42,7 +45,7 @@ WM-16a's kind and rules). The task's frame is sent, because its `time` changed; 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
@@ -121,11 +124,11 @@ class Log:
 
 @dataclass(frozen=True)
 class Entry:
-    """What a request logs: the log's ID, its person, start and length, how the remaining estimate follows, and the
-    log it replaces."""
+    """What a request logs: the log's ID, its person (None when the request names none: the caller, for an edit the
+    person of the replaced log), start and length, how the remaining estimate follows, and the log it replaces."""
 
     id: UUID
-    user_id: UUID
+    user_id: UUID | None
     started_at: datetime
     seconds: int
     adjust: str = AUTO
@@ -235,6 +238,24 @@ def _same(found: Log, task: TaskRow, entry: Entry) -> bool:
     )
 
 
+def _whose(connection: Connection, task: TaskRow, caller: UUID, entry: Entry) -> UUID:
+    """The person of a log: the one the request names, else - for an edit of a log of this task - the person of the
+    replaced log, so an admin's correction never moves another person's work to the admin; else the caller."""
+    if entry.user_id is not None:
+        return entry.user_id
+    replaced = _find(connection, entry.replaces_id) if entry.replaces_id is not None else None
+    return replaced.user_id if replaced is not None and replaced.task_id == task.id else caller
+
+
+def _repeated(connection: Connection, task: TaskRow, entry: Entry, found: Log) -> dict[str, Any]:
+    """The answer to a log whose ID is stored already: the same values are a repetition, which changes nothing; any
+    other - also the same ID on another task, of this or another organization - is `409 id_conflict`."""
+    if not _same(found, task, entry):
+        raise HubError("id_conflict")
+    unchanged()
+    return {"worklog": found.json(), "time": time_of(connection, task.id)}
+
+
 def _live(connection: Connection, task_id: UUID) -> int:
     found = connection.execute(
         "SELECT count(*) FROM hub.work_log WHERE task_id = %s AND voided_at IS NULL", (task_id,)
@@ -285,14 +306,13 @@ def log_work(
 ) -> dict[str, Any]:
     """`POST /v1/tasks/{task}/worklogs` on the locked task the caller may write (module docstring): `{worklog,
     time}`."""
-    _others(connection, task, caller, entry.user_id)
-    _person(connection, task, entry.user_id, "" if entry.user_id == caller else "/user_id")
+    entry = replace(entry, user_id=_whose(connection, task, caller, entry))
+    person = cast(UUID, entry.user_id)
+    _others(connection, task, caller, person)
+    _person(connection, task, person, "" if person == caller else "/user_id")
     found = _find(connection, entry.id)
     if found is not None:
-        if not _same(found, task, entry):
-            raise HubError("id_conflict")
-        unchanged()
-        return {"worklog": found.json(), "time": time_of(connection, task.id)}
+        return _repeated(connection, task, entry, found)
     old = _replaced(connection, task, caller, entry.replaces_id) if entry.replaces_id is not None else None
     if old is None:
         used = _live(connection, task.id)
@@ -306,20 +326,27 @@ def log_work(
         after = entry.remaining
     else:
         after = before
+    values = (entry.id, task.org_id, task.id, person, entry.started_at, entry.seconds, now, caller)
+    inserted = connection.execute(
+        "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by,"
+        " replaces_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id",
+        (*values, entry.replaces_id),
+    ).fetchone()
+    if inserted is None:
+        # a concurrent writer outside this task's row lock committed the ID (on this or another task) or a
+        # replacement of the same log after the reads above: read what it stored, never a unique violation
+        found = _find(connection, entry.id)
+        if found is None:
+            raise HubError("conflict", detail={"reason": VOIDED})
+        return _repeated(connection, task, entry, found)
     if old is not None:
         connection.execute(
             "UPDATE hub.work_log SET voided_at = %s, voided_by = %s WHERE id = %s", (now, caller, old.id)
         )
-    values = (entry.id, task.org_id, task.id, entry.user_id, entry.started_at, entry.seconds, now, caller)
-    connection.execute(
-        "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by,"
-        " replaces_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (*values, entry.replaces_id),
-    )
     changed = _set_remaining(connection, task, after, before)
     detail: dict[str, Any] = {
         "worklog_id": str(entry.id),
-        "user_id": str(entry.user_id),
+        "user_id": str(person),
         "started_at": format_time(entry.started_at),
         "seconds": entry.seconds,
         "remaining_before": before,

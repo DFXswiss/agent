@@ -1821,6 +1821,8 @@ What it settled beyond the decision above:
   forbidden`).
   The person of a log is an active member with access to the task's workgroup (`400 request_invalid` at
   `/user_id` for anybody else): a support person logs nothing and is logged for by nobody (invariant 16).
+  An edit that names no person keeps the person of the log it replaces: an admin who corrects another person's log
+  never moves that work to the admin.
 - **Sums of the children** stand in the per-reader object (section 11): `time_children {original, remaining, spent}`
   over the direct children, as the progress `children` of WM-03 counts them - the estimates summed over the children
   that hold one (null when none does), the time spent over their live logs -, and `time_total`, the task's own figures
@@ -1833,6 +1835,7 @@ What it settled beyond the decision above:
   (`tests/platform/hub/worklogs/test_concurrency.py`: two voids, two edits, a void beside an edit, two logs that lower
   the remaining estimate, a log beside the fields route).
   A deadlock or serialization failure the database still chooses such a transaction for (the previous hub code during a rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, the answer of `agent_hub.workitems.store.concurrent`, never a `5xx`; the request may be sent again.
+  The ID of a log is unique over every task, and the insert takes a conflict as an answer (`ON CONFLICT DO NOTHING`): an ID or a replacement that a writer outside the task's row lock committed meanwhile is answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
 - **Audit and history** (invariant 5): `task.worklog {worklog_id, user_id, started_at, seconds, replaces_id?,
   replaced_seconds?, remaining_before, remaining_after}` and `task.worklog_void {worklog_id, user_id, seconds,
   remaining_before, remaining_after}`; `task.fields` names the two estimates; the history trigger `task_history_time`
