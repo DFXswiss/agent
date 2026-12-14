@@ -506,14 +506,13 @@ def test_the_cause_of_an_end_is_read_from_its_column(keys: Keys) -> None:
     assert (item["at"], item["end"]) == (format_time(read_block), {"cause": "reading", "at": format_time(fetched)})
 
 
-def test_pages_of_fifty_newest_first(keys: Keys) -> None:
-    """At most 50 limits a page; `next_cursor` asks for the older ones, also among limits of the same time, until the
-    last page, whose cursor is null. A cursor the hub did not make is refused."""
+def _deferrals(keys: Keys, count: int) -> tuple[str, datetime]:
+    """A further record with `count` deferrals, two at each time, the newest made now; the record and now."""
     writer = keys.bill.scene.writer.id
     record = _further(keys, writer, 20, fetched=_now(keys))
     _wait(keys, 120)
     at = _now(keys)
-    for index in range(refusals.PAGE + 5):
+    for index in range(count):
         keys.execute(
             "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
             " VALUES (%s, %s, 'deferred', %s, %s, %s, %s, %s, %s)",
@@ -526,6 +525,28 @@ def test_pages_of_fifty_newest_first(keys: Keys) -> None:
             keys.device.id,
             at,
         )
+    return record, at
+
+
+def test_exactly_fifty_limits_are_one_page(keys: Keys) -> None:
+    """Exactly 50 limits fill one page and there is no further one: no cursor."""
+    record, _at = _deferrals(keys, refusals.PAGE)
+    answer = _history(keys, record)
+    assert (len(answer["limits"]), answer["next_cursor"]) == (refusals.PAGE, None)
+
+
+def test_a_limit_ends_at_the_moment_its_time_is_reached(keys: Keys) -> None:
+    """A limit whose `until` is the hub's now does not hold any more (`limits.active`: `until > now`)."""
+    record, at = _deferrals(keys, 1)
+    keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", at, record)
+    assert _history(keys, record)["limits"][0]["end"] == {"cause": "until", "at": format_time(at)}
+    assert _holds(keys, record) == []
+
+
+def test_pages_of_fifty_newest_first(keys: Keys) -> None:
+    """At most 50 limits a page; `next_cursor` asks for the older ones, also among limits of the same time, until the
+    last page, whose cursor is null. A cursor the hub did not make is refused."""
+    record, at = _deferrals(keys, refusals.PAGE + 5)
     first = _history(keys, record)
     assert len(first["limits"]) == refusals.PAGE
     assert first["next_cursor"] is not None
@@ -597,6 +618,8 @@ def test_a_new_version_without_a_time_wins_only_over_ends_after_the_current_writ
     before = NOON - timedelta(hours=2)
     assert refusals.end_of(record, key, row(before), NOON) == {"cause": "until", "at": format_time(before)}
     assert refusals.end_of(record, key, row(None), NOON) == {"cause": "version", "at": None}
+    # its time passed exactly at the write: that end may have come first and is named
+    assert refusals.end_of(record, key, row(written), NOON) == {"cause": "until", "at": format_time(written)}
     # the next version: its write is the end
     nxt = replace(record, version=2)
     assert refusals.end_of(nxt, key, row(None), NOON) == {"cause": "version", "at": format_time(written)}

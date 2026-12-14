@@ -90,6 +90,14 @@ def test_the_limits_of_an_own_subscription_page_by_page(tool: Tool, hub: HubFake
     assert state.limits_queries == [(record, {}), (record, {"cursor": "next-1"})]
 
 
+def test_a_record_of_version_zero(tool: Tool, hub: HubFake, account: User) -> None:
+    """Version 0 is a version like any other (the contract's minimum)."""
+    record = _record(hub, account)
+    state_of(hub).limits[record] = {"": {**_page(record, [], None), "version": 0}}
+    code, found = tool.run("subscriptions", "limits", "--id", record)
+    assert (code, found["version"], found["limits"]) == (0, 0, [])
+
+
 def test_a_record_that_is_not_the_users_is_not_found(tool: Tool, hub: HubFake, account: User) -> None:
     other = hub.add_user()
     foreign = add(hub, other.id, sealed(hub, other, body(name="Other")))
