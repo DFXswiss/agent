@@ -10,7 +10,9 @@
   chain of parents (itself included): the operation types all of them allow and the narrowest reach, named after the
   innermost snapshot. A restriction set on the task or on any ancestor therefore applies at once to every session
   below it, also to children started before it was set; no session ever has more than an ancestor. Without any
-  snapshot: None, every right (A1, E-11).
+  snapshot: None, every right (A1, E-11). The one exception (ADR-1012 section 2): the main session of a task whose
+  handling is `orchestrator` also has the built-in `task_orchestrator`, computed from the task's handling and never
+  stored, so it holds for that session alone - the children it starts write code with the rights of the task.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from agent_hub.profiles.model import (
     SCOPE_BUILTIN,
     SCOPE_ORG,
     SCOPE_WG,
+    TASK_ORCHESTRATOR,
     Profile,
     from_json,
 )
@@ -81,35 +84,54 @@ def resolve(connection: Connection, org_id: UUID | str, wg_id: UUID | str, name:
     return None if found is None else found.profile
 
 
-def effective(connection: Connection, session_id: UUID | str) -> Profile | None:
-    """The effective profile of a session (module docstring)."""
-    return effective_many(connection, [session_id]).get(str(session_id))
+def effective(connection: Connection, session_id: UUID | str, *, computed: bool = True) -> Profile | None:
+    """The effective profile of a session (module docstring); `computed` False leaves out the profile the hub computes
+    for an orchestrator session (`effective_many`): the ceiling of the children it starts."""
+    return effective_many(connection, [session_id], computed=computed).get(str(session_id))
 
 
-def effective_many(connection: Connection, session_ids: Sequence[UUID | str]) -> dict[str, Profile | None]:
+def effective_many(
+    connection: Connection, session_ids: Sequence[UUID | str], *, computed: bool = True
+) -> dict[str, Profile | None]:
     """The effective profile of each of `session_ids` (module docstring) in one query, by session ID as text; an
-    unknown session is left out."""
+    unknown session is left out. A main session of a task whose handling is `orchestrator` (ADR-1012 section 2) gets
+    the built-in `task_orchestrator` as its innermost snapshot, computed from the task's handling when it is read and
+    never stored, so no child inherits it; `computed` False leaves it out."""
     rows = connection.execute(
         "WITH RECURSIVE chain AS ("
         " SELECT id AS start, id, parent_session_id, task_id, agent_profile, 0 AS up FROM hub.session"
         " WHERE id = ANY(%s::uuid[])"
         " UNION ALL SELECT c.start, p.id, p.parent_session_id, p.task_id, p.agent_profile, c.up + 1"
         " FROM hub.session p JOIN chain c ON p.id = c.parent_session_id)"
-        " SELECT c.start, c.agent_profile, t.agent_profile FROM chain c JOIN hub.task t ON t.id = c.task_id"
+        " SELECT c.start, c.agent_profile, t.agent_profile,"
+        " c.up = 0 AND c.parent_session_id IS NULL AND t.handling = 'orchestrator'"
+        " FROM chain c JOIN hub.task t ON t.id = c.task_id"
         " ORDER BY c.start, c.up",
         ([str(item) for item in session_ids],),
     ).fetchall()
-    chains: dict[str, list[tuple[Any, Any]]] = {}
-    for start, own, task in rows:
-        chains.setdefault(str(start), []).append((own, task))
+    chains: dict[str, list[tuple[Any, Any, bool]]] = {}
+    for start, own, task, orchestrating in rows:
+        chains.setdefault(str(start), []).append((own, task, orchestrating))
     found: dict[str, Profile | None] = {}
     for start, chain in chains.items():
-        # every snapshot along the chain (innermost first), then the snapshot of the session's own task
-        snapshots: list[Mapping[str, Any]] = [own for own, _task in chain if own is not None]
+        # the computed profile of an orchestrator session first (its name wins), every snapshot along the chain
+        # (innermost first), then the snapshot of the session's own task
+        snapshots: list[Mapping[str, Any]] = [BUILTIN[TASK_ORCHESTRATOR].as_json()] if computed and chain[0][2] else []
+        snapshots += [own for own, _task, _orchestrating in chain if own is not None]
         if chain[0][1] is not None:
             snapshots.append(chain[0][1])
         found[start] = intersect(profile for profile in map(from_json, snapshots) if profile is not None)
     return found
+
+
+def orchestrating(connection: Connection, session_id: UUID | str) -> bool:
+    """Whether the session is the main session of a task whose handling is `orchestrator` (ADR-1012 section 2)."""
+    row = connection.execute(
+        "SELECT s.parent_session_id IS NULL AND t.handling = 'orchestrator'"
+        " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
+        (session_id,),
+    ).fetchone()
+    return row is not None and bool(row[0])
 
 
 def for_task(connection: Connection, task_id: UUID | str, profile: Profile) -> Profile:

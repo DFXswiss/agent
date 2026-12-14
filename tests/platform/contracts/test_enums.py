@@ -533,6 +533,8 @@ CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 # ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
 ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+ADR1012_AUDIT = "task.handling org.task_handling"
+"""ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
