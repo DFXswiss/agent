@@ -1131,6 +1131,43 @@ describe('the page', () => {
     expect(shownReads(t, 'fable').length).toBeGreaterThanOrEqual(2);
   });
 
+  it('never shows a variant of an earlier read: after a refresh whose other read failed, the switch reads it', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await fullWorld();
+    const body = answer(NOW, GENERAL, FABLE);
+    let other: 'answer' | 'fail' | 'hold' = 'answer';
+    const held = deferred<unknown>();
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      if (!target.includes('variant=fable') || other === 'answer') return body;
+      if (other === 'fail') throw new HubError('unavailable', 503);
+      return held.promise;
+    });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(shownReads(t, 'fable')).toHaveLength(1);
+    // the next read: the shown variant again, its other read fails
+    other = 'fail';
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    // (`waitFor` polls with `setInterval`, which this test fakes: real time passes instead)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(shownReads(t, 'fable')).toHaveLength(2);
+    // the switch now has no variant of this read to show: it reads it, and shows none of the first read meanwhile
+    other = 'hold';
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    await act(async () => held.resolve(body));
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
+  });
+
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');

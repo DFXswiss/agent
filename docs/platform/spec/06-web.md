@@ -809,7 +809,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
   their subscriptions.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
-  Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; a change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search and the order stay.
+  Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; both variants a page holds are of one read, and when the other one of the newest read is not there (on its way or failed) the switch waits for its own read instead of showing an older one.
+  A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search and the order stay.
   A page with a chart asks for the chart's code when it opens on a wide screen, beside its data (section 12.2a); a phone draws a sparkline and never asks for it.
   The
   parameter `?charts=1` that opened the charts from 2026-12-08 to 2026-12-11 is no longer read: the charts are always
@@ -4520,7 +4521,6 @@ of the start page and the situation view (#272, #283) and the Claude Code view (
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB.
 The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
-`connect` are lazily added as well, which brings it to 223.5 KiB.
 `connect` are lazily added as well, which brings it to 223.5 KiB.
 The device names (#337, #338, #341), the name of the
 default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB

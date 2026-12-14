@@ -98,11 +98,11 @@ export interface SummaryState {
   readonly reload: () => void;
 }
 
-/** A read of one variant over the page's last summary: the new answer's variants, the other one kept. */
-const merged = (known: Summary, next: Summary): Summary => ({
-  at: next.at,
-  general: next.general ?? known.general,
-  fable: next.fable ?? known.fable,
+/** The other variant of one read cycle added to its shown one (SUB-VARIANT): both from the same cycle, never older. */
+const merged = (shown: Summary, other: Summary): Summary => ({
+  at: shown.at,
+  general: shown.general ?? other.general,
+  fable: shown.fable ?? other.fable,
 });
 
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the
@@ -116,7 +116,12 @@ export function useSummary(
   only: VariantName | null = null,
 ): SummaryState {
   const { app } = useAppEnv();
-  const [found, setFound] = useState<{ readonly summary: Summary; readonly range: string | null } | null>(null);
+  // `cycle`: the read whose answers `summary` holds (the shown variant, then the other one of the same read)
+  const [found, setFound] = useState<{
+    readonly summary: Summary;
+    readonly range: string | null;
+    readonly cycle: object;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => {
@@ -133,29 +138,29 @@ export function useSummary(
     if (basis === undefined) return;
     let live = true;
     const range = rangeId === null ? null : historyRange(rangeId);
-    // a read of one variant (SUB-VARIANT) keeps the other one of this page's last read of the same range, so the
-    // switch shows it at once and reads it again when it changes; another range starts afresh
-    const keep = (summary: Summary) =>
-      setFound((known) => ({
-        range: rangeId,
-        summary: only === null || known === null || known.range !== rangeId ? summary : merged(known.summary, summary),
-      }));
-    const read = () =>
-      loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
+    // every read (SUB-VARIANT) is one cycle: the shown variant alone first, then the other one of the same cycle added
+    // behind it, so the switch shows it at once and both are of one read; a failed or late other read leaves it out
+    // (the switch then reads it), never an answer of an earlier cycle
+    const read = () => {
+      const cycle = {};
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
         (summary) => {
           if (!live) return;
-          keep(summary);
+          setFound({ summary, range: rangeId, cycle });
           setError(null);
-          // the other variant behind the shown one, with every read: the switch has both without waiting, neither
-          // older than the last read; its failure is no error of the shown figures (the switch reads it again)
           if (only === null) return;
           loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only === 'fable' ? 'general' : 'fable').then(
-            (second) => live && keep(second),
+            (other) =>
+              live &&
+              setFound((known) =>
+                known !== null && known.cycle === cycle ? { ...known, summary: merged(known.summary, other) } : known,
+              ),
             () => undefined,
           );
         },
         (failure: unknown) => live && setError(requestErrorCode(failure)),
       );
+    };
     void read();
     const timer = basis === null ? setInterval(() => void read(), REFRESH_MS) : null;
     return () => {
