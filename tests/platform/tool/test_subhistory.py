@@ -101,9 +101,17 @@ def test_a_record_that_is_not_the_users_is_not_found(tool: Tool, hub: HubFake, a
     [
         {"limits": None},
         {"primary": "no"},
+        {"version": "3"},
+        {"version": None},
+        {"version": True},
+        {"version": -1},
         {"at": "yesterday"},
         {"next_cursor": 5},
+        {"next_cursor": ""},
         {"limits": ["noise"]},
+        {"limits": [{**BLOCKED, "id": None}]},
+        {"limits": [{**BLOCKED, "id": ""}]},
+        {"limits": [{**BLOCKED, "session_id": 5}]},
         {"limits": [{**BLOCKED, "kind": "guessed"}]},
         {"limits": [{**BLOCKED, "status": "500"}]},
         {"limits": [{**BLOCKED, "at": None}]},
@@ -114,6 +122,7 @@ def test_a_record_that_is_not_the_users_is_not_found(tool: Tool, hub: HubFake, a
         {"limits": [{**BLOCKED, "end": "until"}]},
         {"limits": [{**BLOCKED, "end": {"cause": "guessed", "at": None}}]},
         {"limits": [{**BLOCKED, "end": {"cause": "until", "at": "soon"}}]},
+        {"limits": [{**BLOCKED, "end": {"cause": "until"}}]},
     ],
 )
 def test_a_malformed_answer_is_refused(tool: Tool, hub: HubFake, account: User, change: dict[str, Any]) -> None:

@@ -63,7 +63,12 @@ def _text_or_none(value: object) -> bool:
 def _end(value: object) -> dict[str, Any] | None:
     if value is None:
         return None
-    if not isinstance(value, dict) or value.get("cause") not in CAUSES or not _time_or_none(value.get("at")):
+    if (
+        not isinstance(value, dict)
+        or value.get("cause") not in CAUSES
+        or "at" not in value
+        or not _time_or_none(value["at"])
+    ):
         raise unverified("response_invalid")
     return {"cause": value["cause"], "at": value["at"]}
 
@@ -72,9 +77,11 @@ def _limit(value: object) -> dict[str, Any]:
     """One limit of the answer, checked: its fields as the hub sends them."""
     if not isinstance(value, dict) or any(name not in value for name in FIELDS):
         raise unverified("response_invalid")
-    texts = ("id", "model", "reason", "identity", "session_id", "task_id", "wg_id", "org_id", "device_id")
+    texts = ("model", "reason", "identity", "session_id", "task_id", "wg_id", "org_id", "device_id")
     if (
-        value["kind"] not in KINDS
+        not isinstance(value["id"], str)
+        or value["id"] == ""
+        or value["kind"] not in KINDS
         or value["status"] not in STATUSES
         or parsed_time(value["at"]) is None
         or not _time_or_none(value["until"])
@@ -89,10 +96,13 @@ def history(account: Account, record: str, cursor: str | None) -> dict[str, Any]
     """`subscriptions limits` (module docstring)."""
     query = "" if cursor is None else f"?{urlencode({'cursor': cursor})}"
     answer = account.call("GET", f"/v1/subscriptions/{segment(uuid_argument(record))}/limits{query}")
-    listed, after = answer.get("limits"), answer.get("next_cursor")
+    listed, after, version = answer.get("limits"), answer.get("next_cursor"), answer.get("version")
     if (
         not isinstance(listed, list)
         or not isinstance(answer.get("primary"), bool)
+        or isinstance(version, bool)
+        or not isinstance(version, int)
+        or version < 0
         or parsed_time(answer.get("at")) is None
         or not _text_or_none(after)
     ):
@@ -100,7 +110,7 @@ def history(account: Account, record: str, cursor: str | None) -> dict[str, Any]
     found: dict[str, Any] = {
         "subscription_id": record,
         "primary": answer["primary"],
-        "version": answer.get("version"),
+        "version": answer["version"],
         "at": answer["at"],
         "limits": [_limit(item) for item in listed],
         "next_cursor": after,
