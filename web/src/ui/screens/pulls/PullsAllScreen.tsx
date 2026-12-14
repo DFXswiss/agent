@@ -16,7 +16,7 @@ import { useI18n } from '../../i18n';
 import { type LinkEntry, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
-import { Levels, type PullsScope, ScopeGate } from './parts';
+import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 
 export function PullsAllScreen() {
   return <ScopeGate>{(scope) => <All key={scope.wg} scope={scope} />}</ScopeGate>;
@@ -60,30 +60,31 @@ function All({ scope }: { readonly scope: PullsScope }) {
     ],
     [t],
   );
+  const locked = useLocked(org, wg);
   return (
-    <Unlocking org={org} wg={wg}>
-      <FullListPage<LinkEntry>
-        title={t('pulls.all.title', { wg: scope.wgName(wg) })}
-        back={{ to: scope.path(wg), label: t('pulls.all.back') }}
-        {...(scope.workgroups.length > 1 && { intro: <Levels scope={scope} all /> })}
-        searchLabel={t('pulls.all.search')}
-        searchPlaceholder={t('pulls.all.search')}
-        filters={filters}
-        sorts={sorts}
-        listId="pulls"
-        items={entries}
-        getKey={linkKey}
-        Row={LinkRow}
-        same={sameValue}
-        text={searchText}
-        matches={matches}
-        ready={list.status === 'ready' || items.length > 0}
-        empty={<LinkState links={links} empty={t('pulls.empty')} />}
-        hasMore={list.nextCursor !== null}
-        loading={list.status === 'loading'}
-        onLoadMore={links.more}
-        testId="pulls.all"
-      />
-    </Unlocking>
+    <FullListPage<LinkEntry>
+      title={t('pulls.all.title', { wg: scope.wgName(wg) })}
+      back={{ to: scope.path(wg), label: t('pulls.all.back') }}
+      {...(scope.workgroups.length > 1 && { intro: <Levels scope={scope} all /> })}
+      searchLabel={t('pulls.all.search')}
+      searchPlaceholder={t('pulls.all.search')}
+      filters={filters}
+      sorts={sorts}
+      listId="pulls"
+      items={entries}
+      getKey={linkKey}
+      Row={LinkRow}
+      same={sameValue}
+      text={searchText}
+      matches={matches}
+      // while the workgroup is being unlocked the page keeps its heading, way back and workgroup bar and shows that
+      // line in place of the list (ADR-058 section 2)
+      ready={!locked && (list.status === 'ready' || items.length > 0)}
+      empty={locked ? <Unlocking org={org} wg={wg} /> : <LinkState links={links} empty={t('pulls.empty')} />}
+      hasMore={list.nextCursor !== null}
+      loading={list.status === 'loading'}
+      onLoadMore={links.more}
+      testId="pulls.all"
+    />
   );
 }

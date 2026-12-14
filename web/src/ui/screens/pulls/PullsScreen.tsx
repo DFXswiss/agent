@@ -35,7 +35,7 @@ import { type LinkEntry, linkKey, LinkRow, LinkState, useLinks } from '../../pul
 import { Sheet } from '../../responsive/Sheet';
 import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
-import { Levels, type PullsScope, ScopeGate } from './parts';
+import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 
 const FIGURE_LINK =
   '-my-1 inline-flex min-h-11 min-w-11 items-center underline decoration-gray-400 underline-offset-4 ' +
@@ -108,8 +108,10 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
       '–'
     ),
     ...(id === 'conflict' && summary.conflict > 0 && { tone: 'bad' as const }),
-    ...(id === 'open' && partial && { hint: t('pulls.summary.partial') }),
+    // each figure counts the loaded rows only while the hub has a further page
+    ...(partial && { hint: t('pulls.summary.partial') }),
   });
+  const locked = useLocked(org, wg);
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="pulls.screen" data-wg={wg}>
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
@@ -119,7 +121,8 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
           </h1>
           <p className="text-sm text-gray-700">{t('pulls.intro')}</p>
         </div>
-        {writer && <LinkControl scope={scope} />}
+        {/* no link while the workgroup is being unlocked: a link is sealed with the key of its current epoch */}
+        {writer && !locked && <LinkControl scope={scope} />}
       </div>
       <Levels scope={scope} />
       <Unlocking org={org} wg={wg}>

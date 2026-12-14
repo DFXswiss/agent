@@ -18,6 +18,9 @@ import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
+import pullsEn from '../../src/core/i18n/lazy/pulls.en.json';
+import { setQueue } from '../../src/core/store/slices/jobs';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { type PullStatus, pullStatus, setStatuses } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -1017,7 +1020,7 @@ describe('situation view line', () => {
     line(t, false, 'de');
     await waitFor(() => expect(screen.getAllByTestId('attention.pull.untold')).toHaveLength(3));
     expect(screen.getAllByTestId('attention.pull.untold')[0]).toHaveTextContent(
-      'Konflikt dem Agenten nicht gemeldet: das Gerät der Session der Aufgabe ist offline · Konflikt gemeldet',
+      'Konflikt dem Agenten nicht gemeldet: das Gerät der Session des Tasks ist offline · Konflikt gemeldet',
     );
   });
 
@@ -1738,6 +1741,50 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(screen.getByTestId('pulls.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
     fireEvent.click(screen.getByTestId('pulls.all.back'));
     expect(await screen.findByTestId('pulls.screen')).toBeInTheDocument();
+  });
+
+  it('says Task and Workgroup in German, never Aufgabe or Arbeitsgruppe (C10, D-796-2)', () => {
+    // Review 1, defect 1: the measured defect of WP-6, "Aufgabe" and "Arbeitsgruppe" beside "Task" and "Workgroup"
+    const old = Object.entries(pullsDe as Record<string, string>).filter(([, text]) =>
+      /Aufgabe|Arbeitsgruppe/.test(text),
+    );
+    expect(old).toEqual([]);
+    expect(Object.keys(pullsDe).sort()).toEqual(Object.keys(pullsEn).sort());
+  });
+
+  it('offers no link and shows the "being unlocked" line while the key of the workgroup is missing', async () => {
+    // Review 1, defect 3: a link is sealed with the key of the current epoch, so "Link a pull request" waits for it
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const keys = t.store.getState().orgs.byId[t.org]!.keys;
+    const setKeys = (value: typeof keys) =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: value } },
+      }));
+    act(() => {
+      setKeys(new Map());
+      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
+    });
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.title')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.link.open')).toBeNull();
+    expect(screen.queryByTestId('pulls.summary')).toBeNull();
+    // the full list keeps its heading, way back and filters, and shows the line in place of the list
+    act(() => void router.navigate(`/o/${t.org}/pulls/all`));
+    expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.all.back')).toBeInTheDocument();
+    expect(screen.getByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
+    expect(screen.queryByTestId('pulls.empty')).toBeNull();
+    // with the key the list and the control come
+    act(() => setKeys(keys));
+    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('unlocking')).toBeNull();
+    act(() => void router.navigate(`/o/${t.org}/pulls`));
+    expect(await screen.findByTestId('pulls.link.open')).toBeInTheDocument();
   });
 
   it('shows the full list of another workgroup, its load error and its empty state, and hides an unreadable one', async () => {

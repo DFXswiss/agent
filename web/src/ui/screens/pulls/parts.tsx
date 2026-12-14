@@ -8,11 +8,15 @@
 // - `Levels`: the workgroups as the level bar (one link per workgroup to the same page of that workgroup), shown when
 //   the user reads more than one.
 // - `ScopeGate`: the loading and "not found" states of the pages.
-import type { ReactNode } from 'react';
+// - `useLocked`: whether the workgroup is being unlocked for the user (no key of its current epoch yet).
+import { type ReactNode, useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { WG } from '../../../core/log/state';
+import { selectUnlock } from '../../../core/org/unlock';
 import { levelCurrent } from '../../../core/pulls/view';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/pulls';
 
@@ -57,6 +61,14 @@ export function usePullsScope(): ScopeState {
       path: (id, all = false) => `${base}/w/${encodeURIComponent(id)}/pulls${all ? '/all' : ''}`,
     },
   };
+}
+
+/** Whether the user may read the workgroup but holds no key of its current epoch yet (ADR-058 section 2): its links
+ *  cannot be opened or made then, so the pages show the "being unlocked" line instead of the list and offer no link. */
+export function useLocked(org: string, wg: string): boolean {
+  const { app } = useAppEnv();
+  const select = useMemo(() => selectUnlock(org, wg), [org, wg]);
+  return useStore(select, app.store) !== null;
 }
 
 /** The loading and "not found" states, else the page of the scope. */
