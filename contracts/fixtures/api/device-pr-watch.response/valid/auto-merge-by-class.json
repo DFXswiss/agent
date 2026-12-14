@@ -8,7 +8,7 @@
       "task_id": "0193002d-0000-7000-8000-000000000020",
       "origin": "user:0193002d-0000-7000-8000-000000000030",
       "session_id": "0193002d-0000-7000-8000-000000000030",
-      "session_state": "running",
+      "session_state": "idle",
       "state": "clean",
       "told_key": null,
       "checked_at": "2026-12-14T10:00:00.000Z",
