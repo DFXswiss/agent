@@ -29,6 +29,19 @@ def check(contracts: Contracts, name: str, value: Any) -> bool:
 
 CASES: list[tuple[str, object, bool]] = [
     # UUIDv7, lower-case text with dashes
+    # the path parameters of a core pull request (ADR-1137 section 7)
+    ("github_owner", "DFXswiss", True),
+    ("github_owner", "a" * 39, True),
+    ("github_owner", "-dfx", False),
+    ("github_owner", "a" * 40, False),
+    ("github_repo_name", "wallet-api", True),
+    ("github_repo_name", ".github", True),
+    ("github_repo_name", "a b", False),
+    ("github_repo_name", "", False),
+    ("pull_number", "1139", True),
+    ("pull_number", "0", False),
+    ("pull_number", "01", False),
+    ("pull_number", "12345678901", False),
     ("uuid", "01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
     ("uuid", "01936f0e-8a2b-7c3d-af4f-0a1b2c3d4e5f", True),
     ("uuid", "01936f0e-8a2b-4c3d-9e4f-0a1b2c3d4e5f", False),
@@ -137,11 +150,12 @@ CASES: list[tuple[str, object, bool]] = [
     ("bundle_slot", "other", False),
     ("vm_id", "vm-0a1b2c3d", True),
     ("vm_id", "vm-0A1B2C3D", False),
-    # the twelve VM packages (13-work-vm.md section 2): 1 to 12 cores, no size name, no other value
-    *(("vm_cpus", cpus, True) for cpus in (1, 2, 4, 8, 12)),
-    *(("vm_cpus", cpus, False) for cpus in (3, 5, 6, 7, 9, 10, 11)),  # owner decision of 2026-12-14: not offered
+    # the sizes of the class tables (13-work-vm.md section 2, ADR-1085): M6 1, 2, 4, 8, 12 and M5 1, 2, 4, 8, 16
+    # cores, no size name, no other value
+    *(("vm_cpus", cpus, True) for cpus in (1, 2, 4, 8, 12, 16)),
+    *(("vm_cpus", cpus, False) for cpus in (3, 5, 6, 7, 9, 10, 11, 13, 14, 15)),  # in no class table
     ("vm_cpus", 0, False),
-    ("vm_cpus", 13, False),
+    ("vm_cpus", 17, False),
     ("vm_cpus", "standard", False),
     ("vm_cpus", 4.5, False),
     ("vm_cpus", None, False),

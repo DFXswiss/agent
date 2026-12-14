@@ -1,0 +1,72 @@
+{
+  "glance": {
+    "task": {
+      "task_id": "01930003-0000-7000-8000-000000000003",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "owner_id": "0193000a-0000-7000-8000-00000000000a",
+      "state": "idle",
+      "state_reason": null,
+      "created_at": "2026-11-21T12:00:00.000Z",
+      "state_at": "2026-11-21T12:05:00.000Z",
+      "last_activity_at": "2026-11-21T12:05:00.000Z",
+      "closed_at": null,
+      "main_session_id": "01930004-0000-7000-8000-000000000004",
+      "title_event_id": "01930029-0000-7000-8000-000000000029",
+      "pr_links": 0,
+      "pr_open": 0
+    },
+    "attention": {
+      "task_id": "01930003-0000-7000-8000-000000000003",
+      "category": "needs_decision",
+      "reason": "question",
+      "ref_kind": "operation",
+      "ref_id": "01930031-0000-7000-8000-000000000031",
+      "since": "2026-11-21T12:05:00.000Z",
+      "seq": 4,
+      "subagents_total": 2,
+      "subagents_active": 1,
+      "updated_at": "2026-11-21T12:05:00.000Z",
+      "agent_state": "question",
+      "since_kind": "needs_decision",
+      "overview": "waiting",
+      "situation": "answer",
+      "next_action": "answer",
+      "waits_for": "0193000a-0000-7000-8000-00000000000a"
+    },
+    "usage": {
+      "input_tokens": 1200,
+      "output_tokens": 300,
+      "cache_tokens": 0,
+      "value_micro_usd": 1500,
+      "value_bases": [
+        "provider"
+      ],
+      "context_share": null,
+      "updated_at": "2026-11-21T12:04:00.000Z"
+    },
+    "state": "waiting",
+    "state_since": "2026-11-21T12:05:00.000Z",
+    "last_step": {
+      "operation_id": "01930031-0000-7000-8000-000000000031",
+      "type": "human.question",
+      "state": "executing",
+      "at": "2026-11-21T12:05:00.000Z"
+    },
+    "waiting": {
+      "reason": "question",
+      "action": "answer",
+      "operation_id": "01930031-0000-7000-8000-000000000031",
+      "operation_type": "human.question",
+      "params_event_id": "01930032-0000-7000-8000-000000000032",
+      "since": "2026-11-21T12:05:00.000Z"
+    },
+    "model_id": "example-model-1",
+    "subagents": {
+      "active": 1,
+      "total": 2
+    },
+    "pulls": [],
+    "pulls_total": 0
+  }
+}

@@ -98,7 +98,7 @@ def _of(inputs: Inputs) -> str | None:
                 task_reason=None,
                 main_id=MAIN,
                 main_state="idle",
-                last_turn=(Operation(OP, "human.question", "succeeded", None),),
+                asked=Operation(OP, "human.question", "succeeded", None),
             ),
             "waiting",
         ),
@@ -108,11 +108,11 @@ def _of(inputs: Inputs) -> str | None:
                 task_reason=None,
                 main_id=MAIN,
                 main_state="idle",
-                last_turn=(Operation(OP, "human.approval", "succeeded", None),),
+                asked=Operation(OP, "human.approval", "succeeded", None),
             ),
             "waiting",
         ),
-        # the question was asked, but the session works again (the answer arrived): it works
+        # ... also while the session works again in a turn the platform started (ADR-076 addendum 2026-12-14)
         (
             Inputs(
                 task_state="working",
@@ -120,8 +120,13 @@ def _of(inputs: Inputs) -> str | None:
                 main_id=MAIN,
                 main_state="working",
                 main_working=True,
-                last_turn=(Operation(OP, "human.question", "succeeded", None),),
+                asked=Operation(OP, "human.question", "succeeded", None),
             ),
+            "waiting",
+        ),
+        # the answer arrived and the session works on it: no question is open, it works
+        (
+            Inputs(task_state="working", task_reason=None, main_id=MAIN, main_state="working", main_working=True),
             "working",
         ),
         # a wait for model quota continues by itself, but no agent works meanwhile (never "Running", 2026-12-01); a

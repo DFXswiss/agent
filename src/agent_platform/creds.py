@@ -129,6 +129,9 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
         }
     if kind == "claude_subscription":
         return {"email": body["email"], "origin": body["kind"], "expires_at": body.get("expires_at")}
+    if kind == "openai_subscription":
+        # the second agent program's login: only its expiry (owner decision of 2026-12-14, ADR-1027)
+        return {"expires_at": body.get("expires_at")}
     if kind == "mailbox":
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":

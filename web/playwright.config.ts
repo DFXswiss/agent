@@ -58,6 +58,8 @@ const MOBILE_DEVICE_SPECS = [
   '**/devices/capacity.spec.ts',
   // the figure and the course of net free on the start page (ADR-1189) on a phone too
   '**/devices/start-net-free.spec.ts',
+  // the task at a glance (TASK-GLANCE): the head of the task page, its pull requests and the waiting question on a phone
+  '**/devices/task-glance.spec.ts',
 ];
 /**
  * The time to interactive of 06-web.md section 12.2 (`performance.spec.ts`): measured on a quiet machine, so its

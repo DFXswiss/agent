@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/program.login.response.json",
+  "title": "device response body program.login",
+  "description": "Plaintext body of the device's responses to program.login (the owner decision of 2026-12-14): authorize with the address the person opens and, where the program shows one, the code to confirm there (the device-code login of the second agent program); done once the device stored the owner's openai_subscription record under CK. Never contains a token.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "authorize"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://[!-~]{1,2040}$"
+        },
+        "user_code": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{4,32}$"
+        }
+      },
+      "required": [
+        "step",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

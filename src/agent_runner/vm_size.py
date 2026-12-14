@@ -12,8 +12,9 @@ Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid
 `SENTENCE` and ends with one short reason (`CORES_MISSING`, `not_offered`, `memory_not_following`, `name_gone`,
 `disk_not_following`).
 
-**Device classes** (ADR-1085 D15, D16, `classes` of the catalogue): `M6`, sold to every organization and never handed
-out more than once (1, 2, 4, 8 and 12 cores; 12 cores get all the device's VM memory, `DEVICE_BUDGET`), and `M5`, the
+**Device classes** (ADR-1085 D15, D16, `classes` of the catalogue): `M6`, sold to every organization (1, 2, 4, 8 and
+12 cores; 12 cores get all the device's VM memory, `DEVICE_BUDGET`; that its cores are never handed out more than once
+is decided but not built - the admission counts RAM and disk, not cores, ADR-1085 "What stays open"), and `M5`, the
 operator's own workspace devices, never charged and handed out several times over as before the packages (1, 2, 4, 8
 and 16 cores). The class is a property of the device that the hub keeps and delivers (`vm_class` of the device state);
 the runner never chooses it. Without a class - an older hub, or before the first device state - every value is the one

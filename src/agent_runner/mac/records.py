@@ -265,6 +265,19 @@ async def for_booking(db: Any, booking_id: str) -> Mac | None:
     return Mac(**rows[0]) if rows else None
 
 
+async def last_for_booking(db: Any, booking_id: str) -> Mac | None:
+    """The newest Mac of a workgroup's booking, also a released one (a replacement box takes over its minimum period,
+    ADR-1106 section 2).
+    A Mac whose box could not be prepared (`prepare_failed`) started nothing at the hub and is skipped."""
+    rows = await _rows(
+        db,
+        f"SELECT {MAC_COLUMNS} FROM runner.mac WHERE scope = 'workgroup' AND booking_id = %s"
+        " AND release_reason IS DISTINCT FROM 'prepare_failed' ORDER BY created_at DESC, id DESC LIMIT 1",
+        (booking_id,),
+    )
+    return Mac(**rows[0]) if rows else None
+
+
 async def held_by(db: Any, session_id: str) -> Mac | None:
     """The live booked Mac the session holds (ADR-1106)."""
     rows = await _rows(

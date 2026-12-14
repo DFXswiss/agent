@@ -31,8 +31,14 @@ KINDS = frozenset(
         "kas",
         "cloudflare_pages",
         "telegram_bot",
+        "openai_api_key",
+        "openai_subscription",
     }
 )
+"""The record kinds sealed under the owner's `CK`. The API key and the subscription login of the second agent program's
+provider family (`openai_api_key`, `openai_subscription`) are records of this list like the first program's
+(`anthropic_api_key`, `claude_subscription`): the owner decision of 2026-12-14 recorded in ADR-1027 and ADR-538 - the
+second program's credentials are handled exactly like the first program's, so the same devices read them."""
 MAX_CT_BYTES = 1024 * 1024
 """No own limit in the specification; bounded by the signed request body limit of 03-api.md section 1."""
 

@@ -98,6 +98,7 @@ FEATURES = (
     "central.repo_overview",
     "profile.tools",
     "mac.booking",
+    "vm.cpus",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -140,7 +141,9 @@ assigns them only to a valid central executor (rule E-62), so on every other dev
 2), so the hub adds them to the profiles of the device state and of `child_profile` only for such a device;
 `mac.booking` - it carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106), so the hub answers the
-order only to such a device, whose parser takes the field."""
+order only to such a device, whose parser takes the field; `vm.cpus` - it reads `child_vm_cpus` of the registration
+answer of `subagent.request`, the size of a new VM of a child the device state does not list yet (ADR-1085), so the
+hub answers the field only to such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

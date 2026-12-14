@@ -45,6 +45,7 @@ ALL = frozenset(
         "mac_booking",
         "referral",
         "start_net_free",
+        "task_glance",
         "vm_classes",
     }
 )
@@ -108,6 +109,7 @@ def test_the_features_the_hub_knows() -> None:
         "mac_booking",
         "referral",
         "start_net_free",
+        "task_glance",
         "vm_classes",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -167,7 +169,7 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: cost_monitoring, device_retirement, direct_messages, mac_booking, milestones,"
-            " multi_agent, referral, repo_overview, start_net_free, task_handling, vm_classes,"
+            " multi_agent, referral, repo_overview, start_net_free, task_glance, task_handling, vm_classes,"
             " work_management, workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
@@ -284,6 +286,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "mac_booking",
                 "referral",
                 "start_net_free",
+                "task_glance",
                 "vm_classes",
             }
         ),
