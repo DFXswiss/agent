@@ -124,8 +124,9 @@ def test_desired_sessions_are_parsed() -> None:
     tested = replace(desired(5), vm_dedicated=True)
     assert desired_module.parse(wire(tested)) == tested
     assert parsed.vm_dedicated is False
-    assert desired_module.vm_choice(tested) == {"dedicated": tested.task_id}
-    assert desired_module.vm_choice(parsed) == {}
+    assert desired_module.vm_choice(tested) == {"cpus": 4, "dedicated": tested.task_id}
+    assert desired_module.vm_choice(parsed) == {"cpus": 4}
+    assert desired_module.vm_choice(replace(parsed, vm_cpus=None)) == {}  # a session the hub does not list
     # ADR-641 section 2: the task's model is a required model (absent, as from an older hub: a preference)
     required = replace(desired(6), model_id_pref="claude-sonnet-5-5", model_required=True)
     assert wire(required)["model_required"] is True
@@ -153,6 +154,13 @@ def test_desired_sessions_are_parsed() -> None:
         {"model_required": 1},
         {"model_required": "true"},
         {"model_required": None},
+        # the size of a new workgroup VM: 1-12 cores (`agent_runner.vm_size`), never a size name, never absent
+        {"vm_cpus": 0},
+        {"vm_cpus": 13},
+        {"vm_cpus": None},
+        {"vm_cpus": "large"},
+        {"vm_cpus": True},
+        {"vm_cpus": 4.0},
     ],
 )
 def test_malformed_desired_sessions_are_refused(change: dict[str, Any]) -> None:
@@ -160,6 +168,31 @@ def test_malformed_desired_sessions_are_refused(change: dict[str, Any]) -> None:
         desired_module.parse({**wire(desired()), **change})
     with pytest.raises(ResponseInvalid):
         desired_module.desired_sessions({"sessions": {}})
+
+
+def test_a_desired_session_without_vm_cpus_is_refused() -> None:
+    entry = {key: value for key, value in wire(desired()).items() if key != "vm_cpus"}
+    with pytest.raises(ResponseInvalid):
+        desired_module.parse(entry)
+
+
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12, 16])
+def test_every_size_of_every_class_is_a_placement(cpus: int) -> None:
+    assert desired_module.parse({**wire(desired()), "vm_cpus": cpus}).vm_cpus == cpus
+
+
+def test_workgroup_cpus_reads_the_hub_entries_of_the_workgroup() -> None:
+    entry = wire(desired())
+    other = {**wire(desired(2)), "wg_id": "01930000-0000-7000-8000-0000000000aa", "vm_cpus": 8}
+    assert desired_module.workgroup_cpus({"sessions": [other, entry]}, entry["wg_id"]) == 4
+    assert desired_module.workgroup_cpus({"sessions": [other]}, other["wg_id"]) == 8
+    # a malformed entry or one of another workgroup is passed over; none: a session the hub does not list yet
+    broken = {**entry, "vm_cpus": 13}
+    assert desired_module.workgroup_cpus({"sessions": [broken, "x", {**entry, "vm_cpus": 6}]}, entry["wg_id"]) == 6
+    assert desired_module.workgroup_cpus({"sessions": [broken]}, entry["wg_id"]) is None
+    assert desired_module.workgroup_cpus({"sessions": [other]}, entry["wg_id"]) is None
+    assert desired_module.workgroup_cpus({}, entry["wg_id"]) is None
+    assert desired_module.workgroup_cpus(None, entry["wg_id"]) is None
 
 
 # -- env defaults ---------------------------------------------------------------------------------------------------

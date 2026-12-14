@@ -41,6 +41,7 @@ from agent_platform.eventio import open_all, pull
 from agent_platform.hub import key_id, refused
 from agent_platform.orgs import find_org
 from agent_platform.sessions import session_row, task_row
+from agent_platform.weblinks import task_url
 from agent_runner.crypto import browserframe
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
@@ -196,14 +197,27 @@ def browsers(account: Account, session: str | None, task: str | None) -> dict[st
         {"session_id": event["session"], **{name: body[name] for name in LIST_FIELDS}}
         for event, body in reversed(latest.values())
     ]
-    return {"task_id": found.task, "session_id": session, "browsers": rows, **found.counts()}
+    return {
+        "task_id": found.task,
+        "url": task_url(account, found.org, found.task),
+        "session_id": session,
+        "browsers": rows,
+        **found.counts(),
+    }
 
 
 def record(account: Account, session: str, browser: str | None) -> dict[str, Any]:
     """The action record of the session's browser sessions (or of `browser`), in record order: text only."""
     found = _read(account, ACTION_KIND, session, None, browser)
     actions = [{name: body[name] for name in SHOW_FIELDS} for _event, body in found.items]
-    return {"task_id": found.task, "session_id": session, "browser_id": browser, "actions": actions, **found.counts()}
+    return {
+        "task_id": found.task,
+        "url": task_url(account, found.org, found.task),
+        "session_id": session,
+        "browser_id": browser,
+        "actions": actions,
+        **found.counts(),
+    }
 
 
 # --- writing the live pictures ---
@@ -407,6 +421,7 @@ def follow(
         client.close()
     return {
         "task_id": found.task,
+        "url": task_url(account, found.org, found.task),
         "session_id": session,
         "browser_id": watched,
         "output": output,

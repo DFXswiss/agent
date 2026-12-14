@@ -163,7 +163,8 @@ def test_task_model_changes_and_clears_it(tool: Tool, hub: HubFake, account: Use
     task = new_task(tool, default_wg(hub, account))
     code, chosen = tool.run("task", "model", "--task", task, "--model", SONNET)
     assert code == 0, chosen
-    assert chosen == {"ok": True, "task_id": task, "model_id": SONNET}
+    url = f"{hub.origin}/o/{private_org(hub, account)}/t/{task}"  # the task's page (`agent_platform.weblinks`)
+    assert chosen == {"ok": True, "task_id": task, "url": url, "model_id": SONNET}
     assert _bodies(hub, "PUT", f"/v1/tasks/{task}/model")[-1] == {"model_id": SONNET}
     assert tool.run("task", "show", "--task", task)[1]["task"]["model_id"] == SONNET
     # default clears it: null, the person's default

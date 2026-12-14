@@ -123,7 +123,15 @@ def test_withdraw_a_waiting_prompt(tool: Tool, hub: HubFake, account: User) -> N
     hub.hooks[path] = withdraw
     code, withdrawn = tool.run("task", "prompt", "--task", task, "--cancel", event)
     assert code == 0, withdrawn
-    assert withdrawn == {"ok": True, "task_id": task, "event_id": event, "state": "withdrawing"}
+    org = tool.run("task", "show", "--task", task)[1]["task"]["org_id"]
+    url = f"{hub.origin}/o/{org}/t/{task}"  # the task's page (`agent_platform.weblinks`)
+    assert withdrawn == {"ok": True, "task_id": task, "url": url, "event_id": event, "state": "withdrawing"}
+    assert bodies == [{}]
+    # the task is read before the withdrawal is sent: a refused read sends nothing
+    hub.hooks[("GET", f"/v1/tasks/{task}")] = lambda body, request: (403, {"error": "forbidden"})
+    refused = tool.run("task", "prompt", "--task", task, "--cancel", event)[1]
+    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
+    del hub.hooks[("GET", f"/v1/tasks/{task}")]
     assert bodies == [{}]
     hub.hooks[path] = lambda body, request: (200, {"state": "withdrawn"})
     assert tool.run("task", "prompt", "--task", task, "--cancel", event)[1]["state"] == "withdrawn"

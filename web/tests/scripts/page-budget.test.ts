@@ -26,6 +26,7 @@ describe('the page budget', () => {
       .filter((name) => name.endsWith('.spec.ts'))
       .map((name) => readFileSync(join(volume, name), 'utf8'))
       .filter((text) => text.includes('openView('));
+    expect(specs.length).toBeGreaterThan(0);
     for (const id of HELD.keys()) {
       expect(id.startsWith('route:'), id).toBe(true);
       expect(
@@ -37,19 +38,25 @@ describe('the page budget', () => {
   });
 
   it('names a slow visit, a visit whose content did not show and a request slow at the hub', () => {
+    const read = [{ name: '/v1/a', hubMs: 50 }];
+    expect(violations(100, read, 100, 50)).toEqual([]);
+    expect(violations(101, read, 100, 50)).toEqual(['in-app visit 101 ms > 100 ms']);
+    expect(violations(null, [], 100, 50)).toEqual(['the content did not show']);
+    expect(violations(20, [{ name: '/v1/a', hubMs: 51 }], 100, 50)).toEqual(['/v1/a 51 ms at the hub > 50 ms']);
+  });
+
+  it('names a visit that read nothing and a request that names no hub time: the check would be blind to them', () => {
+    expect(violations(20, [], 100, 50)).toEqual(['the visit read nothing from the hub']);
     expect(
       violations(
-        100,
+        20,
         [
-          { name: '/v1/a', hubMs: 50 },
+          { name: '/v1/a', hubMs: 10 },
           { name: '/v1/b', hubMs: null },
         ],
         100,
         50,
       ),
-    ).toEqual([]);
-    expect(violations(101, [], 100, 50)).toEqual(['in-app visit 101 ms > 100 ms']);
-    expect(violations(null, [], 100, 50)).toEqual(['the content did not show']);
-    expect(violations(20, [{ name: '/v1/a', hubMs: 51 }], 100, 50)).toEqual(['/v1/a 51 ms at the hub > 50 ms']);
+    ).toEqual(['/v1/b names no hub time']);
   });
 });

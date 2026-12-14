@@ -115,7 +115,8 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert PLAN.main(["platform"], push, root) == 0
     out, err = capsys.readouterr()
     assert "shards=1\n" in out
-    assert err.startswith("tests/platform/test_top.py holds 491 measured worker-seconds")
+    top = PLAN.affected_tests.SHARD_SECONDS + 1
+    assert err.startswith(f"tests/platform/test_top.py holds {top:g} measured worker-seconds")
     (root / "tests/platform/shard_seconds.json").unlink()
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")

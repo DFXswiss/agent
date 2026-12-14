@@ -58,7 +58,7 @@ from agent_hub.clock import epoch_seconds
 from agent_hub.errors import INTERNAL_ERROR, HubError, error_bytes
 from agent_hub.features import OFF, Switches
 from agent_hub.http import timing
-from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, SIGNED_KEY, HubContext
+from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, ROUTE_AUTH_KEY, SIGNED_KEY, HubContext
 from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
 from agent_hub.http.readlog import query_key, read_row
@@ -346,6 +346,8 @@ class HubPipeline:
         match = match_route(self.hub.router.routes, scope)
         spec = match.spec or UNROUTED
         timing.route_found(route_path(match.route), route_kind(spec))
+        if match.route is not None:
+            scope[ROUTE_AUTH_KEY] = spec.auth
         write = match.route is not None and scope.get("method") in WRITE_METHODS
         try:
             signed = signed_headers(scope)

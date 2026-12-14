@@ -29,6 +29,7 @@ import { INFO_KIND } from '../../../core/support/release';
 import type { SupportRelease } from '../../../core/store/slices/support';
 import { selectListRows, loadTasks } from '../../../core/tasks/list';
 import { selectTitle, TITLE_KIND } from '../../../core/tasks/directory';
+import { TaskKey } from '../../work/TaskName';
 import { loadTask, sendable } from '../../../core/tasks/send';
 import { type TaskRow, taskList } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
@@ -228,6 +229,9 @@ function TaskItem({ item: row }: RowProps<TaskRow>) {
       to={`/support/${enc(row.org_id)}/${enc(row.wg_id)}/${enc(row.task_id)}`}
       data-testid="support.task.open"
     >
+      {/* work management on: the handle before the title - a support person cannot open the organization's sealed
+          events and sees no key (ADR-906 section 12, invariant 16; WM-06) */}
+      <TaskKey row={row} className="mr-0.5 whitespace-nowrap font-semibold" testId="support.task.key" />
       {title.status === 'verified' ? title.text : t('names.task.unknown')}
     </Link>
   );

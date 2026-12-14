@@ -40,9 +40,9 @@ B = "b" * 40
 PRODUCT = json.dumps(
     {
         "checks": [
-            {"name": "format", "kind": "light", "command": "npm run format:check"},
-            {"name": "checks", "kind": "light", "command": "npm run lint"},
-            {"name": "test", "kind": "heavy", "command": "npm test"},
+            {"name": "format", "kind": "light", "command": "npm run format:check", "cpus": 4},
+            {"name": "checks", "kind": "light", "command": "npm run lint", "cpus": 4},
+            {"name": "test", "kind": "heavy", "command": "npm test", "cpus": 4},
         ]
     }
 ).encode()

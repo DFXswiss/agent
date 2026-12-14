@@ -110,6 +110,8 @@ TABLES = {
         "last_session_at",
         # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
         "dedicated_task_id",
+        # 20261214120001_vm_disk (ADR-1085 D3): the disk of the VM, for the device's disk sum
+        "disk_gib",
     ],
     "session": [
         "id",
@@ -478,6 +480,7 @@ TABLES = {
         "ended_at",
         "result",
         "resources",  # 0056 (ADR-390): the size the run got and why
+        "cpus",  # 20261214120000_vm_size_cores: the cores of the run's VM
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [
