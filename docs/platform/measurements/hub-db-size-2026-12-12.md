@@ -7,6 +7,13 @@ This document is the report the task asked for: per table the bytes, what they a
 Context: [ADR-111](../adr/111-bounded-hub-storage.md) (bounded hub storage, with its addenda), rules [E-46](../KONZEPT.md#e-46), [E-66](../KONZEPT.md#e-66) and [E-67](../KONZEPT.md#e-67), and the [runbook hub storage](../runbooks/hub-storage.md).
 Code references are to `develop` at `bb80f379e` (2026-12-14) unless a commit is named.
 
+**Note of 2026-12-14, after this report.**
+Pull request #1133 dropped the six archives `context_chunk_removed`, `attachment_chunk_removed`, `outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed` and `request_nonce_removed` (migration `20261214104832_drop_unneeded_archives`).
+It did so on the owner's decision of 2026-12-14, verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
+The record is the [ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted), which amends [E-66](../KONZEPT.md#e-66).
+#1129 is closed.
+Where sections 2, 3, 4, 4a and 6 describe these archives as existing or decisions a, b, c and k as open, they give the state before #1133; the measurements stay as they were taken.
+
 ## 1. Measured
 
 Read-only on the production database `agent_hub`, 2026-12-12 about 10:30 CET.
@@ -240,6 +247,12 @@ The two are reconciled as follows:
 
 Decisions a to j as they were put to the owner on 2026-12-14, and decision k; the recommendation for each is yes.
 
+**Note of 2026-12-14:** decisions a, b, c and k are no longer open.
+The owner decided on 2026-12-14, verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
+On that decision #1133 dropped the six archives whole, without the exceptions of a and b (no archived chunks of any checkpoint, no archived `dfx_key_state` receipts), and amended E-66 ([ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)).
+#1129 is closed.
+The list below is the state before #1133.
+
 - **a. Superseded checkpoints.**
   Stop archiving the chunks of checkpoints that a newer complete checkpoint of the same session supersedes, keeping their metadata (#1129), and delete the existing ones after the dry run.
 - **b. Archives of nonces and receipts.**
@@ -286,6 +299,11 @@ No session of the platform can read the production database; the figures below c
 ## 6. Expected size and growth
 
 Every figure in this section is an estimate until `--measure` confirms it.
+
+**Note of 2026-12-14:** this section is the estimate before #1133.
+On the owner's decision of 2026-12-14 (verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“) #1133 dropped the six archives whole, and #1129 is closed.
+So the archives of a, b and c leave no rest and need no reclaim (`DROP TABLE` gives their files back), and they add nothing to the growth any more; only the small `context_object_removed` and `attachment_object_removed` stay.
+The figures measured on 2026-12-14 and the expected size after the drop are in the [ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted).
 
 Measured are only the table sizes of section 1 and the audit counts of section 1.1; every share, slack and rate below is an estimate.
 

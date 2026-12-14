@@ -263,4 +263,5 @@ Hub migration `20261214104832_drop_unneeded_archives` drops `context_chunk_remov
 - From then on the retention of these tables deletes without a copy, each with its number unchanged (section 1): they do not grow again.
 
 Export and restore: an export no longer carries these archives.
-An export file written before this migration restores into a hub after it: `agent-hub restore` skips the rows of the dropped archives and prints `skipped <table> <rows>` per table before `restored <rows>` ([export-restore.md](export-restore.md) §3).
+An export file written right before this migration restores into a hub after it: `agent-hub restore` skips the rows of the dropped archives and prints `skipped <table> <rows>` per table before `restored <rows>` ([export-restore.md](export-restore.md) §3).
+This holds only when the file's schema differs from the target's by exactly this migration; any other difference is `failed schema` (`agent_hub.backup.restore._check_schema`).

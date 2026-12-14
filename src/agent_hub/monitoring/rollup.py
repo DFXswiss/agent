@@ -49,7 +49,7 @@ RAW_RETENTION = timedelta(hours=7)
 """An hour above the longest raw range of the web (6 h, step 60): its window ends up to a step after the browser's
 clock, and the request reaches the hub later - the start must stay within the raw retention by the hub's clock."""
 PRUNE_BATCH = 50_000
-"""Raw rows moved to the archive per pass at most (the job runs every 5 minutes, so a backlog goes in steps)."""
+"""Raw rows deleted per pass at most (the job runs every 5 minutes, so a backlog goes in steps)."""
 ROLLUP_RETENTION = timedelta(days=90)
 LATE_COMMIT_SECONDS = 300
 
