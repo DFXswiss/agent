@@ -53,5 +53,8 @@
   "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB Speicher",
   "state.size.cores": "{cpus} × Paket",
   "package": "Paket: 1 CPU-Kern, 2 GiB RAM und 15 GiB Speicher",
+  "size.option": "{cpus} × Paket (Kerne: {cpus})",
+  "size.session": "Größe der Session-VM",
+  "size.session.note": "Alle Sessions der Arbeitsgruppe laufen in dieser VM. Eine VM mit 12 Kernen bekommt den ganzen VM-Speicher ihres Geräts. Eine laufende VM behält ihre Größe, bis sie ersetzt wird.",
   "resources.requested": "Angefordert – {size}"
 }

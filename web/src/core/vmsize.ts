@@ -1,5 +1,5 @@
 // The size of a VM: packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (owner rules of 2026-12-14; twin of
-// `src/agent_platform/vmsize.py`). A VM is N packages, N = 1 to 12: N CPU cores, 2*N GiB RAM (`memory_mib` 2048*N) and
+// `src/agent_platform/vmsize.py`). A VM is N packages, N one of `VM_CPUS`: N CPU cores, 2*N GiB RAM (`memory_mib` 2048*N) and
 // N*`DISK_GIB_PER_CPU` GiB disk; RAM and disk come free with the cores, the price is per package and hour. The only
 // size input is the number of cores (a workgroup's `session_vm_cpus`); a RAM or disk given as well must be exactly
 // what the cores give. There is no rounding, no fallback and no default for a request: anything else is
@@ -8,24 +8,24 @@
 // records written before keep them as history and every reader still shows them (`OLD_SIZES`).
 
 // The values below are those of the package catalogue `contracts/vm/packages.json` (the single source), kept equal to
-// it by `tests/core/vmsize.test.ts` (the vector pattern of `contracts/tasks/agent-name.json`); the sizes and the
-// sentence are derived from them, never typed by hand.
+// it by `tests/core/vmsize.test.ts` (the vector pattern of `contracts/tasks/agent-name.json`); the figures per core are
+// those of the class sold (M6).
 export const VM_SIZE_INVALID = 'vm_size_invalid';
 export const MIN_CPUS = 1;
 export const MAX_CPUS = 12;
-/** The sizes on offer, in cores. */
-export const VM_CPUS = Array.from({ length: MAX_CPUS - MIN_CPUS + 1 }, (_, index) => index + MIN_CPUS);
+/** The sizes on offer, in cores (`sizes` of the catalogue, owner decision of 2026-12-14): only these are taken, and
+ *  every input of the web offers exactly these. */
+export const VM_CPUS: readonly number[] = [1, 2, 4, 8, 12];
 export const MIB_PER_CPU = 2048;
 export const GIB_PER_CPU = MIB_PER_CPU / 1024;
 /** The disk of one package in GiB (owner decision of 2026-12-14). */
 export const DISK_GIB_PER_CPU = 15;
 /** The cores a workgroup that existed before the packages got, and the value the creation form shows first. */
 export const SESSION_VM_CPUS_DEFAULT = 4;
-const PAIRS = VM_CPUS.map((cpus) => `${cpus}/${GIB_PER_CPU * cpus}`);
-/** The fixed sentence of `vm_size_invalid` (`message` of the catalogue). */
+/** The fixed sentence of `vm_size_invalid`: `message` of the catalogue, word for word. */
 export const VM_SIZE_SENTENCE =
-  `A VM size is the number of CPU cores, ${MIN_CPUS} to ${MAX_CPUS}; RAM is twice the cores in GiB: ` +
-  `${PAIRS.slice(0, -1).join(', ')} or ${PAIRS[PAIRS.length - 1]} (cores/GiB).`;
+  'A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and ' +
+  '12 cores get all the VM memory of the device.';
 /** The size names of records written before the packages, with their cores (history only). */
 export const OLD_SIZES = { standard: 4, large: 8, xlarge: 12 } as const;
 export type OldSize = keyof typeof OLD_SIZES;
@@ -35,7 +35,7 @@ const MAX_VALUE_CHARS = 40;
 export const memoryMib = (cpus: number): number => MIB_PER_CPU * cpus;
 export const diskGib = (cpus: number): number => DISK_GIB_PER_CPU * cpus;
 export const isVmCpus = (value: unknown): value is number =>
-  Number.isSafeInteger(value) && (value as number) >= MIN_CPUS && (value as number) <= MAX_CPUS;
+  Number.isSafeInteger(value) && VM_CPUS.includes(value as number);
 
 /** A refused value as the reason names it: a string as it is, anything else as JSON; at most 40 characters. */
 function shown(value: unknown): string {
@@ -62,14 +62,14 @@ const refused = (reason: string): VmSize => ({
 
 /** The size of an input of cores (a number or the text of a form field) and, when given, of RAM and disk in GiB: the
  *  12 sizes pass, anything else is `vm_size_invalid` (`cores missing`, `size names are gone: <name>`,
- *  `cores out of range: <v>`, `RAM <v> is not twice the cores`, `disk <v> is not 15 GiB per core`). */
+ *  `cores not offered: <v>`, `RAM <v> is not twice the cores`, `disk <v> is not 15 GiB per core`). */
 export function checkVmSize(cores: unknown, memoryGib?: unknown, disk?: unknown): VmSize {
   if (cores === undefined || cores === null || (typeof cores === 'string' && cores.trim() === ''))
     return refused('cores missing');
   if (typeof cores === 'string' && [...OLD_SIZE_NAMES, 'session'].includes(cores.trim().toLowerCase()))
     return refused(`size names are gone: ${shown(cores.trim())}`);
   const cpus = typeof cores === 'string' && /^\s*-?[0-9]+\s*$/.test(cores) ? Number(cores.trim()) : cores;
-  if (!isVmCpus(cpus)) return refused(`cores out of range: ${shown(cores)}`);
+  if (!isVmCpus(cpus)) return refused(`cores not offered: ${shown(cores)}`);
   if (memoryGib !== undefined && memoryGib !== null && gibOf(memoryGib) !== GIB_PER_CPU * cpus)
     return refused(`RAM ${shown(memoryGib)} is not twice the cores`);
   if (disk !== undefined && disk !== null && gibOf(disk) !== diskGib(cpus))

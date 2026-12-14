@@ -20,23 +20,33 @@ import {
 } from '../../src/core/vmsize';
 import { WEB_DIR } from '../helpers';
 
-interface Catalogue {
-  readonly cores_min: number;
-  readonly cores_max: number;
+interface PackageClass {
   readonly memory_mib_per_core: number;
   readonly disk_gib_per_core: number;
+  readonly sold: boolean;
+}
+
+interface Catalogue {
+  readonly sizes: readonly number[];
+  readonly classes: Readonly<Record<string, PackageClass>>;
   readonly error_code: string;
   readonly message: string;
 }
 
 const catalogue = JSON.parse(readFileSync(join(WEB_DIR, '../contracts/vm/packages.json'), 'utf8')) as Catalogue;
-const LOW = catalogue.cores_min;
-const HIGH = catalogue.cores_max;
-const MIB = catalogue.memory_mib_per_core;
+// the figures the web shows and checks are those of the class sold to every organization (`sold` true)
+const sold = Object.values(catalogue.classes).filter((found) => found.sold);
+if (sold.length !== 1) throw new Error('the catalogue names not exactly one class sold');
+const LOW = Math.min(...catalogue.sizes);
+const HIGH = Math.max(...catalogue.sizes);
+const MIB = sold[0]!.memory_mib_per_core;
 const GIB = MIB / 1024;
-const DISK = catalogue.disk_gib_per_core;
+const DISK = sold[0]!.disk_gib_per_core;
 const SENTENCE = catalogue.message;
-const SIZES = Array.from({ length: HIGH - LOW + 1 }, (_, index) => LOW + index);
+const SIZES = [...catalogue.sizes];
+const NOT_OFFERED = Array.from({ length: HIGH - LOW + 1 }, (_, index) => LOW + index).filter(
+  (cpus) => !SIZES.includes(cpus),
+);
 
 describe('VM packages', () => {
   it('is the catalogue', () => {
@@ -44,6 +54,17 @@ describe('VM packages', () => {
     expect(VM_SIZE_INVALID).toBe(catalogue.error_code);
     expect(VM_SIZE_SENTENCE).toBe(SENTENCE);
     expect(VM_CPUS).toEqual(SIZES);
+  });
+
+  it("takes 12 cores and refuses 3 (the owner's list of sizes)", () => {
+    expect(SIZES).toContain(12);
+    expect(NOT_OFFERED).toContain(3);
+    expect(checkVmSize(12).ok).toBe(true);
+    expect(checkVmSize(3)).toMatchObject({ ok: false, reason: 'cores not offered: 3' });
+  });
+
+  it.each(NOT_OFFERED)('refuses %i cores, no size on offer', (cpus) => {
+    expect(checkVmSize(cpus)).toMatchObject({ ok: false, reason: `cores not offered: ${cpus}` });
   });
 
   it.each(SIZES)('accepts %i cores with the RAM and disk of the catalogue', (cpus) => {
@@ -72,12 +93,12 @@ describe('VM packages', () => {
     [undefined, 'cores missing'],
     [null, 'cores missing'],
     ['', 'cores missing'],
-    [LOW - 1, `cores out of range: ${LOW - 1}`],
-    [HIGH + 1, `cores out of range: ${HIGH + 1}`],
-    [String(HIGH + 1), `cores out of range: ${HIGH + 1}`],
-    [-1, 'cores out of range: -1'],
-    [LOW + 0.5, `cores out of range: ${LOW + 0.5}`],
-    [true, 'cores out of range: true'],
+    [LOW - 1, `cores not offered: ${LOW - 1}`],
+    [HIGH + 1, `cores not offered: ${HIGH + 1}`],
+    [String(HIGH + 1), `cores not offered: ${HIGH + 1}`],
+    [-1, 'cores not offered: -1'],
+    [LOW + 0.5, `cores not offered: ${LOW + 0.5}`],
+    [true, 'cores not offered: true'],
     ['standard', 'size names are gone: standard'],
     ['large', 'size names are gone: large'],
     ['xlarge', 'size names are gone: xlarge'],

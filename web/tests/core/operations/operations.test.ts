@@ -507,7 +507,7 @@ describe('subjectOf and factsOf', () => {
     // VM packages (owner rule of 2026-12-14): a request names its cores; no default size
     expect(subjectOf('workvm.request', {})).toBeNull();
     expect(subjectOf('workvm.request', { cpus: 6 })).toBe('6 CPU');
-    expect(subjectOf('workvm.request', { cpus: 13 })).toBeNull();
+    expect(subjectOf('workvm.request', { cpus: 0 })).toBeNull();
     expect(subjectOf('workvm.request', { cpus: 2, command: 'bash ci.sh' })).toBe('2 CPU: bash ci.sh');
     // an older request's size name is history
     expect(subjectOf('workvm.request', { size: 'large' })).toBe('large');

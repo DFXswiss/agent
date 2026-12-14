@@ -28,7 +28,6 @@ import type { EventEntry } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
 import type { StoreState } from '../store/store';
 import { operationParts, type ParamsBody, type Part, type ResultBody } from './parts';
-import { isVmCpus } from '../vmsize';
 import '../i18n/lazy/operations';
 
 export type { ParamsBody, Part, ResultBody } from './parts';
@@ -172,7 +171,8 @@ export function subjectOf(type: string, params: Readonly<Record<string, unknown>
   // ADR-390 and the VM packages (owner rule of 2026-12-14): a request names its cores (`cpus`) or a command whose
   // script declares them; the `size` of an older request is history
   if (type === 'workvm.request') {
-    const cores = isVmCpus(params.cpus) ? `${params.cpus} CPU` : null;
+    // what the request named, shown as it is (the hub decided whether it was a size on offer)
+    const cores = Number.isSafeInteger(params.cpus) && (params.cpus as number) > 0 ? `${params.cpus} CPU` : null;
     const command = commandOf(params);
     return command !== null && cores !== null ? `${cores}: ${command}` : (command ?? cores ?? text(params.size));
   }
