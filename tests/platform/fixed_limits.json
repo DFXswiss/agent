@@ -281,6 +281,7 @@
   },
   "src/agent_hub/billing/prices.py": {
    "MAX_FACTOR": "integer",
+   "MAX_MAC_PACKAGES": "integer",
    "MAX_MODELS": "answer",
    "MAX_NOTE": "size",
    "MAX_PRICE": "integer"
@@ -2558,9 +2559,9 @@
    "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
    "/$defs/pr_involvement_task/properties/sessions/maxItems": "answer",
    "/$defs/pr_link_auto_merge/properties/refusals/maximum": "retry",
+   "/$defs/price_list_body/properties/runtime/properties/mac_packages/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/default/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/large/anyOf/0/maximum": "integer",
-   "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/mac/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/session/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/standard/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/xlarge/anyOf/0/maximum": "integer",

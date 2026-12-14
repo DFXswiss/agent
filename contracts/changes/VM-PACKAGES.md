@@ -18,4 +18,4 @@ Not additive for the inputs that named a size; additive everywhere else, and eve
 - `api/device-state.response.json`: every session names `vm_cpus`, the size of its workgroup's session VM; `billing.api` 3: the hub takes a `runtime` item without a size.
 - `api/orgs-create.request.json` (required) and `api/org-log-append.request.json` (with a `wg_create`): `session_vm_cpus`.
 - `api/workgroup-get.response.json`, `api/workgroup-placement-get.response.json`, `api/workgroup-placement-put.response.json`: `session_vm_cpus`; `api/workgroup-placement-put.request.json`: optional `session_vm_cpus` (an admin of the organization).
-- `api/objects.json`: `price_list_body.runtime` takes the package form `{per_package_hour, per_hour: {mac}}` next to the size form; `customer_prices` gains `per_package_hour`, `mac_usd_per_hour` and `mac_packages` (a list of the package form, whose `hourly` is empty).
+- `api/objects.json`: `price_list_body.runtime` takes the package form `{per_package_hour, mac_packages}` next to the size form; `customer_prices` gains `per_package_hour`, `mac_usd_per_hour` and `mac_packages` (a list of the package form, whose `hourly` is empty).

@@ -59,10 +59,8 @@
         }
       },
       "runtime": {
-        "per_hour": {
-          "mac": 1.44
-        },
-        "per_package_hour": 0.072
+        "per_package_hour": 0.072,
+        "mac_packages": 12
       },
       "currency": "USD",
       "valid_from": "2026-11-21T00:00:00Z"
@@ -102,7 +100,7 @@
       ],
       "hourly": [],
       "per_package_hour": 0.072,
-      "mac_usd_per_hour": 1.44,
+      "mac_usd_per_hour": 0.864,
       "mac_packages": 0
     }
   },

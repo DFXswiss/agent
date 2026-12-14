@@ -53,8 +53,11 @@ def test_older_items_and_the_mac_under_the_package_form() -> None:
     assert prices.held_packages(_held(None, size="xlarge")) == 16
     assert prices.held_packages(_held(None, size="unknown")) == 16
     assert prices.held_packages(_held(None, kind="session", size="session")) == vm_size.DEFAULT_SESSION_CPUS
-    # the dedicated Mac is no package product: its hourly price
-    assert prices.runtime_charge(parsed, _held(None, kind="mac", size="mac"), HOUR_MS) == 1_440_000
+    # a whole Mac mini costs what a VM of 12 packages costs (`mac_packages`), whatever the item names
+    assert prices.runtime_charge(parsed, _held(None, kind="mac", size="mac"), HOUR_MS) == 12 * PER
+    assert prices.runtime_charge(parsed, _held(12, kind="mac"), HOUR_MS) == prices.runtime_charge(
+        parsed, _held(12), HOUR_MS
+    )
     assert prices.hourly_price(parsed, _held(None, size="large")) == 8 * PRICE
 
 
@@ -81,19 +84,25 @@ def _runtime(**runtime: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("document", "message"),
     [
-        # both forms: a package price next to a size other than the Mac
-        (_runtime(per_package_hour=0.072, per_hour={"mac": 1.44, "standard": 0.36}), "both the package form"),
-        (_runtime(per_package_hour=0.072, per_hour={"mac": 1.44, "default": 1.44}), "both the package form"),
+        # both forms: a key of the package form next to the hourly prices of the size form
+        (_runtime(per_package_hour=0.072, mac_packages=12, per_hour={"default": 1.44}), "both the package form"),
+        (_runtime(per_package_hour=0.072, per_hour={"default": 1.44}), "both the package form"),
+        (_runtime(mac_packages=12, per_hour={"mac": 1.44, "default": 1.44}), "both the package form"),
         # neither form
         (_runtime(), "neither the package form nor the size form"),
-        (_runtime(per_hour={}), "neither the package form nor the size form"),
-        (_runtime(per_hour={"mac": 1.44}), "neither the package form nor the size form"),
-        # the package form without the Mac, with a broken package price, an unknown key
-        (_runtime(per_package_hour=0.09), "runtime.per_hour.mac is missing"),
-        (_runtime(per_package_hour=0.09, per_hour={}), "runtime.per_hour.mac is missing"),
-        (_runtime(per_package_hour=-1, per_hour={"mac": 1}), "runtime.per_package_hour must be a number from 0"),
-        (_runtime(per_package_hour="x", per_hour={"mac": 1}), "runtime.per_package_hour must be a number"),
-        (_runtime(per_package_hour=0.09, per_hour={"mac": 1}, per_size=1), "runtime has the unknown key per_size"),
+        # one key of the package form without the other
+        (_runtime(per_package_hour=0.072), "runtime.mac_packages is missing"),
+        (_runtime(mac_packages=12), "runtime.per_package_hour is missing"),
+        # a broken package price or Mac, an unknown key, a size form without its default
+        (_runtime(per_package_hour=-1, mac_packages=12), "runtime.per_package_hour must be a number from 0"),
+        (_runtime(per_package_hour="x", mac_packages=12), "runtime.per_package_hour must be a number"),
+        (_runtime(per_package_hour=0.072, mac_packages=0), "runtime.mac_packages must be an integer from 1"),
+        (_runtime(per_package_hour=0.072, mac_packages=1001), "runtime.mac_packages must be an integer from 1"),
+        (_runtime(per_package_hour=0.072, mac_packages=1.5), "runtime.mac_packages must be an integer from 1"),
+        (_runtime(per_package_hour=0.072, mac_packages=True), "runtime.mac_packages must be an integer from 1"),
+        (_runtime(per_package_hour=0.072, mac_packages=12, x=1), "runtime has the unknown key x"),
+        (_runtime(per_hour={}), "runtime.per_hour.default is missing"),
+        (_runtime(per_hour=[]), "runtime.per_hour must be an object"),
         (price_list(runtime=[]), "runtime must be an object"),
     ],
 )
@@ -104,15 +113,9 @@ def test_a_list_with_both_or_neither_form_is_refused(document: dict[str, Any], m
 
 def test_customer_prices_of_the_package_form() -> None:
     found = prices.customer_prices(prices.parse(package_list()))
-    assert (found["per_package_hour"], found["mac_usd_per_hour"], found["mac_packages"]) == (0.072, 1.44, 20)
+    # the Mac hour is derived by the hub: 12 x 0.072 = 0.864 USD (ADR-1085 D11)
+    assert (found["per_package_hour"], found["mac_packages"], found["mac_usd_per_hour"]) == (0.072, 12, 0.864)
     assert found["hourly"] == []
-    # a Mac hour that is no whole number of package hours names no number of packages
-    odd = prices.customer_prices(prices.parse(_runtime(per_package_hour=0.07, per_hour={"mac": 1.44})))
-    assert (odd["mac_usd_per_hour"], "mac_packages" in odd) == (1.44, False)
-    free = prices.customer_prices(prices.parse(_runtime(per_package_hour=0, per_hour={"mac": 1.44})))
-    assert (free["per_package_hour"], "mac_packages" in free) == (0.0, False)
-    free_mac = prices.customer_prices(prices.parse(_runtime(per_package_hour=0.072, per_hour={"mac": 0})))
-    assert "mac_packages" not in free_mac
     # the size form keeps its hourly rows and names none of the package fields
     sized = prices.customer_prices(prices.parse(price_list()))
     assert not {"per_package_hour", "mac_usd_per_hour", "mac_packages"} & set(sized)
@@ -130,10 +133,11 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     assert parsed.per_package_hour == PRICE
     cost = Decimal("1700.89") / (12 * 8760 * Decimal("0.25"))
     assert cost / Decimal("0.9") <= PRICE < cost / Decimal("0.9") + Decimal("0.001")
-    assert parsed.per_hour == {"mac": Decimal("1.44")}
-    # token prices and factors as in the list of 2026-11-24, whose `default` hour the Mac keeps
+    # a whole Mac mini costs what a VM of 12 packages costs, derived, no hourly price of its own
+    assert (parsed.mac_packages, parsed.per_hour) == (12, {})
+    assert prices.runtime_charge(parsed, _held(None, kind="mac", size="mac"), HOUR_MS) == 864_000
+    # token prices and factors as in the list of 2026-11-24
     assert new["tokens"] == old["tokens"]
-    assert prices.parse(old).hourly("mac") == parsed.per_hour["mac"]
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER
 
 
@@ -161,7 +165,7 @@ def test_runtime_items_of_older_runners_and_the_mac_under_the_package_form(bill:
     assert bill.runtime(session, HOUR_MS, vm_kind="mac", vm_id="mac-0a1b2c3d", size="mac") == ("ok", None)
     assert bill.runtime(session, HOUR_MS) == ("ok", None)  # a session VM of an older runner: 4 packages
     charges = bill.charges()
-    assert [amount for _k, amount, _v, _q in charges] == [8 * PER, 1_440_000, 4 * PER]
+    assert [amount for _k, amount, _v, _q in charges] == [8 * PER, 12 * PER, 4 * PER]
     assert charges[1][3] == {"runtime_ms": HOUR_MS, "vm_kind": "mac", "vm_id": "mac-0a1b2c3d"}
 
 

@@ -5,12 +5,12 @@ A price list is configuration (a JSON document the operator adds as a new versio
 - `parse(document)` checks a document and returns a `PriceList`; anything unexpected - an unknown key, a negative or
   oversized price, a currency other than USD, a missing `default` - is `PriceListInvalid` naming the place, so a typo
   never prices something at 0.
-- `runtime` has one of two forms. The package form (VM packages, owner rule of 2026-12-14) is
-  `{"per_package_hour": p, "per_hour": {"mac": m}}`: a Lima VM costs its packages (`agent_hub.vm_size.packages`: one
-  package is 1 core and 2 GiB) times `p` per hour, a dedicated Mac `m` per hour (no package product). The size form
-  of the lists stored before (`{"per_hour": {<size>: price, ..., "default": price}}`) stays valid and is charged as
-  before, by the size name. A list with both forms (`per_package_hour` next to a size other than `mac`) or with
-  neither is invalid.
+- `runtime` has one of two forms. The package form (rule E-83, ADR-1085 D11) is
+  `{"per_package_hour": p, "mac_packages": m}`: a Lima VM costs its packages (`agent_hub.vm_size.packages`: one
+  package is 1 core, 2 GiB RAM and 15 GiB disk) times `p` per hour, and a dedicated Mac, a whole Mac mini, costs `m`
+  packages per hour - its price is derived from `p`, never a second number. The size form of the lists stored before
+  (`{"per_hour": {<size>: price, ..., "default": price}}`) stays valid and is charged as before, by the size name. A
+  list with both forms (a key of the one next to `per_hour`) or with neither is invalid.
 - `in_force(connection, at)` is the version with the greatest `valid_from` at or before `at` (ties: the highest
   version), None before the first version: then nothing is charged and nothing is blocked.
 - `token_charge` and `runtime_charge` price one booking in micro-USD, rounded once, half-even, with exact decimals:
@@ -19,7 +19,7 @@ A price list is configuration (a JSON document the operator adds as a new versio
   package form being packages x `per_package_hour`.
 - `customer_prices` is what an organization pays under the list, as the billing read serves it: the token prices
   times the factor of the platform access and the hourly prices without `default`; under the package form the price
-  of one package hour, the Mac hour and the packages it equals instead of the hourly rows.
+  of one package hour, the packages of a Mac hour and its price instead of the hourly rows.
 """
 
 from __future__ import annotations
@@ -49,8 +49,10 @@ TOKEN_FIELDS = {
 SIZES = ("session", "standard", "large", "xlarge", "mac")
 """Runtime price sizes of the size form; `mac` is the hour of a dedicated Mac (ADR-325 section 10)."""
 MAC = "mac"
-PACKAGE_HOURS = frozenset({MAC})
-"""The `per_hour` keys of the package form: only the dedicated Mac, which is no package product."""
+PACKAGE_KEYS = ("per_package_hour", "mac_packages")
+"""The keys of `runtime` of the package form, both required."""
+MAX_MAC_PACKAGES = 1000
+"""The most package hours a list may set for one hour of a dedicated Mac (an integer bound of the format)."""
 DEFAULT = "default"
 MAX_PRICE = Decimal(1000)
 MAX_FACTOR = Decimal(100)
@@ -87,6 +89,8 @@ class PriceList:
     document: Mapping[str, Any]
     per_package_hour: Decimal | None = None
     """The price of one package hour (package form); None for a list of the size form."""
+    mac_packages: int | None = None
+    """The package hours one hour of a dedicated Mac costs (package form); None for a list of the size form."""
 
     def tokens_for(self, model: str | None) -> TokenPrice:
         """The purchase prices of the model; the `default` entry for a model without its own."""
@@ -219,36 +223,47 @@ def parse(document: object) -> PriceList:
     if DEFAULT not in tokens:
         raise PriceListInvalid("tokens.default is missing")
     default_tokens = _token_price(tokens[DEFAULT], "tokens.default")
-    per_hour, per_package_hour = _runtime(top.get("runtime"))
+    runtime = _runtime(top.get("runtime"))
     return PriceList(
         valid_from=_valid_from(top.get("valid_from")),
         factors=factors,
         models=models,
         default_tokens=default_tokens,
-        per_hour=per_hour,
+        per_hour=runtime.per_hour,
         document=json.loads(json.dumps(top)),
-        per_package_hour=per_package_hour,
+        per_package_hour=runtime.per_package_hour,
+        mac_packages=runtime.mac_packages,
     )
 
 
-def _runtime(value: object) -> tuple[dict[str, Decimal], Decimal | None]:
-    """The hourly prices and the package price of `runtime`, of exactly one of its two forms (module docstring)."""
-    runtime = _object(value, "runtime", frozenset({"per_hour", "per_package_hour"}))
-    hours_in = _object(runtime.get("per_hour", {}), "runtime.per_hour", frozenset((*SIZES, DEFAULT)))
-    sized = set(hours_in) - PACKAGE_HOURS
-    package = "per_package_hour" in runtime
-    if package and sized:
+@dataclass(frozen=True)
+class _Runtime:
+    per_hour: dict[str, Decimal]
+    per_package_hour: Decimal | None
+    mac_packages: int | None
+
+
+def _runtime(value: object) -> _Runtime:
+    """The prices of `runtime`, of exactly one of its two forms (module docstring)."""
+    runtime = _object(value, "runtime", frozenset({"per_hour", *PACKAGE_KEYS}))
+    package = [key for key in PACKAGE_KEYS if key in runtime]
+    if package and "per_hour" in runtime:
         raise PriceListInvalid("runtime has both the package form and the size form")
-    if not package and not sized:
+    if not package and "per_hour" not in runtime:
         raise PriceListInvalid("runtime has neither the package form nor the size form")
-    if package and MAC not in hours_in:
-        raise PriceListInvalid("runtime.per_hour.mac is missing")
-    if not package and DEFAULT not in hours_in:
+    if package:
+        missing = [key for key in PACKAGE_KEYS if key not in runtime]
+        if missing:
+            raise PriceListInvalid(f"runtime.{missing[0]} is missing")
+        found = runtime["mac_packages"]
+        if isinstance(found, bool) or not isinstance(found, int) or not 1 <= found <= MAX_MAC_PACKAGES:
+            raise PriceListInvalid(f"runtime.mac_packages must be an integer from 1 to {MAX_MAC_PACKAGES}")
+        return _Runtime({}, _amount(runtime["per_package_hour"], "runtime.per_package_hour", MAX_PRICE), found)
+    hours_in = _object(runtime["per_hour"], "runtime.per_hour", frozenset((*SIZES, DEFAULT)))
+    if DEFAULT not in hours_in:
         raise PriceListInvalid("runtime.per_hour.default is missing")
     per_hour = {size: _amount(price, f"runtime.per_hour.{size}", MAX_PRICE) for size, price in hours_in.items()}
-    if not package:
-        return per_hour, None
-    return per_hour, _amount(runtime["per_package_hour"], "runtime.per_package_hour", MAX_PRICE)
+    return _Runtime(per_hour, None, None)
 
 
 def _micro(value: Decimal) -> int:
@@ -266,13 +281,13 @@ def token_charge(prices: PriceList, access: str, model: str | None, counts: Mapp
 
 
 def hourly_price(prices: PriceList, held: Held) -> Decimal:
-    """USD per hour of the held VM (module docstring): a dedicated Mac at its hourly price; a Lima VM under the package
-    form at its packages times the package price, under the size form at the price of its size, as before."""
+    """USD per hour of the held VM (module docstring): under the package form a Lima VM at its packages and a dedicated
+    Mac at `mac_packages`, times the package price; under the size form at the price of its size, as before."""
     if prices.per_package_hour is None:
         return prices.hourly(size_of(held))
-    if held.vm_kind == MAC:
-        return prices.per_hour[MAC]
-    return held_packages(held) * prices.per_package_hour
+    # the package form names both (`_runtime`)
+    packages = cast(int, prices.mac_packages) if held.vm_kind == MAC else held_packages(held)
+    return packages * prices.per_package_hour
 
 
 def runtime_charge(prices: PriceList, held: Held, runtime_ms: int) -> int:
@@ -284,9 +299,9 @@ def customer_prices(prices: PriceList) -> dict[str, Any]:
     """The prices an organization pays under the list (`price_list.customer` of `GET /v1/orgs/{org}/billing`): per
     model of the list, in the order of its document, USD per million input and output tokens times the factor of the
     platform access; per VM size except `default`, USD per hour (`hourly`). Under the package form `hourly` is empty
-    and the answer names USD per package (1 core, 2 GiB RAM, 15 GiB disk) and hour (`per_package_hour`), USD per hour
-    of a dedicated Mac (`mac_usd_per_hour`) and, when that hour is a whole number of package hours, that number
-    (`mac_packages`): the clients show the figures and compute none (rule E-58)."""
+    and the answer names USD per package (1 core, 2 GiB RAM, 15 GiB disk) and hour (`per_package_hour`), the package
+    hours one hour of a dedicated Mac costs (`mac_packages`) and that hour's price (`mac_usd_per_hour`, their product):
+    the clients show the figures and compute none (rule E-58)."""
     factor = prices.factors["platform"]
     tokens = [
         {
@@ -296,16 +311,15 @@ def customer_prices(prices: PriceList) -> dict[str, Any]:
         }
         for model in prices.document["tokens"].get("models", {})
     ]
-    package = prices.per_package_hour
-    shown = [size for size in prices.per_hour if size != DEFAULT and (package is None or size != MAC)]
-    hourly = [{"size": size, "usd_per_hour": float(prices.per_hour[size])} for size in shown]
+    hourly = [
+        {"size": size, "usd_per_hour": float(price)} for size, price in prices.per_hour.items() if size != DEFAULT
+    ]
     found: dict[str, Any] = {"tokens": tokens, "hourly": hourly}
-    if package is not None:
-        mac = prices.per_hour[MAC]
-        found["per_package_hour"] = float(package)
-        found["mac_usd_per_hour"] = float(mac)
-        if package > 0 and mac % package == 0 and mac > 0:
-            found["mac_packages"] = int(mac / package)
+    if prices.per_package_hour is not None:
+        mac = cast(int, prices.mac_packages)  # the package form names both (`_runtime`)
+        found["per_package_hour"] = float(prices.per_package_hour)
+        found["mac_packages"] = mac
+        found["mac_usd_per_hour"] = float(mac * prices.per_package_hour)
     return found
 
 
