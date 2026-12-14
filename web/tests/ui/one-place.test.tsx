@@ -32,6 +32,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '*': 'the not-found page',
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
+  '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
@@ -107,13 +108,13 @@ const VIEWS: Readonly<Record<string, string>> = {
   MonitorsScreen: 'src/ui/screens/monitors/routes.tsx',
   MonitorsAllScreen: 'src/ui/screens/monitors/routes.tsx',
   // TASK-GLANCE: the task at a glance, only in the head of the task page; its pull requests (`GlancePulls`, each a
-  // `PullCard`) are the hub's facts of the core pull requests (reviews on the head, CI, merge state, stages on the
-  // release branches, revert) that no other view shows, around the identity of the pull request that its row on the tab
-  // "Pull requests" renders (`PullName`, `KEPT`); that tab stays the one list of the linked pull requests with their
-  // actions (fix conflicts, check again, unlink), the migration check, the responsible person and the auto-merge
+  // `PullCard`, `SHARED` with their full list) are the hub's facts of the core pull requests that no other view shows
+  // (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches, revert), around
+  // the identity of the pull request that its row on the tab "Pull requests" renders (`PullName`, `KEPT`); that tab
+  // stays the one place of the state, the conflict state, who opened it, the task's review verdict and the actions
+  // (fix conflicts, check again, unlink), the migration check, the responsible person and the auto-merge
   TaskGlance: 'src/ui/screens/task/TaskScreen.tsx',
   GlancePulls: 'src/ui/screens/task/glance/TaskGlance.tsx',
-  PullCard: 'src/ui/screens/task/glance/GlancePulls.tsx',
 };
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
@@ -196,6 +197,14 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'continue): on an entry of the situation view of the start page, and in the head of the task page where the ' +
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
+  },
+  // TASK-GLANCE: one pull request of the task at a glance (`screens/task/glance/GlancePulls.tsx`)
+  PullCard: {
+    modules: ['src/ui/screens/task/glance/GlancePulls.tsx', 'src/ui/screens/task/glance/GlancePullsScreen.tsx'],
+    reason:
+      'the head of the task page shows the first ten pull requests of the task at a glance, its sub-page ' +
+      '`/o/:org/t/:task/pulls` all of them (ADR-796: the overview is the beginning of the list, not a second form ' +
+      'of it)',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -319,8 +328,9 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/task/glance/GlancePulls.tsx'],
     reason:
       'the identity of a pull request rendered by one component: in its row on the tab "Pull requests" (the list ' +
-      "with the actions) and in its card of the task at a glance, which adds only the hub's facts no other view " +
-      'shows (reviews on the head, CI, merge state, stages, revert)',
+      'with its state, conflict state, opener, verdict and actions) and in its card of the task at a glance, which ' +
+      "shows none of these and adds only the hub's facts no other view shows (branches, the A38 review comments on " +
+      'the head, CI, ready to merge, stages, revert)',
   },
   // TASK-GLANCE: the text of a waiting question or approval for a reader of the task, beside the answer form
   Question: {
@@ -492,6 +502,11 @@ const SUB_PAGES: Readonly<
   '/monitors/all': {
     landing: '/monitors',
     module: 'src/ui/screens/monitors/MonitorsScreen.tsx',
+  },
+  // every pull request of the task at a glance (TASK-GLANCE): the head of the task page shows the first ten
+  '/o/:org/t/:task/pulls': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
   },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {

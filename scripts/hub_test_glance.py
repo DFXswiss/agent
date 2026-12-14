@@ -10,6 +10,7 @@ director writes the rows they would write, straight into the hub's tables with t
   - `none`: nothing (the glance answers no pull request);
   - `open`: one open pull request with CI running, a conflict and Review 1 done on its head;
   - `several`: a draft, an open one with CI green and both reviews done, and a closed one;
+  - `many`: `MANY` open pull requests with CI green, more than the head of the task page shows;
   - `develop`: merged, staging and main outstanding, an open release pull request develop -> staging;
   - `staging`: merged, staging reached by a merged release pull request, main outstanding;
   - `production`: merged, staging reached by a squash-merged release pull request, main reached;
@@ -40,7 +41,9 @@ from agent_hub.stream.publish import Audience, publish
 
 Json = dict[str, Any]
 Connection = psycopg.Connection[Any]
-SCENARIOS = ("none", "open", "several", "develop", "staging", "production", "reverted", "unknown")
+SCENARIOS = ("none", "open", "several", "many", "develop", "staging", "production", "reverted", "unknown")
+MANY = 12
+"""The open pull requests of the scenario `many`: more than the ten the head of the task page shows."""
 REPO_STATES: dict[str, tuple[str, str | None]] = {
     "reader_not_configured": ("not_configured", None),
     "throttled": ("throttled", None),
@@ -233,6 +236,9 @@ def _scenario(w: _Writer, scenario: str, reason: str | None) -> None:
             pull_class="merge_ready",
         )
         w.pull("Closed change", state="closed", closed_at=w.now - timedelta(minutes=5))
+    elif scenario == "many":
+        for index in range(1, MANY + 1):
+            w.pull(f"Change {index} of {MANY}", ci="success")
     elif scenario == "develop":
         number = _merged(w, "Merged on develop")
         w.release("staging", "develop", merged_minutes_ago=None)
