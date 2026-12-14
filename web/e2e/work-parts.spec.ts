@@ -8,7 +8,10 @@
 // - Grouped by status, a row moves by keyboard, pointer and "Move to …": it waits at its drop place with a pending mark
 //   until the hub answers and changes no count meanwhile; the hub's refusal (a condition of the workflow) puts it back
 //   with the reason in words.
+//   A move into a collapsed group keeps the focus on that group's header, which names the waiting row.
 // - A key in a task's description is a link that opens the task it names; the task page names the task by its key.
+// - A notification, a toast and the audit name a task by its key also when no list holds its row: a sign-in directly
+//   on the page, with more than one page of tasks, and a second member.
 // - With the switch off (the browser reads the hub's configuration with `work_management` false; the suite's hub has
 //   it on) the list, the status groups and the task page are as before, and nothing of the parts is read;
 //   `tests/ui/work/*.test.tsx` render every part and the existing places against a hub with the switch off too.
@@ -324,6 +327,89 @@ test('a row moves between the status groups and waits for the hub, which may ref
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+test('a move into a collapsed group keeps the focus on its header, which names the row, until the hub accepted', async ({
+  page,
+  baseURL,
+}, info) => {
+  await addAuthenticator(page);
+  const ada = await onboard(page, { origin: baseURL! });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  const seed = await seedWork(user, ada.org);
+  await openList(page, seed);
+  await groupByStatus(page);
+  // "Begun" collapsed: its rows are hidden
+  await header(page, 'inProgress').click();
+  await expect(header(page, 'inProgress')).toHaveAttribute('aria-expanded', 'false');
+  // the hub's answer waits until the test lets it go
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/v1/tasks/${seed.bug}/fields`, async (route) => {
+    await held;
+    await route.continue();
+  });
+  // by keyboard from "To do" into "Begun": Space, ArrowDown, Enter
+  const handle = group(page, 'todo').locator(`[data-task="${seed.bug}"]`).first().getByTestId('tasks.move.handle');
+  await handle.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowDown');
+  await expect(group(page, 'inProgress')).toHaveAttribute('data-drop-over', 'true');
+  await page.keyboard.press('Enter');
+  // waiting: the row is named below the collapsed header, and the header has the focus and names the row
+  const waiting = group(page, 'inProgress').getByTestId('tasks.group.pending');
+  await expect(waiting).toContainText('PAY-5 Login fails on Safari');
+  await expect(header(page, 'inProgress')).toBeFocused();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  const described = await header(page, 'inProgress').getAttribute('aria-describedby');
+  expect(await waiting.getAttribute('id')).toBe(described);
+  await picture(page, info, '09-move-into-a-collapsed-group', group(page, 'inProgress'));
+  // accepted: the focus stays on the header
+  release();
+  await expect(page.getByTestId('tasks.move.live')).toHaveText('PAY-5 Login fails on Safari is now in Begun.');
+  await expect(waiting).toHaveCount(0);
+  await expect(header(page, 'inProgress')).toBeFocused();
+  await expect(header(page, 'inProgress')).toContainText('(2)');
+  expect(await axeViolations(page)).toEqual([]);
+});
+
+test('a sign-in directly on the notifications, the audit and a toast name a task beyond the first page by its key', async ({
+  page,
+  baseURL,
+  newContext,
+}) => {
+  // Ada's organization with Bob; the work data, then more than one page of newer tasks (a list loads 50 at a time), so
+  // no list Bob or Ada opens holds the bug's row
+  const { org, ada, bob } = await team(page, newContext, baseURL!);
+  const seed = await seedWork(ada.user, org);
+  for (let n = 0; n < 55; n += 1) await captureTask(ada.user, org, seed.wg, { title: `Filler ${n}` });
+  const log = await ada.user.log(org);
+  const notify = async (text: string) => {
+    const event = await boardEvent(ada.user, log, { org, wg: seed.wg, task: seed.bug }, 'whiteboard.entry', uuid7(), {
+      level: 'task',
+      text,
+    });
+    await ada.user.request('POST', '/v1/events', { events: [{ event, notify: true }] });
+  };
+  await notify('A first note.');
+  const keyed = 'New whiteboard entry in task “PAY-5 Login fails on Safari”';
+
+  // Bob reloads the browser directly on the notifications: a cold store, no list loaded
+  await bob.page.goto(`${baseURL}/notifications`);
+  await bob.page.getByTestId('login.submit').click();
+  const notified = bob.page.locator('[data-testid="notifications.item"][data-kind="whiteboard.entry"]');
+  await expect(notified.getByTestId('notifications.text')).toHaveText(keyed);
+
+  // Ada reloads directly on the audit of the organization, filtered to the bug: its rows name it by its key
+  await page.goto(`${baseURL}/o/${org}/audit?task=${seed.bug}`);
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('audit.row.task').first()).toHaveText('PAY-5 Login fails on Safari');
+
+  // Bob on the organization's home: a live notification's toast names the task by its key
+  await navigateInApp(bob.page, `/o/${org}`);
+  await notify('A second note.');
+  await expect(bob.page.getByTestId('bell.toast.open').first()).toHaveText(keyed);
+  expect(await axeViolations(bob.page)).toEqual([]);
+});
+
 test('a member reads a notification by the key of its task, and a key she may not read says what an unknown one says', async ({
   page,
   baseURL,
@@ -363,12 +449,10 @@ test('a member reads a notification by the key of its task, and a key she may no
   const said = async (key: string): Promise<string> => {
     const link = entry.locator(`[data-testid="work.keyref"][data-key="${key}"]`);
     const state = link.locator('xpath=following-sibling::*[@data-testid="work.keyref.state"][1]');
-    // the board renders its entries anew once more while the page still loads (its own list): pressed again then
-    await expect(async () => {
-      await link.focus();
-      await bob.page.keyboard.press('Enter');
-      await expect(state).toHaveAttribute('data-state', 'not_found', { timeout: 3000 });
-    }).toPass({ timeout: 20_000 });
+    // one press: each key link is mounted once (the text shown while the Markdown loads links no key)
+    await link.focus();
+    await bob.page.keyboard.press('Enter');
+    await expect(state).toHaveAttribute('data-state', 'not_found');
     await expect(link).toBeFocused();
     return ((await state.textContent()) ?? '').replace(key, 'KEY');
   };
