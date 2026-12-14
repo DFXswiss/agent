@@ -5,17 +5,26 @@ The base is the shared fixture `contracts/fixtures/api/subscriptions-summary.res
 answer of the real hub for fixed readings (`tests/platform/hub/models/test_subscription_summary.py`), with its records
 (`seed`). `hold` shapes a subscription as the hub sends one it holds, `beside` gives the list beside an answer and the
 answer's `owner_requests` from the list's needs (`requested`), and `assert_hub_order` checks what the hub's order of
-rows allows - so a test's pair of answers is one the hub can send."""
+rows allows and, with the list, that both answers come from the same readings (`assert_list_pair`) - so a test's pair
+of answers is one the hub can send."""
 
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.models import limits
+from agent_hub.models.quotas import further_usage, is_fable
+from agent_hub.subscriptions import summary as hub_summary
 
 from .fakes.account_views import grant_inviter, platform_entry
 from .fakes.subscriptions import KIND, add, state_of
 from .hubfake import HubFake, Json, User
-from .test_subscriptions import _shared_row, body, reading, sealed
+from .test_subscriptions import _shared_row, body, sealed
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
@@ -154,14 +163,126 @@ def requested(answer: Json, needs: dict[str, Json]) -> list[str]:
     ]
 
 
-def assert_hub_order(answer: Json, needs: dict[str, Json] | None = None) -> None:
+def _items(answer: Json, key: str) -> list[Json]:
+    """The item of `key` in each variant of `answer` that names it."""
+    return [item for name in ("general", "fable") for item in answer[name]["subscriptions"] if item["key"] == key]
+
+
+def listed_reading(answer: Json, key: str, *, device: bool = True) -> Json | None:
+    """The reading of `key` in `GET /v1/me/subscriptions` beside `answer`: the one reading both variants of its item
+    come from (`rows_for` and `usage.shared_rows` read one reading per subscription, the summary reads the same,
+    `reading_of`). None when the item has no measurement (`measured_at` null) or carries a token file's reading
+    (`by_file`: a record named like a token file takes the file's reading only when it has none of its own,
+    `subscription_rows`). Else `fetched_at` is the item's `measured_at`, `unreadable` its `unreadable`, and the windows
+    are every window either variant names - the counted ones (`factors`) and the others (`uncounted`) of the general
+    variant, which leaves out the week of Fable, and the counted ones of the variant `fable`, which keeps it -, each as
+    the list names a window (`window`, `used_percent`, `resets_at`, `severity` null), ordered by name as the hub orders
+    the primary record's. `device`: with the measuring device (an own record); a shared one's reading comes without it
+    (`without_device`)."""
+    items = _items(answer, key)
+    first = items[0]
+    if first["measured_at"] is None or first["by_file"]:
+        return None
+    windows: dict[str, Json] = {}
+    for item in items:
+        for window in [*item["factors"], *item["uncounted"]]:
+            windows[window["window"]] = {
+                "window": window["window"],
+                "used_percent": window["used_percent"],
+                "resets_at": window["resets_at"],
+                "severity": None,
+            }
+    found: Json = {"fetched_at": first["measured_at"], "unreadable": first["unreadable"]}
+    if device:
+        found["device_id"] = str(UUID(int=0))
+    return {**found, "windows": [windows[name] for name in sorted(windows)]}
+
+
+def _limit(item: Json, now: datetime) -> limits.Limit | None:
+    """The limit the hub keeps for a shared subscription `hold` shapes as blocked: a `blocked` limit without an end
+    (`exhausted` without a release); None for any other."""
+    if item["state"] != "exhausted" or item["release"] is not None:
+        return None
+    return limits.Limit(item["key"], limits.BLOCKED, now, None, None, UUID(int=0))
+
+
+def listed_state(answer: Json, key: str, *, fable: bool) -> Json:
+    """`state` (with `fable` `fable_state`) of a shared row beside `answer`: `further_usage` over the windows of its
+    reading (`listed_reading`) at the time of the answer (`at`), with the limit `hold` stands for (`_limit`)."""
+    item = next(item for item in answer["fable" if fable else "general"]["subscriptions"] if item["key"] == key)
+    now = parse_time(answer["at"])
+    reading = listed_reading(answer, key, device=False)
+    windows = [] if reading is None else reading["windows"]
+    return further_usage(windows, now, _limit(item, now), fable=fable)
+
+
+def _hub_view(reading: Json, *, fable: bool, now: int) -> Json:
+    """What the hub makes of a list reading in a variant (`reading_of`, `for_fable`, `subscription`)."""
+    read = hub_summary.reading_of(reading)
+    assert read is not None
+    windows = [
+        window
+        for window in read.windows
+        if (hub_summary.counts(window.window) if fable else not is_fable(window.window))
+    ]
+
+    def shown(window: hub_summary.Window) -> Json:
+        return {"window": window.window, "used_percent": window.used, "resets_at": hub_summary.when(window.resets)}
+
+    return {
+        "measured_at": hub_summary.when(read.at),
+        "unreadable": read.unreadable,
+        "factors": [
+            {**shown(factor.window), "free": factor.free, "reset": factor.reset, "binds": factor.binds}
+            for factor in hub_summary.factors(windows, now)
+        ],
+        "uncounted": [shown(window) for window in hub_summary.uncounted(windows)],
+    }
+
+
+def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
+    """The list of the fake hub (`state_of(hub)`) and `answer` come from the same readings, as the hub sends them: in
+    both variants every own record and every shared subscription of `answer` has the list reading the hub makes its
+    item from - none for an item without a measurement or with a token file's reading (`by_file`), else one from which
+    the hub's own functions give exactly the item's `measured_at`, `unreadable`, `factors` and `uncounted` -; a shared
+    one's comes without the measuring device, and its `state` and `fable_state` give the item's `state` and `release`
+    (`usage_of`)."""
+    found = state_of(hub)
+    shared = {row["id"]: row for row in found.shared or []}
+    now = hub_summary.ms(answer["at"])
+    assert now is not None
+    for fable in (False, True):
+        for item in answer["fable" if fable else "general"]["subscriptions"]:
+            if item["source"] == "operator":
+                continue
+            if item["source"] == "shared":
+                row = shared[item["key"]]
+                reading = row["reading"]
+                assert reading is None or "device_id" not in reading
+                usage = hub_summary.usage_of(row["fable_state" if fable else "state"], fable=fable)
+                assert usage is not None
+                assert (usage.state, hub_summary.when(usage.release)) == (item["state"], item["release"]), item["key"]
+            else:
+                reading = found.readings.get(account.id if item["key"] == PRIMARY else item["key"])
+            if item["measured_at"] is None or item["by_file"]:
+                assert reading is None, item["key"]
+                continue
+            assert reading is not None, item["key"]
+            view = _hub_view(reading, fable=fable, now=now)
+            assert view == {name: item[name] for name in view}, item["key"]
+
+
+def assert_hub_order(answer: Json, hub: HubFake | None = None, account: User | None = None) -> None:
     """What the hub's order allows in both variants: the rows by source (`SOURCES`), the token files by label; every
-    section's parts and every list of `held` keep the order of the rows (`held_of` walks them). With the needs of the
-    list (`needs`, every test but the robustness ones) also `owner_requests`: exactly the keys `requested` gives, in the
-    order of the rows, and their number."""
-    if needs is not None:
-        keys = requested(answer, needs)
+    section's parts and every list of `held` keep the order of the rows (`held_of` walks them). With the fake hub and
+    its user (`hub`, `account`; every test but the robustness ones) also the list beside it: `owner_requests` is exactly
+    the keys `requested` gives from the needs of the list, in the order of the rows, with their number, and the
+    readings of the list are those of the answer (`assert_list_pair`)."""
+    if hub is not None:
+        assert account is not None
+        keys = requested(answer, state_of(hub).needs)
         assert answer["owner_requests"] == {"count": len(keys), "subscriptions": keys}
+        assert_list_pair(answer, hub, account)
     for variant in (answer["general"], answer["fable"]):
         rows = variant["subscriptions"]
         order = [row["key"] for row in rows]
@@ -177,13 +298,14 @@ def assert_hub_order(answer: Json, needs: dict[str, Json] | None = None) -> None
 def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> None:
     """The answer of `GET /v1/me/subscriptions` the hub gives beside the summary `answer`: both are built from the same
     records, token files and `usable_by` (`agent_hub.subscriptions.summary`, ADR-788). The caller holds the role
-    `operator` with a granted organization (`operator`), so the summary may list token files; every own record the
-    summary counts as measured has a reading in the list (the primary record's under its owner) with the use the
-    summary's figure shows; every row of source `shared` is a row of `shared`, usable through the pool, with the state
-    of its summary item (not usable without a release: `usable` false, `release` null). The summary's
-    `owner_requests` is the hub's from the same rows and the needs of the list (`requested`), so the pair is one the hub
-    can send; call it once the needs are set (`grant` false for a later answer of the same test: the platform log
-    grants the role once)."""
+    `operator` with a granted organization (`operator`), so the summary may list token files. Every own record of the
+    summary gets the reading its item comes from (`listed_reading`; the primary record's under its owner): none for one
+    without a measurement or with a token file's reading (`by_file`). Every row of source `shared` is a row of
+    `shared`, usable through the pool, with its reading without the measuring device and the `state` and `fable_state`
+    the hub derives from it (`listed_state`; `hold`'s blocked one: not usable, `release` null). The fake list names no
+    `state` of an own record (the tool reads none). The summary's `owner_requests` is the hub's from the same rows and
+    the needs of the list (`requested`), so the pair is one the hub can send (`assert_list_pair`); call it once the
+    needs are set (`grant` false for a later answer of the same test: the platform log grants the role once)."""
     if grant:
         operator(hub, account)
     found = state_of(hub)
@@ -191,14 +313,12 @@ def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> 
     answer["owner_requests"] = {"count": len(keys), "subscriptions": keys}
     found.shared = []
     for item in answer["general"]["subscriptions"]:
-        if item["measured_at"] is None:
-            continue
-        figure = item["figure"]
-        used = 50.0 if figure is None else 100.0 - figure["free_percent"]
         if item["source"] == "record":
-            found.readings[account.id if item["key"] == PRIMARY else item["key"]] = reading(used)
+            found.readings[account.id if item["key"] == PRIMARY else item["key"]] = listed_reading(answer, item["key"])
         elif item["source"] == "shared":
-            state = {"usable": figure is not None and figure["usable"], "binding": None, "release": item["release"]}
-            measured = {"used_percent": used, "resets_at": None, "fetched_at": item["measured_at"]}
-            row = _shared_row(item["key"], measured, pool=True)
-            found.shared.append({**row, "state": state, "fable_state": state})
+            row: dict[str, Any] = _shared_row(item["key"], listed_reading(answer, item["key"], device=False), pool=True)
+            row.update(
+                state=listed_state(answer, item["key"], fable=False),
+                fable_state=listed_state(answer, item["key"], fable=True),
+            )
+            found.shared.append(row)

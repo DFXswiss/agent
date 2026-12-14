@@ -1922,7 +1922,13 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     function Requests() {
       const { rows } = useSubscriptions();
       const read = useSummary(rows, null);
-      return <SubscriptionRequests rows={rows === null ? null : withFiles(rows, read.summary)} now={NOW} />;
+      return (
+        <SubscriptionRequests
+          rows={rows === null ? null : withFiles(rows, read.summary)}
+          asking={read.summary?.asking ?? null}
+          now={NOW}
+        />
+      );
     }
     mount(t, [{ path: '/', element: <Requests /> }], '/');
     await waitFor(() => expect(screen.getAllByTestId('attention.subscription')).toHaveLength(4));
@@ -1933,8 +1939,95 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(found.map((entry_) => entry_.dataset.key)).toEqual([id(3), 'operator:night-file', id(1), id(2)]);
     expect(found[2]).toHaveTextContent('Subscription “Night”Check needed – pass the check now · for 13 h');
     cleanup();
-    render(<SubscriptionRequests rows={null} now={NOW} />);
+    render(<SubscriptionRequests rows={null} asking={null} now={NOW} />);
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
+  });
+
+  /** Four records whose needs name a blocker, where the browser and the hub see them differently, as the hub can send
+   *  them: One opens and the hub names it; Two and Four do not verify in the browser (an author that is no writer),
+   *  so their status asks nobody, but the hub verifies and names them (`owner_keys`); Three opens with a check needed,
+   *  but the hub does not verify it, so it names it not. The hub names three, the browser's statuses ask for two.
+   *  `named`: false for an older hub without `owner_requests`. */
+  async function apartWorld(named: boolean): Promise<CredWorld> {
+    const t = await world();
+    const need = (blocker: string, hours: number) => ({
+      cause: 'provider_refused',
+      blocker,
+      since: iso(NOW - hours * H),
+    });
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, { reading: measured(), need: need('manual', 1) }),
+        item(2, { need: need('manual', 2) }),
+        item(3, { reading: measured(), need: need('human_check', 4) }),
+        item(4, { need: need('manual', 3) }),
+      ],
+    }));
+    const stranger = await actor('no writer');
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One', use: POOL });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two', use: POOL }, { author: stranger });
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three', use: POOL });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four', use: POOL }, { author: stranger });
+    const subs = [
+      sub(id(1), { measured_at: iso(FRESH) }),
+      sub(id(2)),
+      sub(id(3), { verdict: 'unverifiable', measured_at: iso(FRESH) }),
+      sub(id(4)),
+    ];
+    const parts = [
+      part(id(1), null, 'unmeasured'),
+      part(id(2), null, 'unmeasured'),
+      part(id(3), null, 'unverifiable'),
+      part(id(4), null, 'unmeasured'),
+    ];
+    const general = variant(NOW, subs, { sections: [section('workspace', parts, { unverifiable: 1 })] });
+    summary(t, named ? asked(NOW, [id(1), id(2), id(4)], general) : answer(NOW, general));
+    return t;
+  }
+
+  it('counts "action needed" of a category by the subscriptions the hub names, not by the browser statuses', async () => {
+    const t = await apartWorld(true);
+    mount(t, ALL, '/subscriptions/all');
+    const category = await openedSection();
+    toggle(category, true);
+    await screen.findByTestId('subscriptions.section.details');
+    // the browser's statuses differ from the hub's set in both directions
+    expect([id(1), id(2), id(3), id(4)].map((key) => account(key).dataset.status)).toEqual([
+      'login_needed',
+      'unverifiable',
+      'check_needed',
+      'unverifiable',
+    ]);
+    // the line counts the hub's three, as the figure "Action needed" of the landing page does
+    expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 3$/);
+    cleanup();
+    mount(t, ALL, '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.overview.figure.asking')).toHaveTextContent(/Action needed3$/);
+  });
+
+  it('counts "action needed" of a category by the statuses only from a hub that names none', async () => {
+    const t = await apartWorld(false);
+    mount(t, ALL, '/subscriptions/all');
+    const category = await openedSection();
+    expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 2$/);
+  });
+
+  it('lists in "Needs your decision" the subscriptions the hub names, the longest waiting first', async () => {
+    const t = await apartWorld(true);
+    function Requests() {
+      const { rows } = useSubscriptions();
+      const read = useSummary(rows, null);
+      return <SubscriptionRequests rows={rows} asking={read.summary?.asking ?? null} now={NOW} />;
+    }
+    mount(t, [{ path: '/', element: <Requests /> }], '/');
+    // Three, whose status asks but which the hub does not name, is not there; Two and Four are
+    await waitFor(() =>
+      expect(screen.getAllByTestId('attention.subscription').map((found) => found.dataset.key)).toEqual([
+        id(4),
+        id(2),
+        id(1),
+      ]),
+    );
   });
 
   it('loads the overview again at once when a notification says a subscription needs its owner', async () => {

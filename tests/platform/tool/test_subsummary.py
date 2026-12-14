@@ -363,7 +363,7 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
     # the hub names seat-a and the primary one as asking their owner - not Zeta (renewing), the token files (readable)
     # or the shared one
-    assert_hub_order(answer, needs)
+    assert_hub_order(answer, hub, account)
     assert answer["owner_requests"]["subscriptions"] == [NAMED, PRIMARY]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
@@ -445,7 +445,7 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     state_of(hub).summary = answer
     beside(hub, account, answer)
     # the hub names the ones whose need names a blocker - never the renewing one
-    assert_hub_order(answer, needs)
+    assert_hub_order(answer, hub, account)
     asking = [records["check_needed"], records["login_needed"], PRIMARY]
     assert answer["owner_requests"]["subscriptions"] == asking
     code, listed = tool.run("subscriptions", "list")
@@ -510,7 +510,7 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
     state_of(hub).summary = answer
     beside(hub, account, answer)
-    assert_hub_order(answer, needs)
+    assert_hub_order(answer, hub, account)
     assert answer["owner_requests"] == {"count": len(asking), "subscriptions": asking}
     names = {records["L"]: "L", records["C"]: "C", PRIMARY: "own sessions"}
     shown = [
