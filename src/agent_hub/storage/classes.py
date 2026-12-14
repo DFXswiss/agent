@@ -211,33 +211,41 @@ class ArchiveClass(Class):
         return Pruned(int(row[0]), int(row[1]))
 
     def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
-        """Batches in the order of removal (`removed_seq`), each after the last one found: what a class names does not
-        depend on the rows it removes (module docstring), so the rows before the cursor stay as they were. Each batch's
-        rows are searched before the lock, in a read of their own; the locked transaction only deletes them by their
-        key, the class's condition checked again on just those rows."""
+        """The keys of the class are read once, in one snapshot and one set-based scan (as the dry run counts them),
+        through a server-side cursor on one connection; the other connection deletes them batch by batch, in the order
+        of removal (`removed_seq`), each batch only by its keys. The rows of an archive never change and what a class
+        names does not depend on the rows any class removes (module docstring), so a key found stays one to remove; a
+        key gone meanwhile is simply not counted. (Searching each batch anew under its lock cost about 10 s a batch
+        on 50,000 chunks: the correlated conditions per row.)"""
         batch = min(batches.batch, self.max_batch)
-        total, after = Pruned(), 0
-        table, where = sql.Identifier("hub", self.table), sql.SQL(self.where)
-        search = sql.SQL(
-            "SELECT t.removed_seq FROM {} t WHERE {} AND t.removed_seq > %(after)s ORDER BY t.removed_seq"
-            " LIMIT %(batch)s"
-        ).format(table, where)
-        with pool.connection() as connection:
-            size = size_of(connection, self.table, "t")
-            connection.commit()
-            delete = sql.SQL("DELETE FROM {} t WHERE t.removed_seq = ANY(%(keys)s) AND {} RETURNING {}").format(
-                table, where, size
-            )
-            while True:
-                keys = [int(row[0]) for row in connection.execute(search, {"after": after, "batch": batch})]
-                connection.commit()
+        total = Pruned()
+        table = sql.Identifier("hub", self.table)
+        search = sql.SQL("SELECT t.removed_seq FROM {} t WHERE {} ORDER BY t.removed_seq").format(
+            table, sql.SQL(self.where)
+        )
+        with pool.connection() as reader, pool.connection() as writer:
+            size = size_of(writer, self.table, "t")
+            writer.commit()
+            delete = sql.SQL("DELETE FROM {} t WHERE t.removed_seq = ANY(%(keys)s) RETURNING {}").format(table, size)
+
+            def remove_keys(keys: list[int]) -> Pruned:
+                rows = delete_batch(writer, self.table, delete, {"keys": keys}, batches=batches, name=self.name)
+                return Pruned(len(rows), sum(int(row[0]) for row in rows))
+
+            with reader.transaction(), reader.cursor(name=f"storage_cleanup_{self.table}") as cursor:
+                reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                cursor.itersize = 10_000
+                cursor.execute(search)
+                keys: list[int] = []
+                for row in cursor:
+                    keys.append(int(row[0]))
+                    if len(keys) == batch:
+                        total += remove_keys(keys)
+                        keys = []
+                        batches.pause()
                 if keys:
-                    rows = delete_batch(connection, self.table, delete, {"keys": keys}, batches=batches, name=self.name)
-                    total += Pruned(len(rows), sum(int(row[0]) for row in rows))
-                if len(keys) < batch:
-                    return total
-                after = keys[-1]
-                batches.pause()
+                    total += remove_keys(keys)
+        return total
 
 
 def _same_queue(newer: Any, older: Any) -> bool:
