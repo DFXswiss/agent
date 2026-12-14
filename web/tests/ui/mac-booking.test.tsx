@@ -260,11 +260,11 @@ describe('the booking of a dedicated Mac', () => {
     t.client.on(`POST ${path}`, () => ({ ...EMPTY, agents, booking: booking(FIRST, undefined, 'pending') }));
     page(t);
     const choice = await screen.findByTestId('wg-settings.mac.book.agent');
-    expect(within(choice).getAllByRole('option').map((item) => item.textContent)).toEqual([
-      'Task without a number, subagent',
-      'Task #42',
-      'Task #42 (2)',
-    ]);
+    expect(
+      within(choice)
+        .getAllByRole('option')
+        .map((item) => item.textContent),
+    ).toEqual(['Task without a number, subagent', 'Task #42', 'Task #42 (2)']);
     // a form sent with hours outside the hub's range books nothing
     const hours = screen.getByTestId('wg-settings.mac.book.hours');
     fireEvent.change(hours, { target: { value: '24.5' } });
