@@ -140,16 +140,15 @@ export function useSummary(
         range: rangeId,
         summary: only === null || known === null || known.range !== rangeId ? summary : merged(known.summary, summary),
       }));
-    let other = false;
     const read = () =>
       loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
         (summary) => {
           if (!live) return;
           keep(summary);
           setError(null);
-          // the other variant once, behind the shown one: the switch then has both without waiting
-          if (only === null || other) return;
-          other = true;
+          // the other variant behind the shown one, with every read: the switch has both without waiting, neither
+          // older than the last read; its failure is no error of the shown figures (the switch reads it again)
+          if (only === null) return;
           loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only === 'fable' ? 'general' : 'fable').then(
             (second) => live && keep(second),
             () => undefined,

@@ -7,7 +7,7 @@
 // sight, and the switch "Fable" in the address.
 // Every figure comes from the fake `GET /v1/me/subscriptions/summary`; the full list with its three levels is the
 // subject of `subscriptions.test.tsx`.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
@@ -271,6 +271,11 @@ describe('My subscriptions: the landing page', () => {
     await opened();
     const fable = screen.getByTestId('subscriptions.fable');
     expect(fable).not.toBeChecked();
+    // the other variant is read behind the shown one (SUB-VARIANT): the switch shows it at once once it is there
+    await waitFor(() => expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=fable'))).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     fireEvent.click(fable);
     expect(address(router)).toBe('/subscriptions?list=1&fable=1');
     // the variant read behind the shown one (SUB-VARIANT): shown at once, and read again for the switch

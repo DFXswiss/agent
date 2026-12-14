@@ -1064,7 +1064,10 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
     // the other variant was read behind the shown one (SUB-VARIANT): the switch shows it at once, and the switch, the
     // search and the order stay while it reads it again
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
+    await waitFor(() => expect(shownReads(t, 'fable')).toHaveLength(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
     expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
@@ -1101,6 +1104,31 @@ describe('the page', () => {
     await screen.findByTestId('subscriptions.sections');
     toggle(category('workspace'), true);
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
+  });
+
+  it('keeps the shown figures when the other variant cannot be read, and reads it again with the switch', async () => {
+    const t = await fullWorld();
+    const body = answer(NOW, GENERAL, FABLE);
+    let fails = true;
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      if (target.includes('variant=fable') && fails) throw new HubError('unavailable', 503);
+      return body;
+    });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    await waitFor(() => expect(shownReads(t, 'fable')).toHaveLength(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // no error for the variant not shown: the page stands with its figures
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    expect(screen.getByTestId('subscriptions.sections')).toBeInTheDocument();
+    fails = false;
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
+    expect(shownReads(t, 'fable').length).toBeGreaterThanOrEqual(2);
   });
 
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
