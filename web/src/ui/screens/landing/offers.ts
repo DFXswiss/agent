@@ -1,5 +1,6 @@
-// The offers and the calculator of the public page (KONZEPT E-83, ADR-1085 D14): everything they show is the answer of
-// the public hub route `GET /v1/public/vm-offers?agent_ram_gib=<n>&agents=<n>` (`src/agent_hub/offers/routes.py`,
+// The offers and the calculator of the public page (KONZEPT E-84 point 8, the Mac price E-84 point 10, its 24-hour
+// minimum E-86; ADR-1085 D14): everything they show is the answer of the public hub route
+// `GET /v1/public/vm-offers?agent_ram_gib=<n>&agents=<n>` (`src/agent_hub/offers/routes.py`,
 // `contracts/api/public-vm-offers.response.json`) - the offered sizes of the class sold with their prices, the whole
 // Mac mini with its minimum and the cost of running a number of agents. The hub computes every figure (rule E-58); the
 // page only checks the answer and formats it. An answer of another shape is no answer: the page then shows its neutral
@@ -12,8 +13,8 @@ export const OFFERS_PATH = '/v1/public/vm-offers';
 
 /**
  * The RAM one agent may need, in GiB, as the calculator offers it: from the smallest package (2 GiB) up, with 8 GiB,
- * what the platform gives a session VM today (one session VM of 8 GiB per session: `hot-55-guest-memory.md` line 5,
- * ADR-471 line 173; four packages, the cores a workgroup gets by default, ADR-1085), and steps between the sizes
+ * the size of today's session VM (four packages, `DEFAULT_SESSION_CPUS` in `src/agent_hub/vm_size.py`, ADR-1085; one
+ * such VM of 8 GiB holds several sessions of a device, `hot-55-guest-memory.md` lines 5-8), and steps between the sizes
  * offered, which the hub rounds up to the next size offered (`rounded_up`). The largest, 24 GiB, is the most the route
  * takes (`agent_ram_gib` 1 to the RAM of its largest offer).
  */

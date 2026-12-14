@@ -1,12 +1,15 @@
-// The prices of the public page (KONZEPT E-83, ADR-1085 D14): the price message, the sizes of a VM the route offers
-// with their price per hour in one compact table, the whole Mac mini with its hour and the 24-hour minimum of a
-// booking, and the calculator for a number of autonomous agents, whose need the route rounds up to the next size
-// offered. "Billed to the second" is said of the Ubuntu VMs only, never of the Mac, and only while the route names a
-// unit of a second or finer. Every figure is the answer of the public hub route (`offers.ts`); the page formats it and
-// computes nothing (rule E-58). While the route does not answer, or answers something else, the section shows a
+// The prices of the public page (KONZEPT E-84 point 8, ADR-1085 D14): the price message, the sizes of a VM the route
+// offers with their price per hour in one compact table (`ResponsiveTable`, at most ten rows), the whole Mac mini with
+// its hour (E-84 point 10) and the 24-hour minimum of a booking (E-86), and the calculator for a number of autonomous
+// agents, whose need the route rounds up to the next size offered; its breakdown is closed until it is asked for
+// (`Disclosure`). "Billed to the second" is said of the Ubuntu VMs only, never of the Mac, and only while the route
+// names a unit of a second or finer. Every figure is the answer of the public hub route (`offers.ts`); the page formats
+// it and computes nothing (rule E-58). While the route does not answer, or answers something else, the section shows a
 // neutral notice instead of any figure.
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { formatMoney, formatNumber } from '../../../core/i18n/format';
+import { Disclosure } from '../../calm/Disclosure';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import {
@@ -26,24 +29,7 @@ import {
 
 const PANEL = 'rounded-lg border border-dfx-line bg-dfx-panel';
 const LEAD = 'text-lg font-light leading-relaxed text-gray-200';
-/** A column header of the sizes: a long German word ("Arbeitsspeicher") breaks inside a narrow phone column. */
-const HEAD = 'hyphens-auto break-words px-3 py-2 text-left text-xs font-normal text-gray-200';
-const CELL = 'border-t border-dfx-line px-3 py-2 text-left text-white';
 const FIELD = 'min-h-11 rounded border border-dfx-line bg-dfx-navy px-3 text-white';
-/**
- * The most sizes one table shows: the sizes the route offers (today five) stand in one compact table; a longer answer
- * would be split, so no list of the page has more than ten rows (calm pages, criterion C3).
- */
-export const SIZES_PER_TABLE = 10;
-
-/** The sizes in tables of at most `SIZES_PER_TABLE`, in the order of the answer. */
-export function groupsOf(offers: readonly VmOffer[]): VmOffer[][] {
-  const groups: VmOffer[][] = [];
-  for (let start = 0; start < offers.length; start += SIZES_PER_TABLE) {
-    groups.push(offers.slice(start, start + SIZES_PER_TABLE));
-  }
-  return groups;
-}
 
 type Loaded =
   | { readonly state: 'loading' }
@@ -55,46 +41,70 @@ interface Query {
   readonly agents: number;
 }
 
-/** The figures the hub calculated for the chosen agents. */
-function Estimate({ estimate }: { readonly estimate: VmEstimate }) {
-  const { t, locale } = useI18n();
-  const gib = useGib();
-  const rows = [
-    ['per-agent', formatNumber(estimate.packagesPerAgent, locale)],
-    [
-      'size',
-      t('landing.calc.size.value', {
-        cores: formatNumber(estimate.cores, locale),
-        memory: gib(estimate.memoryGib),
-        disk: gib(estimate.diskGib),
-      }),
-    ],
-    ['total', formatNumber(estimate.packagesTotal, locale)],
-    ['hour', formatMoney(estimate.costPerHourUsd, locale)],
-    ['day', formatMoney(estimate.costPerDayUsd, locale)],
-    ['month', formatMoney(estimate.costPerMonthUsd, locale)],
-  ] as const;
+/** Figures of the estimate as a list of terms (`landing.calc.<id>`) and values. */
+function Figures({ rows }: { readonly rows: readonly (readonly [string, ReactNode])[] }) {
+  const { t } = useI18n();
   return (
-    <dl className="grid gap-3 sm:grid-cols-2" aria-live="polite" data-testid="landing.calc.result">
+    <dl className="grid gap-3 sm:grid-cols-2">
       {rows.map(([id, value]) => (
         <div key={id} className="flex flex-col gap-1">
           <dt className="text-sm text-gray-200">{t(`landing.calc.${id}`)}</dt>
           <dd className="text-lg font-semibold text-white" data-testid={`landing.calc.${id}`}>
             {value}
-            {id === 'size' && estimate.roundedUp && (
-              <span className="block text-sm font-normal text-gray-200" data-testid="landing.calc.rounded">
-                {t('landing.calc.rounded')}
-              </span>
-            )}
-            {id === 'month' && (
-              <span className="block text-sm font-normal text-gray-200">
-                {t('landing.calc.month.hint', { hours: formatNumber(estimate.hoursPerMonth, locale) })}
-              </span>
-            )}
           </dd>
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * The figures the hub calculated for the chosen agents: the packages in total and the cost per month at once, with
+ * the note when the route rounded up; the breakdown (per agent, the VM per agent, per hour and per day) is closed
+ * until it is asked for, so the page grows by as little as possible (calm pages, criterion C2).
+ */
+function Estimate({ estimate }: { readonly estimate: VmEstimate }) {
+  const { t, locale } = useI18n();
+  const gib = useGib();
+  const month = (
+    <>
+      {formatMoney(estimate.costPerMonthUsd, locale)}
+      <span className="block text-sm font-normal text-gray-200">
+        {t('landing.calc.month.hint', { hours: formatNumber(estimate.hoursPerMonth, locale) })}
+      </span>
+    </>
+  );
+  return (
+    <div className="flex flex-col gap-3 text-white" aria-live="polite" data-testid="landing.calc.result">
+      <Figures
+        rows={[
+          ['total', formatNumber(estimate.packagesTotal, locale)],
+          ['month', month],
+        ]}
+      />
+      {estimate.roundedUp && (
+        <p className="text-sm text-gray-200" data-testid="landing.calc.rounded">
+          {t('landing.calc.rounded')}
+        </p>
+      )}
+      <Disclosure summary={t('landing.calc.details')} testId="landing.calc.details">
+        <Figures
+          rows={[
+            ['per-agent', formatNumber(estimate.packagesPerAgent, locale)],
+            [
+              'size',
+              t('landing.calc.size.value', {
+                cores: formatNumber(estimate.cores, locale),
+                memory: gib(estimate.memoryGib),
+                disk: gib(estimate.diskGib),
+              }),
+            ],
+            ['hour', formatMoney(estimate.costPerHourUsd, locale)],
+            ['day', formatMoney(estimate.costPerDayUsd, locale)],
+          ]}
+        />
+      </Disclosure>
+    </div>
   );
 }
 
@@ -177,63 +187,64 @@ function useGib(): (amount: number) => string {
   return (amount) => t('landing.gib', { amount: formatNumber(amount, locale) });
 }
 
-/** The sizes with their price per hour, as the hub lists them. */
+/**
+ * The sizes with their price per hour, as the hub lists them, in the calm table of the app (`ResponsiveTable`: a table
+ * from `md`, a card per size below it, at most ten rows - calm pages, criterion C3). It stands on a light panel, the
+ * colours the table is made for.
+ */
 function Sizes({ offers }: { readonly offers: Offers }) {
   const { t, locale } = useI18n();
   const gib = useGib();
+  const columns: readonly Column<VmOffer>[] = [
+    {
+      id: 'cores',
+      header: t('landing.offers.cores'),
+      cell: (offer) => <span data-testid="landing.offer.cores">{formatNumber(offer.cores, locale)}</span>,
+    },
+    {
+      id: 'memory',
+      header: t('landing.offers.memory'),
+      cell: (offer) => <span data-testid="landing.offer.memory">{gib(offer.memoryGib)}</span>,
+    },
+    {
+      id: 'disk',
+      header: t('landing.offers.disk'),
+      cell: (offer) => <span data-testid="landing.offer.disk">{gib(offer.diskGib)}</span>,
+    },
+    {
+      id: 'price',
+      header: t('landing.offers.price'),
+      align: 'end',
+      cell: (offer) => (
+        <span className="font-semibold" data-testid="landing.offer.price">
+          {formatMoney(offer.pricePerHourUsd, locale)}
+        </span>
+      ),
+    },
+  ];
   return (
-    <div className="grid max-w-3xl gap-6" data-testid="landing.offers.sizes">
-      {groupsOf(offers.offers).map((group) => (
-        <table
-          key={group[0]!.cores}
-          className={`w-full border-separate border-spacing-0 text-sm ${PANEL}`}
-          data-testid="landing.offers.group"
-        >
-          <caption className="pb-2 text-left font-semibold text-white">{t('landing.offers.group')}</caption>
-          <thead>
-            <tr>
-              <th scope="col" className={HEAD}>
-                {t('landing.offers.cores')}
-              </th>
-              <th scope="col" className={HEAD}>
-                {t('landing.offers.memory')}
-              </th>
-              <th scope="col" className={HEAD}>
-                {t('landing.offers.disk')}
-              </th>
-              <th scope="col" className={`${HEAD} text-right`}>
-                {t('landing.offers.price')}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {group.map((offer) => (
-              <tr key={offer.cores} data-testid="landing.offer" data-cores={offer.cores}>
-                <th scope="row" className={`${CELL} font-semibold`} data-testid="landing.offer.cores">
-                  {formatNumber(offer.cores, locale)}
-                </th>
-                <td className={CELL} data-testid="landing.offer.memory">
-                  {gib(offer.memoryGib)}
-                </td>
-                <td className={CELL} data-testid="landing.offer.disk">
-                  {gib(offer.diskGib)}
-                </td>
-                <td className={`${CELL} text-right font-semibold`} data-testid="landing.offer.price">
-                  {formatMoney(offer.pricePerHourUsd, locale)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ))}
+    <div
+      className="flex max-w-3xl flex-col gap-3 rounded-lg bg-white p-4 text-gray-900"
+      data-testid="landing.offers.sizes"
+    >
+      <h3 className="text-xl font-semibold">{t('landing.offers.group')}</h3>
+      <ResponsiveTable
+        label={t('landing.offers.group')}
+        columns={columns}
+        rows={offers.offers}
+        getKey={(offer) => String(offer.cores)}
+        limit={10}
+        rowAttributes={(offer) => ({ 'data-testid': 'landing.offer', 'data-cores': offer.cores })}
+        testId="landing.offers.table"
+      />
     </div>
   );
 }
 
 /**
  * The whole Mac mini: its hour and the minimum of one booking, as the hub names them. "As much as an Ubuntu VM with
- * N cores" (owner rule E-83: the hour of the largest VM) is said only while the hub names the same price for both - a
- * comparison of two figures of the answer, nothing computed.
+ * N cores" (KONZEPT E-84 point 10: the hour of the largest VM) is said only while the hub names the same price for
+ * both - a comparison of two figures of the answer, nothing computed. The minimum of 24 hours is E-86 point 1.
  */
 function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly largest: VmOffer }) {
   const { t, locale } = useI18n();

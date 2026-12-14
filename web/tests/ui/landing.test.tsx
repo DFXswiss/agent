@@ -1,8 +1,8 @@
 // U-WEB-ui-landing: the public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42): visible without sign-in and
 // without the app shell, "Sign in" top right to `/login`, "Open app" on an unlocked browser to where `/app` leads, the
-// sections in both languages with parallelism first (KONZEPT E-83), the offers and the calculator from the public hub
-// route (simulated here with the answer shape of ADR-1085 D14), the footer with the existing DFX pages in the page's
-// language and the security page.
+// sections in both languages with parallelism first (KONZEPT E-84 point 8), the offers and the calculator from the
+// public hub route (simulated here with the answer shape of ADR-1085 D14), the footer with the existing DFX pages in
+// the page's language and the security page.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -282,11 +282,14 @@ describe('landing page', () => {
       expect(within(section).getByTestId('landing.offers.billing')).toHaveTextContent(billing);
       // billing is off on the route (charged false): the page says so instead of implying a charge
       expect(within(section).getByTestId('landing.offers.not-charged')).toHaveTextContent(notCharged);
-      // calm pages C3: the five sizes stand in one real table, no list of the page has more than ten rows
-      const tables = within(section).getAllByTestId('landing.offers.group');
+      // calm pages C3: the five sizes stand in the one calm table of the app, no list of the page has more than ten rows
+      const tables = within(section).getAllByTestId('landing.offers.table');
       expect(tables).toHaveLength(1);
       expect(tables[0]!.tagName).toBe('TABLE');
-      expect(tables[0]!.querySelector('caption')).toHaveTextContent(new RegExp(`^${group}$`));
+      expect(tables[0]!).toHaveAttribute('aria-label', group);
+      expect(within(section).getByTestId('landing.offers.sizes')).toContainElement(
+        within(section).getByRole('heading', { level: 3, name: group }),
+      );
       expect(tables[0]!.querySelectorAll('tbody > tr')).toHaveLength(5);
       expect(within(tables[0]!).getAllByRole('columnheader')).toHaveLength(4);
       for (const list of screen.getByRole('main').querySelectorAll('ul, ol, tbody, [role="list"]')) {
@@ -343,6 +346,12 @@ describe('landing page', () => {
       const answer = offersAnswer(12, 25).estimate;
       expect([answer.requested_packages, answer.rounded_up]).toEqual([6, true]);
       await waitFor(() => expect(within(calc).getByTestId('landing.calc.total')).toHaveTextContent(/^200$/));
+      // the rounding is said at once; the breakdown is closed until it is asked for (calm pages C2)
+      expect(within(calc).getByTestId('landing.calc.rounded')).toHaveTextContent(rounded);
+      expect(within(calc).getByTestId('landing.calc.details.toggle')).toHaveAttribute('aria-expanded', 'false');
+      expect(within(calc).queryByTestId('landing.calc.per-agent')).toBeNull();
+      expect(within(calc).queryByTestId('landing.calc.hour')).toBeNull();
+      fireEvent.click(within(calc).getByTestId('landing.calc.details.toggle'));
       expect(within(calc).getByTestId('landing.calc.per-agent')).toHaveTextContent(/^8$/);
       expect(within(calc).getByTestId('landing.calc.size')).toHaveTextContent('16 GiB');
       expect(within(calc).getByTestId('landing.calc.size')).toHaveTextContent('120 GiB');
@@ -359,10 +368,13 @@ describe('landing page', () => {
       const macPrice = screen.getByTestId('landing.offers.mac.price');
       expect(macPrice).toHaveTextContent(money(1, locale));
       expect(macPrice.textContent).not.toMatch(/Ubuntu/);
-      // a number outside the field's bounds is not sent
-      fireEvent.change(within(calc).getByTestId('landing.calc.agents'), { target: { value: '0' } });
-      expect(within(calc).getByTestId('landing.calc.submit')).toBeDisabled();
-      expect(within(calc).getByTestId('landing.calc.invalid')).toBeInTheDocument();
+      // a number outside the field's bounds, an empty field and a fraction are not sent
+      for (const value of ['0', '', '1.5']) {
+        fireEvent.change(within(calc).getByTestId('landing.calc.agents'), { target: { value } });
+        expect(within(calc).getByTestId('landing.calc.submit')).toBeDisabled();
+        expect(within(calc).getByTestId('landing.calc.agents')).toHaveAttribute('aria-invalid', 'true');
+        expect(within(calc).getByTestId('landing.calc.invalid')).toBeInTheDocument();
+      }
       expect(offerRequests(made!)).toHaveLength(2);
     },
   );
@@ -384,6 +396,9 @@ describe('landing page', () => {
   it.each([
     ['the route does not answer', null],
     ['the route answers another shape', { offers: [] }],
+    ['the route offers no size', offersAnswer(8, 10, { offers: [] })],
+    ['an offer is no object', offersAnswer(8, 10, { offers: [null] })],
+    ['the estimate is no object', offersAnswer(8, 10, { estimate: 'x' })],
     ['the route names another class', offersAnswer(8, 10, { vm_class: 'M5' })],
     ['the route names no Mac price', offersAnswer(8, 10, { mac_per_hour_usd: null })],
     [

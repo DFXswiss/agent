@@ -1,7 +1,7 @@
 // The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42) on the desktop and both phone projects: visible
 // without sign-in under the hub CSP, in English and German, with the layout, touch-target and accessibility checks of
 // the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the passkey sign-in and from
-// there into the app, an unlocked browser gets "Open app" instead. Parallelism comes first (KONZEPT E-83); the offers
+// there into the app, an unlocked browser gets "Open app" instead. Parallelism comes first (KONZEPT E-84 point 8); the offers
 // and the calculator show what the real public hub route `GET /v1/public/vm-offers` of the test hub answers (ADR-1085
 // D14; no price list in force there, so the prices of the list of 2026-12-14 with `charged` false), and a neutral
 // notice while the route does not answer.
@@ -63,7 +63,7 @@ test('parallelism comes first, the offers and the calculator show the route', as
   await expect(page.getByTestId('landing.offers.billing')).toContainText('Ubuntu VMs are billed to the second.');
   await expect(page.getByTestId('landing.offers.not-charged')).toBeVisible();
   // calm pages C3: one table of the five sizes, each tbody at most ten rows
-  await expect(page.getByTestId('landing.offers.group')).toHaveCount(1);
+  await expect(page.getByTestId('landing.offers.table')).toHaveCount(1);
   for (const rows of await page.locator('main tbody').evaluateAll((all) => all.map((body) => body.children.length))) {
     expect(rows).toBeLessThanOrEqual(10);
   }

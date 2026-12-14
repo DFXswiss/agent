@@ -379,7 +379,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   `/settings` – the target of `/app`.
   The page never redirects: an unlocked browser stays on it until the button is used.
   The same button stands in the hero and in the closing band.
-- **What the page sells** ([E-83](../KONZEPT.md#e-83)).
+- **What the page sells** ([E-84](../KONZEPT.md#e-84) point 8).
   Autonomous AI agents that run in high numbers and reliably, each with everything it needs to work.
   Parallelism is the main advantage and comes first: many agents at once instead of the handful a laptop runs, around the clock, steered from the phone, visible to the whole team.
 - **Sections, in this order.**
@@ -395,14 +395,15 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown.
   Each piece of information is shown once (§12.3b): the execution devices are named once in security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in the closing band.
 - **Prices** (`Offers.tsx`, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D14).
-  Every figure is the answer of the public hub route `GET /api/public/vm-offers?agent_ram_gib=<n>&agents=<n>`, requested anonymously; the page checks the answer and formats it, and computes nothing ([E-58](../KONZEPT.md#e-58)).
+  Every figure is the answer of the public hub route `GET /v1/public/vm-offers?agent_ram_gib=<n>&agents=<n>`, requested anonymously; the page checks the answer and formats it, and computes nothing ([E-58](../KONZEPT.md#e-58)).
   The section shows the price of one package as "from … per hour" with the smallest package, the billing granularity of the Ubuntu VMs the route names (`vm_billing_granularity`, "to the second") and that only the time a VM is held is charged.
-  It lists exactly the sizes the route answers (class M6 only; today 1, 2, 4, 8 and 12 cores) with cores, RAM, disk space and price per hour in one compact table, which never has more than ten rows (§12.3c, C3: a longer answer is split into tables of ten).
-  It shows the whole Mac mini with its hour (`mac_per_hour_usd`, what a VM of 12 packages costs) and the minimum of one booking because of the macOS licence (`mac_minimum_hours`, `mac_minimum_charge_usd`); "to the second" is never said of the Mac.
-  An answer without a Mac price shows no Mac offer.
-  The largest size gets the whole VM memory of the device: the page shows the RAM the route names for it, a short note that it takes the whole memory of the device, and a neutral text while the route names none (no device reports it).
-  The calculator takes the RAM of one agent (2, 4, 6, 8, 12, 16 or 24 GiB; 8 GiB is today's session VM) and the number of agents (1 to 1000) and shows the packages per agent, the VM per agent, the packages in total and the cost per hour, day and month of continuous running.
+  It lists exactly the sizes the route answers (class M6 only; today 1, 2, 4, 8 and 12 cores) with cores, RAM, disk space and price per hour in the calm table `ResponsiveTable` (§12.3c, C3: at most ten rows).
+  It shows the whole Mac mini with its hour (`mac_per_hour_usd`, what a VM of 12 packages costs, [E-84](../KONZEPT.md#e-84) point 10) and the minimum of one booking because of the macOS licence (`mac_minimum_hours`, `mac_minimum_charge_usd`, [E-86](../KONZEPT.md#e-86)); "to the second" is never said of the Mac.
+  The environments section says that the workgroup books the Mac, that any of its agents can use it and that it is erased completely before another customer gets it (E-86 points 2 to 4).
+  The largest size shows the RAM the route names for it, 24 GiB today; the page claims no more (that it gets the whole VM memory of the device is decided in E-84 point 12 but not built).
+  The calculator takes the RAM of one agent (2, 4, 6, 8, 12, 16 or 24 GiB; 8 GiB is today's session VM of four packages) and the number of agents (1 to 1000) and shows the packages in total and the cost per month of continuous running; the breakdown (packages per agent, the VM per agent, the cost per hour and per day) is behind a `Disclosure`, closed by default.
   The route rounds the need up to the next size offered; when it answers `rounded_up: true`, the calculator says so.
+  An answer without a Mac price, or of another shape, counts as no answer.
   While the route does not answer, or answers another shape, the section shows a neutral notice and no figure.
 - **Footer.**
   As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),

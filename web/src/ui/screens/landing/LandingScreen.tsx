@@ -1,4 +1,4 @@
-// The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-83, interpretation A23), in the look of
+// The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-84 point 8, interpretation A23), in the look of
 // dfx.swiss: a navy header with the logo on the left and the sign-in on the right, the sections that present the
 // platform, and the DFX footer. The page sells autonomous AI agents that run in high numbers and reliably, each with
 // everything it needs: parallelism comes first, then the environments an agent gets, then the prices and the
