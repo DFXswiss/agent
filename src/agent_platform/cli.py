@@ -851,8 +851,8 @@ def _task_commands(tree: Tree) -> None:
         nargs="?",
         const="",
         metavar="INTERVAL",
-        help="the task is a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs: seconds or"
-        " 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
+        help="makes the new task a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs:"
+        " seconds or 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)
