@@ -1694,6 +1694,22 @@
       "group": "read"
     },
     {
+      "action": "read.org.pulls_summary",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pulls",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_changes",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull",
+      "group": "read"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },

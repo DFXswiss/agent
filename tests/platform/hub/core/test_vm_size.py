@@ -104,7 +104,7 @@ def test_each_class_offers_its_own_sizes() -> None:
     assert vm_size.offered(["M6"]) == (1, 2, 4, 8, 12)
     assert vm_size.offered(["M6", "M5"]) == (1, 2, 4, 8, 12, 16)
     assert vm_size.check_cpus(16, vm_size.offered(["M6", "M5"])) == 16
-    with pytest.raises(vm_size.VmSizeInvalid, match="cores not offered: 16$"):
+    with pytest.raises(vm_size.VmSizeInvalid, match=r"cores not offered: 16$"):
         vm_size.check_cpus(16)  # another organization orders only the sizes sold
 
 
@@ -135,7 +135,7 @@ def test_the_hub_reads_the_catalogue_it_ships_a_byte_copy_of() -> None:
     assert shipped == (root / "contracts" / "vm" / "packages.json").read_bytes()
     document = json.loads(shipped)
     assert set(vm_size.CLASSES) == set(document["classes"])
-    assert vm_size.SENTENCE == document["message"]
+    assert document["message"] == vm_size.SENTENCE
     assert [name for name, found in document["classes"].items() if found["sold"]] == [vm_size.SOLD]
     assert all(vm_size.CLASS_FORMAT.match(name) for name in vm_size.CLASSES)
 

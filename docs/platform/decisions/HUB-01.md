@@ -4,8 +4,9 @@ Decisions taken where `02-data-model.md` sections 1, 2 and 6 were silent or open
 
 1. **Migration files are composed by the driver.**
    `0001_hub.sql` names the database and the writer role as
-   `{database}` and `{writer}`; `agent_hub.db.migrate.compose` binds them as identifiers with `psycopg.sql`, so every
-   literal brace in a migration is doubled (`{{64}}`).
+   `{database}` and `{writer}`; `agent_hub.db.migrate.compose` binds them as identifiers with `psycopg.sql`.
+   It replaces only these two placeholders, `{{` and `}}` (one brace each, as in the older migrations, `{{64}}`); every
+   other brace stays as written, for example the quantifier `{0,15}` of a regular expression (#1236).
    The checksum is the SHA-256 of the file bytes before
    composition.
    Later migrations take the next number (ADR-027 §5) - in a series that takes IDs an ID from

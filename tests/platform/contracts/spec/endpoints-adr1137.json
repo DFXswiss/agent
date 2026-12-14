@@ -1,0 +1,43 @@
+{
+  "description": "Endpoints added by ADR-1137 part 6: the reads of the core repositories' pull requests; 03-api.md section 4.20.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/summary",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/changes",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    }
+  ]
+}

@@ -29,6 +29,8 @@ ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
     "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane", "device", "identity", "app", "owner",
+    "route", "le",  # the histogram of the reads of the core pull requests (ADR-1137 section 7) and its buckets
+    "event",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -173,6 +175,7 @@ SPEC_RULES = {
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-runner-admission-wait": "0m",  # Release 44
     "agent-hub-database-per-task": "30m",  # HOT-37
+    "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
     "agent-hub-database-growth": "60m",  # task 01a2699c: a day's growth above the runbook's expected rate
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
@@ -198,6 +201,7 @@ SPEC_RULES = {
     "agent-hub-github-budget-person-held": "0m",  # ADR-1051: one hold of a step a person waits for is enough
     "agent-hub-github-app-events-missing": "0m",  # ADR-1051: the App's own word, read hourly
     "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
+    "agent-hub-github-handoff-failed": "0m",  # ADR-1137: one failed hand-off within 15 minutes is enough
 }
 
 
@@ -475,6 +479,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-github-budget-person-held",
         "agent-hub-github-app-events-missing",
         "agent-hub-github-hook-silent",
+        "agent-hub-github-handoff-failed",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 
