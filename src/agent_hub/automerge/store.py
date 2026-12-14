@@ -28,8 +28,15 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `conditions.method_of` chooses (`method`, kept with the attempt), and - once per head (`dispatched`) - the start of
   the light checks of a head that has none (`dispatch`, `conditions.dispatch_wanted`): the answer names the head key
   and the CI gate's workflow (`DISPATCH_WORKFLOW`), and the device starts it with the merge account.
+- **Ready** (owner decision of 2026-12-14): a finished pull request often stays a draft (#1195), and a draft is never
+  merged. When the only condition a candidate misses is that it is a draft - no person's draft hold, both reviews
+  clean, no red check, and every other condition holds but those only its checks or GitHub's ready state can bring
+  (`conditions.ready_wanted`) - the hub orders the device once per head (`readied`) to mark it ready for review with the
+  merge account (`ready`, the head key), audits `readied` and tells the task. A pull request no longer a draft then
+  gets its light checks started as above (`dispatch`), and is merged once they pass.
 - **Told** (`tell`, ADR-695 section 10 point 8): the answer names what the task is told by the device - `merged` once
-  the hub took the merge, `refused` and `stopped` with the refusal's code, and `waiting` with the reason when a head
+  the hub took the merge, `refused` and `stopped` with the refusal's code, `readied` when it had a draft marked ready,
+  and `waiting` with the reason when a head
   whose reviews are clean (`review1` clean, `review2` clean or waived) cannot be merged for a reason a person or the
   session must act on (`TOLD`, a red check only as `checks` with `failure`), once per head and reason as its audit
   event - never while a required light workflow has no run on the head and no check failed (`light_missing`: the hub
@@ -110,7 +117,14 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge.conditions import Conditions, Facts, dispatch_wanted, first_missing, method_of
+from agent_hub.automerge.conditions import (
+    Conditions,
+    Facts,
+    dispatch_wanted,
+    first_missing,
+    method_of,
+    ready_wanted,
+)
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -229,6 +243,8 @@ class State:
     """The head key the hub ordered the start of the light checks for (module docstring, "Finished")."""
     method: str | None = None
     """The merge method of the open attempt (only with `merging`)."""
+    readied: str | None = None
+    """The head key the hub ordered the device to mark ready for review (module docstring, "Ready")."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -242,6 +258,7 @@ class State:
             self.classed,
             self.dispatched,
             self.method,
+            self.readied,
         )
 
 
@@ -315,7 +332,7 @@ _LINKS = (
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
-    " a.dispatched, a.method"
+    " a.dispatched, a.method, a.readied"
     " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -352,7 +369,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method) = row  # fmt: skip
+     method, readied) = row  # fmt: skip
     return Link(
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -381,6 +398,7 @@ def _link(row: tuple[Any, ...]) -> Link:
             bool(classed),
             dispatched,
             method,
+            readied,
         ),
     )
 
@@ -503,7 +521,9 @@ WAITING_EVENT = "waiting"
 """The event of a candidate whose first missing condition is new (`_facts`): the task learns why the merge waits."""
 DISPATCHED = "dispatched"
 """The event of an order to start the light checks of a head that has none (module docstring, "Finished")."""
-TELL_ORDER = (MERGED, STOPPED, "refused", WAITING_EVENT)
+READIED = "readied"
+"""The event of an order to mark a finished draft ready for review (module docstring, "Ready")."""
+TELL_ORDER = (MERGED, STOPPED, "refused", READIED, WAITING_EVENT)
 """The events the task is told of, the first of a decision in this order (`_tell`)."""
 
 
@@ -541,12 +561,14 @@ class Decision:
     ordered: State | None = None
     dispatch: str | None = None
     """The head key the light checks are to be started for now (module docstring, "Finished")."""
+    ready: str | None = None
+    """The head key whose draft is to be marked ready for review now (module docstring, "Ready")."""
 
 
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
         "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,"
-        " method FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
+        " method, readied FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
     return None if row is None else State(*row)
@@ -568,7 +590,7 @@ def _outcome(decision: Decision, outcome: Outcome) -> bool:
         refused = outcome.outcome == "refused"
         name, code = ("refused", outcome.code) if refused else ("outdated", None)
         decision.events.append((name, outcome.id, name, code))
-        decision.state = State(WAITING, head_key=state.head_key, dispatched=state.dispatched)
+        decision.state = State(WAITING, head_key=state.head_key, dispatched=state.dispatched, readied=state.readied)
         return False
     if outcome.outcome == "refused":
         refusals = state.refusals + 1
@@ -608,6 +630,12 @@ def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -
             state = replace(state, dispatched=facts.head_key)
             decision.dispatch = facts.head_key
             decision.events.append((DISPATCHED, None, missing, None))
+        if ready_wanted(facts, link.conditions, now, missing) and state.readied != facts.head_key:
+            # a finished draft - both reviews clean, no person's hold, nothing else but its draft and what only its
+            # checks can bring - is marked ready once per head (module docstring, "Ready"); its light checks follow
+            state = replace(state, readied=facts.head_key)
+            decision.ready = facts.head_key
+            decision.events.append((READIED, None, missing, None))
         decision.state = replace(state, state=WAITING, reason=missing)
         if (facts.head_key, missing) != told:
             # a condition the head misses that the task was not told of yet (a new head, or another first condition):
@@ -664,7 +692,7 @@ def _tell(decision: Decision, facts: Facts | None, attempted: str | None) -> dic
     if name is None:
         return None
     reason, code = found[name]
-    head = cast(State, decision.state).head_key if name == WAITING_EVENT else attempted
+    head = cast(State, decision.state).head_key if name in (WAITING_EVENT, READIED) else attempted
     return {"event": name, "reason": reason, "code": code, "head_key": head}
 
 
@@ -673,12 +701,13 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
         return
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
-        " restarted, classed, dispatched, method, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " restarted, classed, dispatched, method, readied, updated_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
         " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
         " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
-        " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, updated_at = EXCLUDED.updated_at",
+        " dispatched = EXCLUDED.dispatched, method = EXCLUDED.method, readied = EXCLUDED.readied,"
+        " updated_at = EXCLUDED.updated_at",
         (*key, *after.values(), now),
     )
 
@@ -748,6 +777,7 @@ def decide(
         "dispatch": None
         if decision.dispatch is None
         else {"head_key": decision.dispatch, "workflow": DISPATCH_WORKFLOW},
+        "ready": None if decision.ready is None else {"head_key": decision.ready},
         "tell": _tell(decision, report.facts, attempted) if link.task_open else None,  # a closed task is told nothing
     }
     return answer, [event[0] for event in decision.events]
@@ -893,7 +923,7 @@ def set_link(
     if restart:
         current = cast(State, state)
         # an attempt whose outcome is pending stays, for the report only: the device may have merged it already
-        fresh = State(WAITING, head_key=current.head_key, dispatched=current.dispatched)
+        fresh = State(WAITING, head_key=current.head_key, dispatched=current.dispatched, readied=current.readied)
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     link = links(connection, [key])[key]
     if not changed and not restart:

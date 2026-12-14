@@ -7651,8 +7651,28 @@
             }
           ]
         },
+        "ready": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (Ready): the hub orders the device to mark the pull request ready for review now, at most once per head (null otherwise): the device marks it with the merge account, only while the pull request's head is the one of head_key and it is still a draft; absent from a hub before the Ready step",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "head_key"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tell": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text",
           "anyOf": [
             {
               "type": "object",
@@ -7663,6 +7683,7 @@
                     "merged",
                     "stopped",
                     "refused",
+                    "readied",
                     "waiting"
                   ]
                 },

@@ -17,7 +17,8 @@
         "outdated",
         "stopped",
         "waiting",
-        "dispatched"
+        "dispatched",
+        "readied"
       ]
     },
     "attempt": {

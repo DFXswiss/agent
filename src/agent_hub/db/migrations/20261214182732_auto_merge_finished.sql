@@ -5,8 +5,11 @@
 -- start the light checks of ADR-902 for (the CI gate `ci-after-review-1.yml`): at most once per head, so a lost order
 -- is never repeated for the same head. `method` is the merge method of the attempt the hub ordered (`merge` or
 -- `squash`, chosen from the methods GitHub allows on the base); it is kept with the attempt so the assignment hands the
--- same method to the device until the outcome is taken. Additive: both default to null, and the previous hub code starts
--- on this schema and ignores the columns.
+-- same method to the device until the outcome is taken. `readied` is the head key of the head whose draft the hub
+-- ordered the device to mark ready for review, at most once per head. Additive: all three default to null, and the
+-- previous hub code starts on this schema and ignores the columns. The check of `method` names only its values, not the
+-- state it goes with: the previous hub code moves a row out of `merging` without clearing a column it does not know, so
+-- a check bound to `merging` would refuse its write after a rollback.
 --
 -- The reasons gain the conditions of the owner's rule (`review1`, `pr_text`, `merge_method`,
 -- contracts/enums/auto-merge-reasons.json): the check of `reason` is replaced by the wider list; no row changes.
@@ -15,7 +18,9 @@ ALTER TABLE hub.auto_merge_state ADD COLUMN dispatched text
   CHECK (length(dispatched) = 43 AND dispatched ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$');
 ALTER TABLE hub.auto_merge_state ADD COLUMN method text;
 ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_method
-  CHECK (method IS NULL OR (method IN ('merge', 'squash') AND state = 'merging'));
+  CHECK (method IS NULL OR method IN ('merge', 'squash'));
+ALTER TABLE hub.auto_merge_state ADD COLUMN readied text
+  CHECK (length(readied) = 43 AND readied ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$');
 ALTER TABLE hub.auto_merge_state DROP CONSTRAINT auto_merge_state_reason_check;
 ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_reason_check
   CHECK (reason IN ('workgroup_off', 'no_merge_account', 'unread', 'closed', 'draft', 'fork', 'release_base',

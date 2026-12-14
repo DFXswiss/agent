@@ -27,7 +27,16 @@ from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import app, approval_gate, approval_policy, automerge, merge, migration_numbers, ops
+from agent_runner.github import (
+    app,
+    approval_gate,
+    approval_policy,
+    automerge,
+    merge,
+    migration_numbers,
+    ops,
+    pull_update,
+)
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -99,6 +108,11 @@ class FakeClient:
         if (method, path) not in self.routes:
             raise GitHubError("not_found", status=404)
         return Answer(self._found((method, path)))
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> Any:
+        """A GraphQL mutation (`GRAPHQL` route): recorded with its variables."""
+        self.calls.append(("GRAPHQL", query, variables))
+        return self._found(("GRAPHQL", "")) or {}
 
     async def items(self, path: str, *, key: str | None = None, max_pages: int = 100, query: Any = None) -> list[Any]:
         """A list; with `query` its route is `path?k=v&...` (the workflow runs of one commit)."""
@@ -3316,6 +3330,67 @@ def test_a_moved_head_or_a_failed_call_starts_nothing(monkeypatch: pytest.Monkey
     assert any("dispatch_failed" in line and "GitHubError" in line for line in lines)
 
 
+# --- the Ready step ---------------------------------------------------------------------------------------------------
+
+READY = {"head_key": HEAD_KEY}
+NODE = "PR_kwDOAbc123"
+
+
+def readier(monkeypatch: pytest.MonkeyPatch, answer: Any = None, **pull: Any) -> Merger:
+    merger = Merger()
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(**{"draft": True, "node_id": NODE, **pull})
+    merger.client.routes[("GRAPHQL", "")] = answer
+    merger.install(monkeypatch)
+    return merger
+
+
+def mutations(merger: Merger) -> list[Any]:
+    return [(query, variables) for method, query, variables in merger.client.calls if method == "GRAPHQL"]
+
+
+def test_a_finished_draft_is_marked_ready_for_the_ordered_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner decision of 2026-12-14 ("Ready"): with the merge account and a token that may change the draft state
+    (`contents: write`, which GitHub needs for the mutation), only for the ordered head of a draft."""
+    merger = readier(monkeypatch)
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is True
+    assert merger.opened == [(automerge.READY_TYPE, ())]
+    assert mutations(merger) == [(pull_update.TO_READY, {"id": NODE})]
+    assert app.WANTED[automerge.READY_TYPE] == {**app.META, "pull_requests": "write", "contents": "write"}
+    assert any("readied" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("order", "wanted"),
+    [(replace(ORDER, identity_id=None), READY), (ORDER, {"head_key": "short"}), (ORDER, {}), (ORDER, None)],
+)
+def test_an_order_to_mark_ready_out_of_form_marks_nothing(
+    monkeypatch: pytest.MonkeyPatch, order: Any, wanted: Any
+) -> None:
+    merger = readier(monkeypatch)
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    assert asyncio.run(automerge.ready(env, TARGET, order, wanted)) is False
+    assert merger.opened == []
+
+
+def test_a_moved_head_a_draft_no_more_or_a_failed_call_marks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    moved = {"head_key": prnotice.head_key(KEYS.head, head_sha=OTHER, tag=TAG)}
+    merger = readier(monkeypatch)
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, moved)) is False
+    assert mutations(merger) == []
+    assert any("ready_moved" in line for line in lines)
+    ready_already = readier(monkeypatch, draft=False)  # a person marked it ready meanwhile
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
+    assert mutations(ready_already) == []
+    refusing = readier(monkeypatch, GitHubError("forbidden", status=403))
+    assert asyncio.run(automerge.ready(env, TARGET, ORDER, READY)) is False
+    assert len(mutations(refusing)) == 1
+    assert any("ready_failed" in line and "GitHubError" in line for line in lines)
+
+
 # --- the notice to the task ------------------------------------------------------------------------------------------
 
 
@@ -3326,6 +3401,7 @@ def test_a_moved_head_or_a_failed_call_starts_nothing(monkeypatch: pytest.Monkey
         ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "(rights_denied)"),
         ({"event": "stopped", "reason": "stopped", "code": None}, "after three refused merges (no code)"),
         ({"event": "waiting", "reason": "checks", "code": None}, "a check of the head is red"),
+        ({"event": "readied", "reason": "draft", "code": None}, "had the draft marked ready for review"),
         ({"event": "waiting", "reason": "merge_method", "code": None}, "neither a merge commit nor a squash"),
     ],
 )
@@ -3382,4 +3458,4 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "merge_method",
     }
     assert set(automerge.REASON_TEXTS) == told
-    assert set(automerge.TELL_TEXTS) == {"merged", "refused", "stopped", "waiting"}
+    assert set(automerge.TELL_TEXTS) == {"merged", "refused", "stopped", "readied", "waiting"}

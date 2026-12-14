@@ -190,6 +190,9 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # auto-merge's start of the CI gate of a head without light checks (ADR-695, owner decision of 2026-12-14): the
     # pull request's head (`GET /pulls/{n}`) and `POST /actions/workflows/{workflow}/dispatches`
     "github.ci_dispatch": {**META, "actions": "write", "pull_requests": "read"},
+    # auto-merge's Ready step (ADR-695, owner decision of 2026-12-14): the pull request (`GET /pulls/{n}`) and the
+    # GraphQL mutation `markPullRequestReadyForReview`, which GitHub refuses without `contents: write` (`DRAFT`)
+    "github.ci_ready": {**META, "pull_requests": "write", "contents": "write"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)

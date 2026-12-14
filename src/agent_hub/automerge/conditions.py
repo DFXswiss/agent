@@ -231,6 +231,34 @@ before them holds - the pull request is open, no draft, no fork, into an allowed
 gate's verdict (`guard`) stays red while a check the ruleset requires is missing, so it does not stop the start."""
 
 
+READY_WAITS = frozenset(
+    {
+        "draft",
+        "guard",
+        "checks",
+        "migrations",
+        "not_mergeable",
+        "merge_criteria",
+        "approvals",
+        "named_checks",
+        "quiet_time",
+    }
+)
+"""The conditions a draft may still miss when the hub has it marked ready (`ready_wanted`): besides the draft itself,
+those that hold only once its checks ran - a draft starts none before its label `ci` or its ready state (ADR-902) - or
+once GitHub reports it mergeable, which it never does for a draft."""
+
+
+def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: str | None) -> bool:
+    """The draft of the head should be marked ready for review (`store`, "Ready"): it is the first missing condition,
+    no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed, and every condition
+    outside `READY_WAITS` holds - Review 2, no fork, no release, an allowed base, no change requested, the text, no
+    protected path, a merge method."""
+    if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.checks == "failure":
+        return False
+    return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
+
+
 def dispatch_wanted(facts: Facts, missing: str | None) -> bool:
     """The light checks of the head should be started (module docstring): every condition before `DISPATCH_AFTER`
     holds, Review 1 of the head is clean (ADR-902 starts no CI before it), no check failed, and a required workflow

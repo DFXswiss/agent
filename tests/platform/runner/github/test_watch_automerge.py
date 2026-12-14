@@ -759,7 +759,7 @@ def test_a_tell_without_a_text_hands_no_notice() -> None:
     assert "h" * 40 in found[0]
 
 
-def test_the_answer_starts_the_light_checks_and_tells_the_session(
+def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0915 - one answer, its orders in turn
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Owner decision of 2026-12-14: the answer's `dispatch` is carried out with the link's order
@@ -778,6 +778,12 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(
     async def dispatch(env: Any, target: Any, ordered: Any, wanted: Any) -> bool:
         started.append((target.tag, wanted))
         return True
+
+    async def ready(env: Any, target: Any, ordered: Any, wanted: Any) -> bool:
+        started.append((target.tag, {"ready": wanted}))
+        return True
+
+    monkeypatch.setattr(automerge, "ready", ready)
 
     async def hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: Any) -> bool:
         handed.append((session_id, prompt_id, text))
@@ -826,6 +832,13 @@ def test_the_answer_starts_the_light_checks_and_tells_the_session(
         broken = replace(link, auto_merge={"identity_id": IDENTITY})
         await watch.answered(deliverer.env, [broken], items, answer(dispatch=start))
         assert len(started) == 2
+        # the Ready step: a finished draft is marked ready first, then the start of its checks (owner decision of
+        # 2026-12-14, "Ready"); a link whose order is out of form marks nothing
+        marked = {"head_key": facts["head_key"]}
+        await watch.answered(deliverer.env, [link], items, answer(ready=marked, dispatch=start))
+        assert started[2:] == [(tag, {"ready": marked}), (tag, start)]
+        await watch.answered(deliverer.env, [broken], items, answer(ready=marked))
+        assert len(started) == 4
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 

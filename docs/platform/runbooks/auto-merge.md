@@ -126,6 +126,15 @@ The gate counts only a Review 1 comment with the compact `"defects":0` in its te
 For a head whose only clean Review 1 comment is spaced, the start therefore does nothing: the head waits with `checks` or `guard`, and the task is not told, because its light checks are still missing.
 Remedy: the task's session posts the Review 1 comment of the head again in the compact form (`github.comment` with `a38_review` writes it so), or a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 
+## Drafts
+
+A finished pull request that is still a draft is marked ready for review by the hub (ADR-695, owner decision of 2026-12-14, point 8 "Ready").
+The hub orders it once per head, when the draft is the only thing that holds the merge: no person's draft hold, Review 1 and Review 2 clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method.
+The device marks it with the merge account (audit event `readied`), and the task is told.
+The next report then starts the light checks as under "Missing light checks", and the hub merges once they pass.
+A person who keeps a draft on purpose sets a draft hold (the lifecycle's hold) or sets the link's auto-merge `off`; a held draft is never marked ready.
+The merge account needs `contents: write` and `pull_requests: write` for it, as for any change of a pull request's draft state.
+
 ## Not built yet
 
 - The release pull request does not yet list the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).

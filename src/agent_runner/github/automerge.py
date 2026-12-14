@@ -134,7 +134,13 @@ checks (`{head_key, workflow}`); the device starts it with the merge account (`D
 `workflow_dispatch` on the default branch with the input `pr`, only while the head is still the ordered one, and
 never twice for one order.
 
-**Told** (`tell_text`): the answer's `tell` (merged, refused, stopped, or the reason that holds a finished head) is
+**Ready** (`ready`): the hub's answer may order a finished draft marked ready for review (`{head_key}`); the device
+marks it with the merge account (`READY_TYPE`, the GraphQL mutation of `pull_update.TO_READY`) only while the head is
+still the ordered one and the pull request still a draft, and never twice for one order. Its light checks are then
+started by a later `dispatch`, as for any pull request that is no draft.
+
+**Told** (`tell_text`): the answer's `tell` (merged, refused, stopped, readied, or the reason that holds a finished
+head) is
 written as a notice here, with the repository, the number and the head the device read (`TELL_TEXTS`; a head it did not
 read as `UNKNOWN_HEAD`) and a red guard in the words of its source (`GUARD_TEXTS`: the guard's status or the gate's
 check run `agent/approval`), and the watch hands it to the link's session; the hub never sees the text.
@@ -193,7 +199,17 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
-from agent_runner.github import app, approval_gate, approval_policy, keeper, merge, migration_numbers, ops, pull_text
+from agent_runner.github import (
+    app,
+    approval_gate,
+    approval_policy,
+    keeper,
+    merge,
+    migration_numbers,
+    ops,
+    pull_text,
+    pull_update,
+)
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -221,6 +237,9 @@ ORDERED_METHODS = ("merge", "squash")
 """The merge methods an attempt may name (the hub's choice, `auto_merge_order.merge_method`)."""
 DISPATCH_TYPE = "github.ci_dispatch"
 """The scope of the client that starts the CI gate (`app.WANTED`: `actions: write`, `dispatch`)."""
+READY_TYPE = "github.ci_ready"
+"""The scope of the client that marks a draft ready for review (`app.WANTED`: `pull_requests` and `contents` write,
+`ready`)."""
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}\.ya?ml$")
 READS = ("pull_requests", "issues", "checks", "statuses", "actions")
 """What the facts' client reads beyond `contents` (`app.reading`): the pull request, its files, reviews, comments,
@@ -1783,6 +1802,33 @@ async def dispatch(env: SessionEnv, target: Target, order: Order, wanted: object
     return True
 
 
+async def ready(env: SessionEnv, target: Target, order: Order, wanted: object) -> bool:
+    """Mark the draft ready for review as the hub ordered in its answer (`ready {head_key}`, module docstring "Ready"):
+    with the merge account, only while the pull request's head is the one of `head_key` and it is still a draft - the
+    GraphQL mutation `markPullRequestReadyForReview` with its node id (`pull_update.TO_READY`; the REST API cannot
+    change it). False when the order is out of form, names no merge account, the head moved, the pull request is no
+    draft any more or any call failed (nothing is tried again: the hub orders once per head)."""
+    head_key = _field(wanted, "head_key")
+    if order.identity_id is None or not isinstance(head_key, str) or not KEY_RE.fullmatch(head_key):
+        return False
+    try:
+        async with merger_client(env, target, order, READY_TYPE) as (client, _settings):
+            pull = ops.obj((await client.request("GET", f"/repos/{target.repo}/pulls/{target.number}")).data)
+            head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
+            if prnotice.head_key(target.keys.head, head_sha=head, tag=target.tag) != head_key:
+                env.log(f"runner.github auto_merge ready_moved session_id={target.session_id}")
+                return False
+            if pull.get("draft") is not True:
+                return False  # a person marked it ready meanwhile: nothing to do
+            node = ops.text(pull.get("node_id"), pull_update.NODE_ID_RE)
+            await client.graphql(pull_update.TO_READY, {"id": node})
+    except Exception as exc:  # the order of one head only: the hub does not order it again for the same head
+        env.log(f"runner.github auto_merge ready_failed session_id={target.session_id} error={type(exc).__name__}")
+        return False
+    env.log(f"runner.github auto_merge readied session_id={target.session_id}")
+    return True
+
+
 def _field(value: object, key: str) -> object:
     return value.get(key) if isinstance(value, Mapping) else None
 
@@ -1800,6 +1846,10 @@ TELL_TEXTS: Mapping[str, str] = {
     "stopped": (
         "The hub stopped merging pull request {repo}#{number} at head {head} after three refused merges ({code}). A"
         " person decides now: once the cause is fixed, a person sets the pull request's auto-merge again or merges it."
+    ),
+    "readied": (
+        "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), so the hub had the"
+        " draft marked ready for review; its light checks start next, and the hub merges it once they pass."
     ),
     "waiting": (
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"

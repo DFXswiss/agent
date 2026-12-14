@@ -445,6 +445,13 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The link shows `merged` after the hub's merge, and every reason it waits for.
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
+8. **Ready.**
+   A finished pull request often stays a draft (#1195), and a draft is never merged, so its task was never told either.
+   When a candidate misses only that it is a draft - no person's draft hold, Review 1 and Review 2 clean on the head, no red check, no fork, no release, no protected path, a valid text and a merge method -, the hub orders the device once per head to mark it ready for review (`ready`, `conditions.ready_wanted`, recorded as `readied`).
+   The device marks it with the merge account (`markPullRequestReadyForReview`, which needs `contents: write`), only while the head is the ordered one and the pull request still a draft, and the task is told (`readied`).
+   What may still be missing then is only what a draft cannot have: its light checks, the gate's verdict on them, GitHub's mergeable state, and the criteria and conditions that depend on them.
+   The next report shows a pull request that is no draft, so the light checks are started as in point 6 - the CI gate of ADR-902 starts no check of a draft without the label `ci`, but one of a pull request that is ready - and the merge follows once they pass.
+   A person's draft hold (`held`, `pending`, `unavailable`) always blocks the Ready step.
 
 ### What still stays with a person
 

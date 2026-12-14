@@ -124,11 +124,13 @@ differently on the same tip was never told.
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
    device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too.
-   Two more orders of the answer (owner decision of 2026-12-14): `dispatch` starts the CI gate of a head without
-   light checks with the merge account (`automerge.dispatch`, only while the head is the ordered one), and `tell`
-   hands the task a notice of the platform the device writes (`automerge.tell_text`: merged at the head, refused,
-   stopped, or why a finished head cannot be merged) to the link's session (`_told`, `_hand`), again after the next
-   report while the session cannot take it and the link is assigned. The head of a notice is one a round read under
+   Three more orders of the answer (owner decision of 2026-12-14): `ready` marks a finished draft ready for review
+   with the merge account (`automerge.ready`, only while the head is the ordered one and it is still a draft),
+   `dispatch` starts the CI gate of a head without light checks with the merge account (`automerge.dispatch`, only
+   while the head is the ordered one), and `tell` hands the task a notice of the platform the device writes
+   (`automerge.tell_text`: merged at the head, refused, stopped, readied, or why a finished head cannot be merged) to
+   the link's session (`_told`, `_hand`), again after the next report while the session cannot take it and the link
+   is assigned. The head of a notice is one a round read under
    the tell's head key (`Memory.seen`, the newest `SEEN_HEADS` of the link); an outcome is handed also without it, and
    the notices of a link are handed in the order the hub told them, none replacing another (`Memory.tells`).
 8. **Settled** (`settled`): the device's attempt rows the hub has not taken yet (the oldest, at most
@@ -1480,13 +1482,14 @@ async def answered(
     item that names the item, says `found` true and carries `auto_merge` took it (the hub answers `auto_merge` for
     every item it decided on; one it did not take, `found` false, keeps the outcome for the next report) - and an
     attempt the hub orders in such an answer is carried out now (`automerge.carry_out`); its outcome goes with the next
-    report. The start of the light checks the answer orders (`dispatch`) is carried out next (`automerge.dispatch`),
+    report. A finished draft the answer orders marked ready (`ready`) is marked next (`automerge.ready`), then the start
+    of the light checks the answer orders (`dispatch`) is carried out (`automerge.dispatch`),
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round)."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
-    found: dict[str, list[tuple[Link, Any]]] = {"attempt": [], "dispatch": [], "tell": []}
+    found: dict[str, list[tuple[Link, Any]]] = {"attempt": [], "ready": [], "dispatch": [], "tell": []}
     for answer in answers:
         key = _notice_key(answer)
         if key is None or key not in sent:
@@ -1507,21 +1510,28 @@ async def answered(
             await automerge.carry_out(env, _target(link), order, attempt)
         except Exception as exc:  # this attempt only; a row it wrote is settled by the next report
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
-    for link, wanted in found["dispatch"]:
-        order = automerge.order_of(link.auto_merge)
-        if order is not None:
-            await automerge.dispatch(env, _target(link), order, wanted)
+    await _carried_orders(env, found["ready"], automerge.ready)
+    await _carried_orders(env, found["dispatch"], automerge.dispatch)
     if deliverer is not None:
         await _told(deliverer, links, found["tell"])
 
 
+async def _carried_orders(env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any) -> None:
+    """Carry out each order of one kind (`automerge.ready`, `automerge.dispatch`) with its link's order; a link whose
+    order is out of form carries out nothing."""
+    for link, wanted in orders:
+        order = automerge.order_of(link.auto_merge)
+        if order is not None:
+            await carry(env, _target(link), order, wanted)
+
+
 def _orders(found: dict[str, list[tuple[Link, Any]]], link: Link, decided: dict[str, Any]) -> None:
-    """The orders of one answer item's `auto_merge` (step 7): an attempt in its form, and a `dispatch` and a `tell`
-    that are objects (each checked where it is carried out)."""
+    """The orders of one answer item's `auto_merge` (step 7): an attempt in its form, and a `ready`, a `dispatch` and a
+    `tell` that are objects (each checked where it is carried out)."""
     attempt = automerge.attempt_of(decided.get("attempt"))
     if attempt is not None:
         found["attempt"].append((link, attempt))
-    for name in ("dispatch", "tell"):
+    for name in ("ready", "dispatch", "tell"):
         if isinstance(decided.get(name), dict):
             found[name].append((link, decided[name]))
 

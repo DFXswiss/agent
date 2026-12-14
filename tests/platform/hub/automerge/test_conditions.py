@@ -24,6 +24,7 @@ from agent_hub.automerge.conditions import (
     dispatch_wanted,
     first_missing,
     method_of,
+    ready_wanted,
 )
 
 NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
@@ -69,6 +70,32 @@ def missing(facts: Facts | None = PASSING, conditions: Conditions = NONE, **swit
 
 def broken(**changes: Any) -> Facts:
     return replace(PASSING, **changes)
+
+
+def test_a_finished_draft_is_wanted_ready() -> None:
+    """`ready_wanted`: the draft is the first missing condition, no person holds it, Review 1 and Review 2 are clean, no
+    check is red, and nothing outside `READY_WAITS` is missing; what only its checks or GitHub's ready state bring may
+    still be missing."""
+    draft = broken(draft=True, checks="none", guard="missing", mergeable=False, criteria=False)
+    assert ready_wanted(draft, NONE, NOW, missing(draft)) is True
+    assert ready_wanted(PASSING, NONE, NOW, missing(PASSING)) is False  # no draft
+    for changes in (
+        {"draft_hold": "held"},
+        {"draft_hold": "pending"},
+        {"review1": "defects"},
+        {"review2": "missing"},
+        {"checks": "failure"},
+        {"protected": True},
+        {"fork": True},
+        {"head_release": True},
+        {"base_listed": False},
+        {"changes_requested": True},
+        {"wording": False},
+        {"merge_methods": ["rebase"]},
+    ):
+        held = replace(draft, **changes)
+        assert ready_wanted(held, NONE, NOW, missing(held)) is False, changes
+    assert ready_wanted(broken(draft=True, open=False), NONE, NOW, "closed") is False
 
 
 def test_every_condition_met_orders_the_merge() -> None:
@@ -259,7 +286,7 @@ def test_the_hub_chooses_a_merge_commit_before_a_squash_and_never_a_rebase() -> 
     assert method_of(broken(merge_methods=("squash", "rebase"))) == "squash"
     assert method_of(broken(merge_methods=("rebase",))) is None
     assert method_of(broken(merge_methods=None)) is None
-    assert method_of(broken(merge_methods=["squash"])) is None  # type: ignore[arg-type]  # only a tuple is read
+    assert method_of(broken(merge_methods=["squash"])) is None  # only a tuple is read
 
 
 @pytest.mark.parametrize("missing_reason", DISPATCH_AFTER)

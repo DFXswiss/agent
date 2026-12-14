@@ -145,8 +145,8 @@ def full(checkpoints: Checkpoints, *items: Any) -> list[Any]:
 def plain(entry: Any) -> Any:
     if entry is None:
         return None
-    assert {"dispatch", "tell"} <= set(entry), entry
-    return {key: value for key, value in entry.items() if key not in ("dispatch", "tell")}
+    assert {"dispatch", "ready", "tell"} <= set(entry), entry
+    return {key: value for key, value in entry.items() if key not in ("dispatch", "ready", "tell")}
 
 
 def company(
@@ -499,7 +499,7 @@ def test_a_merge_is_ordered_once_every_condition_holds(
         ({"protected": True}, None, "protected_path"),
         ({"fork": True}, None, "fork"),
         ({"open": False}, None, "closed"),
-        ({"draft": True}, None, "draft"),
+        ({"draft": True, "review2": "missing"}, None, "draft"),  # a finished draft is marked ready instead (Ready)
         ({"draft_hold": "unavailable"}, None, "draft_hold"),
         ({"checks": "failure"}, None, "checks"),
         ({"checks": "pending"}, None, "checks"),
@@ -968,7 +968,7 @@ def test_an_open_attempt_of_a_closed_task_is_reported_without_reopening_it(check
     status, body = report(checkpoints, item(notice=NOTICE, auto_merge=refused))
     assert status == 200, body
     # a closed task is told nothing and gets no start of its checks
-    closed_answer = {"state": "waiting", "reason": None, "attempt": None, "dispatch": None, "tell": None}
+    closed_answer = {"state": "waiting", "reason": None, "attempt": None, "dispatch": None, "ready": None, "tell": None}
     assert body["items"] == [{**answer(), "auto_merge": closed_answer}]
     assert [event[0] for event in events(checkpoints)] == ["ordered", "refused"]
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
@@ -1425,7 +1425,16 @@ def test_the_metric_counts_each_event() -> None:
     before = metrics.COUNTS["stopped"]
     metrics.count("stopped")
     assert metrics.COUNTS["stopped"] == before + 1
-    assert set(metrics.RESULTS) == {"ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched"}
+    assert set(metrics.RESULTS) == {
+        "ordered",
+        "merged",
+        "refused",
+        "outdated",
+        "stopped",
+        "waiting",
+        "dispatched",
+        "readied",
+    }
 
 
 def test_a_state_row_names_its_attempt(checkpoints: Checkpoints) -> None:
@@ -1603,6 +1612,7 @@ def test_a_finished_pull_request_is_merged_by_the_hub_without_any_opt_in(checkpo
         "reason": None,
         "attempt": None,
         "dispatch": None,
+        "ready": None,
         "tell": {"event": "merged", "reason": None, "code": None, "head_key": HEAD},
     }
     assert (shown(checkpoints)["state"], shown(checkpoints)["effective"]) == ("merged", False)
@@ -1685,7 +1695,7 @@ def test_a_finished_head_that_cannot_be_merged_is_told_once(
         {"guard": "pending", "guard_source": "approval"},
         {"review2": "missing", "checks": "failure"},  # not finished: the reviews are not clean
         {"review1": "missing", "mergeable": False},
-        {"draft": True},
+        {"draft": True, "draft_hold": "held"},  # a person holds the draft: nothing is ordered or told
     ],
 )
 def test_what_is_not_told(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
@@ -1723,6 +1733,64 @@ def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once
         ("waiting", "checks"),
         ("ordered", None),
     ]
+
+
+def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merges(checkpoints: Checkpoints) -> None:
+    """Owner decision of 2026-12-14 ("Ready", #1195): a draft whose only missing condition is that it is a draft - no
+    person's hold, both reviews clean, no red check, its light checks not run and GitHub not reporting a draft mergeable
+    - is ordered marked ready once per head, and the task is told; the pull request no longer a draft gets its light
+    checks started, and is merged once they pass."""
+    desk = checkpoints.outbox.desk
+    by_default(checkpoints)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert (first["state"], first["reason"], first["attempt"], first["dispatch"]) == ("waiting", "draft", None, None)
+    assert first["ready"] == {"head_key": HEAD}
+    assert first["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
+    # the same head again, still a draft (a lost answer): never a second order
+    [again] = full(checkpoints, merge_item(draft))
+    assert (again["ready"], again["tell"]) == (None, None)
+    # marked ready: the light checks of the head are started next, then it merges once they pass
+    ready = {**draft, "draft": False, "facts_key": OTHER_FACTS}
+    [started] = full(checkpoints, merge_item(ready))
+    assert (started["ready"], started["dispatch"]) == (None, {"head_key": HEAD, "workflow": "ci-after-review-1.yml"})
+    [ordered_] = decided(checkpoints, merge_item(facts(facts_key=THIRD_FACTS)))
+    assert ordered_["state"] == "merging"
+    rows = audit_rows(desk, store.AUDIT)
+    assert [(row[3]["event"], row[3]["reason"]) for row in rows] == [
+        ("readied", "draft"),
+        ("waiting", "draft"),
+        ("dispatched", "checks"),
+        ("waiting", "checks"),
+        ("ordered", None),
+    ]
+    assert desk.rows("SELECT readied FROM hub.auto_merge_state") == [(HEAD,)]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"review1": "defects"},  # Review 1 found defects
+        {"review2": "defects"},  # Review 2 found defects
+        {"review2": "missing"},
+        {"draft_hold": "held"},  # a person holds the draft
+        {"draft_hold": "pending"},
+        {"draft_hold": "unavailable"},
+        {"checks": "failure"},  # a red check
+        {"protected": True},  # a protected path stays with a person
+        {"head_release": True},  # a release
+        {"fork": True},
+        {"changes_requested": True},
+        {"wording": False},
+    ],
+)
+def test_a_draft_that_is_not_finished_is_never_marked_ready(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
+    by_default(checkpoints)
+    [found] = full(checkpoints, merge_item(facts(draft=True, **changes)))
+    assert (found["reason"], found["ready"]) == ("draft", None)
+    assert ("readied", "draft", None) not in events(checkpoints)
 
 
 def test_the_light_checks_are_started_for_a_new_head_and_never_for_a_red_one(checkpoints: Checkpoints) -> None:
@@ -1794,7 +1862,9 @@ def test_an_attempt_ordered_by_an_older_hub_is_carried_out_as_a_merge_commit(che
     assert assignment(checkpoints) == {**pending(identity), "attempt": expected, "by_class": True}
 
 
-def test_the_schema_keeps_a_method_only_with_its_attempt(checkpoints: Checkpoints) -> None:
+def test_the_schema_keeps_only_a_known_method(checkpoints: Checkpoints) -> None:
+    """The check names the methods only: the previous hub code moves a row out of `merging` without clearing `method`,
+    which it does not know, so after a rollback a `waiting` row with a method must still be written."""
     scene(checkpoints)
     desk = checkpoints.outbox.desk
     insert = (
@@ -1802,12 +1872,11 @@ def test_the_schema_keeps_a_method_only_with_its_attempt(checkpoints: Checkpoint
         " updated_at, method, reason) VALUES (%s, 1, %s, %s, %s, %s, %s, 0, now(), %s, %s)"
     )
     with pytest.raises(psycopg.errors.CheckViolation, match="auto_merge_state_method"):
-        desk.execute(insert, checkpoints.scene.wg, TAG, "waiting", HEAD, FACTS, None, "squash", None)
-    with pytest.raises(psycopg.errors.CheckViolation, match="auto_merge_state_method"):
         desk.execute(insert, checkpoints.scene.wg, TAG, "merging", HEAD, FACTS, uuid7(), "rebase", None)
     with pytest.raises(psycopg.errors.CheckViolation, match="auto_merge_state_reason_check"):
         desk.execute(insert, checkpoints.scene.wg, TAG, "waiting", HEAD, FACTS, None, None, "unknown")
-    desk.execute(insert, checkpoints.scene.wg, TAG, "waiting", HEAD, FACTS, None, None, "merge_method")
+    # a `waiting` row that kept the method of its attempt, as the previous hub code writes it after a rollback
+    desk.execute(insert, checkpoints.scene.wg, TAG, "waiting", HEAD, FACTS, None, "squash", "merge_method")
 
 
 def test_a_link_set_off_is_never_merged(checkpoints: Checkpoints) -> None:
