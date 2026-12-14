@@ -243,7 +243,7 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
 
 - **Files:** `web/src/ui/screens/members/`, `workgroups/`, `devices/`, `github-accounts/`, `billing/`,
   `wg-settings/`, `org-skills/`, `web/src/ui/settings/sections/billing/`, `web/src/ui/settings/sections/org-skills/`;
-  catalogs `catalog/members`, `catalog/invite-org`, `catalog/devices`, `lazy/mac`, `catalog/githubnav`,
+  catalogs `lazy/members`, `catalog/invite-org`, `lazy/devices`, `lazy/mac`, `catalog/githubnav`,
   `catalog/billing`, `lazy/profiles`, `catalog/orgs`, `lazy/workgroups`, `lazy/capacity`, `lazy/identities`,
   `lazy/wg-settings`, `lazy/device-card`, `lazy/orgskills`; specs `web/e2e/members.spec.ts`,
   `workgroups.spec.ts`, `devices.spec.ts`, `wg-settings.spec.ts`, `admit.spec.ts`, `invite-org.spec.ts`, their
@@ -301,7 +301,7 @@ Routes: `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit`.
 
 - **Files:** `web/src/ui/screens/monitoring/`, `web/src/ui/screens/audit/` (with `AuditView.tsx`, which the audit
   tab of a task reuses), `web/src/ui/charts/` (the time of the tooltip and the data table); catalogs
-  `catalog/monitoring`, `catalog/audit`, `lazy/vm-memory`; specs `web/e2e/audit.spec.ts`,
+  `lazy/monitoring`, `catalog/audit`, `lazy/vm-memory`; specs `web/e2e/audit.spec.ts`,
   `web/e2e/volume/monitoring.spec.ts`, `audit.spec.ts` there, and the unit tests of these screens.
 - **Acceptance:** section 2 point 5; in addition no action code and no UUID is visible on the audit before a row is
   opened.
