@@ -2,13 +2,12 @@
 
 Forwarded to the runner as journal record ``workvm.call`` (pending kind ``workvm``, ``_forward.workvm_tool``): the
 runner obtains a task VM when the session has none, of the cores the command's script declares or the call's ``cpus``
-names, the larger of both (11 §7, ADR-390; packages of 1 core and 2 GiB, 1 to 12; neither is ``vm_size_invalid``),
-mirrors the workspace into ``/workspace`` of the
-session's work VM (``sync`` ``to_vm``, the default), starts ``/bin/bash -lc <command>`` as root and answers with the
-job after ``wait_seconds`` (default 30) or its end; the guest waits that long plus 5 s (at most 33 s). While the
-implicit start of the VM goes on (a cold start can take minutes) the runner answers in time with ``state``
-``starting`` instead (nothing ran; 13-work-vm.md §3). The result is checked against
-``mcp/tools/workvm_exec.output.json``.
+names, the larger of both (11 §7, ADR-390; packages of 1 core, 2 GiB RAM, 15 GiB disk, 1 to 12; neither is
+``vm_size_invalid``), mirrors the workspace into ``/workspace`` of the session's work VM (``sync`` ``to_vm``, the
+default), starts ``/bin/bash -lc <command>`` as root and answers with the job after ``wait_seconds`` (default 30)
+or its end; the guest waits that long plus 5 s (at most 33 s). While the implicit start of the VM goes on (a cold
+start can take minutes) the runner answers in time with ``state`` ``starting`` instead (nothing ran; 13-work-vm.md
+§3). The result is checked against ``mcp/tools/workvm_exec.output.json``.
 """
 
 from __future__ import annotations
@@ -28,12 +27,14 @@ TOOL = _forward.workvm_tool(
     "/workspace before the command (sync to_vm; the default cwd), so your latest edits are always there. Returns "
     "the job with the tail of its output (stdout and stderr together); if it is still running after wait_seconds "
     "(default and at most 30), continue with workvm_output. Use wait_seconds 0 for long or background work; files "
-    "the command creates come back with workvm_sync direction from_vm. A VM is N packages of 1 CPU core and 2 GiB "
-    "RAM, N = 1 to 12: its size is the number of cores, from the script the command runs (a comment line "
-    "'agent-resources: cpus=8' in its first 20 lines, optionally memory=16GiB, exactly twice the cores; in a "
+    "the command creates come back with workvm_sync direction from_vm. A VM is N packages of 1 CPU core, 2 GiB RAM "
+    "and 15 GiB disk, N = 1 to 12: its size is the number of cores, from the script the command runs (a comment line "
+    "'agent-resources: cpus=8' in its first 20 lines, optionally memory=16GiB and disk=120GiB, exactly what the "
+    "cores give; in a "
     'package.json the key "agent-resources" next to "scripts", in a Makefile the comment above the target) or from '
     "cpus (1 to 12); with both the larger number of cores is taken. A call that must start a VM without either is "
-    "refused with vm_size_invalid, as are cpus outside 1 to 12 and a size name (standard, large, xlarge are gone). A "
+    "refused with vm_size_invalid, as are cpus outside 1 to 12, a RAM or disk other than the cores give and a size "
+    "name (standard, large, xlarge are gone). A "
     "smaller VM is replaced when no job runs in it (its background processes, services and files only in the VM end, "
     "so run the declaring script first); the result's resources says which size and why. vault names items of the "
     "agent vault the owner released for this task (agent-platform vault vm): each as env, a variable masked in "

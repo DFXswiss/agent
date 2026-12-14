@@ -1,6 +1,6 @@
-"""The size of a VM in the agent tool (owner rule of 2026-12-14, `agent_platform.vmsize`): packages of 1 CPU core and
-2 GiB RAM, N = 1 to 12; the 12 sizes are taken, everything else is `vm_size_invalid` with the fixed sentence and one
-reason; old size names only as history."""
+"""The size of a VM in the agent tool (owner rule of 2026-12-14, `agent_platform.vmsize`): packages of 1 CPU core,
+2 GiB RAM and 15 GiB disk, N = 1 to 12; the 12 sizes are taken, everything else is `vm_size_invalid` with the fixed
+sentence and one reason; old size names only as history."""
 
 from __future__ import annotations
 
@@ -40,8 +40,22 @@ def test_the_twelve_sizes(cpus: int) -> None:
     assert vmsize.memory_of(cpus, None) == 2048 * cpus
     assert vmsize.memory_of(cpus, 2 * cpus) == 2048 * cpus
     assert vmsize.memory_of(cpus, f"{2 * cpus}GiB") == 2048 * cpus
-    assert vmsize.disk_gib(cpus) == (50 if cpus <= 4 else 100 if cpus <= 8 else 200)
+    # the disk comes free with the cores like the RAM: 15 GiB per core (owner decision of 2026-12-14)
+    assert vmsize.disk_gib(cpus) == 15 * cpus
+    assert vmsize.disk_of(cpus, None) == 15 * cpus
+    assert vmsize.disk_of(cpus, 15 * cpus) == 15 * cpus
+    assert vmsize.disk_of(cpus, f"{15 * cpus}GiB") == 15 * cpus
     assert cpus in vmsize.ALLOWED
+
+
+@pytest.mark.parametrize(("cpus", "disk"), [(4, 50), (8, "100GiB"), (12, 200), (1, 16), (2, "x")])
+def test_a_disk_that_is_not_15_gib_per_core(cpus: int, disk: object) -> None:
+    with pytest.raises(PlatformError) as caught:
+        vmsize.disk_of(cpus, disk)
+    assert caught.value.fields == {
+        "reason": f"disk {disk} is not 15 GiB per core",
+        "message": f"{SENTENCE} disk {disk} is not 15 GiB per core",
+    }
 
 
 @pytest.mark.parametrize(

@@ -2085,8 +2085,8 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core and 2 GiB RAM, N from 1 to 12: a run or VM of the packages names its own
-`cpus`/`memory_mib` and no `size`; one written before keeps its old size name (`standard`, `large`, `xlarge`) as
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N from 1 to 12: a run or VM of the packages names its
+own `cpus`/`memory_mib`/`disk_gib` and no `size`; one written before keeps its old size name (`standard`, `large`, `xlarge`) as
 history, its `cpus`/`memory_mib` from the hub's `sizes`.
 `total.cache_tokens` (cache
 read + write) and `total.context_share` (the current main session's share of its context window, null when not known)
@@ -2111,8 +2111,8 @@ tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first w
 
 Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_usd` and the customer prices
 (`token_prices`, `package_usd_per_hour`, `hourly`) are the hub's.
-VM runtime has one price: `package_usd_per_hour`, per package of 1 CPU core and 2 GiB RAM and hour (a VM of N cores
-costs N times it); `hourly` holds the dedicated Mac and, for an older price list, its per-size prices as history.
+VM runtime has one price: `package_usd_per_hour`, per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour
+(0.065 USD in the list of 2026-12-14, RAM and disk included; a VM of N cores costs N times it); `hourly` holds the dedicated Mac and, for an older price list, its per-size prices as history.
 Credit is added by DFX; there is no payment and no top-up.
 With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.

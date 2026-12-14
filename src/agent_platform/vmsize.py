@@ -1,9 +1,11 @@
-"""The size of a VM: packages of 1 CPU core and 2 GiB RAM (owner rule of 2026-12-14; twin of `web/src/core/vmsize.ts`).
+"""The size of a VM: packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (owner rules of 2026-12-14; twin of
+`web/src/core/vmsize.ts`).
 
-A VM is N packages, N = 1 to 12: N CPU cores, 2*N GiB RAM (`memory_mib` 2048*N) and a disk of 50 GiB up to 4 cores,
-100 GiB up to 8 and 200 GiB up to 12. The only size input is the number of cores (`--cpus N`, the workgroup's
-`session_vm_cpus`); a RAM given as well must be exactly twice the cores. There is no rounding, no fallback and no
-default for a request: anything else is `vm_size_invalid`, whose message is the fixed `SENTENCE` and one short reason.
+A VM is N packages, N = 1 to 12: N CPU cores, 2*N GiB RAM (`memory_mib` 2048*N) and N*`DISK_GIB_PER_CPU` GiB disk;
+RAM and disk come free with the cores („der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“), the
+price is per package and hour. The only size input is the number of cores (the workgroup's `session_vm_cpus`); a RAM
+or disk given as well must be exactly what the cores give. There is no rounding, no fallback and no default for a
+request: anything else is `vm_size_invalid`, whose message is the fixed `SENTENCE` and one short reason.
 
 The size names `standard`, `large` and `xlarge` are gone from every input; stored records keep them as history, and
 every reader still shows them (`OLD_SIZES`: standard 4 cores, large 8, xlarge 12). A record written since names
@@ -24,6 +26,8 @@ MAX_CPUS = 12
 ALLOWED = tuple(range(MIN_CPUS, MAX_CPUS + 1))
 MIB_PER_CPU = 2048
 GIB_PER_CPU = 2
+DISK_GIB_PER_CPU = 15
+"""The disk of one package in GiB (owner decision of 2026-12-14): the one place to change it."""
 SENTENCE = (
     "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
     "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
@@ -41,7 +45,7 @@ def memory_mib(cpus: int) -> int:
 
 
 def disk_gib(cpus: int) -> int:
-    return 50 if cpus <= 4 else 100 if cpus <= 8 else 200
+    return DISK_GIB_PER_CPU * cpus
 
 
 def shown(value: object) -> str:
@@ -87,6 +91,19 @@ def memory_of(cpus: int, memory_gib: object) -> int:
     if _integer(text) != GIB_PER_CPU * cpus:
         raise refused(f"RAM {shown(memory_gib)} is not twice the cores")
     return memory_mib(cpus)
+
+
+def disk_of(cpus: int, disk: object) -> int:
+    """The disk in GiB of `cpus` cores; a disk given in GiB (an integer or its text, `30` or `30GiB`) must be exactly
+    `DISK_GIB_PER_CPU` per core (`disk <v> is not 15 GiB per core`)."""
+    if disk is None:
+        return disk_gib(cpus)
+    text = str(disk).strip()
+    if text.lower().endswith("gib"):
+        text = text[:-3].strip()
+    if _integer(text) != disk_gib(cpus):
+        raise refused(f"disk {shown(disk)} is not {DISK_GIB_PER_CPU} GiB per core")
+    return disk_gib(cpus)
 
 
 def size_label(record: Mapping[str, Any]) -> str | None:

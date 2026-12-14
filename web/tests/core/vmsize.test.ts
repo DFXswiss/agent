@@ -1,4 +1,4 @@
-// The size of a VM (owner rule of 2026-12-14, `core/vmsize.ts`): packages of 1 CPU core and 2 GiB RAM, N = 1 to 12;
+// The size of a VM (owner rule of 2026-12-14, `core/vmsize.ts`): packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N = 1 to 12;
 // the 12 sizes pass, everything else is `vm_size_invalid` with the fixed sentence and one reason.
 import { describe, expect, it } from 'vitest';
 import { checkVmSize, cpusOfRecord, diskGib, memoryMib, VM_CPUS, VM_SIZE_SENTENCE } from '../../src/core/vmsize';
@@ -13,14 +13,28 @@ describe('VM packages', () => {
     expect(VM_CPUS).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   });
 
-  it.each(VM_CPUS)('accepts %i cores with twice as many GiB', (cpus) => {
-    const found = { ok: true, cpus, memory_mib: 2048 * cpus };
+  it.each(VM_CPUS)('accepts %i cores with twice as many GiB RAM and 15 GiB disk per core', (cpus) => {
+    const found = { ok: true, cpus, memory_mib: 2048 * cpus, disk_gib: 15 * cpus };
     expect(checkVmSize(cpus)).toEqual(found);
     expect(checkVmSize(String(cpus))).toEqual(found);
     expect(checkVmSize(cpus, 2 * cpus)).toEqual(found);
     expect(checkVmSize(cpus, `${2 * cpus}GiB`)).toEqual(found);
+    expect(checkVmSize(cpus, undefined, 15 * cpus)).toEqual(found);
+    expect(checkVmSize(cpus, 2 * cpus, `${15 * cpus}GiB`)).toEqual(found);
     expect(memoryMib(cpus)).toBe(2048 * cpus);
-    expect(diskGib(cpus)).toBe(cpus <= 4 ? 50 : cpus <= 8 ? 100 : 200);
+    expect(diskGib(cpus)).toBe(15 * cpus);
+  });
+
+  it.each([
+    [4, 50],
+    [8, '100GiB'],
+    [12, 200],
+    [1, 16],
+  ])('refuses %i cores with %j GiB disk', (cpus, disk) => {
+    const found = checkVmSize(cpus, undefined, disk);
+    expect(found.ok).toBe(false);
+    expect(!found.ok && found.reason).toBe(`disk ${disk} is not 15 GiB per core`);
+    expect(!found.ok && found.message).toBe(`${SENTENCE} disk ${disk} is not 15 GiB per core`);
   });
 
   it.each([

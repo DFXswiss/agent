@@ -50,7 +50,7 @@ export interface OrgBilling {
   readonly active: boolean;
   readonly version: number | null;
   readonly tokenPrices: readonly PriceRow[];
-  /** USD per package of 1 CPU core and 2 GiB RAM and hour (price list key `runtime.per_package_hour`, owner rule of
+  /** USD per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour, RAM and disk included (price list key `runtime.per_package_hour`, owner rule of
    *  2026-12-14); null for a price list without it. */
   readonly packageUsdPerHour: number | null;
   /** The other hourly prices the hub names: the dedicated Mac, and an older list's per-size prices (history). */
@@ -108,7 +108,7 @@ export function people(value: unknown): PersonConsumption[] | null {
 }
 
 /** The customer prices the hub computed for the price list in force (`price_list.customer`): per million tokens, per
- * package (1 CPU core, 2 GiB RAM) and hour (`per_package_hour`), and the other hourly rows (the Mac; an older list's
+ * package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (`per_package_hour`), and the other hourly rows (the Mac; an older list's
  * per-size prices, history); malformed rows are left out. */
 export function customerPrices(customer: unknown): Pick<OrgBilling, 'tokenPrices' | 'packageUsdPerHour' | 'hourly'> {
   const found = isRecord(customer) ? customer : {};

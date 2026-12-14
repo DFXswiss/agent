@@ -38,7 +38,7 @@ export function Invalid() {
 
 /**
  * The size a job (or a test run) got and why (ADR-390): the declaration of its script or the cores the request named,
- * and the VM (its cores in packages of 1 CPU core and 2 GiB RAM; an old size name for a record written before), or –
+ * and the VM (its cores in packages of 1 CPU core, 2 GiB RAM, 15 GiB disk; an old size name for a record written before), or –
  * amber – that the script declares nothing (a record written before the packages, which ran on the standard size).
  */
 /** The text of the size a job got and why, and whether its script declared what it needs. */

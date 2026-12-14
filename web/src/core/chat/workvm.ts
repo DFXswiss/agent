@@ -5,7 +5,7 @@
 //   and command measures of a run and `requested_at` of a state, no other field); anything else is null and the chat
 //   shows a neutral row;
 // - `resourcesText`: the size a job got and why (ADR-390) as a translation key and its values; `sizeText`: the size
-//   of a VM - its cores, in packages of 1 CPU core and 2 GiB RAM (owner rule of 2026-12-14), or the old size name of a
+//   of a VM - its cores, in packages of 1 CPU core, 2 GiB RAM, 15 GiB disk (owner rule of 2026-12-14), or the old size name of a
 //   record written before (history);
 // - `latestRuns`: a job (and a test run, `testrun.ts`) is written when it starts and again when it is final; the
 //   timeline keeps only the latest item per `job_id` / `run_id`, so a running item is replaced by the final one;

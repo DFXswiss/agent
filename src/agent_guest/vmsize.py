@@ -1,9 +1,10 @@
-"""The size of a VM in the requests of a session: packages of 1 CPU core and 2 GiB RAM (owner rule of 2026-12-14).
+"""The size of a VM in the requests of a session: packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (owner rules of
+2026-12-14).
 
-A VM is N packages, N = 1 to 12: N CPU cores and 2*N GiB RAM. The only size input is the integer ``cpus``; the size
-names ``standard``, ``large`` and ``xlarge`` are gone from every input. The guest checks what it can see before it
-forwards a call, so the session gets the one error ``vm_size_invalid`` with the fixed sentence ``SENTENCE`` and one
-short reason at once:
+A VM is N packages, N = 1 to 12: N CPU cores, 2*N GiB RAM and 15*N GiB disk. The only size input is the integer
+``cpus``; the size names ``standard``, ``large`` and ``xlarge`` are gone from every input. The guest checks what it
+can see before it forwards a call, so the session gets the one error ``vm_size_invalid`` with the fixed sentence
+``SENTENCE`` and one short reason at once:
 
 - ``size`` named at all: ``size names are gone: <name>``;
 - ``cpus`` that is no integer from 1 to 12 (a boolean is no integer): ``cores out of range: <v>``.

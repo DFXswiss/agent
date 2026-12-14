@@ -9,9 +9,9 @@ verified bodies (with the time of their event) and gives:
 - **test runs**, the newest state of each run: requested at (its start once the VM was ready, `started_at`, minus the
   wait), waiting until its VM was ready (`ready_ms`), run time (`duration_ms`; while it runs, the time since its start),
   result (`state`; an `error` with reason `vm_lost` is `lost`) and the size it reserved: the cores and MiB of a run
-  of the VM packages (1 core and 2 GiB each, owner rule of 2026-12-14), for a run written before them the cores and
-  MiB of its old size name from the hub's `sizes` (history; null for a size it does not name; `size` names the old
-  name, null for a run of the packages). A run still waiting for its VM has no event yet: it
+  of the VM packages (1 core, 2 GiB RAM and 15 GiB disk each, owner rules of 2026-12-14), for a run written before
+  them the cores and MiB of its old size name from the hub's `sizes` (history; null for a size it does not name;
+  `size` names the old name, null for a run of the packages). A run still waiting for its VM has no event yet: it
   appears once its VM is ready;
 - **jobs**, the newest state of each job: a work VM's waiting time is the time from its request (`requested_at` of its
   state, before any wait in the capacity queue; from an older runner the earliest `started_at`) to its `created` state

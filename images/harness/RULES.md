@@ -143,19 +143,19 @@ starting services and containers are allowed there without asking.
    `mcp__platform__workvm_exec`.
    Neither is recorded nor watched by the user; for what a person would do in a
    browser use the platform browser (below).
-4. A VM comes in packages of 1 CPU core and 2 GiB RAM: its size is the number of CPU cores N, 1 to 12, and RAM is
-   always 2 x N GiB (disk 50 GiB up to 4 cores, 100 GiB up to 8, 200 GiB up to 12).
+4. A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, 1 to 12;
+   RAM (2 x N GiB) and disk (15 x N GiB) come with the cores.
    There are no size names any more.
    Every script you write that runs in a work VM or a test run
    states what it needs in a comment line within its first 20 lines, `agent-resources: cpus=8` (optionally
-   `memory=16GiB`, which must be exactly twice the cores, and `disk=100GiB`); in a `package.json` the key
+   `memory=16GiB` and `disk=120GiB`, each exactly what the cores give, or leave them out); in a `package.json` the key
    `"agent-resources": {"test": "cpus=8"}` next to `"scripts"`, in a Makefile the comment directly above the target.
    The platform reads it before it chooses the
    VM (also behind `cd`, `npm run`, `make` and `pytest`) and replaces a smaller VM when no job runs in it.
    A request without a declaration names the cores itself: `cpus` (1 to 12) in `workvm.request`, `test.run`,
    `workvm_exec` and `workvm_browse`; with both, the larger number of cores is taken.
    A start of a VM with neither is refused with `vm_size_invalid`, as is `cpus` outside 1 to 12, a RAM that is not
-   twice the cores and an old size name (`standard`, `large`, `xlarge`).
+   twice the cores, a disk that is not 15 GiB per core and an old size name (`standard`, `large`, `xlarge`).
    The result's `resources` says which size you got and why.
    An invalid declaration is refused with its file and line: fix it.
    Request a VM

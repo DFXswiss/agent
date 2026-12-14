@@ -161,7 +161,8 @@ MANDATORY = [
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
     # ADR-390 and the VM packages (owner rule of 2026-12-14): the size is the number of cores, 1 to 12, from the
     # script's declaration or the request's `cpus`; agents put a declaration into every script they write
-    "A VM comes in packages of 1 CPU core and 2 GiB RAM: its size is the number of CPU cores N, 1 to 12,",
+    "A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, 1 to 12;",
+    "a disk that is not 15 GiB per core",
     "`agent-resources: cpus=8`",
     "A start of a VM with neither is refused with `vm_size_invalid`",
     "type `workvm.request` only with `scope` `session` when you are",

@@ -13,7 +13,7 @@
 //   has no work VM size.
 // - Summary: counts per result and the summed waiting and run times. The capacity the VMs reserved is the hub's
 //   (the `vcpu` and `memory` quantities of the task's equivalent, `./consumption.ts`). A run or VM of the packages of
-//   1 CPU core and 2 GiB RAM (owner rule of 2026-12-14) names its own cores and memory; for an older record of a size
+//   1 CPU core, 2 GiB RAM, 15 GiB disk (owner rule of 2026-12-14) names its own cores and memory; for an older record of a size
 //   name they are the hub's (`sizes` of its answer, history): the web keeps no table of sizes. A reservation is never
 //   use.
 import { parseTime } from '../encoding/time';

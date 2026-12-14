@@ -52,6 +52,6 @@
   "resources.need": "{cpus} CPU, {memory} GiB RAM",
   "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB Speicher",
   "state.size.cores": "{cpus} × Paket",
-  "package": "Paket: 1 CPU-Kern und 2 GiB RAM",
+  "package": "Paket: 1 CPU-Kern, 2 GiB RAM und 15 GiB Speicher",
   "resources.requested": "Angefordert – {size}"
 }

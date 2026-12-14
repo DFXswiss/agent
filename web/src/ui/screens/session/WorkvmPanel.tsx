@@ -1,7 +1,7 @@
 // The work VM panel of a session (13-work-vm.md section 10, KONZEPT ideas 27, 28 and 46, ADR-080): the state of the
 // session's work VM – none, starting (countdown to the 10 s target while its `workvm.request` operation is open or
 // an implicit start wrote `starting`), running, stopped (paused session; it starts again on the next use) or deleted
-// with the reason –, its size (its cores, in packages of 1 CPU core and 2 GiB RAM; the old size name of a VM of
+// with the reason –, its size (its cores, in packages of 1 CPU core, 2 GiB RAM, 15 GiB disk; the old size name of a VM of
 // before the packages) and the runtime of this VM (ticking every second while it runs). The runs and test runs
 // of the session are the `workvm.run` and `test.run` items of its chat, their one place on the page (rule E-61,
 // ADR-642: until then this panel listed them a second time).
