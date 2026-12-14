@@ -1,0 +1,221 @@
+"""The repository sync of the core repositories (ADR-1137 section 1, `agent_hub.pulls.sync`), on a real PostgreSQL."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator, Mapping
+from datetime import timedelta
+from types import MappingProxyType, SimpleNamespace
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import open_pool
+from agent_hub.jobs import check_jobs
+from agent_hub.pulls import core_repos, jobs, sync
+from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.registry import JOBS, concat_sequences
+from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
+
+ORG = "01a2742e-0000-7000-8000-0000000000aa"
+OTHER_ORG = "01a2742e-0000-7000-8000-0000000000bb"
+AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"), ("test",))
+DOCS = CoreRepo("DFXswiss/docs", None, ("develop", "main"), ())
+API = CoreRepo(None, "api", ("develop", "staging", "main"), ())
+NO_ALIASES: Mapping[str, str] = MappingProxyType({})
+
+
+def write(
+    connection: psycopg.Connection[Any],
+    entries: tuple[CoreRepo, ...],
+    aliases: Mapping[str, str] = NO_ALIASES,
+    *,
+    at: float = 0.0,
+    org: str = ORG,
+) -> sync.SyncResult:
+    with connection.transaction():
+        return sync.write_list(connection, org, entries, aliases, FIXED_NOW + timedelta(seconds=at))
+
+
+def repos(connection: psycopg.Connection[Any], org: str = ORG) -> list[tuple[Any, ...]]:
+    return connection.execute(
+        "SELECT full_name, alias, read_error, unlisted_at IS NULL FROM hub.core_repo WHERE org_id = %s"
+        " ORDER BY full_name NULLS LAST, alias, listed_at",
+        (org,),
+    ).fetchall()
+
+
+def branches(connection: psycopg.Connection[Any], full_name: str) -> list[tuple[str, bool]]:
+    return connection.execute(
+        "SELECT b.name, b.unlisted_at IS NULL FROM hub.core_branch b JOIN hub.core_repo r ON r.id = b.repo_id"
+        " WHERE r.full_name = %s AND r.unlisted_at IS NULL ORDER BY b.name",
+        (full_name,),
+    ).fetchall()
+
+
+def repo_id(connection: psycopg.Connection[Any], full_name: str) -> Any:
+    row = connection.execute("SELECT id FROM hub.core_repo WHERE full_name = %s", (full_name,)).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def history(connection: psycopg.Connection[Any], table: str) -> int:
+    row = connection.execute("SELECT count(*) FROM hub.row_history WHERE table_name = %s", (table,)).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def test_the_first_pass_lists_every_entry_with_its_branches(writer: psycopg.Connection[Any]) -> None:
+    result = write(writer, (AGENT, DOCS, API))
+    assert result == sync.SyncResult(listed=("dfxswiss/agent", "dfxswiss/docs", "alias:api"), unmapped=("alias:api",))
+    assert repos(writer) == [
+        ("dfxswiss/agent", None, None, True),
+        ("dfxswiss/docs", None, None, True),
+        (None, "api", "alias_unmapped", True),
+    ]
+    assert branches(writer, "dfxswiss/agent") == [("develop", True), ("main", True), ("staging", True)]
+    row = writer.execute(
+        "SELECT listed_at, reader, github_id, private FROM hub.core_repo WHERE full_name = 'dfxswiss/docs'"
+    ).fetchone()
+    assert row == (FIXED_NOW, "not_configured", None, None)
+
+
+def test_a_pass_without_a_change_writes_nothing_and_keeps_no_version(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (AGENT, API), {"api": "dfxswiss/backend"})
+    assert write(writer, (AGENT, API), {"api": "dfxswiss/backend"}, at=600) == sync.SyncResult()
+    assert history(writer, "core_repo") == 0
+    assert history(writer, "core_branch") == 0
+
+
+def test_a_removed_entry_and_branch_are_unlisted_and_listed_again_on_their_rows(
+    writer: psycopg.Connection[Any],
+) -> None:
+    write(writer, (AGENT, DOCS))
+    agent, docs = repo_id(writer, "dfxswiss/agent"), repo_id(writer, "dfxswiss/docs")
+    shorter = CoreRepo(AGENT.repo, None, ("develop", "main"), ())
+    assert write(writer, (shorter,), at=600) == sync.SyncResult(unlisted=("dfxswiss/docs",))
+    assert repos(writer) == [("dfxswiss/agent", None, None, True), ("dfxswiss/docs", None, None, False)]
+    assert branches(writer, "dfxswiss/agent") == [("develop", True), ("main", True), ("staging", False)]
+    assert write(writer, (AGENT, DOCS), at=1200) == sync.SyncResult(relisted=("dfxswiss/docs",))
+    assert repo_id(writer, "dfxswiss/docs") == docs
+    assert repo_id(writer, "dfxswiss/agent") == agent
+    assert branches(writer, "dfxswiss/agent") == [("develop", True), ("main", True), ("staging", True)]
+    # the hub does not delete (E-66): every overwrite is kept
+    assert history(writer, "core_repo") == 2
+    assert history(writer, "core_branch") == 2
+    listed = writer.execute("SELECT listed_at FROM hub.core_repo WHERE id = %s", (docs,)).fetchone()
+    assert listed == (FIXED_NOW + timedelta(seconds=1200),)
+
+
+def test_an_alias_mapped_later_takes_its_name_on_its_row(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (API,))
+    [(api,)] = writer.execute("SELECT id FROM hub.core_repo").fetchall()
+    assert write(writer, (API,), {"api": "dfxswiss/backend"}, at=600) == sync.SyncResult()
+    assert repos(writer) == [("dfxswiss/backend", "api", None, True)]
+    assert repo_id(writer, "dfxswiss/backend") == api
+
+
+def test_an_alias_moved_to_another_repository_gets_a_new_row_and_back_its_old_one(
+    writer: psycopg.Connection[Any],
+) -> None:
+    write(writer, (API,), {"api": "dfxswiss/backend"})
+    first = repo_id(writer, "dfxswiss/backend")
+    assert write(writer, (API,), {"api": "dfxswiss/backend-two"}, at=600) == sync.SyncResult(listed=("alias:api",))
+    assert repos(writer) == [("dfxswiss/backend", "api", None, False), ("dfxswiss/backend-two", "api", None, True)]
+    assert write(writer, (API,), {"api": "dfxswiss/backend"}, at=1200) == sync.SyncResult(relisted=("alias:api",))
+    assert repo_id(writer, "dfxswiss/backend") == first
+
+
+def test_an_alias_that_loses_its_mapping_is_kept_unmapped_beside_its_old_row(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (API,), {"api": "dfxswiss/backend"})
+    result = write(writer, (API,), at=600)
+    assert result == sync.SyncResult(listed=("alias:api",), unmapped=("alias:api",))
+    assert repos(writer) == [("dfxswiss/backend", "api", None, False), (None, "api", "alias_unmapped", True)]
+
+
+def test_an_alias_mapped_to_a_repository_of_the_list_stays_unmapped(
+    writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+        result = write(writer, (AGENT, API), {"api": "dfxswiss/agent"})
+    assert result.unmapped == ("alias:api",)
+    assert repos(writer) == [("dfxswiss/agent", None, None, True), (None, "api", "alias_unmapped", True)]
+    assert "maps to a repository the list names itself" in caplog.text
+
+
+def test_each_organization_has_its_own_rows(writer: psycopg.Connection[Any]) -> None:
+    write(writer, (AGENT,))
+    write(writer, (DOCS,), org=OTHER_ORG)
+    assert repos(writer) == [("dfxswiss/agent", None, None, True)]
+    assert repos(writer, OTHER_ORG) == [("dfxswiss/docs", None, None, True)]
+
+
+def test_the_writer_cannot_delete_and_the_database_keeps_an_alias_error_consistent(
+    writer: psycopg.Connection[Any],
+) -> None:
+    write(writer, (AGENT,))
+    for table in ("core_repo", "core_branch", "core_pull", "core_check", "core_review"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            writer.execute(f"DELETE FROM hub.{table}")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        writer.execute("UPDATE hub.core_repo SET read_error = 'alias_unmapped'")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        writer.execute(
+            "INSERT INTO hub.core_repo (id, org_id, alias, listed_at) VALUES (gen_random_uuid(), %s, 'api', now())",
+            (ORG,),
+        )
+
+
+@pytest.fixture
+def pool(migrated_db: HubDatabase) -> Iterator[Any]:
+    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    try:
+        yield opened
+    finally:
+        opened.close()
+
+
+def context(pool: Any, org: str | None, aliases: Mapping[str, str] = NO_ALIASES) -> Any:
+    config = SimpleNamespace(core_repos_org=org, core_repo_aliases=aliases)
+    return SimpleNamespace(pool=pool, clock=FixedClock(), config=config)
+
+
+def test_the_job_writes_the_shipped_file_and_logs_what_changed(
+    pool: Any, writer: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    shipped = core_repos.load()
+    with caplog.at_level(logging.INFO, logger="agent_hub.pulls"):
+        result = sync.sync_repos(context(pool, ORG, {"api": "dfxswiss/backend"}))
+    assert result is not None
+    assert result.listed == tuple(entry.key for entry in shipped)
+    assert result.unmapped == ("alias:internal",)
+    assert f"pulls.sync listed={len(shipped)} relisted=0 unlisted=0" in caplog.text
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="agent_hub.pulls"):
+        assert sync.sync_repos(context(pool, ORG, {"api": "dfxswiss/backend"})) == sync.SyncResult(
+            unmapped=("alias:internal",)
+        )
+    assert "pulls.sync listed" not in caplog.text
+    count = writer.execute("SELECT count(*) FROM hub.core_repo WHERE unlisted_at IS NULL").fetchone()
+    assert count == (len(shipped),)
+
+
+def test_the_job_writes_nothing_without_the_organization(pool: Any, writer: psycopg.Connection[Any]) -> None:
+    assert sync.sync_repos(context(pool, None)) is None
+    assert writer.execute("SELECT count(*) FROM hub.core_repo").fetchone() == (0,)
+
+
+def test_the_job_is_registered_to_run_at_start_and_every_ten_minutes() -> None:
+    [job] = [job for job in check_jobs(concat_sequences(JOBS)) if job.name == "pulls.sync_repos"]
+    assert job is jobs.JOBS[0]
+    assert job.at_start
+    assert job.interval_seconds == job.initial_delay_seconds == 600.0
+    assert job.run is sync.sync_repos
+
+
+def test_new_ids_are_uuid7_of_the_hub_clock() -> None:
+    first = sync.new_id(FIXED_NOW)
+    assert first[14] == "7"
+    assert first != sync.new_id(FIXED_NOW)

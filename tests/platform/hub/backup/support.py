@@ -244,7 +244,7 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
-        repo_watch, repo_item = new_id(), new_id()
+        repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         milestone = new_id()
@@ -396,6 +396,46 @@ class Estate:
                 "INSERT INTO hub.repo_change (id, org_id, watch_id, at, kind, tag, item_id, to_value)"
                 " VALUES (%s, %s, %s, %s, 'opened', %s, %s, 'ready')",
                 (new_id(), org, repo_watch, now, "B" * 42 + "Q", repo_item),
+            ),
+            (
+                # a core repository of the org with a branch, a pull request, its check, review comment, change and
+                # task link, in the clear (ADR-1137 sections 4 and 8)
+                "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues)"
+                " VALUES (%s, %s, 'dfxswiss/agent', %s, %s, 3)",
+                (core_repo, org, now, now),
+            ),
+            (
+                "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
+                " VALUES (%s, %s, %s, 'develop', %s, %s, 'success', '{\"success\": 2}')",
+                (new_id(), org, core_repo, now, "a" * 40),
+            ),
+            (
+                "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
+                " head_sha, created_at, updated_at, mergeable, mergeable_head_sha, class, counted, ready, release,"
+                " read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone', false, 'open', 'develop',"
+                " 'fix-typo', %s, %s, %s, 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
+                (new_id(), org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+                " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'platform-static', 'lint', 'completed',"
+                " 'success', 11, %s)",
+                (new_id(), org, core_repo, "b" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, author,"
+                " at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 'someone', %s, %s)",
+                (new_id(), org, core_repo, "b" * 40, now, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+                " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
+                (new_id(), org, core_repo, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+                " VALUES (%s, %s, %s, 7, %s, 'title', %s)",
+                (new_id(), org, core_repo, self.task, now),
             ),
             (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
