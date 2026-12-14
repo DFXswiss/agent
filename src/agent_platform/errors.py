@@ -538,9 +538,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "costs overview --org <org_id>` meanwhile, and run the command again once it is switched on."
     ),
     ("invalid_argument", "ai_value_setting_invalid"): (
-        "`costs value-settings` takes at least one entry, each tier and each subscription once (`option` names the "
-        "entry out of form): `--price TIER=USD` with a monthly price in USD of at most six decimals (`200`, `19.99`) "
-        "or `none`, `--tier SUBSCRIPTION=TIER` with a subscription ID and a tier or `none`. Nothing was sent."
+        "`costs value-settings` writes each tier and each subscription once (`option` names the entry out of form): "
+        "`--price TIER=USD` with a monthly price in USD of at most six decimals (`200`, `19.99`) or `none`, `--tier "
+        "SUBSCRIPTION=TIER` with a subscription ID and a tier or `none`. Nothing was sent; without `--price` and "
+        "`--tier` the command shows the stored settings."
     ),
     ("hub_refused", "ai_value_setting_refused"): (
         "The hub refused an entry of the settings (`options` names it, `pointers` the hub's place): a tier of pro, "

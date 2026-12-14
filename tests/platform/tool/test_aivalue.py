@@ -69,6 +69,14 @@ def settings_route(hub: HubFake, org: str, *answers: tuple[int, Json]) -> Route:
     return Route(hub, "PUT", f"/v1/orgs/{org}/costs/value/settings", *answers)
 
 
+def stored_of(org: str, name: str = "basic") -> dict[str, Any]:
+    return fixture("org-costs-value-settings.response", name, org_id=org)
+
+
+def stored_route(hub: HubFake, org: str, *answers: tuple[int, Json]) -> Route:
+    return Route(hub, "GET", f"/v1/orgs/{org}/costs/value/settings", *answers)
+
+
 @pytest.fixture
 def on(hub: HubFake) -> HubFake:
     hub.features = dict(ON)
@@ -85,7 +93,9 @@ def unchanged(shown: dict[str, Any], answer: dict[str, Any]) -> None:
     assert [{k: v for k, v in r.items() if k != "responsible"} for r in shown["tasks"]] == answer["tasks"]
     assert [{k: v for k, v in r.items() if k != "name"} for r in shown["people"]] == answer["people"]
     if "subscriptions" in answer:
-        assert [{k: v for k, v in r.items() if k != "label"} for r in shown["subscriptions"]] == answer["subscriptions"]
+        added = ("label", "owner_name")
+        rows = [{k: v for k, v in r.items() if k not in added} for r in shown["subscriptions"]]
+        assert rows == answer["subscriptions"]
     else:
         assert "subscriptions" not in shown
 
@@ -100,6 +110,8 @@ def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     answer = answer_of(org)
     stranger = answer["people"][1]["user_id"]
     answer["people"][0]["user_id"] = answer["tasks"][0]["responsible_id"] = bob.id
+    answer["subscriptions"][0]["owner_id"] = bob.id
+    assert (answer["subscriptions"][1]["owner_id"], answer["subscriptions"][1]["pool"]) == (None, True)
     route = value_route(on, org, (200, copy.deepcopy(answer)))
     seen = len(on.requests)
     code, shown = tool.run("costs", "value", "--org", org, "--period", "7d")
@@ -119,6 +131,9 @@ def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     assert stranger == shown["people"][1]["user_id"]
     assert [row["responsible"] for row in shown["tasks"]] == ["Bob", None]
     assert [row["label"] for row in shown["subscriptions"]] == ["shared-0000000a", "shared-0000000b"]
+    # the owner named from the member list; the pool's subscription has none
+    assert [row["owner_name"] for row in shown["subscriptions"]] == ["Bob", None]
+    assert "view_only_not_counted" in shown["assumptions"]
     # the hub's figures, never the tool's
     assert (shown["factor"], shown["totals"], shown["tiers"]) == (1.5, answer["totals"], answer["tiers"])
 
@@ -244,7 +259,8 @@ def test_value_answers_of_another_form_are_invalid(tool: Tool, on: HubFake, acco
         assert tool.run("costs", "value", "--org", org)[1].get("reason") == "response_invalid", answer
     # a subscription without an ID gets no label (the tool never makes one up)
     value_route(on, org, (200, {**good, "subscriptions": [{"tier": None}]}))
-    assert tool.run("costs", "value", "--org", org)[1]["subscriptions"] == [{"tier": None, "label": None}]
+    shown = tool.run("costs", "value", "--org", org)[1]
+    assert shown["subscriptions"] == [{"tier": None, "label": None, "owner_name": None}]
 
 
 def test_refusals_of_the_value_route(tool: Tool, on: HubFake, account: User) -> None:
@@ -264,7 +280,7 @@ def test_settings_send_exact_micro_usd_and_print_the_hub_answer(
 ) -> None:
     _bob_tool, bob, org, _wg = reader(tool, on, tmp_path)
     answer = settings_of(org)
-    answer["prices"][0]["set_by"] = bob.id
+    answer["prices"][0]["set_by"] = answer["assignments"][0]["owner_id"] = bob.id
     route = settings_route(on, org, (200, copy.deepcopy(answer)))
     subscription, other = uuid7(), uuid7()
     seen = len(on.requests)
@@ -315,7 +331,9 @@ def test_settings_send_exact_micro_usd_and_print_the_hub_answer(
     }
     assert [{k: v for k, v in r.items() if k != "set_by_name"} for r in shown["prices"]] == answer["prices"]
     assert [row["set_by_name"] for row in shown["prices"]] == ["Bob", None]
-    assert shown["assignments"] == [{**answer["assignments"][0], "label": "shared-0000000a", "set_by_name": None}]
+    assert shown["assignments"] == [
+        {**answer["assignments"][0], "label": "shared-0000000a", "owner_name": "Bob", "set_by_name": None}
+    ]
 
 
 @pytest.mark.parametrize("name", ["prices", "assignments", "both"])
@@ -331,7 +349,7 @@ def test_settings_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User,
         argv += ["--price", f"{row['tier']}={text}"]
     for row in wanted.get("assignments", []):
         argv += ["--tier", f"{row['subscription_id']}={row['tier'] or 'none'}"]
-    for reply in ("basic", "nothing-stored"):
+    for reply in ("basic", "nothing-stored", "record-gone"):
         answer = settings_of(org, reply)
         route = settings_route(on, org, (200, copy.deepcopy(answer)))
         code, shown = tool.run("costs", "value-settings", "--org", org, *argv)
@@ -340,12 +358,15 @@ def test_settings_of_the_shared_fixtures(tool: Tool, on: HubFake, account: User,
         SCHEMAS.validate("api/org-costs-value-settings-put.request.json", route.bodies[0])
         assert shown["written"] == answer["written"]
         assert len(shown["prices"]) == len(answer["prices"])
+        # a former member, the operator's pool or a record that is gone: no owner, no name
+        added = ("label", "owner_name", "set_by_name")
+        assert [{k: v for k, v in r.items() if k not in added} for r in shown["assignments"]] == answer["assignments"]
+        assert all(row["owner_name"] is None for row in shown["assignments"])
 
 
 @pytest.mark.parametrize(
     "argv",
     [
-        (),
         ("--price", "pro"),
         ("--price", "=20"),
         ("--price", "pro="),
@@ -372,10 +393,7 @@ def test_settings_out_of_form_send_nothing(tool: Tool, on: HubFake, account: Use
     assert code != 0
     assert (shown["error"], shown["reason"]) == ("invalid_argument", "ai_value_setting_invalid"), shown
     assert shown["next"] == NEXT_FOR_REASON[("invalid_argument", "ai_value_setting_invalid")]
-    if argv:
-        assert shown["option"] == " ".join(argv[-2:]).replace("{sub}", sub)
-    else:
-        assert "option" not in shown
+    assert shown["option"] == " ".join(argv[-2:]).replace("{sub}", sub)
     # refused before the hub is asked anything
     assert route.bodies == []
     assert "/v1/config" not in paths(on, seen)
@@ -440,6 +458,60 @@ def test_settings_answers_of_another_form_are_invalid(tool: Tool, on: HubFake, a
         assert shown.get("reason") == "response_invalid", answer
 
 
+# --- costs value-settings without options: the stored settings ---
+
+
+def test_settings_without_options_read_the_stored_settings(
+    tool: Tool, on: HubFake, account: User, tmp_path: Path
+) -> None:
+    _bob_tool, bob, org, _wg = reader(tool, on, tmp_path)
+    answer = stored_of(org)
+    answer["prices"][0]["set_by"] = answer["assignments"][0]["owner_id"] = bob.id
+    route = stored_route(on, org, (200, copy.deepcopy(answer)))
+    written = settings_route(on, org, (200, settings_of(org)))
+    seen = len(on.requests)
+    code, shown = tool.run("costs", "value-settings", "--org", org)
+    assert code == 0, shown
+    # the switch first, then one read, no write
+    asked = paths(on, seen)
+    assert "/v1/config" in asked[: asked.index(f"/v1/orgs/{org}/costs/value/settings")]
+    assert (route.queries, route.bodies, written.bodies) == ([{}], [None], [])
+    SCHEMAS.validate("api/org-costs-value-settings.request.json", route.queries[0])
+    # the hub's answer as it is (no `written`), with names and labels as after a write
+    assert "written" not in shown
+    assert {k: v for k, v in shown.items() if k not in ("ok", "prices", "assignments")} == {
+        k: v for k, v in answer.items() if k not in ("prices", "assignments")
+    }
+    assert [row["set_by_name"] for row in shown["prices"]] == ["Bob", None]
+    assert [{k: v for k, v in r.items() if k != "set_by_name"} for r in shown["prices"]] == answer["prices"]
+    assert shown["assignments"] == [
+        {**answer["assignments"][0], "label": "shared-0000000a", "owner_name": "Bob", "set_by_name": None}
+    ]
+
+
+def test_settings_read_of_an_organization_with_nothing_stored(tool: Tool, on: HubFake, account: User) -> None:
+    org = private_org(on, account)
+    stored_route(on, org, (200, stored_of(org, "empty")))
+    code, shown = tool.run("costs", "value-settings", "--org", org)
+    assert code == 0, shown
+    assert (shown["prices"], shown["assignments"]) == ([], [])
+
+
+def test_settings_read_refusals_and_answers_of_another_form(tool: Tool, on: HubFake, account: User) -> None:
+    org = private_org(on, account)
+    stored_route(on, org, (403, {"error": "forbidden"}))
+    shown = tool.run("costs", "value-settings", "--org", org)[1]
+    assert (shown["error"], shown["hub_error"], shown["status"]) == ("not_admin", "forbidden", 403)
+    stored_route(on, org, (400, {"error": "request_invalid", "detail": {"pointers": ["/x"]}}))
+    shown = tool.run("costs", "value-settings", "--org", org)[1]
+    assert (shown["reason"], shown["options"]) == ("ai_value_setting_refused", [])
+    assert tool.run("costs", "value-settings", "--org", uuid7())[1]["hub_error"] == "not_found"
+    good = stored_of(org)
+    for answer in ({**good, "org_id": uuid7()}, {**good, "prices": None}, {**good, "assignments": [1]}):
+        stored_route(on, org, (200, answer))
+        assert tool.run("costs", "value-settings", "--org", org)[1].get("reason") == "response_invalid", answer
+
+
 # --- the switch ---
 
 
@@ -463,7 +535,11 @@ def test_off_ends_with_ai_value_off_before_any_request_of_the_feature(
     else:
         hub.features = features
     seen = len(hub.requests)
-    for argv in (("value", "--org", org), ("value-settings", "--org", org, "--price", "pro=20")):
+    for argv in (
+        ("value", "--org", org),
+        ("value-settings", "--org", org, "--price", "pro=20"),
+        ("value-settings", "--org", org),
+    ):
         code, shown = tool.run("costs", *argv)
         assert code != 0
         assert shown == {
@@ -475,7 +551,7 @@ def test_off_ends_with_ai_value_off_before_any_request_of_the_feature(
     assert str(shown["next"]).startswith("The AI value overview is switched off on this hub")
     assert "`agent-platform costs overview --org <org_id>`" in str(shown["next"])
     asked = paths(hub, seen)
-    assert asked.count("/v1/config") == 2
+    assert asked.count("/v1/config") == 3
     assert [path for path in asked if "/costs" in path] == []
 
 
@@ -491,7 +567,11 @@ def test_the_switch_is_its_own_and_not_cost_monitoring(tool: Tool, hub: HubFake,
 def test_a_hub_that_cannot_be_asked_is_not_switched_off(tool: Tool, hub: HubFake, account: User) -> None:
     hub.override("r_config", lambda request, body: (503, {"error": "unavailable"}))
     org = private_org(hub, account)
-    for argv in (("value", "--org", org), ("value-settings", "--org", org, "--price", "pro=1")):
+    for argv in (
+        ("value", "--org", org),
+        ("value-settings", "--org", org, "--price", "pro=1"),
+        ("value-settings", "--org", org),
+    ):
         shown = tool.run("costs", *argv)[1]
         assert (shown["error"], shown.get("hub_error"), shown.get("reason")) == ("hub_refused", "unavailable", None)
 
@@ -511,6 +591,8 @@ def test_a_hub_that_cannot_be_asked_is_not_switched_off(tool: Tool, hub: HubFake
         ("value", "--org", "{org}", "--models-sort", "number_desc"),
         ("value-settings", "--org", "x", "--price", "pro=1"),
         ("value-settings", "--price", "pro=1"),
+        ("value-settings", "--org", "x"),
+        ("value-settings",),
     ],
 )
 def test_invalid_arguments(tool: Tool, on: HubFake, account: User, argv: tuple[str, ...]) -> None:
@@ -524,6 +606,7 @@ def test_the_guide_examples_reach_the_hub_in_its_form(tool: Tool, on: HubFake, a
     org = private_org(on, account)
     value = value_route(on, org, (200, answer_of(org)))
     settings = settings_route(on, org, (200, settings_of(org)))
+    stored = stored_route(on, org, (200, stored_of(org)))
     guide = (Path(aivalue.__file__).with_name("guide.md")).read_text(encoding="utf-8")
     examples = [
         line.split("#")[0].split()
@@ -538,6 +621,7 @@ def test_the_guide_examples_reach_the_hub_in_its_form(tool: Tool, on: HubFake, a
         assert code == 0, (argv, shown)
     assert len(value.queries) >= 2
     assert settings.bodies
+    assert stored.queries == [{}]
     for query in value.queries:
         SCHEMAS.validate("api/org-costs-value.request.json", query)
     for body in settings.bodies:

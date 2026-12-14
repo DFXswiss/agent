@@ -9,21 +9,25 @@
   added. The period options and their forms are those of `costs overview` (`agent_platform.costs`); the orders are
   `--tasks-sort`, `--people-sort` and `--models-sort` (`api`, `subscription`, `tokens`; tasks also `number`, people
   also `tasks`; each `_desc` or `_asc`; default `api_desc`).
+- `costs value-settings --org`: `GET /v1/orgs/{org}/costs/value/settings` (admins) - the stored settings: the newest
+  monthly price of every tier that has one and the newest tier of every subscription that has one.
 - `costs value-settings --org [--price TIER=USD|none]... [--tier SUBSCRIPTION=TIER|none]...`: `PUT
   /v1/orgs/{org}/costs/value/settings` (admins) - the monthly price of a subscription tier (USD with at most six
   decimals, converted to micro-USD exactly; `none`: no price from now on) and the tier of a subscription (`none`: no
-  tier). Each tier and each subscription at most once, at least one entry; the entries are checked by their form here
+  tier). Each tier and each subscription at most once; the entries are checked by their form here
   (`invalid_argument`, `reason` `ai_value_setting_invalid`, `option` the entry), the tier names by the hub. The hub
-  answers the settings after the write, printed as they come. A non-admin gets `not_admin`; an entry the hub refuses
+  answers the settings after the write with the rows it added (`written`), printed as they come. A non-admin gets
+  `not_admin` for the read and the write; an entry the hub refuses
   (`400 request_invalid` with its pointer: an unknown tier, a subscription the organization does not count, an amount
   above the hub's bound) is `hub_refused`, `reason` `ai_value_setting_refused`, with the hub's `pointers` and the
   command-line entries they name (`options`).
 
 Every figure, share and order is the hub's; the tool computes nothing. It adds only what a reader needs beside it:
 `labels` (the names of the two values), `headline` (both values as USD text, display only - the amounts stay micro-USD
-integers), the member name of each person (`name` of a person, `responsible` of a task, `set_by_name` of a setting;
-from the organization's verified member list, null when the list does not name them or cannot be read) and the
-`label` of a subscription (`shared-` and the last eight characters of its ID, ADR-703).
+integers), the member name of each person (`name` of a person, `responsible` of a task, `set_by_name` of a setting,
+`owner_name` of a subscription's `owner_id`; from the organization's verified member list, null when the list does not
+name them or cannot be read, or the hub names no owner) and the `label` of a subscription (`shared-` and the last eight
+characters of its ID, ADR-703). The assumption codes (`assumptions`) are printed as the hub sends them.
 
 The function is behind the hub's feature switch `ai_value` (ADR-1164 section 6), independent of `cost_monitoring`:
 asked once per run, before the first request to a route of the feature, with the signed `GET /v1/config`. While the
@@ -91,8 +95,8 @@ def micro_usd(text: str) -> int | None:
     return int(whole) * 1_000_000 + int(fraction.ljust(6, "0"))
 
 
-def _invalid(option: str | None = None) -> PlatformError:
-    return PlatformError("invalid_argument", reason=INVALID, **({"option": option} if option is not None else {}))
+def _invalid(option: str) -> PlatformError:
+    return PlatformError("invalid_argument", reason=INVALID, option=option)
 
 
 def _pair(option: str, text: str) -> tuple[str, str]:
@@ -103,10 +107,8 @@ def _pair(option: str, text: str) -> tuple[str, str]:
 
 
 def settings_body(prices: list[str], tiers: list[str]) -> tuple[dict[str, Any], dict[str, str]]:
-    """The body of the `PUT` from `--price` and `--tier`, and the command-line entry of each pointer of the body (to
-    name the entry a refusal of the hub points at)."""
-    if not prices and not tiers:
-        raise _invalid()
+    """The body of the `PUT` from `--price` and `--tier` (at least one of them), and the command-line entry of each
+    pointer of the body (to name the entry a refusal of the hub points at)."""
     entries: dict[str, str] = {}
     body: dict[str, Any] = {}
     seen: set[str] = set()
@@ -138,7 +140,7 @@ def settings_body(prices: list[str], tiers: list[str]) -> tuple[dict[str, Any], 
 
 
 def _refusal(error: PlatformError, entries: dict[str, str]) -> PlatformError:
-    """The hub's refusal of the `PUT` in the tool's words (module docstring), else as it came."""
+    """The hub's refusal of the settings in the tool's words (module docstring), else as it came."""
     code = error.fields.get("hub_error")
     if code == "forbidden":
         return PlatformError("not_admin", **error.fields)
@@ -202,7 +204,7 @@ def value(account: Account, org: str, query: dict[str, str]) -> dict[str, Any]:
         "models": models,
     }
     if subscriptions is not None:
-        shown["subscriptions"] = [{**row, "label": _label(row.get("subscription_id"))} for row in subscriptions]
+        shown["subscriptions"] = [_subscription(row, names) for row in subscriptions]
     return shown
 
 
@@ -210,25 +212,32 @@ def _label(subscription: object) -> str | None:
     return shared_label(subscription) if isinstance(subscription, str) else None
 
 
-def save(account: Account, org: str, prices: list[str], tiers: list[str]) -> dict[str, Any]:
-    """`costs value-settings` (module docstring)."""
+def _subscription(row: dict[str, Any], names: costs._People) -> dict[str, Any]:
+    """A subscription row with its `label` and the member name of its owner (`owner_name`)."""
+    return {**row, "label": _label(row.get("subscription_id")), "owner_name": names.name(row.get("owner_id"))}
+
+
+def settings(account: Account, org: str, prices: list[str], tiers: list[str]) -> dict[str, Any]:
+    """`costs value-settings` (module docstring): without an entry the stored settings (`GET`), else the write
+    (`PUT`); both answers are shown alike, the write's with `written`."""
     org = uuid_argument(org)
-    body, entries = settings_body(prices, tiers)
+    path = f"/v1/orgs/{segment(org)}/costs/value/settings"
+    body, entries = settings_body(prices, tiers) if prices or tiers else (None, {})
     require(account)
     try:
-        answer = account.call("PUT", f"/v1/orgs/{segment(org)}/costs/value/settings", body)
+        answer = account.call("GET", path) if body is None else account.call("PUT", path, body)
     except PlatformError as error:
         raise _refusal(error, entries) from None
     stored_prices, assignments = _rows(answer, "prices"), _rows(answer, "assignments")
-    if answer.get("org_id") != org or not isinstance(answer.get("written"), dict):
+    written = body is None or isinstance(answer.get("written"), dict)
+    if answer.get("org_id") != org or not written:
         raise unverified("response_invalid")
     names = costs._People(account, org)
     return {
         **answer,
         "prices": [{**row, "set_by_name": names.name(row.get("set_by"))} for row in stored_prices],
         "assignments": [
-            {**row, "label": _label(row.get("subscription_id")), "set_by_name": names.name(row.get("set_by"))}
-            for row in assignments
+            {**_subscription(row, names), "set_by_name": names.name(row.get("set_by"))} for row in assignments
         ],
     }
 
@@ -238,7 +247,7 @@ def _value(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _settings(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return save(account, args.org, args.price or [], args.tier or [])
+    return settings(account, args.org, args.price or [], args.tier or [])
 
 
 def register(tree: Tree) -> None:
@@ -267,9 +276,10 @@ def register(tree: Tree) -> None:
         group,
         "value-settings",
         _settings,
-        "set the monthly price of a subscription tier and the tier of each subscription of the AI value (admins)",
+        "the AI value's monthly price per subscription tier and tier of each subscription; --price/--tier set them"
+        " (admins)",
         writes=True,
-        example="agent-platform costs value-settings --org <org_id> --price max_20x=200 --price pro=none",
+        example="agent-platform costs value-settings --org <org_id>",
         words=words,
         then="agent-platform costs value --org <org_id>",
     )

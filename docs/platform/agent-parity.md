@@ -146,7 +146,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: costs-value-settings
   - Screen: screens/costs (the monthly price per subscription tier on `/o/:org/costs/value/assumptions` and the tier of each subscription on `/o/:org/costs/value/subscriptions`, for admins; ADR-1164)
-  - Command: `costs value-settings --org --price --tier`
+  - Command: `costs value-settings --org`, `costs value-settings --org --price --tier`
   - State: done
 - Action: credential-list
   - Screen: settings/credentials
