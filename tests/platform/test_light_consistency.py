@@ -1,11 +1,11 @@
 """The fast consistency tests run in the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
-A test that reads repository files only and needs no service, database, browser, Docker or network ran only in the heavy
-suites, which start by hand: pull requests that broke one were merged into develop (14 December 2026). The job `check`
-of `platform-pr-check.yml`, the required check of every pull request, now runs every test of
+A test that reads repository files only and needs no service, database, browser, Docker or network runs in the job
+`check` of `platform-pr-check.yml`, the required check of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
-and the job in step: every listed test exists, the tests that broke develop stay listed, the job runs both suites after
-its fail-closed first step, and the script runs exactly the listed tests.
+and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
+file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
+the listed tests.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -38,14 +39,84 @@ def _script() -> ModuleType:
 
 TOOL = _script()
 
-INCIDENT = {
+PARITY = "tests/platform/test_agent_parity.py::"
+LISTED = {
+    "platform": [
+        f"{PARITY}test_every_browser_route_maps_to_a_command",
+        f"{PARITY}test_every_command_has_an_example_in_the_guide",
+        f"{PARITY}test_every_route_names_existing_actions",
+        f"{PARITY}test_every_route_of_the_client_is_a_hub_route",
+        f"{PARITY}test_every_route_of_the_client_is_in_the_table",
+        f"{PARITY}test_every_screen_has_a_row",
+        f"{PARITY}test_every_settings_section_has_a_row",
+        f"{PARITY}test_pending_rows_name_a_package_and_na_rows_a_reason",
+        f"{PARITY}test_rows_are_well_formed",
+        f"{PARITY}test_the_matrix_names_no_missing_directory",
+        f"{PARITY}test_the_table_names_no_route_that_neither_the_client_nor_the_hub_has",
+        "tests/platform/test_agent_person_parity.py",
+        "tests/platform/test_contracts_version.py",
+        "tests/platform/test_docs.py",
+        "tests/platform/test_environment_twin.py",
+        "tests/platform/test_event_bounds.py",
+        "tests/platform/test_fixed_limits.py",
+        "tests/platform/test_guide_source.py",
+        "tests/platform/test_hygiene.py",
+        "tests/platform/test_import_boundaries.py",
+        "tests/platform/test_key_model.py",
+        "tests/platform/test_konzept.py",
+        "tests/platform/test_konzept_part_d.py",
+        "tests/platform/test_light_consistency.py",
+        "tests/platform/test_migration_files.py",
+        "tests/platform/test_modes_no_default.py",
+        "tests/platform/test_moved_target_rule.py",
+        "tests/platform/test_no_code_copies.py",
+        "tests/platform/test_orchestration_scope.py",
+        "tests/platform/test_passkey_free_accounts.py",
+        "tests/platform/test_prerequisites.py",
+        "tests/platform/test_review_hold.py",
+        "tests/platform/test_runner_decides_nothing.py",
+        "tests/platform/test_runner_only_hosts_vms.py",
+        "tests/platform/test_skeleton.py",
+        "tests/platform/test_text_only.py",
+        "tests/platform/test_without_person.py",
+        "tests/platform/tool/test_modes.py",
+    ],
+    "web": [
+        "tests/build/agents-guide.test.ts",
+        "tests/build/eslint-i18n.test.ts",
+        "tests/build/theme-tokens.test.ts",
+        "tests/core/config.test.ts",
+        "tests/core/costs/contract.test.ts",
+        "tests/core/costs/features.test.ts",
+        "tests/core/crypto/imports.test.ts",
+        "tests/core/database-truth.test.ts",
+        "tests/core/hygiene.test.ts",
+        "tests/core/i18n-catalogs.test.ts",
+        "tests/core/log/imports.test.ts",
+        "tests/core/monitoring/audit.test.ts",
+        "tests/core/names-class.test.ts",
+        "tests/core/no-recording.test.ts",
+        "tests/core/notifications/fixture.test.ts",
+        "tests/core/tasks/handling-contract.test.ts",
+        "tests/core/work/features.test.ts",
+        "tests/core/work/kinds.test.ts",
+        "tests/scripts/calm-allow.test.ts",
+        "tests/scripts/calm-c2.test.ts",
+        "tests/scripts/list-markup.test.ts",
+        "tests/scripts/volume-completeness.test.ts",
+    ],
+}
+"""Every test of the light job: removing one from `tests/platform/light-consistency.json` fails
+`test_the_list_is_exactly_the_pinned_one` until it is removed here too, with its reason in the pull request."""
+
+STAY = {
     "platform": (
         "tests/platform/test_without_person.py",
         "tests/platform/test_fixed_limits.py",
         "tests/platform/test_konzept.py",
         "tests/platform/test_hygiene.py",
         "tests/platform/tool/test_modes.py",
-        "tests/platform/test_agent_parity.py::test_every_route_of_the_client_is_in_the_table",
+        f"{PARITY}test_every_route_of_the_client_is_in_the_table",
         "tests/platform/test_key_model.py",
         "tests/platform/test_skeleton.py",
     ),
@@ -56,8 +127,7 @@ INCIDENT = {
         "tests/core/config.test.ts",
     ),
 }
-"""The consistency tests that pull requests broke on develop while they ran only in the heavy suites (14 December 2026):
-each stays in the light check."""
+"""The consistency tests that stay listed in any case, also in a shorter list."""
 
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
@@ -90,10 +160,13 @@ def test_the_list_is_sorted_and_without_duplicates() -> None:
         assert tests == sorted(set(tests)), suite
 
 
-def test_the_tests_that_broke_develop_stay_listed() -> None:
-    listed = TOOL.listed()
-    for suite, tests in INCIDENT.items():
-        assert set(tests) - set(listed[suite]) == set(), suite
+def test_the_list_is_exactly_the_pinned_one() -> None:
+    assert TOOL.listed() == LISTED
+
+
+def test_these_tests_stay_listed() -> None:
+    for suite, tests in STAY.items():
+        assert set(tests) - set(LISTED[suite]) == set(), suite
 
 
 def test_this_test_is_listed_itself() -> None:
@@ -124,7 +197,7 @@ def test_the_light_job_runs_every_listed_test() -> None:
 
 def test_the_light_job_stays_light() -> None:
     """The job keeps the limit of a light check (CONTRIBUTING.md: under about five minutes on the runner, borderline is
-    heavy): its limit stays under ten minutes, and it calls no other script of the repository."""
+    heavy): its limit is at most eight minutes, and it calls no other script of the repository."""
     job = check_job()
     assert job["timeout-minutes"] <= 8
     scripts = {found for step in job["steps"] for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))}
@@ -157,6 +230,23 @@ def test_main_refuses_a_missing_test_and_a_wrong_argument(
     monkeypatch.setattr(TOOL, "ROOT", tmp_path)
     assert TOOL.main(["web"]) == 2
     assert "web: tests/core/gone.test.ts does not exist" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("suite", ["platform", "web"])
+def test_main_runs_the_listed_tests_and_returns_their_exit_code(
+    suite: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs: list[tuple[list[str], Path, bool]] = []
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        runs.append((command, cwd, check))
+        return subprocess.CompletedProcess(command, 3)
+
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    assert TOOL.main([suite]) == 3
+    expected = TOOL.command(suite, LISTED[suite])
+    assert runs == [(expected, ROOT if suite == "platform" else ROOT / "web", False)]
+    assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
 
 
 @pytest.mark.parametrize(

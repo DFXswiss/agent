@@ -3,10 +3,10 @@
     python3 -I scripts/light_consistency.py platform|web
 
 A consistency test reads files of the repository only - closed lists, contracts, ADR anchors, documentation, hygiene,
-pins - and needs no service, database, browser, Docker or network, so it runs in seconds. Such a test used to run only
-in the heavy suites (`platform-runner`, `platform-web`), which start by hand: a pull request that broke one was merged,
-and the next heavy run of develop failed. The job `check` of `platform-pr-check.yml`, the required check of every pull
-request, runs every test of `tests/platform/light-consistency.json` with this script before a merge into develop.
+pins - and needs no service, database, browser, Docker or network, so it runs in seconds. The heavy suites
+(`platform-runner`, `platform-web`) start by hand only; the job `check` of `platform-pr-check.yml`, the required check
+of every pull request, runs every test of `tests/platform/light-consistency.json` with this script before a merge into
+develop.
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
   (`tests/platform/pytest.ini`) and four workers; run it before `npm ci` of the web client, since the hygiene scan walks
