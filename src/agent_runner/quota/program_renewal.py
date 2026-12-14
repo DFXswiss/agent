@@ -26,11 +26,11 @@ openai_subscription`:
 4. **Write.** `cache.put_renewal` (`{record, expected_version, renewal: true}` without a request, the first program's
    renewal write). As in `quota.renewal.flush`, every attempt opens the row's record and seals it again under the
    newest `CK` epoch this device holds (`_resealed`), so a key rotation since the renewal does not strand it; an
-   `epoch_stale` refusal is tried again with the next seal. Written -> the row goes. `version_conflict` -> the current record decides, as in `quota.renewal`:
-   does it still hold the refresh token the renewal replaced (the owner or a renewal changed another field), the new
-   tokens are merged into it (its other fields win), sealed for its version and kept for the next try; otherwise a
-   newer login won and the row goes. A gone record drops the row; a transport error, a refusal or a missing key keep
-   it for the next tick.
+   `epoch_stale` refusal is tried again with the next seal. Written -> the row goes. `version_conflict` -> the
+   current record decides, as in `quota.renewal`: does it still hold the refresh token the renewal replaced (the
+   owner or a renewal changed another field), the new tokens are merged into it (its other fields win), sealed for
+   its version and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row;
+   a transport error, a refusal or a missing key keep it for the next tick.
 5. **`invalid_grant`.** A `400`/`401` whose JSON names `error: "invalid_grant"`: the login is dead. The record is
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
    the current record still holds the refused refresh token. Any other answer is tried again after `renewal.RETRY_S`.
