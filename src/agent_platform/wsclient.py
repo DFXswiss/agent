@@ -14,7 +14,9 @@ connection to the developer protocol of the owner's Chrome (`hostchrome`, ADR-90
 no `Origin`, no proxy. `BlockingSocket.recv(timeout)` returns the next complete message (at most `max_size` bytes) or
 raises `TimeoutError` when none is complete in `timeout` seconds; bytes already read stay for the next call. Every other
 end - a close, a refused handshake, a message that is too large, a frame the server may not send, a connection that
-ends - raises `Closed`, an `OSError`. Leaving the context sends a close frame and closes the connection.
+ends - raises `Closed`, an `OSError`; from then on every `recv` and `send` raises it with the same reason, also when
+messages arrived behind the end (RFC 6455 section 7.1.7). Leaving the context sends a close frame and closes the
+connection.
 """
 
 from __future__ import annotations
@@ -206,6 +208,8 @@ class BlockingSocket:
         self.kind = 0
         """The kind of the message whose fragments `parts` holds (0: none started)."""
         self.closed = False
+        self.reason = "closed"
+        """Why the connection ended (`Closed`): `closed` (closed here), `refused`, `lost` or `ended` (by the server)."""
 
     def __enter__(self) -> BlockingSocket:
         return self
@@ -221,17 +225,20 @@ class BlockingSocket:
 
     def _write(self, data: bytes) -> None:
         if self.closed:
-            raise Closed("closed")
+            raise Closed(self.reason)
         try:
             self.sock.settimeout(TIMEOUT)
             self.sock.sendall(data)
         except OSError:
-            self._end()
+            self._end("lost")
             raise Closed("lost") from None
 
     def recv(self, timeout: float | None = None) -> bytes | str:
         """The next complete message; `TimeoutError` when none is complete within `timeout` seconds (None: no limit;
-        0: only of what has arrived already)."""
+        0: only of what has arrived already). Once the connection ended, `Closed` with its reason: what was read behind
+        the end is never handed out (RFC 6455 section 7.1.7)."""
+        if self.closed:
+            raise Closed(self.reason)
         until = None if timeout is None else time.monotonic() + timeout
         while True:
             message = self._message()
@@ -240,8 +247,6 @@ class BlockingSocket:
             self._fill(until)
 
     def _fill(self, until: float | None) -> None:
-        if self.closed:
-            raise Closed("closed")
         left = None if until is None else max(until - time.monotonic(), 0.0)
         try:
             self.sock.settimeout(left)  # 0: only what has arrived already
@@ -249,10 +254,10 @@ class BlockingSocket:
         except OSError as error:
             if isinstance(error, TimeoutError | BlockingIOError):
                 raise TimeoutError from None  # nothing complete in time: the connection stays
-            self._end()
+            self._end("lost")
             raise Closed("lost") from None
         if not chunk:
-            self._end()
+            self._end("ended")
             raise Closed("ended")
         self.buffer += chunk
 
@@ -308,11 +313,13 @@ class BlockingSocket:
 
     def _refuse(self) -> NoReturn:
         """A frame the server may not send, or more than `max_size`: the connection ends."""
+        self.reason = "refused"
         self.close()
         raise Closed("refused")
 
-    def _end(self) -> None:
+    def _end(self, reason: str) -> None:
         self.closed = True
+        self.reason = reason
         self.sock.close()
 
     def close(self) -> None:

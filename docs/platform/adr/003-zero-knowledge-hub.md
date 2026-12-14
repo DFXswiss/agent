@@ -16,6 +16,7 @@ Status: Accepted (2026-11-21)
 - Checks needing plaintext (operation parameters, repository rules, secret patterns) run on the runner; the hub checks only metadata, rights, signatures and opaque dedupe tags (`00-overview.md` §3.1).
 - All outside-service calls on behalf of content (models, GitHub, mailbox) happen on the execution device.
 - One exception ([ADR-775](775-production-logs-through-the-hub.md)): for `loki.query` the hub checks the plaintext parameters again, queries the log store of the production logs with its own read login, stores the query text and relays the result in memory only, never stored.
+- A second exception ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule E-83, 2026-12-14): the hub reads the pull requests of the core repositories of `docs/a38.md` itself with a read-only GitHub App and keeps their state in the clear (`04-crypto.md` §7); for every other repository GitHub stays a call of the execution device.
 - Operational counters (tokens, cost, context %, quotas, resource metrics) are hub-visible metadata by decision, needed for limits, monitoring and display (KONZEPT §6, §7).
 
 ## Consequences

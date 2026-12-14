@@ -124,7 +124,7 @@ A condition that is not met is shown, never forced: the task page and the pull r
 ### 4. What always stays with a person
 
 The driver never merges a pull request that changes `.github/workflows/**`, `.github/pr-guard.json`,
-`.github/a38.json` (the jobs of the local CI report), `.agent/ci.json` (the platform's CI checks, read on the pull
+`.github/auto-merge.json` (the classes of the addendum of 2026-12-14), `.github/a38.json` (the jobs of the local CI report), `.agent/ci.json` (the platform's CI checks, read on the pull
 request's base branch, [spec 16](../spec/16-ci-runners.md) §18.1 step 3), the guard (`src/agent_cli/a38_guard.py`,
 `src/agent_cli/a38_review.py`, `src/agent_cli/readme_only.py`, and the approval gate that judges A38 on the platform,
 `src/agent_runner/github/approval_gate.py`), the auto-merge driver and its contracts (the full built-in list is
@@ -187,7 +187,8 @@ content-free notice.
      auto-merge is on), the session rules and the guide.
 
    ADR-640 stays as it is: there the owner merges the business agent's tasks, which is that concept's own choice and
-   holds because auto-merge is never on by default.
+   holds because auto-merge is never on by default for a task or a pull request, and the classes of the addendum of
+   2026-12-14 apply only in a repository that names them in its trusted `.github/auto-merge.json`.
 
    The legacy client stays as it is: its skills (`src/agent_cli/skills/`) and the issue coordinator
    (`docs/issue-coordinator.md`) never merge and wait for a merge by a person.
@@ -351,6 +352,43 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to switch it on is in `docs/platform/runbooks/auto-merge.md`.
+
+## Addendum of 2026-12-14: Markdown-only and tests-only pull requests
+
+The owner decided on 2026-12-14 that two low-risk classes no longer need a person: a pull request whose every changed file
+is a `.md` file, and one whose every changed file is a test file (unit, integration or e2e test, test fixture,
+snapshot), are merged by this mechanism as soon as the conditions of §3 hold.
+Everything else stays as it is, a pull request that mixes a class with anything else is in no class, and a file in
+doubt is in no class (fail closed).
+The conditions are exactly those of §3: the classes add no gate and remove none.
+
+1. **Where it is set.**
+   Per repository, in the trusted `.github/auto-merge.json` on the default branch (schema `auto-merge/v1`,
+   `contracts/changes/ADR-695.md`, "Classes"): `classes.markdown` and `classes.tests`, each with the glob patterns of
+   the repository's own conventions (`paths`) and optional exceptions (`except`).
+   It is a file of its own and not a key of `.github/pr-guard.json`, because every repository pins the guard to a
+   reviewed commit whose schema refuses an unknown key of that file: a new key would turn its guard red until the pin
+   moves.
+   `.github/auto-merge.json` is a built-in protected path of §4, so a change of the classes stays with a person.
+2. **Candidates.**
+   A link whose setting is `inherit` while its task's mode is off - the default - is a candidate under the workgroup
+   switch and the merge account of §10 point 1, but only through the classes: its assignment carries `by_class`.
+   The setting `off` keeps a link out; `on` or the mode make the classes irrelevant.
+3. **The class (device, measured).**
+   For such a link the device reads the trusted file and the pull request's full list of changed paths at the current
+   head (both paths of a rename, the path of a deletion) and reports `change_class`: `markdown` when the markdown class
+   takes every path and every path is a `.md` file, else `tests` when the tests class takes every path, else `none` -
+   also for an empty list, a list GitHub may have cut, and a missing or malformed file.
+   A head in no class needs no other read: its other facts are reported at their failing values.
+   The patterns live in the repository's file, not in the platform's code.
+4. **Decision (hub).**
+   For a head in a class the hub decides exactly as §10 point 4 decides; a head in no class waits with no reason and no
+   audit row, and the link shows no auto-merge state, because nothing wanted it.
+   A new head is classed anew: a head that changes after the reviews needs its own reviews (§3) and its own class.
+5. **Report.**
+   Every `pr.auto_merge` row of such a link carries `change_class`, so the task's audit names the class of the merge;
+   after the merge the device posts one comment on the pull request with the merge account that names the class and
+   the head.
 
 ## Consequences
 

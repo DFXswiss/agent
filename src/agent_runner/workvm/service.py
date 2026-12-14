@@ -16,9 +16,10 @@ outside `TEST_MODE` by the configuration).
 The lease of the tools with internet egress (`Deps.hub_lease`, ADR-087 section 4) is `sync.lease.held` over the
 daemon's hub client and the last desired state.
 
-Test runs (`testruns_for`, KOR-43): the daemon's `testrun.TestRuns` over the same work VMs; logs of runs and of long
-jobs are sealed into the context object cache (`agent_runner.contexts.logs`), at most `LOG_MAX_MIB` per log. On a
-platform device an exhausted organization (`billing.state.exhausted` of the last desired state) gets no new VM.
+Test runs (`testruns_for`, KOR-43): the daemon's `testrun.TestRuns` over the same work VMs; the host mirror of a run's
+output keeps at most `LOG_MAX_MIB` (its last part, for the tail). No log leaves the device: the hub stores no full log
+(ADR-080, addendum of 2026-12-12). On a platform device an exhausted organization (`billing.state.exhausted` of the
+last desired state) gets no new VM.
 
 The platform browser (`browsers_for`, KOR-44): the daemon's `browser.Browsers` over the same work VMs with
 `BROWSER_IDLE_SECONDS` and `BROWSER_SEARCH_URL`, and its live picture (`browser_live.LiveStreams`, capped by
@@ -61,7 +62,7 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
-from agent_runner.workvm.testrun import Spool, Store, TestRuns, read_output
+from agent_runner.workvm.testrun import Store, TestRuns
 
 ATTRIBUTE = "_workvms"
 ABSENT_ATTRIBUTE = "_workvms_absent"
@@ -103,12 +104,9 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
     if isinstance(found, TestRuns):
         return found
     deps = workvms.deps
-    capturer = Capturer(context, deps.shell_for)
     runs = TestRuns(
         workvms=workvms,
         store=Store(db=deps.db, emit=deps.emit, now=deps.now, log=deps.log),
-        capture=capturer,
-        capture_spool=capturer.spooled,
         spool_keep=int(context.config.log_max_mib) * MIB,
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
@@ -170,40 +168,6 @@ class HubLink:
         env = self._env()
         async with env.sessions.transaction() as conn:
             return await current_key(conn, env.sessions.storage_key, wg_id)
-
-
-class Capturer:
-    """Stores the output of a job as an encrypted log (`agent_runner.contexts.logs.store_log`)."""
-
-    def __init__(self, context: Any, shell_for: Callable[[WorkVm], Any]) -> None:
-        self.context = context
-        self.shell_for = shell_for
-
-    async def __call__(
-        self, vm: WorkVm, identity: Identity, job_id: str, output_bytes: int, ref: str | None = None
-    ) -> dict[str, Any] | None:
-        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the sessions
-        from agent_runner.contexts.logs import Owner, store_log  # noqa: PLC0415
-
-        env = contexts_for(self.context)
-        if env is None:
-            return None
-        owner = Owner(identity.org_id, identity.wg_id, identity.task_id, identity.session_id)
-        pieces = read_output(
-            self.shell_for(vm), job_id, total=output_bytes, keep=int(self.context.config.log_max_mib) * MIB
-        )
-        return await store_log(env, owner, ref=ref or job_id, total=output_bytes, pieces=pieces)
-
-    async def spooled(self, identity: Identity, spool: Spool, output_bytes: int, ref: str) -> dict[str, Any] | None:
-        """Stores the host mirror of a test run's output (HOT-45: the log no longer needs the VM)."""
-        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the sessions
-        from agent_runner.contexts.logs import Owner, store_log  # noqa: PLC0415
-
-        env = contexts_for(self.context)
-        if env is None:
-            return None
-        owner = Owner(identity.org_id, identity.wg_id, identity.task_id, identity.session_id)
-        return await store_log(env, owner, ref=ref, total=output_bytes, pieces=spool.pieces())
 
 
 async def audit_alert(context: Any, target: str, alert: str, seconds: int) -> None:
@@ -775,7 +739,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         exhausted=lambda org_id: (
             service.env.device_kind == "platform" and billing_state.exhausted(service.env.desired, org_id)
         ),
-        capture=Capturer(context, shell_for),
         report_memory=report_memory,
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=volume_check,
