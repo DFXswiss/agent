@@ -93,18 +93,6 @@
     "rank": {
       "type": "object",
       "description": "write-only: the place the task moves to in the one order of its organization (ADR-906 section 3), before or after another task of the organization the caller reads (400 request_invalid at /rank otherwise); the hub computes the new rank, which the answer's task_row.rank names; with status_id or status in the same request it is the drop of a card on a board, applied whole or not at all; only while the hub serves work management",
-      "oneOf": [
-        {
-          "required": [
-            "before_task_id"
-          ]
-        },
-        {
-          "required": [
-            "after_task_id"
-          ]
-        }
-      ],
       "properties": {
         "before_task_id": {
           "$ref": "../common.json#/$defs/uuid"

@@ -3991,6 +3991,7 @@
    "/properties/rank/maxProperties": "structure"
   },
   "contracts/api/tasks-rank.request.json": {
+   "/maxProperties": "structure",
    "/properties/task_ids/maxItems": "answer"
   },
   "contracts/api/tasks-rank.response.json": {

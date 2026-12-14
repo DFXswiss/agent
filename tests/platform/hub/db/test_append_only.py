@@ -292,6 +292,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_key_assign", "O", 1 | 4 | 16, "task_key_assign"))
     expected.append(("task", "task_subtask_topic", "O", 1 | 16, "task_subtask_topic"))
     expected.append(("task", "task_tree", "O", 1 | 2 | 4 | 16, "task_tree"))
+    # and the rank of a new task after the last of its organization before every insert, also for an insert of the
+    # previous hub code (ADR-906 section 3, migration 20261214072649_boards)
+    expected.append(("task", "task_rank_assign", "O", 1 | 2 | 4, "task_rank_assign"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...
