@@ -392,16 +392,19 @@ function Charts({
   rangeId,
   onRange,
   use,
+  foresee,
+  onForesee,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
   readonly use: TokenUse;
+  /** The switch "Preview" (ADR-091 section 3d), kept by the page: it stays while a switched variant is read. */
+  readonly foresee: boolean;
+  readonly onForesee: (on: boolean) => void;
 }) {
   const { t } = useTexts();
-  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
-  const [foresee, setForesee] = useState(true);
   const range = historyRange(rangeId);
   const course = useCourse(variant, state.read.range === rangeId, foresee);
   return (
@@ -411,7 +414,7 @@ function Charts({
       aria-label={t('subscriptions.charts')}
       data-testid="subscriptions.charts"
     >
-      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={setForesee} />
+      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />
       <FreeChart
         variant={variant}
         course={course}
@@ -436,6 +439,9 @@ export function SubscriptionsScreen() {
   const { t } = useTexts();
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone; kept here, beside the range, so
+  // it stays while a variant just switched to is read
+  const [foresee, setForesee] = useState(true);
   const state = useSubscriptionsPage(rangeId);
   // the token use per hour is read with the list and the figures, not once the charts stand (owner rule 2026-12-12)
   // (the whole workspace's with `workspace_usage`, else the listed subscriptions' - `useTokenUse`)
@@ -486,7 +492,15 @@ export function SubscriptionsScreen() {
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
           <Figures state={state} variant={page.variant} found={page.entries} />
-          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} use={use} />
+          <Charts
+            state={state}
+            variant={page.variant}
+            rangeId={rangeId}
+            onRange={setRangeId}
+            use={use}
+            foresee={foresee}
+            onForesee={setForesee}
+          />
           <Rows state={state} variant={page.variant} found={page.entries} />
         </>
       )}

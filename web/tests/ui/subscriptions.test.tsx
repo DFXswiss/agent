@@ -1814,6 +1814,35 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.pathname).toBe('/subscriptions');
   });
 
+  it('keeps the switch of an operator with token files only while the variant switched to is read', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    const file = sub('operator:team-a', {
+      source: 'operator',
+      measured_at: iso(FRESH),
+      state: 'usable',
+      figure: figure(60, true, NOW + 3 * H),
+      factors: [factor('fullest', 40, NOW + 3 * H, 60)],
+      entry: FILE_A,
+    });
+    const body = answer(NOW, variant(NOW, [file]));
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // the other variant (the one switched to) waits until the test releases it
+    t.client.on(SUMMARY, async (_body: unknown, target: string) => {
+      if (target.includes('variant=fable')) await held;
+      return body;
+    });
+    await operator(t);
+    mount(t, ALL, '/subscriptions/all');
+    // no own record: the page lists the token file of the figures only
+    fireEvent.click(await screen.findByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
+    await act(async () => release());
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+  });
+
   it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
     const t = await needWorld();
     summary(
