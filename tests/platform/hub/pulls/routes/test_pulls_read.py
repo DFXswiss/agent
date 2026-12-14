@@ -158,9 +158,28 @@ def estate(desk: Desk, seed: Seed) -> dict[str, str]:
         ),
         "api_pull": seed.pull(api, 1, head_sha=SHA_C, author="other"),
     }
+    # a third listed repository whose open pull requests into `main` are all uncounted, each of a class the summary
+    # counts only among the counted ones, and a release pull request that is merge-ready: the summary counts none of
+    # them but the release (`agent_hub.pulls.read.SUMMARY`, `p.counted`)
+    uncounted = seed.repo("dfxswiss/uncounted")
+    seed.pull(uncounted, 1, base="main", counted=False, draft=True, **{"class": "draft"})
+    seed.pull(uncounted, 2, base="main", counted=False, mergeable="conflict", **{"class": "conflict"})
+    seed.pull(uncounted, 3, base="main", counted=False, ci="failure", **{"class": "red"})
+    seed.pull(uncounted, 4, base="main", counted=False, **{"class": "superseded"})
+    seed.pull(
+        uncounted,
+        5,
+        head="staging",
+        base="main",
+        counted=False,
+        release=True,
+        merge_ready=True,
+        **{"class": "release"},
+    )
     return {
         "agent": agent,
         "api": api,
+        "uncounted": uncounted,
         "elsewhere": elsewhere,
         "elsewhere_pull": elsewhere_pull,
         "elsewhere_change": elsewhere_change,
@@ -171,8 +190,8 @@ def estate(desk: Desk, seed: Seed) -> dict[str, str]:
 def test_the_summary_counts_per_repository_and_in_total(desk: Desk, seed: Seed) -> None:
     estate(desk, seed)
     body = get(desk, "/summary")
-    assert [repo["repo"] for repo in body["repos"]] == ["dfxswiss/agent", "dfxswiss/invented"]
-    agent, api = body["repos"]
+    assert [repo["repo"] for repo in body["repos"]] == ["dfxswiss/agent", "dfxswiss/invented", "dfxswiss/uncounted"]
+    agent, api, uncounted = body["repos"]
     assert agent["counts"] == {
         "open": 6,
         "draft": 1,
@@ -195,7 +214,18 @@ def test_the_summary_counts_per_repository_and_in_total(desk: Desk, seed: Seed) 
     assert api["alias"] == "api"
     assert api["reader"] == {"state": "throttled", "reconcile_seconds": None, "reset_at": "2026-11-21T12:00:00.123Z"}
     assert (api["blocked"], api["counts"]["open"], api["counts"]["open_issues"]) == (False, 1, None)
-    assert body["totals"] == {**agent["counts"], "open": 7}
+    # the uncounted open pull requests change no count of their class, only the release count
+    assert uncounted["counts"] == {
+        "open": 0,
+        "draft": 0,
+        "conflict": 0,
+        "red": 0,
+        "merge_ready": 0,
+        "superseded": 0,
+        "release": 1,
+        "open_issues": None,
+    }
+    assert body["totals"] == {**agent["counts"], "open": 7, "release": 2}
     assert body["blocked"] == 1
 
 
@@ -239,8 +269,13 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
     assert (body["more"], body["next"]) == (False, None)
     numbers = [(item["repo"], item["number"]) for item in body["pulls"]]
     # newest repository row first, then the highest number; the release, merged pull requests are not listed
-    assert numbers == [("dfxswiss/invented", 1)] + [("dfxswiss/agent", n) for n in (8, 6, 5, 4, 3, 2, 1)]
-    ready = next(item for item in body["pulls"] if item["number"] == 5)
+    assert numbers == (
+        [("dfxswiss/uncounted", n) for n in (4, 3, 2, 1)]
+        + [("dfxswiss/invented", 1)]
+        + [("dfxswiss/agent", n) for n in (8, 6, 5, 4, 3, 2, 1)]
+    )
+    agent = [item for item in body["pulls"] if item["repo"] == "dfxswiss/agent"]
+    ready = next(item for item in agent if item["number"] == 5)
     assert ready == {
         "id": ids["ready"],
         "repo": "dfxswiss/agent",
@@ -286,7 +321,7 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
             "role": "created",
         },
     }
-    red = next(item for item in body["pulls"] if item["number"] == 4)
+    red = next(item for item in agent if item["number"] == 4)
     assert red["task"] == {
         "id": closed,
         "number": number(desk, closed),
@@ -297,9 +332,7 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
     }
     assert red["comment"] is None
     assert red["mergeable_for"] is None
-    assert (
-        next(item for item in body["pulls"] if item["number"] == 1 and item["repo"] == "dfxswiss/agent")["task"] is None
-    )
+    assert next(item for item in agent if item["number"] == 1)["task"] is None
 
 
 @pytest.mark.parametrize(
@@ -371,13 +404,13 @@ def test_the_list_without_a_task(desk: Desk, seed: Seed) -> None:
 def test_the_list_pages_after_its_last_pull_request(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     ids = estate(desk, seed)
     monkeypatch.setattr(read, "PULLS_MAX", 3)
-    first = get(desk)
-    assert (len(first["pulls"]), first["more"], first["next"]) == (3, True, first["pulls"][-1]["id"])
-    second = get(desk, after=first["next"])
-    third = get(desk, after=second["next"])
-    assert (third["more"], third["next"]) == (False, None)
-    seen = [item["number"] for page in (first, second, third) for item in page["pulls"]]
-    assert seen == [1, 8, 6, 5, 4, 3, 2, 1]
+    pages = [get(desk)]
+    assert (len(pages[0]["pulls"]), pages[0]["more"], pages[0]["next"]) == (3, True, pages[0]["pulls"][-1]["id"])
+    while pages[-1]["next"] is not None:
+        pages.append(get(desk, after=pages[-1]["next"]))
+    assert [(len(page["pulls"]), page["more"]) for page in pages] == [(3, True)] * 3 + [(3, False)]
+    seen = [item["number"] for page in pages for item in page["pulls"]]
+    assert seen == [4, 3, 2, 1, 1, 8, 6, 5, 4, 3, 2, 1]
 
     # an `after` that names no pull request of the organization is refused with its pointer, also one of another
     for unknown in (seed.id(), ids["elsewhere_pull"]):
