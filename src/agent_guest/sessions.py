@@ -510,6 +510,9 @@ class _CodexRunning:
     thread: threading.Thread | None = None
     noticed: bool = False
     """The session notice of a continued thread was handed to the program (``_codex_turn``)."""
+    handed: list[tuple[str, str]] = field(default_factory=list)
+    """Registered prompts this worker did not run because a reload told it to stop: for the next worker
+    (``_hand_over``)."""
 
 
 @dataclass
@@ -1146,16 +1149,10 @@ class SessionManager:
             # default: then the program's own), and every file change decided by the session's policy, as the third
             # program's permission requests (ADR-1027 amendment of 2026-12-13)
             rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
-            resume = running.start.resume
             protocol = CodexStdioSession(
                 process.transport,
-                ThreadConfig(
-                    model_id,
-                    session.workspace,
-                    instructions,
-                    resume_thread_id=resume,
-                    resume_path=None if resume is None else self._rollout_path(session_id, session.uid, resume),
-                ),
+                # a resume names its thread only: the program finds the rollout in its state directory
+                ThreadConfig(model_id, session.workspace, instructions, resume_thread_id=running.start.resume),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
                 paths=antigravity_runtime.path_check(rules),
             )
@@ -1188,13 +1185,16 @@ class SessionManager:
                 if process.poll() is not None:
                     return True
                 continue
-            if prompt is None or running.stop.is_set():
+            if prompt is None:
                 return False
             try:
+                # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
                 self._codex_turn(session_id, protocol, prompt, running)
             finally:
                 with self._lock:
                     running.queued.discard(prompt[0])
+            if running.stop.is_set():
+                return False
             current_session = self.context.state.session(session_id)
             if current_session is None or current_session.state in ENDED_STATES:
                 return False
@@ -1238,21 +1238,6 @@ class SessionManager:
                 return False
         return True
 
-    def _rollout_path(self, session_id: str, uid: int, thread_id: str) -> str | None:
-        """The absolute rollout file of the second program's thread ``thread_id`` in the session's state directory
-        (``contexts.rollout``: put back there by a restore, or kept by this sandbox), None when there is none - the
-        program then looks for the thread itself."""
-        base = self.paths.session_dir(session_id)
-        try:
-            fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except OSError:
-            return None
-        try:
-            found = contexts.rollout(fd, thread_id, uid)
-        finally:
-            os.close(fd)
-        return None if found is None else f"{base}/{unit.CODEX_STATE_DIR}/{found}"
-
     def _codex_thread(self, session_id: str, thread_id: str | None) -> None:
         """Record the thread the second program answered as the session's conversation (``claude_session_id``): the
         checkpoint exports its rollout (``contexts``), a resume continues it, and the next ``session.state`` names it
@@ -1293,12 +1278,19 @@ class SessionManager:
         """One registered prompt as a turn. The first accepted prompt of a run that continues a thread (``resume``:
         a resume or a restore) carries the pending session notice first (``take_notice``: the runner's restore note
         and the current facts) - the piped program has no hook that would hand it over, as the first program's
-        ``notice`` hook does."""
+        ``notice`` hook does. The check that the worker still serves the session and the prompt's acceptance (which
+        makes the session ``working``) happen under the lock, so a ``reload`` either sees the session ``working`` and
+        refuses, or has told this worker to stop before: then the prompt goes to the session's next worker
+        (``_hand_over``) instead of a turn on a protocol the reload tears down."""
         prompt_id, text = prompt
-        try:
-            accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
-        except StateError:
-            return
+        with self._lock:
+            if running is not None and running.stop.is_set():
+                self._hand_over(session_id, prompt, running)
+                return
+            try:
+                accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
+            except StateError:
+                return
         if not accepted:
             return
         submitted = normalise(text)
@@ -1318,6 +1310,18 @@ class SessionManager:
                 self._fail(session, "agent_exited")
             raise OSError("Codex turn failed")
         self._codex_idle(session_id)
+
+    def _hand_over(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> None:
+        """(Under the lock.) A registered prompt that the stopped worker ``running`` did not run: into the queue of
+        the session's current worker when a reload has started it, else kept with ``running`` (``handed``) until the
+        reload moves it there."""
+        current = self._codex.get(session_id)
+        if current is None or current is running:
+            running.handed.append(prompt)
+            return
+        if prompt[0] not in current.queued:
+            current.queued.add(prompt[0])
+            current.prompts.put(prompt)
 
     def _codex_idle(self, session_id: str) -> None:
         with self.context.journal.transaction() as db:
@@ -1419,6 +1423,14 @@ class SessionManager:
             del self._codex[session_id]
             running.stop.set()
             running.begin.set()
+            # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
+            while True:
+                try:
+                    waiting = running.prompts.get_nowait()
+                except queue.Empty:
+                    break
+                if waiting is not None:
+                    running.handed.append(waiting)
             running.prompts.put(None)
             protocol = running.protocol
             start = replace(
@@ -1442,6 +1454,9 @@ class SessionManager:
                 self.context.state.save_session(renewed, db)
             if not self._launch_codex(renewed, start, first=False):
                 return False
+            handed, running.handed = list(running.handed), []
+            for waiting in handed:
+                self._hand_over(session_id, waiting, running)
         self._emit("agent_starting", session_id)
         with self._lock:
             current = self._codex.get(session_id)

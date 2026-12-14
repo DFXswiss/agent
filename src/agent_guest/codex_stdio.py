@@ -117,10 +117,10 @@ class ThreadConfig:
     """The thread to continue (``thread/resume``, ADR-1027 requirement of the owner's decision of 2026-12-14): the
     thread ID of the session's own conversation - a resume in this sandbox or a restored checkpoint, whose rollout the
     guest put back below the program's state directory (``contexts.restore``); None starts a new thread
-    (``thread/start``). The answer must name this very thread, else the start fails ``protocol_error``."""
-    resume_path: str | None = None
-    """The rollout file of ``resume_thread_id`` in this sandbox (``thread/resume`` ``path``), None to let the program
-    find it by the thread ID."""
+    (``thread/start``). The request names the thread by its ID only: the pinned version finds the rollout in its state
+    directory itself, also in a restored one that holds nothing but the rollout, and refuses the ``path`` of an
+    experimental API the guest does not announce (``initialize`` sends ``clientInfo`` only; probe of 0.166.0 for
+    Review 2 of #1072). The answer must name this very thread, else the start fails ``protocol_error``."""
 
 
 @dataclass(frozen=True)
@@ -704,10 +704,7 @@ class CodexStdioSession:
         """``thread/resume`` of the session's own thread with the same fixed selections as a new thread (provider,
         approvals, sandbox, model, instructions): a resumed thread runs under the guest's settings, never under those
         its rollout recorded."""
-        params = {"threadId": thread_id, **self._thread_params()}
-        if self.config.resume_path is not None:
-            params["path"] = self.config.resume_path
-        return "thread/resume", params
+        return "thread/resume", {"threadId": thread_id, **self._thread_params()}
 
     def _configuration_failure(self) -> ProtocolFailure | None:
         workspace = self.config.workspace
@@ -745,16 +742,6 @@ class CodexStdioSession:
                 )
             )
             or (self.config.resume_thread_id is not None and not self._protocol_id(self.config.resume_thread_id))
-            or (
-                self.config.resume_path is not None
-                and (
-                    self.config.resume_thread_id is None
-                    or not isinstance(self.config.resume_path, str)
-                    or not os.path.isabs(self.config.resume_path)
-                    or "\x00" in self.config.resume_path
-                    or os.path.normpath(self.config.resume_path) != self.config.resume_path
-                )
-            )
         ):
             return ProtocolFailure(FailureCode.INVALID_CONFIGURATION)
         return None

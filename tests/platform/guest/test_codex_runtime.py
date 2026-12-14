@@ -66,6 +66,8 @@ def test_the_program_gets_the_platform_tools_as_claude_code_and_nothing_else() -
     assert (config["project_doc_max_bytes"], config["project_doc_fallback_filenames"]) == (0, [])  # no AGENTS.md
     # ADR-1027 amendment of 2026-12-13: the built-in tools beyond the contract are off as well
     assert {"view_image", "goals", "default_mode_request_user_input"} <= set(codex_runtime.DISABLED_FEATURES)
+    # Review 2 of #1072: the image generation, a stable feature on by default in 0.166.0, writes raw base64 pictures
+    assert config["features"]["image_generation"] is False
     assert config["tools"] == {"experimental_request_user_input": {"enabled": False}}
     assert config["skills"] == {"include_instructions": False, "bundled": {"enabled": False}}  # ATK-07
     assert config["approvals_reviewer"] == "user"  # approvals reach the guest, never the program's own reviewer
