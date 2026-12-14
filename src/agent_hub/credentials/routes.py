@@ -33,6 +33,11 @@ checked as every device write (`records.put_record`: form, author = the device, 
 epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; the measuring
 device without a stored record `404 not_found`.
 
+**The switch `multi_agent`** (condition 3 of the owner decision of 2026-12-14). The second program's kinds
+(`records.PROGRAM_KINDS`) belong to the feature: while it is off in the hub's environment every route here answers them
+like an unknown kind (`records.kinds_on`: reads and the owner's writes `404 not_found`, the device's write and its
+renewal `403 forbidden`).
+
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
 ADR-079; the attempts are created in the same transaction and announced after the commit).
@@ -165,8 +170,10 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
-def _kind(kind: str) -> str:
-    if kind not in records.KINDS:
+def _kind(context: HubContext, kind: str) -> str:
+    """A kind these routes take in this hub (`records.kinds_on`: the second program's kinds only while the feature
+    `multi_agent` is on), else `404 not_found` like an unknown kind."""
+    if kind not in records.kinds_on(context.config.features):
         raise HubError("not_found")
     return kind
 
@@ -193,7 +200,7 @@ async def get_credentials(context: Context, principal: CurrentPrincipal) -> dict
 
 @router.get("/v1/me/credentials/{kind}", auth="browser", right="user", read_resource="me.credential")
 async def get_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
-    user, found_kind = user_id(principal), _kind(kind)
+    user, found_kind = user_id(principal), _kind(context, kind)
     record = await _in_transaction(context, lambda c: records.get_record(c, user, found_kind))
     if record is None:
         raise HubError("not_found")
@@ -202,7 +209,7 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
 
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
-    user, found_kind, now = user_id(principal), _kind(kind), context.clock()
+    user, found_kind, now = user_id(principal), _kind(context, kind), context.clock()
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
@@ -243,7 +250,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
 
 @router.delete("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def delete_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
-    user, found_kind, now = user_id(principal), _kind(kind), context.clock()
+    user, found_kind, now = user_id(principal), _kind(context, kind), context.clock()
     owner = records.Author(id=user, kind="user", sig_public=b"")
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
@@ -304,7 +311,7 @@ def _owner(text: str, *, write: bool) -> UUID:
 )
 async def get_device_credential(context: Context, principal: ActiveDevice, owner: str, kind: str) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), _owner(owner, write=False), context.clock()
-    found_kind = _kind(kind)
+    found_kind = _kind(context, kind)
 
     def work(connection: Any) -> dict[str, Any] | None:
         if not holds(connection, device, owner_id, context.config.platform_root_key):
@@ -323,7 +330,8 @@ async def put_device_credential(
     context: Context, principal: ActiveDevice, owner: str, kind: str, body: DevicePutBody
 ) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), _owner(owner, write=True), context.clock()
-    if kind not in records.KINDS:
+    # an unknown kind - and the second program's kinds, with their renewal, while `multi_agent` is off - is no write
+    if kind not in records.kinds_on(context.config.features):
         raise HubError("forbidden")
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})

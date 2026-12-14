@@ -11,7 +11,7 @@ from uuid import UUID
 from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.stream.presence import online_devices
 from agent_hub.usage import polling
-from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry, switched_off
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -115,6 +115,50 @@ def test_an_owner_of_the_second_programs_subscription_has_one_measuring_device(m
         assert not any(
             polling.polls_for(connection, device.id, reader.id, now, 30) for device in (meter.low, meter.high)
         )
+
+
+def _second_program_owner(meter: Meter) -> tuple[str, str]:
+    """The writer holds only the second program's subscription login (stored directly: while `multi_agent` is off the
+    hub takes no such record), the reader the first program's: their IDs."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
+        new_id(),
+        writer.id,
+        b"ct",
+        bytes(64),
+        meter.hub.clock(),
+        meter.hub.clock(),
+    )
+    meter.subscribe(reader)
+    return writer.id, reader.id
+
+
+def test_with_multi_agent_on_the_second_programs_owner_is_measured_and_renewal_announced(meter: Meter) -> None:
+    """The switch `multi_agent` on (the test hub's own state): the owner of the second program's login alone is one
+    the device measures, its `quota` item is taken, and the hub announces `subscriptions.api` 7 (the renewal without a
+    request)."""
+    writer, reader = _second_program_owner(meter)
+    state = meter.state(meter.low)
+    assert state["quota_poll_owners"] == sorted([writer, reader])
+    assert state["subscriptions"]["api"] == 7
+    assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("ok", None)
+
+
+@switched_off
+def test_with_multi_agent_off_the_second_programs_owner_is_not_measured(meter: Meter) -> None:
+    """Condition 3 of the owner decision of 2026-12-14: while `multi_agent` is off the second program's login makes
+    nobody an owner (`polling.subscription_kinds`) - no device is elected for it, its `quota` item is refused - and the
+    hub announces `subscriptions.api` 6, so no runner renews such a login towards it; the first program's owner is
+    measured as before."""
+    writer, reader = _second_program_owner(meter)
+    state = meter.state(meter.low)
+    assert state["quota_poll_owners"] == [reader]
+    assert state["subscriptions"]["api"] == 6
+    assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("rejected", "forbidden")
+    assert meter.quota(reader, window("five_hour", 10), device=meter.low) == ("ok", None)
+    assert polling.subscription_kinds(SWITCHED_OFF) == ("claude_subscription",)
 
 
 def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:

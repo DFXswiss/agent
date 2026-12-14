@@ -91,6 +91,7 @@ from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import TELEGRAM, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
+from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -139,6 +140,17 @@ REQUEST_KINDS = frozenset(
         PROGRAM_LOGIN,
     }
 )
+KIND_FEATURES = {PROGRAM_LOGIN: MULTI_AGENT}
+"""The request kinds that belong to a feature (`agent_hub.features`): while it is off in the hub's environment the kind
+is answered like an unknown one (`400 header_invalid`, `request_kinds`) - the second program's login is part of
+`multi_agent` (condition 3 of the owner decision of 2026-12-14)."""
+
+
+def request_kinds(switches: Switches) -> frozenset[str]:
+    """The request kinds a hub with `switches` takes (`KIND_FEATURES`)."""
+    return REQUEST_KINDS - {kind for kind, feature in KIND_FEATURES.items() if not switches.enabled(feature)}
+
+
 MAX_ENVELOPE_CT_CHARS = 349526
 """The `ct` limit of `contracts/common.json` `device_request_envelope`/`device_response_envelope` (256 KiB)."""
 MAX_RESPONSES = 100
@@ -386,10 +398,16 @@ def request_org(connection: Connection, request_id: UUID) -> UUID | None:
 
 
 def _checked_header(
-    connection: Connection, user_id: UUID, envelope: dict[str, Any], org_id: UUID | None, sender: UUID
+    connection: Connection,
+    user_id: UUID,
+    envelope: dict[str, Any],
+    org_id: UUID | None,
+    sender: UUID,
+    *,
+    kinds: frozenset[str] = REQUEST_KINDS,
 ) -> dict[str, object]:
     """The request's verified header: the sender's signature (the user or the user's own-identity agent), a known
-    kind, the size, the sender and the organization."""
+    kind (of `kinds`, `request_kinds`), the size, the sender and the organization."""
     user_sig = identity_key(connection, user_id) if sender == user_id else agent_author_key(connection, user_id, sender)
     if user_sig is None:
         raise HubError("forbidden")
@@ -397,7 +415,7 @@ def _checked_header(
         header = request_format.verify_request(envelope, user_sig)
     except CryptoError as error:
         raise _crypto_refusal(error) from None
-    if header["kind"] not in REQUEST_KINDS:
+    if header["kind"] not in kinds:
         raise HubError("header_invalid")
     if envelope_too_large(envelope):
         raise HubError("size_exceeded")
@@ -458,12 +476,13 @@ def create_request(
     sender: UUID | None = None,
     slot: UUID | None = None,
     root_key: bytes = b"",
+    kinds: frozenset[str] = REQUEST_KINDS,
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
-    certificates of a kind of `CENTRAL_ONLY`."""
-    header = _checked_header(connection, user_id, envelope, org_id, sender or user_id)
+    certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`)."""
+    header = _checked_header(connection, user_id, envelope, org_id, sender or user_id, kinds=kinds)
     if header["kind"] in CENTRAL_ONLY:
         _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")

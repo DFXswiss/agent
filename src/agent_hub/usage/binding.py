@@ -3,11 +3,12 @@
 The budget hook of the operation registration (`agent_hub.operations.limits.BudgetRequest`) and the outbox handlers
 (`agent_hub.outbox.base.ItemContext`) receive the transaction and the hub time, but not the hub configuration. They need
 settings of it: `PLATFORM_BUDGET_USD_PER_ORG_DAY` (budget hook), `DEVICE_ONLINE_SECONDS` (which device polls a
-quota, `quota` items) and the platform root key (which central executors take the measurement, ADR-538 step P2:
-`agent_hub.central.store.measuring`). `bind(config)` keeps them for the process: the job `usage.bind_config` binds
-them before the app serves its first request (`at_start`, KOR-06; and hourly again), and every request of this area
-binds them again (`GET /v1/device/state`, which every runner fetches on connect and at least every 30 s, and
-`GET /v1/me/quotas`).
+quota, `quota` items), the platform root key (which central executors take the measurement, ADR-538 step
+P2: `agent_hub.central.store.measuring`) and the feature switches (which credential kinds make an owner,
+`agent_hub.usage.polling.subscription_kinds`). `bind(config)` keeps them for the process: the job
+`usage.bind_config` binds them before the app serves its first request (`at_start`, KOR-06; and hourly again), and
+every request of this area binds them again (`GET /v1/device/state`, which every runner fetches on connect and at
+least every 30 s, and `GET /v1/me/quotas`).
 
 Before the first binding the budget hook fails closed (`budget.check`: `503 unavailable`, never "unlimited"); the
 online window is the default and no root key is known (`root_key` None: no central executor is judged, so the
@@ -21,6 +22,7 @@ from decimal import Decimal
 from typing import Any
 
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, HubConfig
+from agent_hub.features import OFF, Switches
 
 _lock = threading.Lock()
 _state: dict[str, Any] = {}
@@ -32,6 +34,7 @@ def bind(config: HubConfig) -> None:
         _state["limit"] = config.platform_budget_usd_per_org_day
         _state["window"] = config.device_online_seconds
         _state["root"] = config.platform_root_key
+        _state["features"] = config.features
 
 
 def unbind() -> None:
@@ -61,3 +64,10 @@ def root_key() -> bytes | None:
     """The platform root key of the running hub; None before the first binding."""
     root: bytes | None = _state.get("root")
     return root
+
+
+def features() -> Switches:
+    """The feature switches of the running hub (`agent_hub.features`); every feature off before the first binding, so
+    a `quota` item of an owner of the second program's login alone is refused until the switches are known."""
+    found: Switches = _state.get("features", OFF)
+    return found

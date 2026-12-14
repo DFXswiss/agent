@@ -77,11 +77,17 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
+from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.telegram import store as telegram
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
 KINDS = credential_format.KINDS
+PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
+"""The second agent program's kinds (the owner decision of 2026-12-14, condition 3 of decision A): they belong to the
+feature `multi_agent` (`agent_hub.features`). While it is off in the hub's environment the routes of this area answer
+them like an unknown kind (`kinds_on`), so no record of them is read or written; records stored while it was on stay
+stored and are listed and rotated like every record."""
 CRED = "cred"
 GITHUB = "github"
 SUBSCRIPTION = "claude_subscription"
@@ -89,6 +95,14 @@ MAILBOX = "mailbox"
 PERSONAL_RULES = "personal_rules"
 TELEGRAM_BOT = "telegram_bot"
 MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
+
+
+def kinds_on(switches: Switches) -> frozenset[str]:
+    """The kinds the routes of this area take in a hub with `switches`: every kind, without `PROGRAM_KINDS` while the
+    feature `multi_agent` is off."""
+    return KINDS if switches.enabled(MULTI_AGENT) else KINDS - PROGRAM_KINDS
+
+
 USER, ORG = "user", "org"
 MAX_GITHUB_RECORDS = 20
 """At most this many `github` records per owner (ADR-078 section 1)."""

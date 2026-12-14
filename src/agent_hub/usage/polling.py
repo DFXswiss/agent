@@ -4,7 +4,8 @@ section 10.6).
 An owner is a user with a stored subscription login (`SUBSCRIPTION_KINDS`: the first program's `claude_subscription`
 and - since the owner decision of 2026-12-14, which handles the second agent program's credentials exactly like the
 first program's - the second program's `openai_subscription`, whose login the polling device renews as the one
-renewing party, `agent_hub.credentials.renewal`). The devices that may poll for the owner are the
+renewing party, `agent_hub.credentials.renewal`; only while the feature `multi_agent` is on, `subscription_kinds`).
+The devices that may poll for the owner are the
 **eligible** devices of the owner (`agent_hub.credentials.eligibility`: active, member of the org, assigned to a
 workgroup in which the owner has access while the owner is an active member - exactly the devices that can decrypt the
 owner's `CK`) that are **online** (`agent_hub.stream.presence`: a heartbeat within `DEVICE_ONLINE_SECONDS` of a
@@ -29,17 +30,29 @@ subscription (`agent_hub.subscriptions.routes`): only the polling device may rep
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.features import MULTI_AGENT, Switches
+
 Connection = psycopg.Connection[Any]
 SUBSCRIPTION_KINDS = ("claude_subscription", "openai_subscription")
 """The credential kinds that make a user an owner whose subscriptions one device measures and renews (module
 docstring)."""
+FIRST_PROGRAM_KINDS = ("claude_subscription",)
+"""`SUBSCRIPTION_KINDS` while the feature `multi_agent` is off (`subscription_kinds`): the second program's login
+belongs to it (condition 3 of the owner decision of 2026-12-14), so no device is elected for an owner of that kind
+alone."""
+
+
+def subscription_kinds(switches: Switches) -> tuple[str, ...]:
+    """The kinds that make an owner in a hub with `switches` (`SUBSCRIPTION_KINDS`, `FIRST_PROGRAM_KINDS`)."""
+    return SUBSCRIPTION_KINDS if switches.enabled(MULTI_AGENT) else FIRST_PROGRAM_KINDS
+
 
 # The eligibility rule of agent_hub.credentials.eligibility (_ELIGIBLE) for every owner of a subscription credential,
 # with whether each device is online, a platform device and a central executor that measures; a test compares the
@@ -71,9 +84,15 @@ _POLL_OWNERS = (
 _CENTRAL_OWNER = f"SELECT 1 FROM ({_ELIGIBLE_OWNERS}) e WHERE e.central LIMIT 1"
 
 
-def _params(now: datetime, window: int, owner: UUID | str | None, central: Iterable[UUID | str]) -> dict[str, object]:
+def _params(
+    now: datetime,
+    window: int,
+    owner: UUID | str | None,
+    central: Iterable[UUID | str],
+    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
+) -> dict[str, object]:
     return {
-        "kinds": list(SUBSCRIPTION_KINDS),
+        "kinds": list(kinds),
         "since": now - timedelta(seconds=window),
         "owner": None if owner is None else str(owner),
         "central": sorted({str(UUID(str(item))) for item in central}),
@@ -88,10 +107,11 @@ def poll_owners(
     owner: UUID | str | None = None,
     *,
     central: Iterable[UUID | str] = (),
+    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
 ) -> list[UUID]:
     """The owners whose subscription quota the device polls (module docstring), only `owner` when given; `central`:
-    the central executors that take the measurement."""
-    params = {**_params(now, window, owner, central), "device": str(UUID(str(device_id)))}
+    the central executors that take the measurement; `kinds` the kinds that make an owner (`subscription_kinds`)."""
+    params = {**_params(now, window, owner, central, kinds), "device": str(UUID(str(device_id)))}
     return [UUID(str(row[0])) for row in connection.execute(_POLL_OWNERS, params).fetchall()]
 
 
@@ -103,14 +123,21 @@ def polls_for(
     window: int,
     *,
     central: Iterable[UUID | str] = (),
+    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
 ) -> bool:
     """The device is the one that polls the owner's quota now."""
-    return bool(poll_owners(connection, device_id, now, window, owner_id, central=central))
+    return bool(poll_owners(connection, device_id, now, window, owner_id, central=central, kinds=kinds))
 
 
 def central_for(
-    connection: Connection, owner_id: UUID | str, now: datetime, window: int, central: Iterable[UUID | str]
+    connection: Connection,
+    owner_id: UUID | str,
+    now: datetime,
+    window: int,
+    central: Iterable[UUID | str],
+    *,
+    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
 ) -> bool:
     """The owner's subscriptions are measured centrally (module docstring): one of the central executors that take
     the measurement is eligible for the owner, online or not."""
-    return connection.execute(_CENTRAL_OWNER, _params(now, window, owner_id, central)).fetchone() is not None
+    return connection.execute(_CENTRAL_OWNER, _params(now, window, owner_id, central, kinds)).fetchone() is not None

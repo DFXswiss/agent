@@ -15,7 +15,7 @@ import pytest
 
 from agent_hub.credentials import jobs, notices, renewal
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.conftest import SignedClient, switched_off
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -167,6 +167,33 @@ def test_the_second_programs_login_goes_to_a_runner_device_like_the_first_progra
     assert desk.world.rows("SELECT count(*) FROM hub.device_request WHERE id = %s", held["header"]["id"]) == [(0,)]
     again = desk.record(writer, "openai_subscription", author=device, version=2, record_id=record["header"]["id"])
     assert _device_put(desk.client(device), writer, again, 1, str(held["header"]["id"])).status_code == 403
+
+
+@switched_off
+def test_with_multi_agent_off_the_second_programs_credentials_are_unknown(desk: Desk) -> None:
+    """Condition 3 of the owner decision of 2026-12-14: while the switch `multi_agent` is off the second program's
+    kinds are answered like an unknown kind - the owner's read and write `404 not_found`, the device's read `404`, its
+    write and its renewal without a request `403 forbidden` - and its login request `program.login` like an unknown
+    request kind (`400 header_invalid`): nothing is stored. The first program's records and login work as before."""
+    writer, device = desk.scene.writer, desk.scene.device
+    key = desk.record(writer, "openai_api_key", body={"key": "k"})
+    login = desk.record(writer, "openai_subscription", body=PROGRAM_LOGIN)
+    for kind, record in (("openai_api_key", key), ("openai_subscription", login)):
+        assert desk.put(writer, record, 0, extensions=NO_CONTRACT).status_code == 404
+        assert writer.browser.get(f"/v1/me/credentials/{kind}", extensions=NO_CONTRACT).status_code == 404
+        assert writer.browser.delete(f"/v1/me/credentials/{kind}", extensions=NO_CONTRACT).status_code == 404
+        read = desk.client(device).get(f"/v1/device/credentials/{writer.id}/{kind}", extensions=NO_CONTRACT)
+        assert read.status_code == 404
+    renewed = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
+    assert _renew(desk.client(device), writer, renewed, 0).json() == {"error": "forbidden"}
+    refused = desk.send(writer, desk.request(writer, device, "program.login", body=LOGIN_BODY))
+    assert (refused.status_code, refused.json()["error"]) == (400, "header_invalid")
+    assert desk.world.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", writer.id) == [(0,)]
+    assert desk.world.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", writer.id) == [(0,)]
+    # the first program's subscription login: its request and the device's write answering it, as before
+    request_id = _request(desk, writer, device, "claude.login")
+    claude = desk.record(writer, "claude_subscription", author=device)
+    assert _device_put(desk.client(device), writer, claude, 0, request_id).json() == {"version": 1}
 
 
 def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(
