@@ -2662,14 +2662,16 @@ def test_a_class_the_file_does_not_name_takes_nothing() -> None:
 def test_a_classes_file_out_of_form_has_no_class(data: Any) -> None:
     with pytest.raises(ValueError, match=r"\w"):
         automerge.parse_classes(json.dumps(data))
-    client = FakeClient({CLASSES_ROUTE: contents(data)})
+    client: Any = FakeClient({CLASSES_ROUTE: contents(data)})
     assert asyncio.run(automerge.classes_of(client, REPO, "develop")) == {}
 
 
 @pytest.mark.parametrize("answer", [GitHubError("server_error", status=500), {"content": 5}, {"content": "!!"}, []])
 def test_a_classes_file_that_does_not_read_has_no_class(answer: Any) -> None:
-    assert asyncio.run(automerge.classes_of(FakeClient({CLASSES_ROUTE: answer}), REPO, "develop")) == {}
-    assert asyncio.run(automerge.classes_of(FakeClient(), REPO, "develop")) == {}  # no file
+    answering: Any = FakeClient({CLASSES_ROUTE: answer})
+    missing_file: Any = FakeClient()
+    assert asyncio.run(automerge.classes_of(answering, REPO, "develop")) == {}
+    assert asyncio.run(automerge.classes_of(missing_file, REPO, "develop")) == {}  # no file
 
 
 def test_this_repositorys_own_classes_file_is_in_form() -> None:
@@ -2725,7 +2727,7 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
 
 
 def test_the_classes_are_read_on_the_default_branchs_tip() -> None:
-    client = FakeClient({CLASSES_ROUTE: contents(CLASSES_FILE)})
+    client: Any = FakeClient({CLASSES_ROUTE: contents(CLASSES_FILE)})
     assert asyncio.run(automerge.classes_of(client, REPO, "main")) == CLASSES
     assert client.calls == [("GET", f"/repos/{REPO}/contents/.github/auto-merge.json", {"ref": "main"})]
 

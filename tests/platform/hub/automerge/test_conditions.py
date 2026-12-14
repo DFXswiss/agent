@@ -212,7 +212,8 @@ def test_only_a_class_of_the_list_is_a_class() -> None:
         assert classed(broken(change_class=change)) is True
         assert missing(broken(change_class=change)) is None
         assert missing(broken(change_class=change, guard="pending")) == "guard"
-    for change in (None, "none", "docs", "Markdown", "", 1, True):
+    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True)
+    for change in unknown:
         assert classed(broken(change_class=change)) is False, change
     assert PASSING.change_class is None  # a report without the field (an older runner) is in no class
 
