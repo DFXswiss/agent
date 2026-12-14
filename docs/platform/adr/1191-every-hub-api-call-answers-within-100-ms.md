@@ -136,7 +136,8 @@ A call or a statement over the bound is a bug.
 It is repaired as a bug fix in a pull request of its own, with the figures before and after, measured as section 2 says.
 It is never repaired behind a feature switch, and the repair never waits for another feature.
 A pull request that adds or changes a route or a statement shows that the call holds the bound at a volume like production's (the number of rows of the tables it reads, as production has them); a measurement on an empty or small database is no proof.
-A call that section 5 lists as open, or that passes through a place section 9 lists, has no more room than any other: a pull request that touches it shows its figures before and after, must not make it slower, and repairs it where the pull request's topic is that call.
+A call that section 5 lists as open, by name, has no more room than any other: a pull request that touches it shows its figures before and after, must not make it slower, and repairs it where the pull request's topic is that call.
+A place listed in section 9 (a bound, a lock, a timeout, a test) lists that place, not the calls that pass through it or that it names; those calls keep the full duty above: a pull request that adds or changes such a call shows that it holds the bound at a volume like production's.
 
 ### 7. What the rule requires of its enforcement
 
@@ -211,4 +212,4 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 
 - `CONTRIBUTING.md` states the rule in its section "Every hub call within 100 ms", and every review asks for it (`REVIEW.md`, section "Every hub call within 100 ms (E-87)").
 - A route or statement that is slow today is no permission: it is a bug until it is repaired.
-- A call whose nature does not fit stays open in part D until the owner decides, with the duties of section 6 for every change that touches it; nobody else grants an exemption, also not in a pull request, a runbook or a test.
+- A call whose nature does not fit, named in section 5, stays open in part D until the owner decides, with the duties of section 6 for such a call for every change that touches it; a call that only passes through a place of section 9 or is named there keeps the full duty of section 6; nobody else grants an exemption, also not in a pull request, a runbook or a test.
