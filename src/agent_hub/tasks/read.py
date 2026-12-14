@@ -190,48 +190,52 @@ def decode_figure_cursor(text: str) -> tuple[int, UUID]:
 
 RANK = "rank"
 """`order=rank` (ADR-906 section 3, work package WM-05; a value of the route only while `work_management` is on): the
-one order a person sets, ascending by `task.rank`. The tasks of a workgroup are of one organization, whose ranks are
-unique, so the rank alone is the key of the order and of its cursor."""
+one order a person sets, ascending by `task.rank`. The rank is hub-internal: the list answers the order, never a rank,
+and its cursor names the page's last task, never its rank (`encode_order_rank_cursor`)."""
 RANK_CURSOR_MAX = 128
-"""The longest cursor of `order=rank`: the base64url of `{"rank": <at most 40 characters>}`."""
+"""The longest cursor of `order=rank`: the base64url of `{"id": <a task ID>}`."""
 
 
-def encode_order_rank_cursor(value: str) -> str:
-    """The cursor of `order=rank`: the rank of a page's last row."""
-    return b64u_encode(canonical({"rank": value}))
+def encode_order_rank_cursor(task: UUID) -> str:
+    """The cursor of `order=rank`: the ID of a page's last task - a task the reader was just answered -, so the cursor
+    tells nothing the page did not (no rank, ADR-906 section 12, invariant 2)."""
+    return b64u_encode(canonical({"id": str(task)}))
 
 
-def decode_order_rank_cursor(text: str) -> str:
-    """The rank of an `order=rank` cursor; anything else - of any length - is `400 request_invalid` at `/before`."""
-    from agent_hub.boards.rank import valid  # noqa: PLC0415 - the boards area imports the tasks area
-
+def decode_order_rank_cursor(text: str) -> UUID:
+    """The task of an `order=rank` cursor; anything else - of any length - is `400 request_invalid` at `/before`."""
     try:
         if len(text) > RANK_CURSOR_MAX:
             raise ValueError("too long")
-        value = json.loads(b64u_decode(text))["rank"]
-        if not valid(value) or encode_order_rank_cursor(value) != text:
+        task = UUID(json.loads(b64u_decode(text))["id"])
+        if encode_order_rank_cursor(task) != text:
             raise ValueError("not a cursor")
-    except (CryptoError, ValueError, TypeError, KeyError):
+    except (CryptoError, ValueError, TypeError, KeyError, AttributeError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
-    return str(value)
+    return task
 
 
 def _by_rank(
-    connection: Connection, clauses: list[str], params: list[Any], *, before: str | None, limit: int
+    connection: Connection, wg: UUID, clauses: list[str], params: list[Any], *, before: str | None, limit: int
 ) -> dict[str, Any]:
-    """`order=rank`: ascending by rank; the cursor names the rank of the page's last row (selected once more after
-    `rows.TASK_COLUMNS`, so the cursor never depends on the position of `rank` among the task columns)."""
+    """`order=rank`: ascending by rank; the cursor names the page's last task. The next page starts after the rank that
+    task holds when it is asked for; a cursor whose task is no task of the workgroup is `400 request_invalid` at
+    `/before`, like any other cursor out of form (a task the reader cannot read is answered like an unknown one)."""
     if before is not None:
+        task = decode_order_rank_cursor(before)
+        held = connection.execute("SELECT rank FROM hub.task WHERE id = %s AND wg_id = %s", (task, wg)).fetchone()
+        if held is None:
+            raise HubError("request_invalid", detail={"pointers": ["/before"]})
         clauses.append("t.rank > %s")
-        params.append(decode_order_rank_cursor(before))
+        params.append(held[0])
     found = connection.execute(
-        f"SELECT {rows.TASK_COLUMNS}, t.rank FROM hub.task t WHERE {' AND '.join(clauses)} ORDER BY t.rank LIMIT %s",
+        f"SELECT {rows.TASK_COLUMNS} FROM hub.task t WHERE {' AND '.join(clauses)} ORDER BY t.rank LIMIT %s",
         (*params, limit + 1),
     ).fetchall()
     page = found[:limit]
     return {
-        "tasks": with_attention(connection, [rows.task_row_json(row[:-1]) for row in page]),
-        "next_before": encode_order_rank_cursor(page[-1][-1]) if len(found) > limit else None,
+        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
+        "next_before": encode_order_rank_cursor(page[-1][0]) if len(found) > limit else None,
     }
 
 
@@ -263,7 +267,7 @@ def list_tasks(
     if order == URGENCY:
         return _by_urgency(connection, clauses, params, before=before, limit=limit)
     if order == RANK:
-        return _by_rank(connection, clauses, params, before=before, limit=limit)
+        return _by_rank(connection, wg, clauses, params, before=before, limit=limit)
     if order in consumption.ORDERS:
         return _by_figure(connection, clauses, params, order, before=before, limit=limit, now=now)
     column, at_index = ORDERS[order]

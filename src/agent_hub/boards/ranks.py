@@ -2,7 +2,9 @@
 
 Every task has a rank (`agent_hub.boards.rank`), set by the trigger `task_rank_assign` when the task is inserted. A
 person moves a task before or after another one - the anchor - and the hub computes the new rank: the midpoint of the
-gap the task moves into. Two ways move tasks, both behind the feature `work_management`:
+gap the task moves into. The rank is hub-internal: no answer, audit detail, frame or cursor names one; a client reads
+the order (a list ordered by rank) and moves by anchor. Two ways move tasks, both behind the feature
+`work_management`:
 
 - `rank {before_task_id | after_task_id}` of `PUT /v1/tasks/{task}/fields` moves one task, alone or with the other
   fields of the request - a drop on a board names the status and the rank in one request
@@ -23,8 +25,9 @@ takes no lock of a move: the trigger `task_rank_assign` gives a new task a head 
 counter, which the insert holds already (`agent_hub.boards.rank`). A move cannot see a new task that has not committed,
 so it never takes a rank at or above the next head above the lower end of its gap (`agent_hub.boards.rank.limit`): the
 moved task stands right after the task before it, and every new task whose head lies above that task - committed or
-still in flight - stays after it. The gap is the one between the tasks the mover reads (`gap`), so a moved rank tells
-nothing of a task of another workgroup. A write of other fields takes no rank lock.
+still in flight - stays after it. The gap is the one between the tasks the mover reads (`gap`), so where a moved task
+stands among the tasks the mover reads depends on no task of another workgroup. A write of other fields takes no rank
+lock.
 
 **A spread.** When the midpoint of a gap would be longer than `agent_hub.boards.rank.MAX`, the hub shifts a run of
 neighbours by the one distance `agent_hub.boards.rank.SHIFT` (`spread`): first the tasks from the next one above the gap
@@ -33,11 +36,13 @@ band has no such room, the tasks from the gap's lower end downwards the same way
 gap's lower end between two neighbouring ranks of a new task's form (`agent_hub.boards.rank.floor`, `ceiling`): no task
 holding such a rank is shifted and none is passed, so a spread beside a create in flight never puts a task after it.
 The order of every task stays as it was, and the moved tasks then take their ranks in the gap the mover reads, widened
-by the shift (`plan`). Each rank changes by `SHIFT` or not at all, whoever's tasks stand in the run, so no rank and no
-distance between two ranks tells a reader how many tasks they cannot read stand between them (invariant 2). Each
-neighbour whose rank changes - also one the caller cannot read or write: an integrity change of the order, like the
-container rule of invariant 1 - gets an audit row `task.rank` with `cause` `spread` under the actor of the request and
-its frame; the answer names none of them (invariant 2). The uniqueness of the ranks is checked at the commit for such a
+by the shift (`plan`). Which tasks the run takes depends on every task of the band, readable or not - a readable task
+further up is shifted exactly when the tasks before it, of any workgroup, stand packed -, so the shift is never shown:
+each neighbour whose rank changes - also one the caller cannot read or write: an integrity change of the order, like
+the container rule of invariant 1 - gets an audit row `task.rank` with `cause` `spread` and no rank under the actor of
+the request, which no list answers a client (`agent_hub.audit.query.HIDDEN`), and no frame; the answer names none of
+them, and nothing a client reads of a neighbour changes (invariant 2). The uniqueness of the ranks is checked at the
+commit for such a
 transaction (`SET CONSTRAINTS ... DEFERRED`), because the ranks change in more than one statement. Moves into one
 place need a spread after about 150 of them (the midpoints grow by a digit about every five moves) and then about every
 80 (the shift opens 16 digits); a move of several tasks into a gap that holds as many ranks always fits (`fill`). A
@@ -177,7 +182,7 @@ def gap(
     """`(low, high)`: the gap between the tasks the mover sees beside the anchor - the tasks of the workgroups
     `readable` (None: every task of the organization) -, `low` "" at the start of all ranks, `high` None after the
     last one, the ranks of the moved tasks left out. A task the mover cannot read never bounds the gap, so the rank a
-    move answers tells nothing of it (invariant 2); a move takes its ranks only below `rank.limit(low, high)` and
+    move takes depends on nothing the mover cannot read; a move takes its ranks only below `rank.limit(low, high)` and
     never one a task already holds (`plan`)."""
     if after:
         return anchor_rank, _next(connection, org, anchor_rank, above=True, excluded=excluded, readable=readable)
@@ -292,7 +297,7 @@ def plan(
 
     A move of a person (`salted`) read its gap over the tasks the person reads (`gap`) and appends each moved task's
     `salt` to its midpoint: a task of another workgroup moved to the same place holds the midpoint itself or another
-    salt, so the rank answered depends on nothing the person cannot read. Only where a planned rank is held all the
+    salt, so the rank it takes depends on nothing the person cannot read. Only where a planned rank is held all the
     same (three digits of two IDs alike) does the gap narrow below it (`_taken`)."""
     count = len(moved)
 
@@ -349,9 +354,10 @@ def _shifted(run: Sequence[tuple[UUID, str]], bound: str, step: int) -> list[tup
     return None
 
 
-def store_neighbours(connection: Connection, plan_: Plan, *, actor: Actor, now: datetime, effects: Effects) -> None:
-    """Write the ranks a spread gives the neighbours, with an audit row `task.rank` (`cause` `spread`) and the frame of
-    each (module docstring). Their rows are locked in the order of their IDs."""
+def store_neighbours(connection: Connection, plan_: Plan, *, actor: Actor, now: datetime) -> None:
+    """Write the ranks a spread gives the neighbours, each with an audit row `task.rank` (`cause` `spread`, no rank;
+    module docstring). Their rows are locked in the order of their IDs. No frame: nothing a client reads of a task
+    changed, and such rows are answered to no client (`agent_hub.audit.query.HIDDEN`)."""
     if not plan_.neighbours:
         return
     ids = sorted(task for task, _old, _new in plan_.neighbours)
@@ -361,14 +367,21 @@ def store_neighbours(connection: Connection, plan_: Plan, *, actor: Actor, now: 
             "UPDATE hub.task t SET rank = n.rank FROM unnest(%s::uuid[], %s::text[]) AS n(id, rank) WHERE t.id = n.id",
             ([task for task, _old, _new in plan_.neighbours], [new for _task, _old, new in plan_.neighbours]),
         )
-    for task_id, old, new in plan_.neighbours:
+    for task_id, _old, _new in plan_.neighbours:
         task = TaskRow(
             *cast(
                 tuple[Any, ...], connection.execute(f"SELECT {_ROW} FROM hub.task WHERE id = %s", (task_id,)).fetchone()
             )
         )
-        audit(connection, actor, "task.rank", task, now, detail={"rank": new, "from_rank": old, "cause": SPREAD})
-        effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
+        audit(connection, actor, "task.rank", task, now, detail={"cause": SPREAD})
+
+
+def anchor_detail(anchor: Anchor, anchor_wg: UUID, task: TaskRow) -> dict[str, str]:
+    """The anchor of a move in the detail of the moved task's audit row: named only when it stands in the task's own
+    workgroup, so every reader of the row reads it (invariant 2); else the row names no anchor."""
+    if anchor_wg != task.wg_id:
+        return {}
+    return {"after_task_id" if anchor.after else "before_task_id": str(anchor.task)}
 
 
 def defer_uniqueness(connection: Connection) -> None:
@@ -377,14 +390,15 @@ def defer_uniqueness(connection: Connection) -> None:
     connection.execute("SET CONSTRAINTS hub.task_rank_unique DEFERRED")
 
 
-def anchor_rank(connection: Connection, user: UUID | None, org: UUID, anchor: UUID) -> str | None:
-    """The rank of the anchor, None when it is no task of `org` that `user` reads (None: any task of `org`)."""
+def anchor_rank(connection: Connection, user: UUID | None, org: UUID, anchor: UUID) -> tuple[str, UUID] | None:
+    """`(rank, workgroup)` of the anchor, None when it is no task of `org` that `user` reads (None: any task of
+    `org`)."""
     found = connection.execute("SELECT org_id, wg_id, rank FROM hub.task WHERE id = %s", (anchor,)).fetchone()
     if found is None or found[0] != org:
         return None
     if user is not None and not rights.can(connection, user, rights.TASK_READ, wg_id=found[1]):
         return None
-    return str(found[2])
+    return str(found[2]), found[1]
 
 
 def _held(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> list[tuple[UUID, UUID, UUID, str]]:
@@ -418,7 +432,8 @@ def move_many(
 ) -> dict[str, Any]:
     """`POST /v1/tasks/rank` `{task_ids, before_task_id | after_task_id}` (module docstring): the tasks in the order
     named, before or after the anchor, in one transaction; each moved task whose rank changes gets an audit row
-    `task.rank` (`cause` `moved`) and its frame. `{ranks: [{task_id, rank}]}`."""
+    `task.rank` (`cause` `moved`, the anchor where it stands in the task's workgroup: `anchor_detail`) and its frame.
+    `{tasks: [task row]}` in the order named - no rank (the rank is hub-internal)."""
     if len(set(tasks)) != len(tasks) or anchor.task in tasks:
         raise HubError("request_invalid", detail={"pointers": ["/task_ids"]})
     held = _held(connection, user, tasks)
@@ -427,9 +442,10 @@ def move_many(
         raise HubError("request_invalid", detail={"pointers": ["/task_ids"]})
     org = orgs.pop()
     lock_ranks(connection, org)  # place 2b of `LOCK_ORDER`: before the rows of the tasks and the audit lock
-    found = anchor_rank(connection, user, org, anchor.task)
-    if found is None:
+    place = anchor_rank(connection, user, org, anchor.task)
+    if place is None:
         raise HubError("not_found")
+    found, anchor_wg = place
     locked = [
         TaskRow(*row)
         for row in connection.execute(
@@ -447,7 +463,7 @@ def move_many(
     low, high = gap(connection, org, found, anchor.after, tasks, readable=readable_workgroups(connection, org, user))
     if in_place(low, high, current):
         unchanged()
-        return {"ranks": [{"task_id": str(task), "rank": old} for task, old in zip(tasks, current, strict=True)]}
+        return _answer(connection, tasks)
     planned = plan(connection, org, low, high, moved=tasks, current=current, salted=True)
     actor = Actor("user", user)
     with concurrent():
@@ -456,16 +472,22 @@ def move_many(
             "UPDATE hub.task t SET rank = n.rank FROM unnest(%s::uuid[], %s::text[]) AS n(id, rank) WHERE t.id = n.id",
             (list(tasks), planned.ranks),
         )
-    store_neighbours(connection, planned, actor=actor, now=now, effects=effects)
+    store_neighbours(connection, planned, actor=actor, now=now)
     for task_id, old, new in zip(tasks, current, planned.ranks, strict=True):
         if old == new:
             # a moved task that already stood where the plan puts it (inside the gap, beside another moved task that
             # comes in) keeps its rank: no stored change, so no audit row and no frame
             continue
         task = by_id[task_id]
-        audit(connection, actor, "task.rank", task, now, detail={"rank": new, "from_rank": old, "cause": MOVED})
+        detail = {"cause": MOVED, **anchor_detail(anchor, anchor_wg, task)}
+        audit(connection, actor, "task.rank", task, now, detail=detail)
         effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
-    return {"ranks": [{"task_id": str(task), "rank": new} for task, new in zip(tasks, planned.ranks, strict=True)]}
+    return _answer(connection, tasks)
+
+
+def _answer(connection: Connection, tasks: Sequence[UUID]) -> dict[str, Any]:
+    """The answer of a move of many: the task rows of the moved tasks in the order named."""
+    return {"tasks": [rows.task_json(connection, task) for task in tasks]}
 
 
 def in_place(low: str, high: str | None, current: Sequence[str]) -> bool:

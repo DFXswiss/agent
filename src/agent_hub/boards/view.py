@@ -41,7 +41,6 @@ import psycopg
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.attention.store import with_attention
 from agent_hub.boards import store
-from agent_hub.boards.rank import valid
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -270,11 +269,24 @@ def _decode(text: str) -> dict[str, Any]:
     return data
 
 
-def _rank_cursor(text: str) -> str:
-    found = _decode(text).get("rank")
-    if not valid(found):
+def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], text: str) -> str:
+    """The rank after which the next page of cards starts: the rank the cursor's task - the last card of the page
+    before - holds now. The cursor names that task, never a rank (the rank is hub-internal); a cursor whose task is no
+    task of the organization the caller reads is `400 request_invalid` at `/cursor`."""
+    data = _decode(text)
+    try:
+        task = UUID(data.get("id"))
+        if set(data) != {"id"} or str(task) != data["id"]:
+            raise ValueError("not a cursor")
+    except (ValueError, TypeError, AttributeError):
+        raise _invalid("/cursor") from None
+    held = connection.execute(
+        "SELECT rank FROM hub.task WHERE id = %s AND org_id = %s AND wg_id = ANY(%s::uuid[])",
+        (task, org, list(readable)),
+    ).fetchone()
+    if held is None:
         raise _invalid("/cursor")
-    return cast(str, found)
+    return str(held[0])
 
 
 def _lane_cursor(text: str) -> tuple[int, int, str]:
@@ -303,13 +315,13 @@ def column_cards(
     limit: int,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`: the cards of one live column by rank, a page after
-    the rank of `cursor`, with `total`, the column's count under the same filters (`404 not_found` for a column the
-    board does not show)."""
+    the card `cursor` names (`_card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
+    for a column the board does not show)."""
     board, readable = _board(connection, user, org, ref)
     if column not in {found["column_id"] for found in board["columns"] if found["archived_at"] is None}:
         raise HubError("not_found")
     asked = Asked(check_lane(board["swimlane"], lane), where(readable))
-    after = None if cursor is None else _rank_cursor(cursor)
+    after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
     cards, params = _cards(board, readable, asked)
     with task_query.bounded(connection, True):
         total = cast(
@@ -327,7 +339,7 @@ def column_cards(
     return {
         "tasks": tasks,
         "readers": readers,
-        "next_cursor": encode_cursor({"rank": shown[-1][1]}) if more else None,
+        "next_cursor": encode_cursor({"id": str(shown[-1][0])}) if more else None,
         "total": total,
     }
 

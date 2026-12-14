@@ -3673,7 +3673,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "key_number": [{"type": "integer", "minimum": 1, "maximum": 999999999}, {"type": "null"}],
-            "rank": [{"type": "string", "pattern": "^[0-9a-z]{0,39}[1-9a-z]$", "maxLength": 40}],
+            "rank": [{"type": "string", "enum": ["moved"]}],
+            "before_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "after_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
             "estimate_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
             "remaining_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
         },
@@ -3804,11 +3810,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "task.rank": {
         "properties": {
-            "rank": [{"type": "string", "pattern": "^[0-9a-z]{0,39}[1-9a-z]$", "maxLength": 40}],
-            "from_rank": [{"type": "string", "pattern": "^[0-9a-z]{0,39}[1-9a-z]$", "maxLength": 40}],
             "cause": [{"type": "string", "enum": ["moved", "spread"]}],
+            "before_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "after_task_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
         },
-        "required": ["rank", "from_rank", "cause"],
+        "required": ["cause"],
     },
     "task.unlink": {
         "properties": {

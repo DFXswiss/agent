@@ -1,18 +1,20 @@
 """The rank of a task (ADR-906 section 3; work package WM-05): its position in the one order of its organization.
 
+The rank is hub-internal: the hub orders by it and moves by anchor, and no answer, audit detail, frame or cursor names
+a rank (ADR-906 section 12, invariant 2) - a client reads the order, never the value.
+
 A rank is a text of the base-36 digits `0-9a-z`, compared byte by byte (the column's collation "C"), at most `MAX`
 characters long and never ending in `0`: between any two ranks there is then always another one, the midpoint of
 `between`, which is what a move takes - moving one task changes one task.
 
 - **The rank of a new task** is a head (`head`, its SQL twin `hub.rank_head`): ten base-36 digits and the digit `i`, the
   value being the moment of the task's insert in microseconds since 1970 (the database's clock, read under the row of
-  the organization's task counter that every create locks), raised to one above the organization's last such value
-  when the clock has not passed it (`hub.task_counter.rank_last`; the trigger `task_rank_assign`). The source is the
-  organization's own row: no rank depends on another organization, and its value is a time, never a count - two tasks
-  of a reader tell the reader when they were created, as their rows do, and nothing of how many tasks other workgroups
-  or organizations created in between. The row is exported and restored with the organization, and a head written from
-  outside - a restore, a statement with an explicit rank - raises it (`number`), so the next new task stands after it.
-  From `HEADS` on (the year 2085) no new task gets a rank (`task_rank_exhausted`).
+  the organization's task counter that every create locks) plus the organization's offset, raised to one above the
+  organization's last such value when that has not passed it (`hub.task_counter.rank_last`, `rank_offset`; the trigger
+  `task_rank_assign`). The source is the organization's own row, so no rank depends on another organization. The row
+  is exported and restored with the organization, and a head written from outside - a restore, a statement with an
+  explicit rank - raises it (`number`), so the next new task stands after it. From `HEADS` on (the year 2085) no new
+  task gets a rank (`task_rank_exhausted`).
 - **Heads are fixed boundaries** (`ceiling`, `floor`, `limit`): a head that is not committed yet is invisible to a move,
   which therefore never takes a rank at or above the next head above the lower end of its gap. A moved task stands
   right after its lower neighbour and below every head above it, so a new task - committed or still in flight -
@@ -22,8 +24,7 @@ characters long and never ending in `0`: between any two ranks there is then alw
 - **A spread.** A rank longer than `MAX` is never stored: when the midpoint of a gap would be longer, the hub shifts a
   run of neighbours by one fixed distance (`SHIFT`, with ranks read as numbers of `MAX` digits: `value`, `text`;
   `agent_hub.boards.ranks`), which keeps their order and opens the gap - only moved tasks strictly between two
-  neighbouring heads (`floor`, `ceiling`), never a task that holds a head and never across one. The distance between
-  two ranks changes by `SHIFT` or not at all, so it tells nobody how many tasks stand between them.
+  neighbouring heads (`floor`, `ceiling`), never a task that holds a head and never across one.
 
 The module is pure: no database, no clock.
 """
