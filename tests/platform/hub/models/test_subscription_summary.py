@@ -359,8 +359,10 @@ def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys
     both = _summary(writer, **query).json()
     general = _summary(writer, **query, variant="general").json()
     fable = _summary(writer, **query, variant="fable").json()
-    assert general == {"at": both["at"], "general": both["general"], "fable": None}
-    assert fable == {"at": both["at"], "general": None, "fable": both["fable"]}
+    # the holds by urgency (ADR-1148) belong to no variant: every answer names them, the same
+    holds = {"urgency_holds": both["urgency_holds"]}
+    assert general == {"at": both["at"], "general": both["general"], "fable": None, **holds}
+    assert fable == {"at": both["at"], "general": None, "fable": both["fable"], **holds}
     refused = writer.browser.get(
         "/v1/me/subscriptions/summary", params={"variant": "both"}, extensions={"contract": False}
     )

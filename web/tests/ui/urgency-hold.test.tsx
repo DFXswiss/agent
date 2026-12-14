@@ -244,6 +244,22 @@ describe('the line of "My subscriptions"', () => {
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/now: Organization: 2 – /);
   });
+
+  it('takes the holds of the other variant read when the shown read names none (SUB-VARIANT)', async () => {
+    const t = await credWorld();
+    setPhase(t.store, 'unlocked');
+    switched(t, true);
+    const now = T0 + 10 * 60_000;
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [] }));
+    // the holds belong to no variant: here only the read of the variant behind the shown one names them
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      const body = answer(now, variant(now, []));
+      return target.includes('variant=fable') ? { ...body, urgency_holds: servedHolds() } : body;
+    });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/now: Organization: 2 – /);
+    expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=general'))).toBe(true);
+  });
 });
 
 describe('the card of a held task', () => {
