@@ -57,7 +57,11 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   A `mac.request` of a session on another device than the box's controller is `rejected` `workvm_unavailable`, and so is one while the booking is `pending` on the `mac.request` that created it (asked again once it ended).
 - **Placement:** while the switch is on and a workgroup has a live booking, the scheduler prefers the booking's device for the workgroup's new and resumed sessions (`agent_hub.scheduler.load.inputs`), so each of its agents can take the Mac; an operator's chosen device still wins.
 - **Runner:** the allocation has scope `workgroup` with `booking_id`, `minimum_until`, the holder (`holder_session_id`, `holder_task_id`) and the number of the hold it carried out (`holder_seq`); migration `20261214091253_mac_booking`.
-  The device state's `mac_bookings` leaves out a booking still `pending` on the `mac.request` that created it; an entry of a member's booking without a box here books a free box for its holder (`Macs.follow`) while no `mac.request` waits for a box and its `ends_at` has not passed; a holder with a number above `holder_seq` gets the Mac as by a request; a stale number, a holder of another workgroup or a session not on this device changes nothing.
+  The device state's `mac_bookings` leaves out a booking still `pending` on the `mac.request` that created it.
+  An entry of a member's booking without a box here books a free box for its holder (`Macs.follow`).
+  It books one only while no `mac.request` waits for a box and its `ends_at` has not passed.
+  A box of such an entry that cannot be prepared is erased, and the reconcile step goes on; the next desired state books again.
+  A holder with a number above `holder_seq` gets the Mac as by a request; a stale number, a holder of another workgroup or a session not on this device changes nothing.
   A `mac.request` order whose number is not above `holder_seq` gives the Mac to no session but its current holder, also while nobody holds it: it fails retryable `timeout`.
   A guest from before ADR-1106 gets the scope `task` in `workvm_status`, because it knows no scope `workgroup`.
   A request of another session of the workgroup moves the Mac: the previous holder's running jobs are ended and recorded, `mac.state` `released` with reason `moved` for it and `assigned` with reason `moved` for the new holder; the box keeps its account and files and is not erased.
@@ -66,6 +70,8 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
 - **End:** the runner ends the booked Mac at its `until`: the booking's `ends_at` as the device state's `mac_bookings` names it (earlier after a member's end, later after the hub moved it to the start), never before `minimum_until`; a booking the section no longer lists ends once its minimum period passed.
   Idleness does not end a booking; used-up credit ends it only after the minimum period; a lost box ends it (`failed`), and the next request of the workgroup, or the next desired state, books a box for the same booking, which takes over the booking's `minimum_until` and never lasts past its `ends_at`.
   The box is erased (section 6) only then.
+  A box that could not be prepared is released with the reason `prepare_failed` (its `mac.state` says `failed`; runner migration `20261214200312_mac_prepare_failed`), and the next box of the booking takes over no minimum period from it.
+  A `mac.request` order whose number is below the `holder_seq` of the lost box books no replacement: it fails retryable `timeout`.
 - **Never another workgroup:** the hub reads a booking by the session's workgroup only; the runner's `records.set_holder` matches the workgroup and an order for a Mac of another workgroup fails `rights_denied`.
 - **Members:** in the workgroup settings of the web client (`MacBookingSection`) and with `agent-platform wg mac-booking`:
   `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`) shows the live booking with its holders, whether it can be ended now (`can_end`), the agents that can take it, the bounds of the hours and the prices;

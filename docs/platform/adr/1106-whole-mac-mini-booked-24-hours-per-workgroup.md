@@ -110,8 +110,14 @@ Following [E-76](../KONZEPT.md#e-76) and [ADR-820](820-a-device-decides-nothing.
 
 - the runner names the request's duration in plaintext in the registration (`mac_booking.duration_minutes`), because the hub never sees the parameters;
 - the hub answers the order (`mac_booking`: `booking_id`, `ends_at`, `minimum_hours`, `holder_seq`; for a release only `booking_id`), which the runner carries out;
-- the device state lists the live bookings of the device's stock (`mac_bookings`, with the holder and its number), but not a booking still pending on the `mac.request` that created it; the runner books a box for a member's booking that has none while no `mac.request` waits for a box and its end has not passed, gives the Mac to the holder a member assigned, and keeps a booked Mac until `ends_at` there (earlier or later than its own end), never shorter than its minimum period.
-- a box that replaces a lost box of the booking starts no new minimum period: it takes over the booking's and never lasts past `ends_at`.
+- the device state lists the live bookings of the device's stock (`mac_bookings`, with the holder and its number);
+- the device state does not list a booking still pending on the `mac.request` that created it;
+- the runner books a box for a member's booking that has none, gives the Mac to the holder a member assigned, and keeps a booked Mac until `ends_at` there, never shorter than its minimum period;
+- the runner books that box only while no `mac.request` waits for a box and the booking's end has not passed;
+- the `ends_at` of the device state may be earlier or later than the booked Mac's own end;
+- a box that replaces a lost box of the booking starts no new minimum period: it takes over the booking's and never lasts past `ends_at`;
+- a box that could not be prepared started nothing, so the next box of the booking takes over no minimum period from it;
+- a `mac.request` order whose number is below the one the lost box carried out books no replacement.
 
 A guest from before this change knows no scope `workgroup` of a Mac; the runner answers it the scope `task` in `workvm_status` (`guest_features.MAC_BOOKING`), so its answer stays readable.
 

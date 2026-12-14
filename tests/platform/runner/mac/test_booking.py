@@ -627,6 +627,82 @@ def test_a_replacement_box_takes_over_the_minimum_period_and_ends_with_the_booki
     assert (follow["minimum_until"], follow["until"]) == (START + timedelta(hours=20), START + timedelta(hours=20))
 
 
+def test_a_box_that_could_not_be_prepared_hands_no_minimum_period_to_the_next_box(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        world.account_error = OSError("ssh")
+        await macs.follow(entry(SESSION, 1))  # the box cannot be prepared: it is erased, the booking never started
+        world.account_error = None
+        world.now += timedelta(hours=3)
+        await macs.follow(entry(SESSION, 2))
+
+    world.run(body)
+    failed, booked_box = [row for row in rows(world) if row["booking"] == BOOKING]
+    assert (failed["state"], failed["reason"]) == ("released", "prepare_failed")
+    # the box that was prepared starts the booking: its minimum period counts from its start, not from the failed one
+    assert (booked_box["state"], booked_box["minimum_until"]) == ("assigned", START + timedelta(hours=27))
+    assert booked_box["until"] == START + timedelta(hours=48)
+    assert world.box_rows()["mini-01"]["state"] == "erasing"
+    assert [(body["state"], body["reason"]) for body in world.states()] == [("released", "failed"), ("assigned", None)]
+
+
+def test_a_failed_prepare_of_a_members_booking_lets_the_reconcile_step_go_on(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.session_row(SESSION, TASK)
+    held: dict[str, Macs] = {}
+
+    async def body(macs: Macs) -> None:
+        held["macs"] = macs
+        monkeypatch.setattr(reconcile, "existing", lambda context: held["macs"])
+        await book(macs, second(), order(OTHER_BOOKING, ends_in=timedelta(hours=30)))
+        world.account_error = OSError("ssh")
+        desired = {
+            "mac_bookings": [
+                entry(SESSION, 1),  # a member's booking: its box cannot be prepared
+                entry(None, None, booking_id=OTHER_BOOKING, ends_at=stamp(START + timedelta(hours=40))),
+            ]
+        }
+        await reconcile.step(cast(Any, SimpleNamespace(context=None, desired=desired)))
+
+    world.run(body)
+    other = [row for row in rows(world) if row["booking"] == OTHER_BOOKING]
+    # the step went on after the failed box: the other booking's end follows the hub
+    assert [(row["state"], row["until"]) for row in other] == [("assigned", START + timedelta(hours=40))]
+    [failed] = [row for row in rows(world) if row["booking"] == BOOKING]
+    assert (failed["state"], failed["reason"]) == ("released", "prepare_failed")
+    assert any(line.startswith("runner.mac prepare_failed") for line in world.logs)
+
+
+def test_a_stale_request_order_books_no_replacement_for_a_lost_box(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.add("mini-03")
+
+    async def body(macs: Macs) -> tuple[OperationFailed, dict[str, Any]]:
+        stale = order()  # decided before the assignment the lost box carried out
+        newer = order()
+        first = await book(macs, ordered=newer)
+        lost = await records.mac(macs.deps.db, first["mac_id"])
+        assert lost is not None
+        await macs.end(lost, reason="failed")  # the box was lost
+        world.now += timedelta(hours=1)
+        with pytest.raises(OperationFailed) as caught:
+            await book(macs, second(), stale)
+        # the same number books the replacement (the hub's number is unchanged after the loss)
+        return caught.value, await book(macs, ordered=newer)
+
+    caught, replacement = world.run(body)
+    assert (caught.code, caught.retryable, caught.message) == ("timeout", True, STALE)
+    assert replacement["created"] is True
+    assert [row["state"] for row in rows(world)] == ["released", "assigned"]
+
+
 def test_the_device_state_books_nothing_past_the_queue_or_the_end(world: MacWorld) -> None:
     world.add("mini-01")
     world.session_row(SESSION, TASK)

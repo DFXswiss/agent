@@ -99,6 +99,10 @@ TIMEOUT = (
     " the request keeps no place after this answer."
 )
 PREPARE_FAILED = "The dedicated Mac could not be prepared; it is erased. Request again."
+PREPARE_FAILED_REASON = "prepare_failed"
+"""The release reason of a Mac whose box could not be prepared (`_prepare`; its `mac.state` event says `failed`): it
+started nothing, so a replacement box of its booking takes over no minimum period from it
+(20261214200312_mac_prepare_failed)."""
 OTHER_WORKGROUP = "This dedicated Mac is booked by another workgroup; nothing changed."
 BOOKED = "workgroup"
 """The scope of a Mac that carries out a workgroup's booking (ADR-1106)."""
@@ -318,19 +322,32 @@ class Macs:
             raise OperationFailed("workvm_unavailable", message=NO_STOCK)
         minimum = timedelta(hours=int(order["minimum_hours"]))
         duration = timedelta(minutes=int(params.get("duration_minutes", DEFAULT_DURATION_MINUTES)))
-        plan = await self._plan(booking_id, ends, minimum, seq, str(params["purpose"]), duration)
+        plan, previous = await self._plan(
+            booking_id, ends, minimum, seq=seq, purpose=str(params["purpose"]), duration=duration
+        )
+        if previous is not None and seq < previous.holder_seq:
+            # an order decided before the assignment the lost box carried out books no replacement (ADR-1106 section 3)
+            raise OperationFailed("timeout", retryable=True, message=STALE)
         waiting, build = self._booked_mac(session, plan, triggered_by, started)
         box, mac = await self._wait_for_box(waiting, build)
         return await self._prepare(box, mac, started)
 
     async def _plan(
-        self, booking_id: str, ends: datetime, minimum: timedelta, seq: int, purpose: str, duration: timedelta | None
-    ) -> Plan:
-        """The plan of a box for the booking; a booking that had a box before (lost, then ended) takes over its
-        minimum period (`Plan.period`)."""
+        self,
+        booking_id: str,
+        ends: datetime,
+        minimum: timedelta,
+        *,
+        seq: int,
+        purpose: str,
+        duration: timedelta | None,
+    ) -> tuple[Plan, Mac | None]:
+        """The plan of a box for the booking, and the booking's previous Mac; a booking that had a box before (lost,
+        then ended) takes over its minimum period (`Plan.period`).
+        A box that could not be prepared started nothing and is not taken over (`records.last_for_booking`)."""
         previous = await records.last_for_booking(self.deps.db, booking_id)
         taken_over = None if previous is None else previous.minimum_until
-        return Plan(booking_id, ends, minimum, seq, purpose, duration, taken_over)
+        return Plan(booking_id, ends, minimum, seq, purpose, duration, taken_over), previous
 
     def _booked_mac(
         self, session: LocalSession, plan: Plan, triggered_by: str | None, started: datetime
@@ -405,14 +422,17 @@ class Macs:
         if self.deps.exhausted(session.org_id) or self.queue:
             return
         minimum = timedelta(hours=int(entry["minimum_hours"]))
-        plan = await self._plan(booking_id, ends, minimum, seq, MEMBER_PURPOSE, None)
+        plan, _previous = await self._plan(booking_id, ends, minimum, seq=seq, purpose=MEMBER_PURPOSE, duration=None)
         _waiting, build = self._booked_mac(session, plan, None, started)
         try:
             found = await records.allocate(self.deps.db, build)
         except RunnerError:
             return  # the booking or the holder got a Mac meanwhile (a request of the session)
         if found is not None:
-            await self._prepare(found[0], found[1], started)
+            # a box that cannot be prepared is erased (`_prepare` logs it); the next desired state tries again, and
+            # the reconcile step goes on with its other work
+            with contextlib.suppress(OperationFailed):
+                await self._prepare(found[0], found[1], started)
 
     async def _take(
         self, session: LocalSession, mac_id: str, ends: datetime, started: datetime, seq: int
@@ -527,7 +547,7 @@ class Macs:
             await self.deps.control.add_account(box, mac.account)
         except (RunnerError, OSError) as error:
             self.deps.log(f"runner.mac prepare_failed mac_id={mac.id} box={box.name} error={_code(error)}")
-            await self.end(mac, reason="failed")
+            await self.end(mac, reason=PREPARE_FAILED_REASON)
             raise OperationFailed("upstream_error", retryable=True, message=PREPARE_FAILED) from None
         await self._emit_state(mac, "assigned", box)
         self.deps.log(f"runner.mac assigned mac_id={mac.id} box={box.name} task_id={mac.task_id}")
@@ -584,7 +604,8 @@ class Macs:
             await records.set_mac(
                 self.deps.db, mac.id, state="released", released_at=self.deps.now(), release_reason=reason
             )
-            await self._emit_state(current, "released", box, reason=reason)
+            told = "failed" if reason == PREPARE_FAILED_REASON else reason  # the events know no reason of their own
+            await self._emit_state(current, "released", box, reason=told)
             self.last_call.pop(mac.id, None)
             self.lost.pop(mac.id, None)  # its runs left `self.runs` when they were settled above
             await self._start_erase(box, mac.id, expect=("assigned",))
