@@ -12,6 +12,7 @@ import { useI18n } from '../../../i18n';
 import { useProfileDeviceNames } from '../../../screens/devices/labels';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
+import '../../../../core/i18n/lazy/credentials';
 
 export const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 export const PRIMARY = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white';

@@ -32,6 +32,7 @@ import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { BUTTON, PRIMARY } from './DevicePicker';
 import { useRequestView } from './useRequestView';
+import '../../../../core/i18n/lazy/credentials';
 
 const KEY_RE = /^[!-~]{1,4096}$/;
 

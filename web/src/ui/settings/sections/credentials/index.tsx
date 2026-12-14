@@ -21,6 +21,7 @@ import { LoginFlow } from './LoginFlow';
 import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
 import { ProgramSubscription } from './ProgramSubscription';
+import '../../../../core/i18n/lazy/credentials';
 
 export function CredentialsSection() {
   const { app } = useAppEnv();

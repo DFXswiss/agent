@@ -1283,7 +1283,8 @@ sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner,
 - **Not authenticated**, as §4.15b says for every item sealed to the boot key: what a grant authorizes is decided by
   the relay, which accepts only a token it issued for a session the hub lists, never by the fact that it opens.
 - **Vectors.**
-  `contracts/vectors/relay-grant.json`: a boot key, a sealed grant and its document (open only; HPKE
+  `contracts/vectors/relay-grant.json` (the runner's section `agent_runner.crypto.relaygrant.vectors`; the
+  runner seals the grant): a boot key, a sealed grant and its document (open only; HPKE
   sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
   error.
 
@@ -1313,8 +1314,8 @@ until P6.
   operator authors one; the hub stores only items whose signature verifies and whose recipient is a valid central
   executor now (§4.15a), and the recipient takes only such items addressed to itself.
 - **Vectors.**
-  `contracts/vectors/central-secret.json` (`contracts/tools/make_relay_grant_vectors.py`): one item with
-  fixed keys, its opened body, and the refused cases.
+  `contracts/vectors/central-secret.json` (the section `agent_hub.central.vectors`, copied to the runner as
+  `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
