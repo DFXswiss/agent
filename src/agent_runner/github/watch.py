@@ -317,7 +317,11 @@ class Memory:
     told once per text and verdict."""
     rules: dict[tuple[str, str], tuple[str, asyncio.Future[tuple[Any, str]]]] = field(default_factory=dict)
     """(repository in lower case, base branch) -> (the base's tip, the read of its rule and digest) (`_rule_of`): one
-    read per base and tip for all its pull requests; only the newest tip per base is kept."""
+    read per base and tip for all its pull requests; only the newest tip per base is kept, and only for the bases a
+    round of the last tick asked for (`rules_asked`, `_prune_rules`), so it never grows with the bases the daemon ever
+    watched."""
+    rules_asked: set[tuple[str, str]] = field(default_factory=set)
+    """The keys of `rules` the rounds of the current tick asked for (`_rule_of`)."""
 
 
 def memory(context: Any) -> Memory:
@@ -1206,6 +1210,7 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     raised to every round that waits for it (`GitHubError`). The read acts with the identity of the round that asked
     first: every pull request of a base reads the same file."""
     key = (repo.lower(), base_ref)
+    kept.rules_asked.add(key)
     known = kept.rules.get(key)
     if known is not None and known[0] == tip:
         return await asyncio.shield(known[1])
@@ -1544,6 +1549,13 @@ async def own_forks(env: SessionEnv) -> dict[tuple[str, str, int], str]:
         return {item.key(): item.fork for item in await keeper.candidates(conn) if item.fork}
 
 
+def _prune_rules(kept: Memory) -> None:
+    """Drop the rules of the bases no round of this tick asked for (`Memory.rules_asked`), so `Memory.rules` never
+    grows with the bases the daemon ever watched; an entry whose read is still pending stays (a round waits for it)."""
+    for key in [key for key, (_tip, reading) in kept.rules.items() if key not in kept.rules_asked and reading.done()]:
+        del kept.rules[key]
+
+
 async def run_once(deliverer: Any) -> int:
     """One round (module docstring); the number of items reported."""
     env: SessionEnv = deliverer.env
@@ -1576,8 +1588,10 @@ async def run_once(deliverer: Any) -> int:
     batch = pullbatch.Batch()  # one GraphQL query per repository and key for the round's reads (ADR-809 section 3)
     for link in links:
         batch.want(link.repo, link.number)
+    kept.rules_asked = set()
     with pullbatch.running(batch):
         items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
+    _prune_rules(kept)
     items += [entry for item in unopened if (entry := await _unopened(env, item)) is not None]
     if items:
         await answered(env, links, items, await report(deliverer, items))

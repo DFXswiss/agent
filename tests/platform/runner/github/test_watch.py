@@ -1246,3 +1246,51 @@ def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tel
         assert len(files.prompts) == 2
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_rules_of_bases_no_round_asks_for_any_more_are_dropped(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1156: `Memory.rules` keeps only the bases the rounds of the last tick asked for, so it never grows
+    with the bases the daemon ever watched: a pull request on another base that is no longer watched takes its base's
+    entry with it at the end of the next tick."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "feature", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await also_assign(r, hub, sid, 2)  # pull request 2 targets the base `feature`
+        kept = watch.memory(r.ok.kit.session_env.context)
+        assert await watch.run_once(deliverer) == 2
+        assert set(kept.rules) == {(REPO, "main"), (REPO, "feature")}
+        hub.items = hub.items[:1]  # the next tick watches pull request 1 only
+        assert await watch.run_once(deliverer) == 1
+        assert set(kept.rules) == {(REPO, "main")}
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_rule_whose_read_is_pending_is_kept_when_pruned() -> None:
+    """`_prune_rules` drops a done read no round asked for and keeps one a round asked for, or one still pending."""
+
+    async def check() -> None:
+        loop = asyncio.get_running_loop()
+        done, pending, asked = loop.create_future(), loop.create_future(), loop.create_future()
+        done.set_result((None, "digest"))
+        asked.set_result((None, "digest"))
+        kept = watch.Memory()
+        kept.rules = {("o/r", "a"): ("1", done), ("o/r", "b"): ("2", pending), ("o/r", "c"): ("3", asked)}
+        kept.rules_asked = {("o/r", "c")}
+        watch._prune_rules(kept)
+        assert set(kept.rules) == {("o/r", "b"), ("o/r", "c")}
+        pending.cancel()
+
+    asyncio.run(check())
