@@ -2547,6 +2547,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
   `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
   werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, unten): Anfrage-Nonces,
+  Outbox-Quittungen, die Chunks eines Checkpoints, den ein neuerer derselben Session ablöst, und Rohmesswerte, die ihr
+  Rollup aufgenommen hat, werden seither ohne Kopie gelöscht; die schon archivierten Zeilen bleiben.
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
@@ -4279,7 +4282,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
-    sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
+    sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
+    Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.

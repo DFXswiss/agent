@@ -43,6 +43,8 @@ the registry refuses a key defined by two areas, so it cannot express "a second 
    the receipts into the archive `hub.outbox_receipt_removed` (migration `20261210092541_removed_archives`) instead of deleting
    them.
    The check of a resend reads only the live table, so its answer does not change.
+   Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): the job
+   deletes the receipts without a copy again; `hub.outbox_receipt_removed` keeps the rows archived before.
 3. **`quota_snapshot.resets_at` becomes nullable** in the same migration: the outbox contract allows `resets_at: null`
    for windows without a known reset time (contract `outbox/objects.json` `body_quota`), the column was `NOT NULL`.
 4. **Handler chains.**

@@ -13,8 +13,9 @@
 - per class, a deleted row that must still be archived and one that must not, with a case for every condition of the
   two predicates: the chunks of a checkpoint superseded within its session go, the last checkpoint of each session,
   logs and uploads stay (also an upload older than a complete checkpoint, and a checkpoint followed only by a newer
-  log, live or archived); a live successor is found through the index `context_object_task`, never by reading the
-  live table; no receipt and no nonce is archived; a sample its bucket's rollup took in goes, a work VM
+  log, live or archived, and a chunk of a live object whose ID the archive holds too); a live successor is found
+  through the index `context_object_task`, never by reading the live table; no receipt and no nonce is archived; a
+  sample its bucket's rollup took in goes (the pass takes in up to the newest receipt of the bucket), a work VM
   sample that did not run, a sample received after the rollup became final (a stalled pass), a sample of another
   kind's rollup and a sample without a rollup stay; rollups are archived as before, with `received_through`;
 - the trigger's literals match the Python they copy (`rollup.ran`, `BUCKET_SECONDS`); `ran` also accepts a NULL
@@ -484,6 +485,39 @@ def test_the_decision_waits_for_the_commit(store: Store) -> None:
     assert archived_objects(store) == set()
 
 
+OBJECT_COLUMNS = (
+    "id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size, epoch, digest, manifest_text, sig,"
+    " created_at, updated_at, completed_at, kind"
+)
+
+
+def test_a_chunk_deleted_while_its_object_is_live_is_archived(store: Store) -> None:
+    """Only an object that is not live any more can be superseded (`NOT EXISTS ... context_object o WHERE o.id = r.id`,
+    trigger and class): no key spans the live table and its archive, so an ID can be live again after its removal (a
+    restore, a device uploading under the ID again). A chunk deleted while its object is live is copied, also when an
+    archived row of that ID has a newer checkpoint of its session, and the class does not take that copy."""
+    session = store.session()
+    older = store.checkpoint(session)
+    store.checkpoint(session)
+    delete(store, older)  # superseded: its metadata is archived, its chunk is not
+    assert archived_objects(store) == set()
+    store.execute(
+        f"INSERT INTO hub.context_object ({OBJECT_COLUMNS}) SELECT {OBJECT_COLUMNS} FROM hub.context_object_removed"
+        " WHERE id = %s",
+        older,
+    )
+    store.execute(
+        "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, 0, %s, %s)",
+        older,
+        bytes(8),
+        bytes(32),
+    )
+    store.execute("DELETE FROM hub.context_chunk WHERE object_id = %s", older)  # the object stays live
+    assert archived_objects(store) == {older}
+    query = f"SELECT count(*) FROM hub.context_chunk_removed t WHERE t.object_id = %s AND {SUPERSEDED}"
+    assert store.rows(query, older) == [(0,)]
+
+
 # --- receipts and nonces ----------------------------------------------------------------------------------------------
 
 
@@ -544,6 +578,22 @@ def test_only_a_sample_no_rollup_took_in_is_archived(store: Store) -> None:
     assert store.rows("SELECT received_through FROM hub.metric_rollup_removed WHERE entity_id = 'rolled'") == [
         (through,)
     ]
+
+
+def test_the_pass_takes_in_up_to_its_newest_receipt(store: Store) -> None:
+    """`received_through` is the newest `received_at` of the samples the pass took in (`max`, not the first): both
+    samples of the bucket count as taken in, so the sample trigger copies neither."""
+    bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
+    first = bucket + timedelta(seconds=30)
+    early, later = first + timedelta(seconds=5), first + timedelta(minutes=2)
+    insert_sample(store.hub, "device", "two", first, str(DEVICE), received_at=later)
+    insert_sample(store.hub, "device", "two", first + timedelta(seconds=15), str(DEVICE), received_at=early)
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, bucket + timedelta(minutes=10))
+    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'two'")
+    assert rows == [(2, later)]
+    store.execute("DELETE FROM hub.metric_sample")
+    assert store.count("metric_sample_removed") == 0
 
 
 def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None:

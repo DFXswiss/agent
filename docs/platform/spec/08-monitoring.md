@@ -415,6 +415,9 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
   These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
   [ADR-111](../adr/111-bounded-hub-storage.md) §7): older raw samples move into `metric_sample_removed`, older rollups
   into `metric_rollup_removed` (`02-data-model.md` §2.10), which no API reads.
+  Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`): a raw sample its bucket's
+  rollup took in (it counts and was received by `metric_rollup.received_through`) is deleted without a copy; only the
+  others move into `metric_sample_removed`.
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
   entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples leave the live
   table only up to what was folded, none before the first fold (ADR-477 §2 and §7).

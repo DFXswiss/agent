@@ -355,7 +355,8 @@ def samples(scene: Scene) -> None:
     scene.sample("device", entity, bucket + timedelta(seconds=30), bucket + timedelta(hours=7))
     scene.sample("device", entity, bucket + timedelta(seconds=25), bucket + timedelta(hours=5, minutes=30))
     scene.sample("device", entity, bucket + timedelta(seconds=35), bucket + TOOK_IN + timedelta(microseconds=1))
-    scene.sample("workvm", "wvm-1", bucket + timedelta(seconds=45), bucket + timedelta(seconds=45), "stopped")
+    # a work VM that did not run, received within its archived rollup's `received_through`: kept by `ran` alone
+    scene.sample("workvm", "wvm-1", bucket + timedelta(seconds=30), bucket + timedelta(seconds=30), "stopped")
     scene.sample("device", str(UUID(int=10)), bucket + timedelta(seconds=15), bucket + timedelta(seconds=15))
     before_column = str(UUID(int=11))
     rollup(scene, "device", before_column, bucket, through=None)
@@ -368,12 +369,13 @@ def samples(scene: Scene) -> None:
     old = bucket_of(now - timedelta(days=100))
     rollup(scene, "device", entity, old)
     rollup(scene, "device", before_column, old, through=None)
+    rollup(scene, "workvm", "wvm-1", old)  # the stopped sample below is within it: not taken in by `ran` alone
     scene.expect("sample-archive", "metric_sample_removed", scene.sample("device", entity, old, old))
     for ts, received, kind, entity_id, state in (
         (old + timedelta(minutes=20), old + timedelta(minutes=20), "device", entity, None),
         (old + timedelta(seconds=30), old + timedelta(hours=8), "device", entity, None),
         (old + timedelta(seconds=25), old + timedelta(hours=5, minutes=30), "device", entity, None),
-        (old + timedelta(seconds=45), old + timedelta(seconds=45), "workvm", "wvm-1", "stopped"),
+        (old + timedelta(seconds=30), old + timedelta(seconds=30), "workvm", "wvm-1", "stopped"),
         (old + timedelta(seconds=15), old + timedelta(seconds=15), "device", before_column, None),
     ):
         found = scene.sample(kind, entity_id, ts, received, state)

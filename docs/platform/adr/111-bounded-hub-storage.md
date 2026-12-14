@@ -916,5 +916,9 @@ Two indexes on `context_object_removed` (`id`, and `session_id, id` of complete 
 **Expected.**
 The growth of the archives falls from about 8.8 GB a day to what still moves: the chunks of the last checkpoint of each session, of logs and uploads, and of chunks deleted on their own; every attachment chunk and rollup; and the samples no rollup took in.
 Receipts and nonces add nothing.
-How much that is stays unmeasured until `agent-hub storage-cleanup --measure` (#1127) reports the share of archived checkpoints that are the last of their session; one session of 14 commits in 5 hours archived 421 MB before and archives one checkpoint now.
+How much that is is not measured yet; `agent-hub storage-cleanup --measure` (#1127) does not report the share of archived checkpoints that are the last of their session.
+Two figures give it.
+Before the release, the dry run of the class `checkpoint-superseded` (`agent-hub storage-cleanup --class checkpoint-superseded`, without `--apply`) counts the rows and bytes of `context_chunk_removed` that decision B no longer archives; the rest of that archive is what it still would.
+After the release, the `growth` line of `--measure` reports the rows and bytes `context_chunk_removed` takes per day.
+One session of 14 commits in 5 hours archived 421 MB before and archives one checkpoint now.
 This migration removes no row, and the release keeps the production archive rows (**Database states**).
