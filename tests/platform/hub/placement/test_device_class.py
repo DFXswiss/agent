@@ -181,7 +181,8 @@ def test_switched_off_the_class_still_has_to_offer_the_size(world: World) -> Non
         other.create()
         desk.execute("UPDATE hub.device SET vm_class = 'M5', owner_org = %s WHERE id = %s", other.id, device)
         placed = _decide(desk)
-        assert isinstance(placed, Placement) and placed.device_id == device  # as before the classes
+        assert isinstance(placed, Placement)
+        assert placed.device_id == device  # as before the classes
         desk.execute("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s", desk.wg)
         assert isinstance(_decide(desk), NoPlacement)  # M5 offers no 12 cores, also with the switch off
         desk.execute("UPDATE hub.wg SET session_vm_cpus = 16 WHERE id = %s", desk.wg)

@@ -5,6 +5,8 @@ the contract types `vm_cpus` and `vm_class` and as the closed error lists."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from agent_hub import vm_size
@@ -62,15 +64,17 @@ def test_the_catalogue_names_the_size_table_of_each_class() -> None:
 
 def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
     document = load_json(CATALOGUE)
+
+    def row(size: dict[str, Any]) -> tuple[int, int | None, int]:
+        memory = size["memory_mib"]
+        return size["cpus"], None if memory == vm_size.DEVICE_BUDGET else memory, size["disk_gib"]
+
     found = {
         name: (
             item["sold"],
             item["overcommit"],
             tuple(item["chips"]),
-            tuple(
-                (size["cpus"], None if size["memory_mib"] == vm_size.DEVICE_BUDGET else size["memory_mib"], size["disk_gib"])
-                for size in item["sizes"]
-            ),
+            tuple(row(size) for size in item["sizes"]),
             item["legacy_names"],
         )
         for name, item in document["classes"].items()
@@ -105,7 +109,11 @@ def test_the_contracts_take_exactly_the_catalogue(contracts: Contracts) -> None:
     common = contracts.schemas["common.json"]["$defs"]
     every = sorted({size["cpus"] for item in document["classes"].values() for size in item["sizes"]})
     assert common["vm_cpus"]["enum"] == every
-    assert common["vm_class"]["enum"] == list(document["classes"])
+    # a class name is checked by its form only (ADR-1085 D16: a new class is an entry of the catalogue, no contract
+    # change); every class of the catalogue has that form
+    assert "enum" not in common["vm_class"]
+    assert common["vm_class"]["pattern"] == vm_size.CLASS_FORMAT.pattern
+    assert all(vm_size.CLASS_FORMAT.match(name) for name in document["classes"])
     codes = {row["code"] for row in load_json(CONTRACTS / "enums" / "error-codes.json")["codes"]}
     assert document["error_code"] in codes
     assert document["error_code"] in load_json(CONTRACTS / "enums" / "operation-error-codes.json")["codes"]

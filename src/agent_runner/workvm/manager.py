@@ -191,8 +191,8 @@ LOGIN_CPUS = 4
 """The cores of a login VM (`obtain_login`)."""
 TOOL_SIZE_ERROR = "params_invalid"
 """The tool error of a call whose size is refused (no `cpus` and no declaration for a VM it must obtain, invalid
-cores, a size name, RAM or disk that does not follow from the cores): the closed code list of `mcp/objects.json#/$defs/tool_error`
-has no `vm_size_invalid`, so the call answers `params_invalid` with the fixed sentence and the reason of `vm_size`
+cores, a size name, RAM or disk that does not follow from the cores): the closed code list of
+`mcp/objects.json#/$defs/tool_error` has no `vm_size_invalid`, so the call answers `params_invalid` with the fixed sentence and the reason of `vm_size`
 (the guest refuses an out-of-range `cpus` itself, journal record `platform.refused` `vm_size_invalid`)."""
 POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"

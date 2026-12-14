@@ -191,7 +191,8 @@ def test_a_booked_mac_is_never_charged_a_second_minimum_by_the_package_list(bill
     `agent_hub.billing.mac.charged_as_booking` before the per-assignment minimum of `mac.request`
     (`agent_hub.billing.outbox.mac_minimum`) is asked, so the Mac's hours are never charged twice."""
     scene(bill, prices=False)
-    bill.add_prices(package_list(runtime={"per_package_hour": {"M6": 0.072}, "mac_packages": 12, "mac_minimum_hours": 24}))
+    runtime = {"per_package_hour": {"M6": 0.072}, "mac_packages": 12, "mac_minimum_hours": 24}
+    bill.add_prices(package_list(runtime=runtime))
     _task, session = bill.meter.session()
     operation, _answer = ask(ops, session, 1800)
     ops.finish(operation)

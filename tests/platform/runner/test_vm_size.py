@@ -57,14 +57,11 @@ def test_the_copy_is_the_one_catalogue_of_the_contracts() -> None:
         )
         for name, entry in found["classes"].items()
     }
+    def row(size: vm_size.Size) -> tuple[int, int | str, int]:
+        return size.cpus, vm_size.DEVICE_BUDGET if size.memory_mib is None else size.memory_mib, size.disk_gib
+
     copy = {
-        name: (
-            c.sold,
-            c.overcommit,
-            c.chips,
-            tuple((s.cpus, vm_size.DEVICE_BUDGET if s.memory_mib is None else s.memory_mib, s.disk_gib) for s in c.sizes),
-            dict(c.legacy_names),
-        )
+        name: (c.sold, c.overcommit, c.chips, tuple(row(s) for s in c.sizes), dict(c.legacy_names))
         for name, c in vm_size.CLASSES.items()
     }
     assert classes == copy

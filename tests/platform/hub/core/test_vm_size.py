@@ -58,7 +58,8 @@ def test_every_other_size_is_refused_with_the_fixed_sentence(value: object, code
     assert (raised.value.code, raised.value.reason) == (code, reason)
     assert str(raised.value) == f"{vm_size.SENTENCE} {reason}"
     assert str(raised.value).startswith(
-        "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
+        "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24"
+        " (cores/GiB)."
     )
     error = vm_size.invalid(raised.value, "/cpus")
     assert (error.code, error.status, error.detail) == ("vm_size_invalid", 400, {"pointers": ["/cpus"], "reason": code})

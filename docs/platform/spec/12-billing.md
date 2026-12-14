@@ -45,7 +45,8 @@ field says USD.
   `output_tokens` and have no own price.
   A model without entry uses `default`.
 - Runtime prices are USD per hour (≥ 0, at most 1000), in exactly one of two forms.
-- The package form (rule E-84, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D11): a Lima VM of class M6 is 1, 2, 4, 8 or 12 packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (the size table of M6 in `contracts/vm/packages.json`, owner decision of 2026-12-14), at 0.072 USD per core and hour, every kind alike (session, work, test, browser, subagent and CI VMs); the disk has no price of its own.
+- The package form (rule E-84, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D11): a Lima VM of class M6 is 1, 2, 4, 8 or 12 packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (the size table of M6 in `contracts/vm/packages.json`, owner decision of 2026-12-14).
+  It costs 0.072 USD per core and hour, every kind alike (session, work, test, browser, subagent and CI VMs); the disk has no price of its own.
   On class M6 a VM of 12 cores is to get all the memory its device makes available to VMs (`device_budget` in the table; the runner gives it 24 GiB until that is built, ADR-1085 "What stays open") and is billed as 12 packages.
   `per_package_hour` is keyed by device class (`{"M6": 0.072}`; a bare number is the price of M6, as written before the classes) and names only a class sold.
   A Lima VM of a platform device is charged unless the device's stored class is not sold: one of class M5 (the operator's own workspace devices) is never charged, while its reserved capacity is still recorded for the USD equivalent; one of a device without a class is charged as before the classes.

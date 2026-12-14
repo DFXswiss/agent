@@ -233,7 +233,8 @@ CPU and disk.
 - Name: `VM_POOL_CPUS`
   - Default: 4
   - Notes: the cores of the session-VM warm pool and of the golden image, 1-16, with the RAM and disk of that size in the table of the device's class (the sizes in cores, `agent_runner.vm_size`).
-    The class is no setting: the hub keeps it per device - the class of the chip of the device's hardware name, or the one a platform operator chose - and names it in the device state (`vm_class`: `M6` or `M5`, each with its size table in the catalogue; absent from an older hub, which means `M6`; null for a chip no class names: the hub places no new VM there and the runner keeps its class, `runner.vm_class unknown`).
+    The class is no setting: the hub keeps it per device - derived once from the chip of the device's hardware name, set by a platform operator - and names it in the device state (`vm_class`: `M6` or `M5`, each with its size table in the catalogue).
+    An older hub names none, which means `M6`; a device without a class gets null: the hub places no new VM there and the runner keeps its class (`runner.vm_class unknown`).
     The runner keeps the named class in the file `vm_class` of its home, reads it at the start (`Config.vm_class`, `vm.device_class`) and sizes every VM it creates with it; when the hub names another class, the task `vm-class` writes it and the daemon restarts itself (`runner.vm_class changed`, self-restart reason `vm_class`, bounded like every self-restart).
     VMs that exist keep their size; the warm pools replace their VMs of the other class.
     The size of a new workgroup VM is the hub's `vm_cpus` of its placement (the workgroup's `session_vm_cpus`, §3.3.2); a placement of another size than the pool's clones a fresh VM.

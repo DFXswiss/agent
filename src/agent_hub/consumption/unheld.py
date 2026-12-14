@@ -85,6 +85,12 @@ def record(
 def totals(connection: Connection, start: datetime, end: datetime) -> list[dict[str, Any]]:
     """The consumption of VMs no session held in the hours `[start, end)` with its USD equivalent (`TOTALS`)."""
     return [
-        {"bearer_kind": kind, "vm_class": vm_class, "resource": source, "quantity": int(quantity), "micro_usd": int(usd)}
+        {
+            "bearer_kind": kind,
+            "vm_class": vm_class,
+            "resource": source,
+            "quantity": int(quantity),
+            "micro_usd": int(usd),
+        }
         for kind, vm_class, source, quantity, usd in connection.execute(TOTALS, (start, end)).fetchall()
     ]

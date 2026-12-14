@@ -213,7 +213,8 @@ The database changes in seven migrations, all additive:
   - `20261214082227_session_vm_cpus`: `hub.wg.session_vm_cpus`, 4 for every existing workgroup (D5);
   - `20261214092727_device_vm_class`: `hub.device.vm_class`, a class name of the catalogue, M6 for every existing device (D15);
   - `20261214122510_unheld_cost_hour`: `hub.unheld_cost_hour`, the consumption of VMs no session held (an idle workgroup VM, a pool VM, a dedicated Mac between tasks) per hour, device, bearer and VM with its market price and the device's stored class, NULL for a device without one, so every consumption is computed (D15); no row is a charge;
-  - `20261214163000_device_class_from_chip`: the class of every existing device whose hardware name names a chip of a class (M6 or M5) is stored once from that chip, every other existing device keeps M6 as the operator's choice, so no existing device is left without a class; `hub.device.vm_class` may be NULL from now on (a new device whose first hardware name names no chip of a class); the CHECK of `hub.wg.session_vm_cpus` becomes the outer bound 1 to 16;
+  - `20261214163000_device_class_from_chip`: the class of every existing device whose hardware name names a chip of a class (M6 or M5) is stored once from that chip, and every other existing device keeps M6 as the operator's choice, so no existing device is left without a class.
+    `hub.device.vm_class` may be NULL from now on (a new device whose first hardware name names no chip of a class); the CHECK of `hub.wg.session_vm_cpus` becomes the outer bound 1 to 16;
   - the CHECKs of these migrations are only the outer bound or the form of a value (a class name is an upper-case letter and up to 15 upper-case letters or digits); which classes exist and whether a value is a size of a class is checked against the catalogue (D1, D15, D16), so a new class or a change of a table needs no migration.
 
 Reason: a record must say what was handed out in the unit that is billed; history is not rewritten ([E-66](../KONZEPT.md#e-66)).
@@ -369,7 +370,16 @@ The guest tools change with the runner, because the guest is part of the runner'
 
 ## What stays open
 
-What this pull request builds: the catalogue with one size table per class (`sold`, `overcommit`, `chips`, `sizes`, `legacy_names`) and its copies in hub, runner, guest, CLI and web, each compared with it by a test; the refusal `vm_size_invalid` with the fixed sentence and its reasons; the class of a device from its chip or the operator's choice; the sizes an organization may order and, behind the switch `vm_classes` (D12), the placement only on a device whose class offers the size; the session VM size per workgroup, `VM_POOL_CPUS` and `WORKVM_MAX_CPUS`; the disk-sum check on M6 only; the price list keyed by class; every consumption computed; the public route; the former size names of `.agent/ci.json` read by the class with a deprecation notice.
+What this pull request builds:
+
+- the catalogue with one size table per class (`sold`, `overcommit`, `chips`, `sizes`, `legacy_names`) and its copies in hub, runner, guest, CLI and web, each compared with it by a test;
+- the refusal `vm_size_invalid` with the fixed sentence and its reasons;
+- the class of a device from its chip or the operator's choice;
+- the sizes an organization may order, the placement only on a device whose class offers the size, and behind the switch `vm_classes` (D12) the organization rule of the classes;
+- the session VM size per workgroup, `VM_POOL_CPUS` and `WORKVM_MAX_CPUS`;
+- the disk-sum check on M6 only, the price list keyed by class, every consumption computed and the public route;
+- the former size names of `.agent/ci.json` read by the class with a deprecation notice.
+
 Not built, each a follow-up:
 
 - **The 12-core VM of class M6 does not yet get all the VM memory of its device, nor the device to itself.**
