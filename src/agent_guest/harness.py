@@ -28,9 +28,11 @@ The context block has a fixed structure (decisions/GST-02.md):
 5a. ``## Hosted orchestrator`` (only for a main session whose rights profile is ``orchestrator``; ADR-320 section 3):
    this session is a hosted orchestrator of the user and follows the section "Hosted orchestrator" of the rules; like
    block 5 it is no fact line (the profile of that task never changes)
-5b. ``## Orchestrator session`` (only for a main session whose rights profile is ``task_orchestrator``; ADR-1012
-   section 2): this session coordinates its task and writes no code itself, and follows the section "Orchestrator
-   session" of the rules; no fact line either (a change of the task's handling applies only to its next main session)
+5b. ``## Orchestrator session`` (only for a main session whose rights profile carries the brief
+   ``orchestrator_session``, which the hub sends for the main session of a task handled by an orchestrator session -
+   the guest does not know the profile's name, rule E-76; ADR-1012 section 2): this session coordinates its task and
+   writes no code itself, and follows the section "Orchestrator session" of the rules; no fact line either (a change
+   of the task's handling applies only to its next main session)
 6. ``## Restarted session`` (only for a restarted session): read the history with ``get_task_messages`` - written
    into the file of a session started with ``--resume``, which Claude Code does not read (see below); a resumed
    session learns what changed from the session notice
@@ -48,7 +50,7 @@ The context block has a fixed structure (decisions/GST-02.md):
 Interface:
 
 * ``SessionFacts`` - the guest-side facts of blocks 3, 5 and 6 (``profile_name``: the name of the session's rights
-  profile, None without one)
+  profile, None without one; ``brief``: the profile's ``brief``, None without one)
 * ``load_rules(path=RULES_FILE) -> Rules`` - text and ``harness_version``
 * ``render(rules, facts, context_markdown, personal_rules=None, skills=()) -> str`` - ``skills``: ``(name, SKILL.md
   text)`` of every skill of the set
@@ -152,9 +154,9 @@ ORCHESTRATOR_BRIEF = (
     " needs the user's confirmation first."
 )
 
-TASK_ORCHESTRATOR_PROFILE = "task_orchestrator"
-"""The built-in rights profile of the main session of a task handled by an orchestrator session (ADR-1012 section
-2)."""
+TASK_ORCHESTRATOR_BRIEF_NAME = "orchestrator_session"
+"""The ``brief`` of a profile that gives a main session block 5b (``contracts/common.json#/$defs/device_agent_profile``;
+the hub sends it for the main session of a task handled by an orchestrator session, ADR-1012 section 2)."""
 TASK_ORCHESTRATOR_BRIEF = (
     'This session is the orchestrator session of its task. Follow the section "Orchestrator session" of the rules:'
     " you coordinate and write no code yourself; you start one executing subagent per piece of work (`profile`"
@@ -283,6 +285,7 @@ class SessionFacts:
     runtime_max_sec: int
     restarted: bool = False
     profile_name: str | None = None
+    brief: str | None = None
 
 
 def load_rules(path: str = RULES_FILE) -> Rules:
@@ -348,7 +351,7 @@ def render(
         lines += ["", "## Process analysis", "", ANALYSIS_BRIEF]
     if facts.profile_name == ORCHESTRATOR_PROFILE and facts.depth == 0:
         lines += ["", "## Hosted orchestrator", "", ORCHESTRATOR_BRIEF]
-    if facts.profile_name == TASK_ORCHESTRATOR_PROFILE and facts.depth == 0:
+    if facts.brief == TASK_ORCHESTRATOR_BRIEF_NAME and facts.depth == 0:
         lines += ["", "## Orchestrator session", "", TASK_ORCHESTRATOR_BRIEF]
     if facts.restarted:
         example = _example("get_task_messages", {"task_id": facts.task_id})

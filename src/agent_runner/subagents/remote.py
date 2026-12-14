@@ -9,7 +9,9 @@ never stop, suspend, read or report it.
 
 - `subagent.request` (`start`): the request is the child's first instruction (`turns.Turns.record_request`); the
   operation succeeds with `{session_id}` once the hub lists the child started (any state but `requested`) and fails
-  (`upstream_error`) once it lists it `failed` or ended.
+  (`upstream_error`) once it lists it `failed` or ended - with the sentence that names the task owner's setting for
+  subagents when the hub lists the failed child with `setting_failure` (`orders.listed_setting_failure`, ADR-1032
+  section 3: no model access serves the model the child took from that setting), else with `START_FAILED`.
 - `subagent.instruct` (`instruct`): the instruction is recorded, routed to the hub (outbox item `child_prompt`, step
   `routed`) and waits until the hub lists it as accepted by the child's device (`remote_children[].accepted` of the
   device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
@@ -94,6 +96,7 @@ from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import open_event
 from agent_runner.inbox.dispatch import VerifiedEvent
+from agent_runner.model import orders
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
@@ -607,8 +610,12 @@ class Remote:
             if state is None or state == "requested":
                 state = (await self._current(child.session_id)).state  # an end the reconcile recorded
             if state in FINAL or state == "stopping":
-                self.line(f"start_failed child_session_id={child.session_id} state={state}")
-                raise OperationFailed("upstream_error", message=START_FAILED)
+                # a child no access serves the model of the owner's setting for subagents for: the sentence that
+                # names the setting, as the hub lists it (ADR-1032 section 3); every other failed start as before
+                unserved = orders.listed_setting_failure(entry) if state == "failed" else None
+                kind = "start_failed" if unserved is None else "setting_model_unserved"
+                self.line(f"{kind} child_session_id={child.session_id} state={state}")
+                raise OperationFailed("upstream_error", message=unserved or START_FAILED)
             if state != "requested":
                 return {"session_id": child.session_id}
             await self.c.sleep(self.wait_s)

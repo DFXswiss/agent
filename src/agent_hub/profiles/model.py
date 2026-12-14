@@ -234,6 +234,49 @@ ASSIGNED_ONLY_BY_THE_PLATFORM = frozenset({ORCHESTRATOR, TASK_ORCHESTRATOR})
 """The built-in profiles no person and no `subagent.request` assigns: the hosted orchestrator's (its creation gives it,
 ADR-320 section 3) and the orchestrator session's (its task's handling gives it, ADR-1012 section 2)."""
 
+FILE_WRITE_TOOLS = ("Edit", "NotebookEdit", "Write")
+"""The agent's own tools that write files (`contracts/common.json#/$defs/device_agent_profile` `withheld_tools`)."""
+BRIEF_ORCHESTRATOR_SESSION = "orchestrator_session"
+"""The brief of the section "Orchestrator session" of the rules (`device_agent_profile` `brief`, ADR-1012 section 2)."""
+
+
+@dataclass(frozen=True)
+class Applied:
+    """What a device applies to a session of a profile beyond its types and reach (rule E-76: the hub decides, runner
+    and guest apply it without knowing the profile's name): `withheld_tools`, the agent's own tools the guest neither
+    offers nor allows; `brief`, the brief of the rules the guest gives a main session; `children_at_hub`, the runner
+    leaves the check of a child profile to the hub, which checks it against the task's ceiling (ADR-1012 section 2)."""
+
+    withheld_tools: tuple[str, ...] = ()
+    brief: str | None = None
+    children_at_hub: bool = False
+
+    def as_json(self) -> dict[str, Any]:
+        """The fields of `device_agent_profile` beyond `agent_profile`, each only when it is set."""
+        found: dict[str, Any] = {}
+        if self.withheld_tools:
+            found["withheld_tools"] = list(self.withheld_tools)
+        if self.brief is not None:
+            found["brief"] = self.brief
+        if self.children_at_hub:
+            found["children_at_hub"] = True
+        return found
+
+
+APPLIED: Mapping[str, Applied] = MappingProxyType(
+    {TASK_ORCHESTRATOR: Applied(FILE_WRITE_TOOLS, BRIEF_ORCHESTRATOR_SESSION, children_at_hub=True)}
+)
+"""What a device applies beyond the types, by the built-in profile the hub resolved or computed (ADR-1012 section 2: the
+orchestrator session writes no file, gets its brief and starts children with the rights of the task). Only built-in
+names are keys: no own profile takes such a name, and nobody assigns these. The name an effective profile carries is
+its innermost snapshot's (`store.intersect`), so only the session the hub computed `task_orchestrator` for gets it -
+never one of its children."""
+
+
+def applied(profile: Profile) -> Applied:
+    """What a device applies to a session of `profile` beyond its types (`APPLIED`; nothing for any other profile)."""
+    return APPLIED.get(profile.name, Applied())
+
 
 def analysis(reads: str) -> Profile:
     """The snapshot an analysis task gets at its creation (ADR-097 section 2): the built-in `analysis` with the reach

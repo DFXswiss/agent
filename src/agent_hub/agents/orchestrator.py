@@ -40,9 +40,10 @@ agents, none is replaced). The flow at the hub:
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
 created by the owner and with no other active user member (`not_private`), of a task that is no analysis
-(`analysis`, ADR-097 section 2: the orchestrator would hold the user's full agent access) and not pinned to another
-agent program than the first one (`program`, ADR-1027 section 13: the orchestrator's MCP server is wired for the first
-program only) - on an active platform device
+(`analysis`, ADR-097 section 2: the orchestrator would hold the user's full agent access) and not pinned to the third
+agent program (`program`, ADR-1027 section 13: the orchestrator's MCP server is wired for the first and the second
+program, `combinations.FULL_PROGRAMS`; the second one by the owner's decision of 2026-12-14, its guest configuration
+carries the server, `agent_guest.codex_runtime.config_text`) - on an active platform device
 (`not_platform`), in a state in which its VM runs, `working` or `idle` (`not_running`). Registering keys also needs
 a request the session has not answered yet (`not_requested`); the same keys registered again after their pairing
 expired unconfirmed open it anew, a pairing confirmed but not claimed by its deadline no longer holds the session.
@@ -58,7 +59,7 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import store
+from agent_hub.agents import combinations, store
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import agent as agent_format
@@ -75,13 +76,16 @@ RUNNING = frozenset({"working", "idle"})
 UNAVAILABLE = "orchestrator_unavailable"
 REASONS = ("not_main", "analysis", "program", "not_private", "not_platform", "not_running", "not_requested")
 HINT = "session.orchestrator"
+_SERVED = ", ".join(f"'{program}'" for program in sorted(combinations.FULL_PROGRAMS))
+"""The programs whose sessions may become the main orchestrator, as an SQL list of the module's own constants."""
 _FACTS = (
     "SELECT s.id, s.owner_id, s.org_id, s.wg_id, s.task_id, s.device_id, s.depth, s.state, s.orchestrator_at,"
     " o.private AND o.created_by = s.owner_id AND NOT EXISTS (SELECT 1 FROM hub.org_member m"
     " WHERE m.org_id = s.org_id AND m.kind = 'user' AND m.removed_seq IS NULL AND m.principal_id <> s.owner_id),"
     " COALESCE(d.kind = 'platform' AND d.state = 'active', false),"
     " EXISTS (SELECT 1 FROM hub.task t WHERE t.id = s.task_id AND t.analysis IS NOT NULL),"
-    " EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id AND c.agent_program <> 'claude-code')"
+    " EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id"
+    f" AND c.agent_program NOT IN ({_SERVED}))"
     " FROM hub.session s JOIN hub.org o ON o.id = s.org_id LEFT JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.id = %s"
 )
@@ -126,8 +130,8 @@ class SessionFacts:
     analysis: bool = False
     """The session belongs to an analysis task (ADR-097 section 2): it never becomes the main orchestrator."""
     program: bool = False
-    """The session's task is pinned to another agent program than the first one (ADR-1027 section 13): it never
-    becomes the main orchestrator."""
+    """The session's task is pinned to the third agent program (ADR-1027 section 13, outside
+    `combinations.FULL_PROGRAMS`): it never becomes the main orchestrator."""
 
 
 def facts(connection: Connection, session_id: UUID, *, lock: bool = False) -> SessionFacts:

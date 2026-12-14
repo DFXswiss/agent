@@ -5,6 +5,8 @@ Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
 ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1, ADR-775 §3 and ADR-788 §1, §3, §4 and §5;
 section 12 lists each part.
 Built in the six steps of section 14, all of them built.
+Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): section 5 - the model of `child_model` is
+the request's, else the task owner's setting for subagents, else the task's, else the owner's default.
 Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §2 - the
 access order of the provider families `openai` and `google` is the route `relay` only.
 
@@ -247,6 +249,19 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   (section 11), and `child_model` then names the model of that binding - required whenever it names a model, so
   also the owner's default the ordered kind runs and the model of the binding taken over from the parent; no model
   when the ordered kind (a subscription, an API key) does not run the decided one.
+
+  *Amended 2026-12-11 by [ADR-1032](1032-a-personal-model-for-subagents.md) sections 2, 3 and 6: the model the hub
+  decides the child's access for is the request's, else the model of the task owner's setting for subagents
+  (`settings.subagent_model_id`, read once when the child is created and kept as
+  `hub.session.subagent_setting_model`; not on a task handled by `orchestrator`, ADR-1012 §4), else the task's - the
+  request's and the task's required when a person chose them, the setting's always -, else the owner's default.
+  For a
+  model of the setting `child_model` also carries `source: "subagent_setting"`, so the runner can tell the parent
+  where the model came from when no access serves it.
+  While the requesting device has not announced `model.access_order`, a `subagent.request` whose child would take the
+  setting is denied with `model_not_allowed`, and a child placed on another device goes only to a device that
+  announced it (the rule of the task's model, ADR-641 amendment 2026-12-12): such a runner gets no `child_model` and
+  would start the child on another model.*
 - **The runner checks, and never chooses** (ADR-090 §3).
   For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the

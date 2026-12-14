@@ -108,8 +108,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: (a browser's own subscription: an agent has no service worker and no push service, it reads `notifications list`)
   - State: n/a
 - Action: settings-model
-  - Screen: settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on)
-  - Command: `settings set --model-access --model --fallback --fallback-platform`
+  - Screen: settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on; and the model in two rows, "Main agent" and "Subagents", ADR-1032: the model of the subagents a main agent starts without naming one, "Like the main agent" by default)
+  - Command: `settings set --model-access --model --subagent-model --fallback --fallback-platform`, `status`
   - State: done
 - Action: settings-billing
   - Screen: settings/billing on the page screens/billing (`/o/:org/billing`, ADR-642: credit balance, prices, credit history, consumption per day and workgroup, KOR-31)
