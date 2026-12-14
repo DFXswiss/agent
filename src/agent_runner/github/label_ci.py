@@ -24,6 +24,16 @@ closed).
   would give unknown.
 - `web_facts(params)`: the facts of a `web.request` (`label_names.adds_ci_text`); it never carries a Review 1.
 - `hub_takes_facts(desired)`: the hub takes `label_ci` (`limits.api` 2); an older hub refuses the unknown field.
+- `refusal_message(op_type, code, registration)`: the English sentence the session's answer carries for the hub's
+  refusal of the label `ci`. The hub's refusal has no message (`contracts/api/device-operations.response.json` allows
+  none for `rejected`), so the runner names the rule and the next step for the code the hub decided: a fixed text for a
+  known code, chosen by the code and by whether the registration named the facts - it decides nothing (KONZEPT E-76,
+  ADR-820). `label_forbidden`: the facts said the labels would add `ci` before a defect-free Review 1 of the current
+  head (`FORBIDDEN_MESSAGE`; for an issue `ISSUE_MESSAGE`, for a `web.request` `WEB_MESSAGE`). `params_invalid` of a
+  registration without `label_ci`: the hub's fail-closed refusal (`agent_hub.operations.labels.OUTDATED_CODE`), the
+  only `params_invalid` the hub answers for these types after a passed local check (`OUTDATED_MESSAGE`). A guest
+  without the change ADR-983 gets `label_forbidden` as `params_invalid` with the same sentence
+  (`guest_features.without_label_codes` keeps the message).
 """
 
 from __future__ import annotations
@@ -55,6 +65,43 @@ PLATFORM_APPS = frozenset({"dfx-agent[bot]"})
 TITLES = ("First review with ", "Erster Review mit ")
 COMPACT = '"defects":0'
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+FORBIDDEN_CODE = "label_forbidden"
+"""The hub's refusal on facts that would add `ci` (`agent_hub.operations.labels.CODE`)."""
+OUTDATED_CODE = "params_invalid"
+"""The hub's refusal of a registration without `label_ci` (`agent_hub.operations.labels.OUTDATED_CODE`)."""
+FORBIDDEN_MESSAGE = (
+    "The label ci can be added only after a defect-free Review 1 comment names the pull request's current head"
+    " (ADR-983): post that comment first, then request the label again and post the Review 1 comment once more so the"
+    " checks start."
+)
+ISSUE_MESSAGE = (
+    "The label ci is never added to an issue, and to a pull request only with github.update_pull_request after a"
+    " defect-free Review 1 comment names its current head (ADR-983): leave ci out of the labels of this request."
+)
+WEB_MESSAGE = (
+    "A web request never adds the label ci (ADR-983): leave ci out of the request, and add it to a pull request with"
+    " github.update_pull_request after a defect-free Review 1 comment names its current head."
+)
+OUTDATED_MESSAGE = (
+    "The request was refused because this device cannot read the facts for the label ci yet (ADR-983), whatever the"
+    " request changes: a person updates the device's runner or sets the label; then request it again."
+)
+
+
+def refusal_message(op_type: str, code: str | None, registration: Mapping[str, Any] | None) -> str | None:
+    """The sentence of the hub's refusal for the label `ci` (module docstring), None for every other refusal."""
+    if op_type not in HUB_TYPES or not isinstance(registration, Mapping) or registration.get("local_check") != "passed":
+        return None  # a local refusal carries its own error
+    named = DATA in registration
+    if code == FORBIDDEN_CODE:
+        if op_type == WEB:
+            return WEB_MESSAGE
+        return FORBIDDEN_MESSAGE if op_type == "github.update_pull_request" else ISSUE_MESSAGE
+    if code == OUTDATED_CODE and not named:
+        return OUTDATED_MESSAGE
+    return None
 
 
 def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:

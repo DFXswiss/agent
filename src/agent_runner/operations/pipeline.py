@@ -1114,6 +1114,10 @@ class Pipeline:
             error = clean_error(local)
         elif decision.error_code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
             error["message"] = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
+        elif decision.state == "rejected" and (
+            label := label_ci.refusal_message(op.type, decision.error_code, op.registration)
+        ):
+            error["message"] = label  # the hub's refusal of the label ci has no message (ADR-983)
         answer = {"operation_id": op.id, "status": decision.state, "error": error}
         return await self._final(op, decision.state, answer, error_code=decision.error_code, retryable=None)
 

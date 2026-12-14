@@ -285,7 +285,8 @@ def label_code(code: Any) -> Any:
 
 def without_label_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest without `LABELS` accepts: `label_forbidden` named `params_invalid`, with
-    its message where it has one (the hub's refusal has none)."""
+    its message: the hub's refusal has none, the runner's sentence of the rule and the next step
+    (`github.label_ci.refusal_message`) stays."""
     out = dict(answer)
     error = out.get("error")
     if isinstance(error, dict):

@@ -131,6 +131,10 @@ a vault item of a work VM, no GitHub sign-in in the platform browser); this ADR 
   schema cannot see the pull request, so it allows the name.
 - `api/device-operations.request.json`: `label_ci` (`requested`, `present`, `review1`), only with `local_check`
   `passed`; `api/device-state.response.json`: `limits.api` 2.
+- The session's answer to the refusal names the rule and the next step (amendment of 2026-12-14, case DFXswiss/backend#6915: sessions got a refusal without text before their Review 1 comment and never asked again after it).
+  `api/device-operations.response.json` allows no message in a refusal, so the runner puts a fixed English sentence into the answer for the code the hub decided (`agent_runner.github.label_ci.refusal_message`): for `label_forbidden` that the label waits for a defect-free Review 1 comment of the current head, to be requested again after it.
+  For `params_invalid` of a registration without `label_ci` the sentence says that the device cannot read the facts yet.
+  A guest without the change `ADR-983` gets the same sentence with `params_invalid`; a fixed text for a known code decides nothing on the device (ADR-820).
 
 ### 5. The documents
 

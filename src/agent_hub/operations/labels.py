@@ -20,6 +20,10 @@ in the audit row `operation.rejected` like every refusal (`refusal`):
   every `github.update_pull_request` and `github.update_issue` of the outdated runners expired that way);
 - `label_ci` with `requested` not `false`, `present` not `true` and `review1` not `true`: `label_forbidden` (`CODE`).
 
+The refusal carries no message (`contracts/api/device-operations.response.json` allows none): the runner puts the
+sentence of the rule and the next step into the session's answer for both codes
+(`agent_runner.github.label_ci.refusal_message`).
+
 Facts are what a device reports (`agent_runner.github.label_ci`, which reads them and refuses nothing itself, KONZEPT
 E-76 and E-78): a device that names false facts is not caught here, since the hub cannot see the parameters; a device
 that names none is refused. The facts are read in the runner's pre-check, before the registration: a head pushed
