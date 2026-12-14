@@ -465,7 +465,7 @@ def register(tree: Tree) -> None:
         "frames",
         _frames,
         "watch a session's browser live: each new frame of the live picture as a JPEG file live-<seq>.jpg",
-        example="agent-platform browser frames --session <session_id> --output live [--seconds 60]",
+        example="agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]",
         words="livebild zuschauen mitschauen bildschirm browser live picture watch frames",
     )
     pictures.add_argument("--session", required=True)

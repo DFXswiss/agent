@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-mac-booking-end.response.json",
+  "title": "POST /v1/workgroups/{wg}/mac-booking/end response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/mac-booking/end (03-api.md section 4.5, ADR-1106): the ended booking.",
+  "type": "object",
+  "properties": {
+    "booking": {
+      "type": "object",
+      "description": "a booking of a dedicated Mac by the workgroup (ADR-1106); booked_by: the member who booked it in the web client, null when an agent's mac.request booked it",
+      "properties": {
+        "booking_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "active",
+            "ended",
+            "void"
+          ]
+        },
+        "device_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "booked_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum_hours": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 10080
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum_until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ends_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minimum_charged": {
+          "type": "boolean"
+        },
+        "holders": {
+          "type": "array",
+          "description": "every session of the workgroup that held the booked Mac, oldest first; the one without unassigned_at holds it now",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "assigned_by": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "assigned_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "unassigned_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "moved",
+                      "released",
+                      "ended"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "session_id",
+              "task_id",
+              "assigned_by",
+              "assigned_at",
+              "unassigned_at",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100000
+        }
+      },
+      "required": [
+        "booking_id",
+        "state",
+        "device_id",
+        "booked_by",
+        "minimum_hours",
+        "created_at",
+        "started_at",
+        "minimum_until",
+        "ends_at",
+        "ended_at",
+        "ended_by",
+        "minimum_charged",
+        "holders"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "booking"
+  ],
+  "additionalProperties": false
+}

@@ -12,11 +12,6 @@ Line numbers refer to 35e617f, except those in modules the pull request of the A
 
 ## Modules
 
-`src/agent_runner/handover/__init__.py` | none - package docstring only
-`src/agent_runner/handover/ci.py` | EA-04
-`src/agent_runner/handover/objects.py` | none - packs, seals and verifies the handed object (format, crypto)
-`src/agent_runner/handover/reconcile.py` | none - routes the hub's `handed_runs` and `ci_handovers` to the take and the CI handover; a device without a CI area reports `gone` (physics)
-`src/agent_runner/handover/runs.py` | EA-01, EA-02, SE-45
 `src/agent_runner/taskwipe/__init__.py` | none - package docstring only
 `src/agent_runner/taskwipe/guest.py` | EA-06
 `src/agent_runner/taskwipe/hubstate.py` | EA-05

@@ -33,8 +33,9 @@ start only on a person's manual command.
    the `timing` tests without coverage), `static` (`make platform-lint platform-types`), `web` (`build:check`, `lint`,
    `typecheck`, `test:coverage`, `build`).
 
-Every step is printed before it runs; the first that fails ends the check with its exit code. The output stays in the
-encrypted log of the task on agent.dfx.swiss; GitHub gets only the state (`agent/ci`).
+Every step is printed before it runs; the first that fails ends the check with its exit code. The output goes with the
+check's VM (agent.dfx.swiss stores only its size, ADR-080 addendum of 2026-12-12); GitHub gets only the state
+(`agent/ci`).
 """
 
 from __future__ import annotations

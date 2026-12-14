@@ -486,6 +486,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.assignee",
+      "group": "pr"
+    },
+    {
       "action": "model.provider_outside_allowlist",
       "group": "runner"
     },
@@ -1207,6 +1211,22 @@
     },
     {
       "action": "read.workgroup.auto_merge",
+      "group": "read"
+    },
+    {
+      "action": "mac_booking.book",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.assign",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.end",
+      "group": "settings"
+    },
+    {
+      "action": "read.workgroup.mac_booking",
       "group": "read"
     },
     {

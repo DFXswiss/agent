@@ -9,8 +9,11 @@ every main session of a VM that is about to be stopped, deleted or replaced (`fl
 `vm_retire.py`). Export and upload are separate:
 
 **Export** (`take`, `round`): up to `EXPORTS_AT_ONCE` due checkpoints are taken at the same time, each under its
-session's lock (`ContextEnv.session_lock`) - one checkpoint per session at a time, requests that arrive meanwhile are
-coalesced:
+session's lock (`ContextEnv.session_lock`) - one checkpoint per session at a time. Under the lock, right before the
+export, the take reads the request again (`store.current`): one taken or dropped meanwhile (`round` and `flush_vm`
+may list the same session) ends the take (`settled`), and a request marked while the take waited is coalesced into it
+(the export holds it). A request marked after that read, while the export runs (the end of a turn during a periodic
+export), has a later number (`store.DueSession.due_seq`) and stays due, so the next round takes the turn's end:
 
 1. the session's VM must run. A VM that exists but does not run (stopped, stopping) keeps the request due without
    counting an attempt until it runs again or is deleted (`store.due` leaves such requests out); a session that is
@@ -304,8 +307,16 @@ class Checkpointer:
     # -- one checkpoint ------------------------------------------------------------------------------------------
 
     async def take(self, due: DueSession) -> str:
-        """`taken`, `identical`, `postponed`, `dropped` or `waiting` (see the module docstring)."""
+        """`taken`, `identical`, `postponed`, `dropped` or `waiting` (see the module docstring); `settled` when the
+        request was taken or dropped while this take waited (`round` and `flush_vm` may list the same session)."""
         async with self.env.session_lock(due.session_id):
+            # the request as it is now, under the lock and right before the export: a request marked since `due` was
+            # listed is coalesced into this take (the export holds it), not left due for a second export
+            async with self.env.sessions.transaction() as conn:
+                fresh = await store.current(conn, due.session_id)
+            if fresh is None:
+                return "settled"
+            due = fresh
             try:
                 stored = await self._checkpoint(due)
             except _Stop as stop:
@@ -359,7 +370,7 @@ class Checkpointer:
             if found.content_sha256 == due.archive_sha256 and same is not None:
                 async with env.sessions.transaction() as conn:
                     await store.taken(
-                        conn, sid, due_at=due.due_at, sha256=found.content_sha256, workspace=same, at=env.now()
+                        conn, sid, due_seq=due.due_seq, sha256=found.content_sha256, workspace=same, at=env.now()
                     )
                 env.line(f"checkpoint_identical session_id={sid}")
                 return None
@@ -386,7 +397,7 @@ class Checkpointer:
                 await store.taken(
                     conn,
                     sid,
-                    due_at=due.due_at,
+                    due_seq=due.due_seq,
                     sha256=found.content_sha256,
                     workspace=state,
                     at=env.now(),
@@ -633,7 +644,7 @@ class Checkpointer:
     async def _drop(self, due: DueSession, why: str, outcome: str = "dropped", reason: str | None = None) -> str:
         async with self.env.sessions.transaction() as conn:
             await store.drop_due(
-                conn, due.session_id, due_at=due.due_at, at=self.env.now(), outcome=outcome, reason=reason
+                conn, due.session_id, due_seq=due.due_seq, at=self.env.now(), outcome=outcome, reason=reason
             )
         self.env.line(f"checkpoint_dropped session_id={due.session_id} {why} outcome={outcome}")
         return "dropped"

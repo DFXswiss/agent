@@ -1037,8 +1037,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task create --monitor`
   - State: done
 - Action: monitors-list
-  - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, and the monitor chip in the task list, ADR-940 §8)
-  - Command: `monitor list`
+  - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, the figures `total` and `by_state`, and the monitor chip in the task list, ADR-940 §8)
+  - Command: `monitor list` (the same figures, total and by_state, in its first line, then each monitor with its state)
   - State: done
 - Action: monitor-view
   - Screen: screens/task (the monitor block of the Details tab: state, reason, interval, last run, open hits, ADR-940 §8)
@@ -1800,6 +1800,9 @@ persons.
   - Kind: outside
 - Step: next:no_write_access
   - Way without a person: `wg grant` (an admin of the organization, person or agent)
+  - Kind: built
+- Step: next:worklog_not_yours
+  - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)
   - Kind: built
 - Step: next:not_inviter
   - Way without a person: `platform invite` (an agent whose account holds the role, or any agent while the switch of open invitations is on, creates invitations itself; `platform settings` shows which; the operator grants the role as for a person)

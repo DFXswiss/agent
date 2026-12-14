@@ -12,16 +12,23 @@ import httpx
 from tests.platform.hub.conftest import SigningKey
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.stream.support import LiveHub, signed_headers, wait_for
+from tests.platform.hub.test_head import MEASURED, hub_time_by_form
 
-# the time of each answer, and the framing of a body the server adds when it sends one (none for HEAD)
+# the time of each answer, and the framing of a body the server adds when it sends one (none for HEAD); the hub's own
+# time of each answer (`Server-Timing`) counts by its form (`hub_time_by_form`)
 PER_ANSWER = ("agent-", "date", "transfer-encoding")
+
+
+def comparable(headers: httpx.Headers) -> dict[str, str]:
+    return hub_time_by_form({name: value for name, value in headers.items() if not name.startswith(PER_ANSWER)})
 
 
 def test_head_of_the_stream_answers_its_start_and_forgets_the_stream(scene: Scene, live: LiveHub) -> None:
     key = cast(SigningKey, scene.writer.browser.key)
     got = live.stream(key, org=scene.org)
     assert got.frames(1)[0].event == "hello"
-    expected = {name: value for name, value in got.response.headers.items() if not name.startswith(PER_ANSWER)}
+    expected = comparable(got.response.headers)
+    assert expected["server-timing"] == MEASURED, got.response.headers
     got.close()
     wait_for(lambda: not live.service.by_org)
     target = "/v1/stream?" + urlencode({"org": scene.org})
@@ -30,7 +37,7 @@ def test_head_of_the_stream_answers_its_start_and_forgets_the_stream(scene: Scen
             head = client.head(live.base + target, headers=signed_headers(key, live.clock, target, method="HEAD"))
             assert head.status_code == 200
             assert head.content == b""
-            assert {k: v for k, v in head.headers.items() if not k.startswith(PER_ANSWER)} == expected
+            assert comparable(head.headers) == expected
     assert wait_for(lambda: not live.service.by_org and not live.service.by_user)
     rows = scene.rows("SELECT action, result, org_id::text FROM hub.audit WHERE action LIKE 'read.stream%%'")
     assert rows[0] == ("read.stream", "ok", scene.org)

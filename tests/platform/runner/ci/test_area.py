@@ -5,6 +5,7 @@ rows (spec 16 section 18.1). Real PostgreSQL, fake Lima and job helper (`tests/p
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import io
 import stat
@@ -20,8 +21,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
+from agent_hub.capacity import ci_retry
 from agent_runner.admission import CI
-from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
+from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of, schedule_of
 from agent_runner.ci.build import IMAGE_PATH
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
@@ -207,6 +209,64 @@ def test_the_controller_names_the_app_whose_statuses_count(world: World) -> None
         assert area.app_login == "example-agent-ci[bot]"
 
     _run(world, body)
+
+
+HUB_SCHEDULE = {"api": 1, "attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]}
+
+
+def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> None:
+    """Op `retry` (contracts/changes/CI-RETRY.md): the field `ci_retry` of the hub's latest device state, as it came,
+    once its shape fits the contract; None without it (an older hub, no session environment); `not_ready` while the
+    runner has no device state yet (after its start)."""
+    env = SimpleNamespace(desired={"ci_retry": dict(HUB_SCHEDULE)})
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[Any]:
+        found = [(await area.handle("retry", {}))["retry"]]
+        env.desired = {"state": "active"}
+        found.append((await area.handle("retry", {}))["retry"])
+        env.desired = None  # a runner that started and has no device state yet: not known, never "none"
+        with pytest.raises(LinkRefused, match=NOT_READY):
+            await area.handle("retry", {})
+        return found
+
+    assert _run(world, body, env=env) == [
+        {"attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]},
+        None,
+    ]
+
+    async def bare(area: Area, _audits: list[Mapping[str, Any]]) -> Any:
+        return (await area.handle("retry", {}))["retry"]
+
+    assert _run(world, bare) is None  # an area without the session environment
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"api": 2},
+        {"attempts": 0},
+        {"attempts": 11},
+        {"attempts": True},
+        {"backoff_s": []},
+        {"backoff_s": [3601]},
+        {"backoff_s": [-1]},
+        {"backoff_s": "60"},
+        {"reasons": []},
+        {"reasons": ["Vm Lost"]},
+        {"reasons": ["_vm_lost"]},  # the contract's pattern: a reason starts with a letter
+        {"reasons": ["vm_lost", "9_lost"]},
+        {"reasons": [5]},
+        {"reasons": "vm_lost"},
+    ],
+)
+def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) -> None:
+    assert schedule_of({**HUB_SCHEDULE, **change}) is None
+    assert schedule_of([HUB_SCHEDULE]) is None
+    assert schedule_of(HUB_SCHEDULE) == {
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": ["vm_lost", "workvm_unavailable"],
+    }
 
 
 def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_over(world: World) -> None:
@@ -549,6 +609,20 @@ def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool
     _run(world, body, spool=spool)
 
 
+def test_two_overlapping_checks_of_one_key_start_one_check(world: World, spool: Path) -> None:
+    """A second `check` of a key that arrives while the first is still being decided (`Area._locked`) waits for the
+    key and joins the same check; the key is released once both are done."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        first, second = await asyncio.gather(area.handle("check", request()), area.handle("check", request()))
+        assert first["check_id"] == second["check_id"]
+        assert area._keys == {}
+        await _ended(area, first["check_id"])
+
+    _run(world, body, spool=spool)
+
+
 def test_a_check_the_controller_superseded_runs_anew_when_it_is_asked_for_again(world: World, spool: Path) -> None:
     """A head or a definition of the base that comes back asks again for a check the controller cancelled as
     `superseded`: it runs anew instead of answering `cancelled`. A check cancelled for another reason is joined."""
@@ -878,19 +952,111 @@ def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, sp
     assert _run(world, body, spool=spool) == [
         ("error", "credit_exhausted", None),
         ("error", "limit_exceeded", None),
-        ("error", "workvm_unavailable", None),
+        ("error", "upstream_error", None),  # a start Lima failed is no missing VM: never `workvm_unavailable`
     ]
 
 
-def test_an_unknown_refusal_of_the_work_vms_is_workvm_unavailable(world: World, spool: Path) -> None:
+@pytest.mark.parametrize("code", ["device_short", "upstream_error", "timeout", "workvm_unavailable", "params_invalid"])
+def test_every_refusal_of_the_work_vms_ends_the_check_with_its_own_code(world: World, spool: Path, code: str) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         async def refuse(*_args: Any, **_kwargs: Any) -> Any:
-            raise OperationFailed("params_invalid", message="x")
+            raise OperationFailed(code, message="x")
 
         area.workvms.obtain = refuse  # type: ignore[method-assign]
         return await _ended(area, (await area.handle("check", request()))["check_id"])
 
-    assert _run(world, body, spool=spool)["reason"] == "workvm_unavailable"
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"]) == ("error", code)
+    assert any(line.startswith("runner.ci vm_refused ") and line.endswith(f" code={code}") for line in world.logs)
+
+
+def test_a_task_volume_that_did_not_open_ends_the_check_volume_failed(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        world.helper_fail["crypt"] = ShellResult(1, b"", False)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"], found["workvm_id"]) == ("error", "volume_failed", None)
+
+
+async def _no_boundary(world: World, _area: Area) -> None:
+    world.boundary = False  # the network boundary does not hold: no work VM may start (`NO_BOUNDARY`)
+
+
+async def _start_fails(world: World, _area: Area) -> None:
+    world.fail.add("start")  # Lima's start fails (`upstream_error`, HOT-42)
+
+
+async def _session_leaves(_world: World, area: Area) -> None:
+    area.workvms.deps.moves.leaving[PR_SESSION] = PR_TASK  # the owner's session leaves the device (ADR-631)
+
+
+async def _volume_fails(world: World, _area: Area) -> None:
+    world.helper_fail["crypt"] = ShellResult(1, b"", False)  # the task volume does not open
+
+
+async def _no_slot(_world: World, area: Area) -> None:
+    # the one slot is held by a test run's VM (it never gives way) and the queue time is 0 s
+    await area.workvms.obtain(bearer(Owner(ORG, WG, PR_TASK, PR_SESSION), START), scope="run", size="standard")
+
+
+async def _job_unknown(world: World, _area: Area) -> None:
+    world.helper_fail["wait"] = ShellResult(1, b"", False)  # the VM no longer answers for the job
+
+
+async def _transfer_fails(world: World, _area: Area) -> None:
+    world.browser.upload_result = ShellResult(2, b"", False)  # the head archive does not go in
+
+
+async def _start_job_fails(world: World, _area: Area) -> None:
+    world.helper_fail["start"] = ShellResult(1, b"", False)  # the command's job does not start
+
+
+PRODUCERS: dict[str, Callable[[World, Area], Awaitable[None]]] = {
+    "workvm_unavailable": _no_boundary,
+    "upstream_error": _start_fails,
+    "device_short": _session_leaves,
+    "volume_failed": _volume_fails,
+    "timeout": _no_slot,
+    "vm_lost": _job_unknown,
+    "transfer_failed": _transfer_fails,
+    "start_failed": _start_job_fails,
+}
+"""How the area really ends a check with each reason of the hub's retry schedule; `runner_restarted` is the
+controller's (`test_again.py`, the runner answers `not_found`)."""
+
+
+def test_a_reason_the_contract_allows_is_handed_on() -> None:
+    """Review 1 round 5 of #1061: the area checks a reason with exactly the contract's pattern - a digit is allowed, so
+    a schedule with a reason like `http_502` is handed on, not dropped whole."""
+    found = schedule_of({**HUB_SCHEDULE, "reasons": ["vm_lost", "http_502"]})
+    assert found is not None
+    assert found["reasons"] == ["vm_lost", "http_502"]
+
+
+def test_every_reason_of_the_hubs_schedule_has_a_producer() -> None:
+    """A reason no producer writes would be dead weight on the hub's list (Review 1 of #1061)."""
+    assert {*PRODUCERS, "runner_restarted"} == set(ci_retry.REASONS)
+
+
+@pytest.mark.parametrize("reason", sorted(PRODUCERS))
+def test_the_area_ends_a_check_with_each_reason_of_the_hubs_schedule(world: World, spool: Path, reason: str) -> None:
+    if reason == "timeout":
+        world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        await PRODUCERS[reason](world, area)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool, lost_s=0.0)
+    assert (found["state"], found["reason"]) == ("error", reason)
+
+
+def test_the_cause_of_a_refusal_is_never_its_operation_error() -> None:
+    plain = OperationFailed("workvm_unavailable", message="x")
+    assert (plain.code, plain.cause) == ("workvm_unavailable", None)
+    caused = OperationFailed("workvm_unavailable", message="x", cause="volume_failed")
+    assert (caused.code, caused.cause, str(caused)) == ("workvm_unavailable", "volume_failed", "workvm_unavailable")
 
 
 def test_a_check_waiting_for_its_vm_is_cancelled_without_a_vm(world: World, spool: Path) -> None:
