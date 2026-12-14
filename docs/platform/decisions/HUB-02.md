@@ -87,7 +87,9 @@ silent or ambiguous.
     rows into the archive `hub.request_nonce_removed` (migration `20261210092541_removed_archives`); the replay check reads only
     the live table, so its answer does not change.
     Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`): the nonces are deleted
-    without a copy again; `hub.request_nonce_removed` keeps the rows archived before.
+    without a copy again.
+    Amended 2026-12-15 (the owner's decision, ADR-111 addendum 2026-12-15): the production release deletes the rows
+    archived before; `hub.request_nonce_removed` stays as an empty table.
 12. **Signed host** is the host line of `AGENT_HUB_PUBLIC_URL`, never the `Host` header (legacy `self.host`).
     The
     target is the raw path and raw query as sent (visible ASCII only).

@@ -51,7 +51,8 @@ tried again - the next head of the branch is the next attempt; a red plan (step 
 and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
 In
 production the operator decides the next attempt, and every attempt needs the two approvals of its commit.
-2026-12-14: release production only from a commit that carries #1224, whose `agent-hub migrate` records the drop of #1133 without running it; no step by hand, and never insert its row before the release ([hub-storage.md §8](hub-storage.md#8-the-drop-of-1133-and-production-no-operator-step)).
+2026-12-15: the production release runs the drop of #1133 and deletes the rows of the six archives, about 54.7 GB (owner decision of 2026-12-15).
+No step by hand, never insert the drop's row before the release, and keep the release backup taken before `agent-hub migrate`, the only copy of those rows ([hub-storage.md §8](hub-storage.md#8-the-drop-of-1133-and-production-the-release-deletes-the-archive-rows)).
 
 - #: 1
   - Step: source and hub image of the commit, built beside the running hub

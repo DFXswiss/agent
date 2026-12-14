@@ -88,7 +88,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": (
             "retention",
             "1 h below the device's position (outbox.prune_receipts); deleted without a copy since decision B of"
-            " 2026-12-14 (history.NOT_ARCHIVED), outbox_receipt_removed keeps the rows archived before",
+            " 2026-12-14 (history.NOT_ARCHIVED); outbox_receipt_removed stays, emptied by the drop the owner decided on"
+            " 2026-12-15",
         ),
         "metric_sample": (
             "retention",
@@ -116,8 +117,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_nonce": (
             "retention",
             "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
-            " a copy since decision B of 2026-12-14 (history.NOT_ARCHIVED), request_nonce_removed keeps the rows"
-            " archived before",
+            " a copy since decision B of 2026-12-14 (history.NOT_ARCHIVED); request_nonce_removed stays, emptied by"
+            " the drop the owner decided on 2026-12-15",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (
@@ -139,7 +140,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         **{
             f"{table}_removed": (
                 "record",
-                f"E-66: the rows the retention of {table} removed, never deleted; no reader loads them",
+                f"E-66: the rows the retention of {table} removed; no job deletes them, no reader loads them"
+                + (
+                    ""
+                    if table in ("context_object", "attachment_object")
+                    else "; the rows archived before were deleted once by the drop the owner decided on 2026-12-15"
+                    " (ADR-111 addendum 2026-12-15)"
+                ),
             )
             for table in (*ARCHIVED, *NOT_ARCHIVED)
         },

@@ -2,11 +2,11 @@
 `20261214164822_narrow_archives`, `agent_hub.storage.history.NARROWED_BY`).
 
 - the probe of a production release: `develop`'s whole chain (the drop `20261214104832`, the restore `20261214151831`,
-  this migration) on a database of production's shape (archives, full-copy triggers, rows): `agent-hub migrate`
-  records the drop without running it (`migrate.RECORDED_ONLY`, #1224), the restore changes nothing, every archive row
-  stays and the triggers end narrowed; no live table is rewritten or scanned, and a second run changes nothing and
-  locks no live table. The former operator step (the drop's row inserted by hand) ends in the same state; a database
-  that ran the drop before (DEV, STG) gets empty archives, narrowed the same way;
+  this migration) on a database of production's shape (archives, full-copy triggers, rows): `agent-hub migrate` runs
+  the drop (the owner's decision of 2026-12-15), the restore creates the six archives again empty, the object
+  archives and every other table keep their rows, and the triggers end narrowed; no live table is rewritten or
+  scanned, and a second run changes nothing and locks no live table. A database that ran the drop before (DEV, STG)
+  ends the same way;
 - the order: the files rule refuses this migration without the restore's file, `agent-hub migrate` itself does not
   check a `requires` line (it applies an older restore after this migration), so the migration refuses to run before
   the restore;
@@ -186,7 +186,9 @@ def production(hub_db: HubDatabase, tmp_path: Path) -> None:
 
 
 def operator_step(hub_db: HubDatabase) -> None:
-    """The runbook hub-storage section 8: the drop marked applied, never run."""
+    """The drop marked applied without running it: a state no release reaches any more (the owner's decision of
+    2026-12-15, no step by hand), which the probe of the order needs - archives with full-copy triggers and the drop
+    applied."""
     drop = migration(DROPPED_BY)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         owner.execute(
@@ -227,25 +229,45 @@ def test_the_trigger_copies_the_python_it_mirrors(owner: Connection) -> None:
 # --- the probe of a production release --------------------------------------------------------------------------------
 
 
-def recorded_drop(owner: Connection) -> list[tuple[Any, ...]]:
-    return owner.execute("SELECT name FROM hub.schema_version WHERE version = 20261214104832").fetchall()
+def applied_drop(owner: Connection) -> list[tuple[Any, ...]]:
+    return owner.execute("SELECT name, checksum FROM hub.schema_version WHERE version = 20261214104832").fetchall()
 
 
-def test_a_production_release_keeps_every_row_and_narrows(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """The release as production takes it, without a step by hand: the run records the drop without running it
-    (`migrate.RECORDED_ONLY`, #1224), the restore changes nothing, and this migration narrows the triggers."""
+EMPTIED = {**{f"{table}_removed": 0 for table in BULK}, "context_object_removed": 1, "attachment_object_removed": 1}
+"""The archives after a production release (the owner's decision of 2026-12-15): the six of the drop are empty, the
+object archives keep their rows."""
+
+
+def every_count(connection: Connection) -> dict[str, int]:
+    """The rows of every table of the schema `hub` but `schema_version`."""
+    names = connection.execute(
+        "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE n.nspname = 'hub' AND c.relkind = 'r' AND c.relname <> 'schema_version' ORDER BY 1"
+    ).fetchall()
+    found: dict[str, int] = {}
+    for (name,) in names:
+        row = connection.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier("hub", name))).fetchone()
+        assert row is not None
+        found[str(name)] = int(row[0])
+    return found
+
+
+def test_a_production_release_drops_the_archive_rows_and_narrows(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """The release as production takes it (the owner's decision of 2026-12-15, „löschen“): the run executes the drop -
+    the six archives go with their rows -, the restore creates them again empty, and this migration narrows their
+    triggers; the object archives and every other table keep their rows."""
     production(hub_db, tmp_path)
-    # up to the restore first (drop and restore in one run: the drop is recorded only), to observe this migration
-    # alone on production's catalog
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
+        before = every_count(owner)
+    # up to the restore first (drop and restore in one run), to observe this migration alone on the restored catalog
     restored = directory(tmp_path / "restored", leave_out={NARROWED_BY})
-    assert migrate.recorded_only(load_migrations(restored)) == frozenset({migration(DROPPED_BY).version})
     assert run_migrate(hub_db.migrate_env(), directory=restored)[1] == 0
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert recorded_drop(owner) == [("drop_unneeded_archives",)]
+        assert applied_drop(owner) == [("drop_unneeded_archives", migration(DROPPED_BY).checksum)]
+        assert counts(owner) == EMPTIED
         kept = {name: body for name, body in sources(owner).items() if name == "attachment_chunk_removed"}
-        before = counts(owner)
         locked, scanned, changed = observed(owner, hub_db)
-    assert before == dict.fromkeys(ARCHIVES, 1)
     assert locked == LIVE_LOCKED | {"context_object_removed", "metric_rollup_removed", "schema_version"}, locked
     assert scanned <= {"context_object_removed", "schema_version"}, scanned
     assert changed == set()
@@ -254,7 +276,10 @@ def test_a_production_release_keeps_every_row_and_narrows(hub_db: HubDatabase, t
         assert catalog(owner) == NARROWED
         after = sources(owner)
         assert after["attachment_chunk_removed"] == kept["attachment_chunk_removed"]
-        assert counts(owner) == before  # every archive row stays
+        assert counts(owner) == EMPTIED
+        assert {name: rows for name, rows in every_count(owner).items() if name not in ARCHIVES} == {
+            name: rows for name, rows in before.items() if name not in ARCHIVES
+        }
         # idempotent: a second run changes nothing and takes no lock on a live table
         locked, _scanned, changed = observed(owner, hub_db)
         assert locked <= {"context_object_removed", "schema_version"}, locked
@@ -265,28 +290,20 @@ def test_a_production_release_keeps_every_row_and_narrows(hub_db: HubDatabase, t
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
 
 
-def test_one_run_of_the_whole_chain_keeps_every_row_and_narrows(hub_db: HubDatabase, tmp_path: Path) -> None:
+def test_one_run_of_the_whole_chain_drops_the_archive_rows_and_narrows(hub_db: HubDatabase, tmp_path: Path) -> None:
     """The automatic production release: one `agent-hub migrate` with the drop, the restore and this migration pending
-    records the drop without running it (`migrate.RECORDED_ONLY`) and ends narrowed with every archive row."""
+    runs all three; the six archives end empty and narrowed, every other table keeps its rows."""
     production(hub_db, tmp_path)
-    assert migrate.recorded_only(load_migrations()) == frozenset({migration(DROPPED_BY).version})
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        before = every_count(owner)
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
-        assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
-        assert recorded_drop(owner) == [("drop_unneeded_archives",)]
-
-
-def test_the_former_operator_step_ends_in_the_same_state(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """A release of a commit without #1224 needed the drop's row inserted by hand (runbook hub-storage section 8); with
-    it the run ends where `RECORDED_ONLY` ends."""
-    production(hub_db, tmp_path)
-    operator_step(hub_db)
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
-    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        assert catalog(owner) == NARROWED
-        assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
-        assert recorded_drop(owner) == [("drop_unneeded_archives",)]
+        assert counts(owner) == EMPTIED
+        assert applied_drop(owner) == [("drop_unneeded_archives", migration(DROPPED_BY).checksum)]
+        assert {name: rows for name, rows in every_count(owner).items() if name not in ARCHIVES} == {
+            name: rows for name, rows in before.items() if name not in ARCHIVES
+        }
 
 
 def test_a_database_that_ran_the_drop_ends_narrowed_with_empty_archives(hub_db: HubDatabase, tmp_path: Path) -> None:
