@@ -386,12 +386,31 @@ describe('the state of a place', () => {
     expect(current().message).toBe('');
     act(() => current().move('a', 'todo', 'completed'));
     expect(current().state).toMatchObject({ phase: 'pending', item: 'a', to: 'completed' });
+    const waiting = current().message;
     act(() => current().lift('b', 'todo'));
     act(() => current().move('b', 'todo', 'completed'));
     expect(current().state).toMatchObject({ phase: 'pending', item: 'a' });
+    // nothing is said either: the live region still says that the first move waits
+    expect(current().message).toBe(waiting);
     expect(onMove).toHaveBeenCalledTimes(1);
     await act(async () => accept());
     expect(current().state.phase).toBe('idle');
+  });
+
+  it('gives each control one ref function across renders, so React calls it only as the control mounts or goes', async () => {
+    const t = await workWorld();
+    const { result, rerender } = renderHook(
+      () => useDragDrop({ targets: TARGETS, targetName: (x) => x, itemName: (x) => x, onMove: async () => undefined }),
+      { wrapper: wrapperOf(t) },
+    );
+    const handle = result.current.control('handle', 'a');
+    const menu = result.current.control('menu', 'a');
+    rerender();
+    act(() => result.current.lift('a', 'todo'));
+    expect(result.current.control('handle', 'a')).toBe(handle);
+    expect(result.current.control('menu', 'a')).toBe(menu);
+    expect(menu).not.toBe(handle);
+    expect(result.current.control('handle', 'b')).not.toBe(handle);
   });
 });
 

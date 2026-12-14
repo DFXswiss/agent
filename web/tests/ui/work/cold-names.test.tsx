@@ -126,6 +126,13 @@ describe('a notification names its task by its key on a cold start', () => {
     expect(screen.getByTestId('task')).toHaveTextContent(/^#9 Fix the login$/);
     act(() => t.store.update('orgs', () => orgs));
     expect(screen.getByTestId('task')).toHaveTextContent(/^SEC-12 Fix the login$/);
+    // the page keeps one selector per list of rows: that selector itself follows the logs, not only a new one
+    const select = namesSelector(rows);
+    expect(select(t.store.getState()).get('n1')?.task).toBe('SEC-12 Fix the login');
+    act(() => t.store.update('orgs', () => ({ ...orgs, byId: rest })));
+    expect(select(t.store.getState()).get('n1')?.task).toBe('#9 Fix the login');
+    act(() => t.store.update('orgs', () => orgs));
+    expect(select(t.store.getState()).get('n1')?.task).toBe('SEC-12 Fix the login');
     // the switch alone goes off (the names stay in the store): the text is the title as before, also in a toast
     act(() => setSwitch(t.store, false));
     expect(screen.getByTestId('task')).toHaveTextContent(/^Fix the login$/);
