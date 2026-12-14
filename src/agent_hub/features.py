@@ -12,7 +12,7 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
   `environment_of` is the twin of `agent_runner.github.approval_policy.environment_of`, which the hub cannot import;
   both are tested against `contracts/vectors/environment/hosts.json`. The one difference: the approval gate runs
   nowhere outside the three environments (None there), while a product feature needs a defined value (`local`).
-- **`local` is on, so production relies on its DNS host** (the decision of ADR-906 section 11): a feature that is on
+- **Production relies on its DNS host** (the decision of ADR-906 section 11): a feature that is on
   for `local` and off for `prd` is off in production only because the production hub's public URL names a DNS host
   with a zone. `agent_hub.config.parse_public_url` refuses an address as the public URL, and a single-label name
   such as `localhost` is the one kind of host that reads as `local`; a production hub is never given one.

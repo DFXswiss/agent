@@ -13,6 +13,9 @@ from pathlib import Path
 import pytest
 from coverage import Coverage
 
+from agent_hub import features
+from tests.platform import feature_switches
+
 # A thread a test starts has ended with the test's teardown (HOT-15, E-19): the hooks of the class check.
 from tests.platform.threadcheck import pytest_fixture_setup, pytest_runtest_setup, pytest_runtest_teardown
 
@@ -144,6 +147,17 @@ def pytest_exception_interact(node: pytest.Item | pytest.Collector) -> None:
     """pytest's faulthandler plugin cancels every pending dump when a test fails (first hook); a hard-limit failure is
     exactly when the second stage must stay armed, so arm it again for the time that is left."""
     arm_backstop(node.config)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def test_feature_file(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """The feature file of every test hub (`tests/platform/feature_switches.py`): a hub configuration that would read
+    the shipped `src/agent_hub/features.json` reads this file of the session instead, so no test depends on the
+    shipped value of a switch."""
+    path = feature_switches.write(tmp_path_factory.mktemp("features"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(features, "switches", feature_switches.reading(path))
+        yield path
 
 
 @pytest.fixture(scope="session")
