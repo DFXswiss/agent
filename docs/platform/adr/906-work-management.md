@@ -1893,7 +1893,8 @@ are not used.
   A status is a lozenge in the colour of its category, built on the existing state
   label.
   Type and priority icons continue the client's own pattern of icon path data, with path data from an open
-  icon set under a free licence that is named in the client's third-party notices; no icon package is added.
+  icon set under a free licence whose licence text stands beside the drawings (`web/src/ui/work/LICENSE-Lucide.txt`);
+  no icon package is added.
   The
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
   test, so a new code is added in both places in one pull request.
@@ -2070,9 +2071,13 @@ of work management").
   place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
   and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
   WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
-- *Settled here because the design left it open.* (1) A place that holds a task's ID only (an audit row, a
-  notification, a pull request) shows the key when the store holds the task's row, else the title as before; it reads
-  no row for it. (2) The epic badge reads an epic the store does not hold once per sign-in. (3) A reader without the
+- *Settled here because the design left it open.* (1) A place that names a task by its ID only - a notification in
+  the center and in a toast, an audit row, a monitoring row, a session of "Who used how much" - has the row of a task
+  the store does not hold read (`GET /v1/tasks/{task}` once per task and sign-in, through the client's one throttle,
+  at most 50 a round), as the epic badge reads its epic, and shows the key once the row is there; until then, and for
+  a task the reader cannot read, the title as the hub answers it, no key and no error. A place that holds the row
+  (a list, a pull request's task) reads nothing. (2) The epic badge reads an epic the store does not hold once per
+  sign-in. (3) A reader without the
   organization key sees an own type by the icon of its level: the own type's icon is a hub code (invariant 16), but
   the route that answers it is org:member, which such a reader is not. (4) No drag-and-drop library was added
   (the working draft named one): pointer events, the keyboard and a menu cover pointer, touch and keyboard in about
@@ -2085,8 +2090,8 @@ of work management").
   would drop every reader (and read it again in each round) as soon as the hub answers a later package's field.
   The
   contract's `task_reader` stays closed (`additionalProperties: false`); each package that adds a field adds it there.
-  (8) A place that names a task in a text through the store pulls the names itself and keys its cached texts by the
-  switch and the logs. (9) The progress bar fills only with the completed share; a begun share drawn into it made
+  (8) A place that names a task in a text through the store pulls the names and the rows of (1) itself
+  (`useWorkTasksOf`) and keys its cached texts by the switch and the logs. (9) The progress bar fills only with the completed share; a begun share drawn into it made
   "0 of 1 children completed" look done.
   (10) A key link keeps the focus while it resolves and after every answer but the opened task (marked unavailable,
   not disabled), says a miss in parentheses inside the reader's sentence, and is one component in Markdown, so a
