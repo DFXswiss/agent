@@ -107,10 +107,10 @@ Root cause of the archive, with evidence:
    This conflicts with E-67 ("nichts doppelt").
 5. **Checkpoint cadence: a double commit at the end of a turn.**
    Some sessions commit two checkpoints 15 to 64 s apart at each end of a turn (session `01a26b63`, section 1.1), two nearly identical full copies.
-   The cause is not traced yet.
-   Candidates: the end of the turn and a second report of the session's state (`idle` after `_missed_end`, or `mark_periodic` falling due right after it) each make a checkpoint due.
-   The guard against an unchanged archive (`identical`, `checkpoint.py` step 3) compares the whole content, so a copy with a few changed bytes passes it.
-   With decision a the second copy is no longer archived; a fix of the cadence (at most one checkpoint per session within a short time after the end of a turn) is a separate bug fix.
+   Example from the audit: session `01a265b0` saved 347,288 B at 10:28:14 and 349,727 B at 10:28:42.
+   Cause: `mark_periodic` (`src/agent_runner/contexts/store.py:128`) counted the time a session was idle toward the 600 s timer.
+   So the first export round after a pause took a periodic checkpoint seconds into the next turn, and the end of that turn took a second full copy.
+   Fix: draft #1135 starts the clock at the start of the turn (`store.working_since`); it is a bug fix and needs no owner decision.
 
 Root cause of the live table, with evidence:
 
@@ -123,10 +123,11 @@ Root cause of the live table, with evidence:
 
 Fix pull requests:
 
-- #1129 (branch `fix/hub-checkpoint-archive-no-superseded-chunks`): the archive keeps the row of a removed checkpoint but no longer copies the chunks of a checkpoint that a newer complete checkpoint of the same session supersedes; it waits for owner decision a.
+- #1129 (branch `fix/hub-checkpoint-archive-no-superseded-chunks`): the archive keeps the row of a removed checkpoint but no longer copies the chunks of a checkpoint that a newer complete checkpoint of the same session supersedes; a draft that waits for owner decision a.
+- #1135 (draft): the 600 s timer counts only working time, so a turn no longer produces two copies (item 5).
 - #1046 (another task): no workspace copies and no full logs in the hub.
 - Already merged before this task: the file-history change, the 32 MiB object limit, the refusal before the first chunk and the faster vacuum (ADR-111 addenda of 2026-12-08), and #1042 and #1075 (no copies of code in a checkpoint).
-- Live file slack: `agent-hub storage-reclaim --table context_chunk` in a maintenance window with the hub stopped (runbook section 4), owner decision j.
+- Live file slack: `agent-hub storage-reclaim --table context_chunk` in a maintenance window with the hub stopped (runbook section 4), owner decision i.
 
 ### 2.2 `hub.event` (20 GB): the signed event log (finding B)
 
@@ -136,23 +137,24 @@ Fix pull requests:
 
 Parts:
 
-1. **Browser pictures (bug, fixed).**
+1. **Browser pictures (bug, fixed at the source; owner decision f for the stored ones).**
    A `browser.action` event carried the JPEG of the page after every action (ADR-085).
-   Fixed at the source by #1041 (merged; the hub stores no browser pictures; #1018 is closed as superseded).
-   The runbook records that `agent-hub storage-cleanup --phase browser` removed all 19,155 stored `browser.action` events (1.13 GB) from the production hub on 2026-12-12 ([runbook](../runbooks/hub-storage.md) section 3); the space returns to the disk only with a reclaim of `event`.
-2. **Terminal recordings, if the E-46 cleanup never ran (leftover).**
+   Fixed at the source by #1041 (merged; the hub stores no browser pictures; #1018 is closed as superseded by it).
+   The runbook records that `agent-hub storage-cleanup --phase browser` removed 19,155 stored `browser.action` events (1.13 GB) from the production hub on 2026-12-12 ([runbook](../runbooks/hub-storage.md) section 3).
+   Decision f covers whatever the dry run still finds; the space returns to the disk only with a reclaim of `event`, which decision i does not include, and is otherwise reused by new events.
+2. **Terminal recordings, if the E-46 cleanup never ran (leftover; owner decision j).**
    Rule E-46 orders that every stored `session.terminal` event goes, through one run of `agent-hub storage-cleanup --phase terminal` ([ADR-111](../adr/111-bounded-hub-storage.md) section 2).
    No run on production is recorded in the repository; on 2026-12-01 there were about 4.35 million such events, about 8 GB with their indexes.
-   Whether any remain is the figure `SELECT count(*), sum(size) FROM hub.event WHERE kind = 'session.terminal'`; if they remain, the run is already ordered by E-46 and needs no new decision.
-3. **`operation.result` without a cap (owner decision g).**
+   Whether any remain is the figure `SELECT count(*), sum(size) FROM hub.event WHERE kind = 'session.terminal'`, part of `--measure`.
+3. **`operation.result` without a cap (no decision asked yet).**
    The result of an operation is stored whole up to the event limit of 256 KiB (`src/agent_runner/operations/pipeline.py:91`, step "Result"), although the same text is in the session's transcript and its first 8192 characters again in `session.tool`.
-   Its share is not measured yet; the duplicate answer of an operation reads it, so a cap must keep what a duplicate needs.
-4. **Index candidates (owner decision i).**
-   `event_received (received_at)` (`0001_hub.sql:311`): no query filters or sorts `hub.event` by `received_at` alone; drop it if `idx_scan` is 0.
-   `event_kind_ref (kind, ref)` (`0001_hub.sql:310`): every query passes a non-empty `ref`, while most rows are session events with an empty `ref`; make it partial (`WHERE ref <> ''`).
+   Its share is not measured; if `--measure` shows a material share, a cap that keeps what a duplicate answer needs is a later proposal.
+4. **Index candidates (owner decision g).**
+   `event_received (received_at)` (`0001_hub.sql:311`): no query filters or sorts `hub.event` by `received_at` alone; decision g drops it if `idx_scan` is 0.
+   `event_kind_ref (kind, ref)` (`0001_hub.sql:310`): every query passes a non-empty `ref`, while most rows are session events with an empty `ref`; making it partial (`WHERE ref <> ''`) is a later proposal, not part of the decisions.
    An index holds no data, so dropping or narrowing one deletes nothing under E-66.
 
-Fix pull requests: #1041 (merged) for the pictures; the terminal run is an operator step of E-46; g and i wait for the owner and for the figures of `--measure`.
+Fix pull requests: #1041 (merged) for the pictures; f, g and j wait for the owner and for the figures of `--measure`.
 
 ### 2.3 `hub.audit` (8.2 GB): the hash chain of the hub's actions (finding C)
 
@@ -172,12 +174,12 @@ Parts:
    A platform read of a session wrote the event `platform.read` and the read row `read.session.<tool>`: two rows for one read.
    Fixed by #1020 (merged): `platform.read` is summarised in `event.append_batch`.
    Measured (section 1.1): 157k `event.append` rows in the workgroup DFX on 2026-12-12, mostly for `workvm.run` events of about 550 B of ciphertext each.
-   Summarising more bulk kinds (`workvm.run`, `workvm.state`, `operation.params`, `operation.result`) is owner decision e.
+   Auditing `workvm.run`, `workvm.state`, `operation.params` and `operation.result` only in the per-minute summary is owner decision e.
 3. **Read polls from the runner outbox outside the read window (bug, fixed).**
    Repeated `read.session.get_operation` and `read.session.get_subagent_result` rows bypassed the 300 s window that every read over HTTP gets (about 0.33 GB).
    Fixed by #1019 (merged).
    Measured after #1019 and #1020 (section 1.1): `read.session.get_subagent_result` fell from 30k to 3.8k rows a day and `read.session.get_operation` from 17.7k to 5.2k in the workgroup DFX.
-4. **`UNIQUE(hash)` (owner decision f).**
+4. **`UNIQUE(hash)` (owner decision g).**
    The index of `hash text NOT NULL UNIQUE` (`0001_hub.sql:647`) is estimated at about 1 GB; no code looks a row up by its hash, and the chain is secured by `seq` and `prev_hash`.
    It is an integrity constraint, so dropping it is the owner's decision, after `idx_scan` confirms it is unused.
 
@@ -196,11 +198,13 @@ Parts:
   A nonce is a random value whose only use is the replay check of the live table; the archive holds no information a person or the platform can use.
 - `hub.outbox_receipt_removed` (0.45 GB in about two days; owner decision b).
   A receipt holds the hash of an item text the hub does not keep, plus its position, kind, status and time (`20261210092541_removed_archives.sql:234`); an accepted item is in its target table and a rejected one in the audit (`outbox.rejected`).
+  Decision b keeps the archived receipts of `item_kind` `dfx_key_state`.
 - `hub.metric_sample_removed` (0.8 GB in about two days; owner decision c).
   The raw 15-second samples leave the live table after 7 hours (`20261210092541_removed_archives.sql:266`); the 5-minute rollups keep average, maximum and newest value for 90 days, and device samples overlap with `device_load`.
+  Decision c deletes only archived raw samples that have a rollup; samples of stopped work VMs that never reached a rollup stay.
 - `hub.outbox_receipt` (0.9 GB) and `hub.metric_sample` (0.4 GB): **file slack**.
   The live tables hold one hour of receipts (about 4 MB) and seven hours of samples (about 70 MB); the files are the high-water mark of the former retention of 7 days and 48 hours ([ADR-111](../adr/111-bounded-hub-storage.md) section 3).
-  `agent-hub storage-reclaim --table outbox_receipt --table metric_sample` gives the space back and deletes no data.
+  `agent-hub storage-reclaim --table outbox_receipt --table metric_sample` gives the space back and deletes no data (owner decision i).
 - `hub.metric_rollup` (0.36 GB): **information**, 90 days of rollups; nothing to fix.
 
 ## 3. The cleanup
@@ -218,36 +222,36 @@ The cleanup is `agent-hub storage-cleanup` of #1127 (branch `feat/hub-storage-cl
 
 Each with the recommendation first.
 
+The decisions as they were put to the owner on 2026-12-14; the recommendation for each is yes.
+
 - **a. Superseded checkpoints.**
-  Recommendation: yes.
-  Stop archiving the chunks of a checkpoint that a newer complete checkpoint of the same session supersedes (#1129), and remove those already archived (about 27 GB).
+  Stop archiving the chunks of checkpoints that a newer complete checkpoint of the same session supersedes, keeping their metadata (#1129), and delete the existing ones after the dry run.
 - **b. Archives of nonces and receipts.**
-  Recommendation: yes.
-  Keep no archive of request nonces and outbox receipts, and remove the stored ones (about 1.15 GB, about 0.6 GB a day).
+  Drop the archives of request nonces and outbox receipts, except the receipts of `item_kind` `dfx_key_state`.
 - **c. Archive of raw samples.**
-  Recommendation: yes.
-  The 5-minute rollup is the record; keep no archive of raw 15-second samples, and remove the stored ones (about 0.8 GB, about 0.4 GB a day).
+  The 5-minute rollup is the record: stop archiving raw 15-second samples, and delete the archived raw samples that have a rollup.
 - **d. Feed polls in the read audit.**
-  Recommendation: yes.
-  Amend ADR-063 section 3 so that the position of a feed poll opens no new read key (#1128); the stored rows stay.
-- **e. More event kinds summarised in the audit.**
-  Recommendation: yes.
-  Summarise `workvm.run`, `workvm.state`, `operation.params` and `operation.result` in `event.append_batch` like the session's output; the events themselves stay.
-- **f. `UNIQUE(hash)` of the audit.**
-  Recommendation: yes, once `idx_scan` is 0.
-  Drop the index (about 1 GB); the chain stays secured by `seq` and `prev_hash`.
-- **g. Cap of `operation.result`.**
-  Recommendation: yes, if `--measure` shows a material share.
-  Cap the text of read-only operation results at 8192 characters like `session.tool`, keeping the fields a duplicate answer needs.
+  Amend ADR-063 section 3: the positions of feed polls are not new read keys (#1128).
+- **e. Bulk events in the audit.**
+  Audit `workvm.run`, `workvm.state`, `operation.params` and `operation.result` only in the per-minute summary.
+- **f. Stored browser pictures.**
+  Delete the stored `browser.action` pictures after the dry run; no new ones arrive since #1041.
+- **g. Unused indexes.**
+  Drop `UNIQUE(hash)` of the audit and `event_received` if `idx_scan` is 0.
 - **h. Measured memory in `device.capacity`.**
-  Recommendation: yes.
-  Leave `vm_memory_used_mib` out of the watched capacity, and remove the versions that differ only in it.
-- **i. Indexes of `hub.event`.**
-  Recommendation: yes, once `idx_scan` confirms it.
-  Drop `event_received` and make `event_kind_ref` partial.
-- **j. Reclaim.**
-  Recommendation: yes.
-  Run `storage-reclaim` for `outbox_receipt`, `metric_sample` and `row_history` at a quiet time, and for `context_chunk`, `event` and the archives after the approved cleanup in a maintenance window with the hub stopped.
+  Stop versioning the measured memory of `device.capacity`.
+- **i. Reclaim.**
+  Run `storage-reclaim` (`VACUUM FULL`) of `context_chunk`, `outbox_receipt` and `metric_sample` in a maintenance window.
+- **j. Terminal recordings.**
+  Run `storage-cleanup --phase terminal` if terminal events remain.
+
+## 4a. Fix pull requests at a glance
+
+- Merged: #1019 (outbox read polls in the read window), #1020 (`platform.read` audited once), #1021 (VM start queue jitter), #1022 (no timestamp-only versions), #1041 (no browser pictures; it supersedes #1018).
+- Bug fix, draft: #1135 (the 600 s checkpoint timer counts only working time).
+- Waiting for an owner decision, drafts: #1129 (decision a), #1128 (decision d).
+- The cleanup tool: #1127 (branch `feat/hub-storage-cleanup-dry-run`).
+- Another task: #1046 (no workspace copies and no full logs in the hub).
 
 ## 5. Figures still missing
 
@@ -264,30 +268,54 @@ No session of the platform can read the production database; the figures below c
 
 Every figure in this section is an estimate until `--measure` confirms it.
 
-Size after the fixes, the approved cleanup and the reclaim, starting from 90 GB:
+Measured are only the table sizes of section 1 and the audit counts of section 1.1; every share, slack and rate below is an estimate.
 
-| Step | Less | Basis |
+**Step 1: the classes whose size is bounded by a measured table.**
+Starting from 90 GB:
+
+| Class | Less | Basis |
 |---|---|---|
-| superseded checkpoint archive (a) | about 27 GB | audit estimate, section 2.1 |
-| TOAST slack of `context_chunk` after the reclaim (j) | about 20 to 25 GB | unmeasured; live chunks assumed at 3 to 8 GB |
-| nonce, receipt and sample archives (b, c) | about 2 GB | 0.7 + 0.45 + 0.8 GB measured |
-| slack of the live receipts and samples (j) | about 1.2 GB | 0.9 + 0.4 GB measured, less the live rows |
-| browser pictures removed on 2026-12-12, after the reclaim of `event` | about 1.1 GB | runbook section 3 |
-| result | about 34 to 39 GB | – |
+| superseded checkpoint archive (a) | about 27 GB | estimate from the audit, within the measured 29 GB |
+| nonce and receipt archives (b) | about 1.15 GB | 0.7 + 0.45 GB measured, less the unmeasured `dfx_key_state` receipts |
+| archived raw samples with a rollup (c) | up to 0.8 GB | 0.8 GB measured, less the unmeasured samples without a rollup |
+| slack of the live receipts and samples (i) | about 1.2 GB | 0.9 + 0.4 GB measured, less about 0.08 GB of live rows |
+| unused indexes (g) | about 1.1 GB | estimated from the row counts, only if `idx_scan` is 0 |
+| result | about 59 GB (57 to 61 GB) | – |
 
-What remains in that result: `event` about 19 GB, `audit` about 8 GB, live checkpoints about 3 to 8 GB, the rest of the archive about 2 GB, rollups and the other tables about 1 GB.
+Condition: a and c delete rows of an archive, which frees the disk only with a reclaim of that archive (`context_chunk_removed`, `metric_sample_removed`); decision i does not name them, so they have to join the maintenance window (quick, because little remains in them).
+A dropped archive (b) and a dropped index (g) free their files at once.
 
-The figure of 10 to 15 GB the task aimed at is not reached by these classes alone.
-It needs about 20 GB less in `event` and `audit`, whose rows are information and stay under E-66.
-Two parts can bring `event` down further: terminal recordings that remain from before E-46 (up to about 8 GB with their indexes, only if the cleanup of E-46 never ran), and the dead space of `event` given back by its reclaim; `--measure` shows both.
-Decisions f and i give back about 1 GB of indexes of `audit` and a few hundred MB of `event`.
+**Step 2: what depends on `--measure`.**
 
-Growth per day:
+| Part | Less | Condition |
+|---|---|---|
+| TOAST slack of `context_chunk` (i) | about 14 to 25 GB | live chunks between 3 GB and the 14.3 GB of 2026-12-08 (ADR-111 addendum); unmeasured since |
+| terminal recordings left from before E-46 (j) | 0 to about 8 GB | only if they remain, and only with a reclaim of `event` |
+| browser pictures removed on 2026-12-12 (f) | about 1.1 GB | only with a reclaim of `event` |
+| dead space of `event` | unknown | only with a reclaim of `event` |
 
-- Before the fixes: about 14 GB of checkpoint archive, about 1 GB of audit (0.9 to 1.36 M rows a day from 2026-12-08 to 2026-12-12, section 1.1), about 1.5 GB of events, about 1 GB of nonce, receipt and sample archives.
-- After a, b and c: the archives grow by the checkpoints of tasks that end (one per session) and by nothing else of the above.
-- After #1019, #1020 and d: the audit grows by about 0.4 GB a day or less (the 60 % of feed polls become one row per reader and feed in 300 s).
-- `event` is the open part: its growth of about 1.5 GB a day from 2026-12-08 to 2026-12-12 is not explained by the browser pictures (1.13 GB in all), so its kinds per day decide; with e and g it is expected to fall, not measured yet.
-- Expected in total: well under 1 GB a day if the growth of `event` falls below about 0.5 GB a day; otherwise the growth of `event` sets the figure.
+A reclaim of `event` is not part of decision i; it needs a maintenance window of its own (about a minute per GB that remains, runbook section 4).
+
+**Expected size, with its conditions:**
+
+- With only the classes of step 1: about 57 to 61 GB.
+- With the slack of `context_chunk` confirmed and reclaimed (i): about 34 to 45 GB.
+- With in addition the terminal leftovers and pictures removed and `event` reclaimed: about 25 to 36 GB.
+- What stays in every case is information under E-66: `event` about 11 GB or more, `audit` about 7 GB, the live checkpoints 3 to 14 GB, about 2 GB of the checkpoint archive and about 1.5 GB of other tables.
+  A size of 15 GB or less is not reachable while `event` and `audit` keep their rows.
+
+**Expected growth after the fixes:**
+
+- Checkpoint archive: before, an estimated 5.8 to 13.9 GB a day in the workgroup DFX alone (section 1.1, ±50 %).
+  After a and #1135 only a checkpoint that a later session of its task supersedes, or that leaves the live table 30 days after the task closed, enters the archive.
+  At the average of about 1.8 MB per checkpoint (13.9 GB for 7,529 commits on 2026-12-12, an estimate) that is about 0.2 GB a day per 100 such sessions; the count of sessions a day is not measured.
+- Nonce, receipt and sample archives: before about 1 GB a day (0.7 + 0.45 + 0.8 GB in about two days, measured); after b and c almost nothing (the `dfx_key_state` receipts and the samples without a rollup); the rollups add about 12 to 16 MB a day from day 90 (ADR-111 section 7).
+- Audit: measured 0.9 to 1.36 M rows a day (about 1 GB at about 850 B a row) from 2026-12-08 to 2026-12-12.
+  After d (feed polls, about 60 % of the rows, inferred) and e (157k `event.append` rows a day in the workgroup DFX alone) an estimated 0.35 to 0.45 M rows, about 0.3 to 0.4 GB a day.
+- `row_history`: small after #1021, #1022 and h; not measured.
+- `event`: 14 GB on 2026-12-08 and 20 GB on 2026-12-12 (measured), about 1.5 GB a day, of unmeasured composition; the browser pictures (1.13 GB in all) explain little of it.
+  `--measure` gives its bytes per kind and day.
+- In total: about 0.5 GB a day plus the growth of `event` plus the archived checkpoints of the sessions of a day.
+  Under 1 GB a day holds only if `event` grows by less than about 0.3 GB a day; until `--measure` shows its kinds, `event` is the open part of the growth.
 
 The database growth alert of #1127 fires when the growth exceeds the expected rate.
