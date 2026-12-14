@@ -353,8 +353,8 @@ hub ("net x% free", "usable now: x of y", the next release, when each category i
 subscriptions that do not recover without an action, by name - "not recovering without an action (left out of the
 preview): 2 refused by the provider (a new login: Team, seat-b), 1 not usable without a known end (Review)", as data
 `not_recovering`: per reason `reason`, `count` and `subscriptions`, each with `id`, `name` and, for an own further
-subscription the provider refused, `next` with the command that logs it in again - and every subscription with its own
-figure).
+subscription that verifies and that the provider refused, `next` with the command that logs it in again - and every
+subscription with its own figure; `subscriptions history --preview` names them the same way in `held`).
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
@@ -2160,8 +2160,10 @@ connect`) serves your user's own sessions.
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`); a
 subscription the provider refuses (cause `provider_refused`) is `login_needed` since the block.
-A token the provider refuses to read is `login_needed` as well, since the refusal; no status is `not_readable`.
-The primary one gets no `next`: log it in with `claude login`.
+A subscription whose quota the provider refuses to show is `login_needed` as well (cause `unreadable`, `since` that
+reading) unless the measuring device names a more specific need; no status is `not_readable`.
+For the primary one no status gives a login command as `next`: log it in with `claude login` (a `duplicate` one gets
+as `next` the command that removes it).
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
