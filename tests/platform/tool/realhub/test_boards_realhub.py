@@ -34,8 +34,10 @@ def test_boards_and_the_rank_through_the_tool(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
     tool = ada.tool
-    org = str(run_ok(tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     topic = str(run_ok(tool, "topic", "create", "--org", org, "--name", "Security")["topic_id"])
     tasks = [
         str(run_ok(tool, "task", "capture", "--wg", wg, "--title", title, "--topic", topic)["task_id"])
@@ -114,7 +116,9 @@ def test_boards_and_the_rank_through_the_tool(real: RealHub) -> None:
 def test_switched_off_every_command_ends_with_the_sentence(real_off: RealHub) -> None:
     ada = person(real_off, "Ada")
     pair(real_off, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
     some = "01930000-0000-7000-8000-000000000001"
     sentence = {
         "ok": False,
