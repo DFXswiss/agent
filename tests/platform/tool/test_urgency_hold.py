@@ -66,8 +66,8 @@ def test_task_show_names_the_hold_with_the_figure_and_the_command(tool: Tool, hu
         "text": (
             f"Paused by its urgency (normal) since {SINCE}: the threshold of this urgency for the free subscription"
             f" quota of its organization is 6%; now net 4.3% free (measured {MEASURED}). It continues by itself once"
-            " the figure is at 6% or above; raising the urgency lifts the pause at once when the figure reaches the"
-            f" new threshold, and always with urgent ({command})."
+            " the figure is at 6% or above and the pause has lasted at least 15 minutes; raising the urgency lifts the"
+            f" pause at once when the figure reaches the new threshold, and always with urgent ({command})."
         ),
     }
 
@@ -113,8 +113,9 @@ def test_task_show_shows_the_holds_of_the_contract(tool: Tool, hub: HubFake, acc
     held = _show(tool, hub, account, _fixture("task-get.response", "urgency-hold")["urgency_hold"])
     assert held["urgency_hold"]["text"].endswith(
         "now net 4.3% free (measured 2026-11-21T11:58:30.000Z). It continues by itself once the figure is at 6% or"
-        " above; raising the urgency lifts the pause at once when the figure reaches the new threshold, and always with"
-        f" urgent (agent-platform task edit --task {held['task_id']} --urgency urgent)."
+        " above and the pause has lasted at least 15 minutes; raising the urgency lifts the pause at once when the"
+        " figure reaches the new threshold, and always with urgent"
+        f" (agent-platform task edit --task {held['task_id']} --urgency urgent)."
     )
     bare = _fixture("task-get.response", "urgency-hold-no-figure")["urgency_hold"]
     shown = _show(tool, hub, account, bare)["urgency_hold"]
@@ -222,9 +223,9 @@ def test_the_window_says_the_situation_in_words() -> None:
     }
     assert window.situation(answer) == (
         "The session is paused by its task's urgency while its organization's free subscription quota is low; it"
-        " goes on by itself once the quota is at the threshold of its urgency or above; a higher urgency lifts the"
-        " pause at once when the quota reaches its threshold, and urgent always does (agent-platform task edit"
-        f" --task {task} --urgency urgent)."
+        " goes on by itself once the quota is at the threshold of its urgency or above and the pause has lasted at"
+        " least 15 minutes; a higher urgency lifts the pause at once when the quota reaches its threshold, and urgent"
+        f" always does (agent-platform task edit --task {task} --urgency urgent)."
     )
 
 

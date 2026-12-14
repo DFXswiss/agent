@@ -75,8 +75,9 @@ def task_hold(answer: dict[str, Any]) -> dict[str, Any]:
     text = (
         f"Paused by its urgency ({urgency}) since {since}: the threshold of this urgency for the free subscription"
         f" quota{VARIANTS[variant]} of its organization is {percent(threshold)}; {_now(now)}."
-        f" It continues by itself once the figure is at {percent(threshold)} or above; raising the urgency lifts the"
-        f" pause at once when the figure reaches the new threshold, and always with urgent ({command})."
+        f" It continues by itself once the figure is at {percent(threshold)} or above and the pause has lasted at least"
+        f" 15 minutes; raising the urgency lifts the pause at once when the figure reaches the new threshold, and"
+        f" always with urgent ({command})."
     )
     return {
         "urgency_hold": {
