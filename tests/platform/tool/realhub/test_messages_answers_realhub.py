@@ -1,6 +1,6 @@
 """The direct message commands against the real hub (ADR-1050 C7): an answer of the hub out of its contract is not
 taken, simulated on top of the real hub's answers. A file of its own: these cases hold most of the seconds of the
-direct message tests, and together with `test_messages_realhub.py` they were more than one platform shard may hold
+direct message tests, and together with `test_messages_realhub.py` they hold more than one platform shard may
 (`SHARD_SECONDS` of `scripts/affected_tests.py`)."""
 
 from __future__ import annotations

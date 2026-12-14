@@ -366,6 +366,10 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
     # 5 % below the 9 minutes also on the runners of 14 December (run 49291998056: about 1.0 s per worker-second, 465 s
     # for 96 % of a shard of 484, after up to 144 s of setup), where 484 worker-seconds per shard ran out of time
     assert 144 + 1.0 * SCRIPT.SHARD_SECONDS <= 0.95 * 540
+    # a file above the budget runs alone in a shard of its own (`oversized`) and must fit the same job: at that speed
+    # one file of 489.5 would need about 634 s of the 540, so `tool/hostchrome/` holds three files instead
+    for name in SCRIPT.oversized(files, seconds):
+        assert 144 + 1.0 * seconds[name] <= 0.95 * 540, f"{name} holds {seconds[name]:g} worker-seconds: split it"
 
 
 def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:
