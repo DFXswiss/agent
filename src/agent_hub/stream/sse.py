@@ -20,8 +20,8 @@ stream, a session in a workgroup the user no longer reads is no longer watched.
 
 **Order of a connect.** The stream is registered (live frames are held back), the heads of all readable scopes are read
 and sent as `hello {stream_id, heads, hub_time}`, then the events after each readable cursor are replayed in ascending
-order (`event`; `browser.action` is never replayed, its pictures would fill the buffer; cursors of unreadable scopes
-are ignored), then the stored latest live frame of every session watched with
+order (`event`; `browser.action` is never replayed, a viewer reads the record with the events route; cursors of
+unreadable scopes are ignored), then the stored latest live frame of every session watched with
 `browser=` (`agent_hub.stream.browser`). If a scope has more than
 `REPLAY_LIMIT` (1000) events after its cursor, or all scopes together more than `REPLAY_TOTAL_FRAMES` events or
 `REPLAY_TOTAL_BYTES` stored bytes, nothing is replayed and `resync {reason: "replay_limit"}` follows. The held-back live

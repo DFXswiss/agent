@@ -56,11 +56,11 @@
 # names no pull request (a manual run), so a suite shows `running` while it runs; (d) a person dispatches it on main
 # (Actions -> release gate -> Run workflow, branch main). Every other event gives a skipped job. (a) judges exactly the
 # pull request and head of its event (EVENT_PR, EVENT_HEAD) and ends red without judging when the pull request moved to
-# another head meanwhile (the newer head's run judges it) or is no longer open into main. (b), (c) and (d) look up the
-# open release pull requests staging -> main of this repository through the API, judge each, post the statuses that
-# changed and end green; with none they post nothing. (b) and (c) run the workflow file of the default branch, (a) the
-# one of the pull request's merge commit (with the ruleset: the one of main), (d) the one of main; a dispatch on any
-# other branch is skipped, and its script refuses it as well.
+# another head meanwhile (the newer head's run judges it) or is not open into main. (b), (c) and (d) look up the open
+# release pull requests staging -> main of this repository through the API, judge each, post the statuses that changed
+# and end green; with none they post nothing. (b) and (c) run the workflow file of the default branch, (a) the one of
+# the pull request's merge commit (with the ruleset: the one of main), (d) the one of main; a dispatch on any other
+# branch is skipped, and its script refuses it as well.
 #
 # Concurrency: the `pull_request` runs of a pull request are in the group `<workflow>-pr-<number>`, the other judging
 # runs in `<workflow>-release`, and every skipped run in a group of its own (`none-<run id>`). So a comment or suite

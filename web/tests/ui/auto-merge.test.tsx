@@ -210,7 +210,11 @@ describe('the workgroup’s auto-merge switch', () => {
     const select = screen.getByTestId('wg-settings.auto-merge.account');
     expect(select).toHaveValue(IDENTITY);
     expect(select).toHaveTextContent('not offered for this workgroup');
-    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({ ...(body as object), set_by: null, set_at: null }));
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({
+      ...(body as object),
+      set_by: null,
+      set_at: null,
+    }));
     fireEvent.change(select, { target: { value: '' } });
     await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.account')).toHaveValue(''));
     expect(t.client.of(`PUT /v1/workgroups/${t.wg}/auto-merge`).at(-1)!.body).toEqual({
@@ -234,7 +238,11 @@ describe('the workgroup’s auto-merge switch', () => {
       set_by: null,
       set_at: null,
     }));
-    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({ ...(body as object), set_by: null, set_at: null }));
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({
+      ...(body as object),
+      set_by: null,
+      set_at: null,
+    }));
     settingsPage(t);
     const select = await screen.findByTestId('wg-settings.auto-merge.account');
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(2));

@@ -1114,7 +1114,10 @@ def test_every_member_writes_a_saved_filter(desk: Desk) -> None:
 
 
 def test_the_switches_name_the_kinds_they_gate() -> None:
-    assert Switches("local", frozenset({WORK_MANAGEMENT})).off_kinds() == frozenset()
+    # with only work management on, the kinds of every other feature are gated (the milestones' since ADR-1049)
+    others = frozenset(kind for kind, feature in KIND_FEATURES.items() if feature != WORK_MANAGEMENT)
+    assert Switches("local", frozenset({WORK_MANAGEMENT})).off_kinds() == others
+    assert Switches("local", frozenset(KIND_FEATURES.values())).off_kinds() == frozenset()
     assert SWITCHED_OFF.off_kinds() == frozenset(KIND_FEATURES)
     assert "filter.profile" in SWITCHED_OFF.off_kinds()
     event_store.configure(frozenset({"filter.profile"}))

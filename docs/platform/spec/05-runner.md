@@ -1303,9 +1303,15 @@ ends when a later checkpoint is complete (the session commits and pushes) or the
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
 and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
-`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, or an export the guest refused as too
-large with them (`size_exceeded`, taken again without them) - and a walk the kernel broke off; for a checkpoint
-sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
+large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
+learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
+as the one exception, this cause also ends before the session's end: the next `github.commit` on that parent or a
+`github.checkout` of the directory records a whole tree, and after its push the next checkpoint is counted and can
+be `git`) -,
+a walk the kernel broke off, and an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`
+(`omitted_too_large`); for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries
+left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
@@ -1839,6 +1845,11 @@ conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, 
 2026-12-08, which the runner also leaves out of an older guest's archive), as root with `O_NOFOLLOW` and only files
 of the session user; it never exports settings, `.claude.json`, commands, agents, skills or credentials, and never the
 workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12).
+A checkpoint holds no picture
+either (owner decision of 2026-12-12, ADR-072 addendum "a checkpoint holds no picture"): with the hub's rule of the
+order (`exclude`) every picture in a conversation line is replaced by the text `[image not stored: the hub stores no
+pictures]` with the JSON kept valid - by the guest, or for a guest without `CHECKPOINT-EXCLUDE` by the runner
+(`gitpart.strip`).
 With the request's `trees` (the
 blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
 file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
@@ -1849,7 +1860,8 @@ file, a file of another owner, an unreadable file or directory) is `unread` with
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
-`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, and when it asks again
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, when the tree of a
+repository's commit is unknown to it (`gittree.record_unknown`), and when it asks again
 without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
 causes is `workspace_incomplete` in §3.6.
 The guest answers it with zero counts and no `unsaved`: not counted, never the complete `empty`.
@@ -3973,8 +3985,11 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   no address or another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
-- **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
-  requester – every 2 s when it changed and after each click, at most 80 per login; a follow-up `{click: {x, y}}`
+- **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
+  its frame, not final, plaintext `{frame, image}`), goes to the hub's relay (`POST /v1/device/requests/{id}/picture`)
+  and then the response `verify {frame}`, which carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no
+  pictures; the request service refuses to seal a response body with a picture field) – every 2 s when it changed and
+  after each click, at most 80 per login; a follow-up `{click: {x, y}}`
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
   ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
   the pictures used up: `human_check`.
@@ -5168,7 +5183,7 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
 - **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
   decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
   all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
-  (`web.public`, as a web request; `rights_denied` otherwise).
+  (`address.public`, as a web request; `rights_denied` otherwise).
 - **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
   (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
   by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service

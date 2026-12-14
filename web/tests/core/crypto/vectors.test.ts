@@ -1,6 +1,7 @@
 // CON-02 (TypeScript side) in Node: every consumed vector file reproduced byte for byte, every negative vector
 // refused with its code, and every vector file of contracts/vectors/ consumed by some implementation of src/core
-// (the counterpart of `test_vectors_file_is_current`: a new vector file fails here until a consumer reads it).
+// (the counterpart of `test_vectors_file_is_current`: a new vector file fails here until a consumer reads it), except
+// the formats no browser seals or opens (`NOT_BROWSER`, each with who seals and who opens it).
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import {
   CONSUMED,
   Mismatch,
   negativeChecks,
+  NOT_BROWSER,
   OPS,
   positiveChecks,
   refusal,
@@ -34,7 +36,12 @@ describe('contracts/vectors', () => {
   });
 
   it('consumes every vector file (crypto core and log core)', () => {
-    expect(onDisk.filter((name) => !CONSUMED.includes(name) && !LOG_CONSUMED.includes(name))).toEqual([]);
+    const foreign = Object.keys(NOT_BROWSER);
+    expect(
+      onDisk.filter((name) => !CONSUMED.includes(name) && !LOG_CONSUMED.includes(name) && !foreign.includes(name)),
+    ).toEqual([]);
+    // a format without a browser party exists and is not consumed here as well (a stale entry fails)
+    expect(foreign.filter((name) => !onDisk.includes(name) || CONSUMED.includes(name))).toEqual([]);
     expect([...CONSUMED, ...LOG_CONSUMED].filter((name) => !onDisk.includes(name))).toEqual([]);
     expect(CONSUMED.filter((name) => LOG_AREA.test(name))).toEqual([]);
     expect(LOG_CONSUMED.filter((name) => !LOG_AREA.test(name))).toEqual([]);

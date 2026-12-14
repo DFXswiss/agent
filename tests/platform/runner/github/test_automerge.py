@@ -2425,7 +2425,7 @@ def test_an_order_without_a_merge_account_opens_no_client(store_dsn: str, monkey
     async def body(env: Any) -> None:
         with pytest.raises(ops.NotConnected):
             async with automerge.merger_client(env, TARGET, order, ops.READ_CONTENTS):
-                pass  # pragma: no cover - never entered
+                pass  # never entered: the client is refused before its body
         assert await automerge.merged_now(env, TARGET, order) is None
         assert looked_up == []
 

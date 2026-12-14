@@ -10,9 +10,11 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from agent_hub.device.features import ORCHESTRATOR_LOOKUPS
+from agent_hub.milestones.operations import TYPES as MILESTONE_TYPES
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
 
 SUBAGENT = "subagent.request"
 
@@ -36,10 +38,22 @@ def _child(ops: Ops, session: str, profile: str | None = None, **options: Any) -
 
 def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     _task, session = ops.session()
-    # person.request needs its request (tests/platform/hub/operations/test_person_request.py, ADR-351)
-    for op_type in sorted(OPERATION_TYPES - {SUBAGENT, "human.question", "human.approval", "person.request"}):
+    # person.request needs its request (tests/platform/hub/operations/test_person_request.py, ADR-351), a milestone
+    # type its clear field and answers its work (tests/platform/hub/operations/test_milestones.py, ADR-1049)
+    asking = {SUBAGENT, "human.question", "human.approval", "person.request"}
+    for op_type in sorted(OPERATION_TYPES - asking - MILESTONE_TYPES):
         _operation, answer = ops.decide(session, op_type)
         assert answer == {"state": "accepted"}, op_type
+    for op_type in sorted(MILESTONE_TYPES):
+        body = ops.request(session, op_type)
+        if op_type in ("milestone.list", "milestone.show"):
+            body["milestone_query"] = {"milestone_id": new_id()} if op_type == "milestone.show" else {}
+        else:
+            body["milestone_link"] = {"milestone_id": new_id()}
+            if op_type == "milestone.link_pr":
+                body["milestone_link"].update({"epoch": 1, "tag": "A" * 43})
+        response = ops.register(body)
+        assert response.json()["state"] == "accepted", op_type
     child = _child(ops, session)
     assert child["state"] == "accepted"
     assert "child_profile" not in child

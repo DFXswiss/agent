@@ -1,0 +1,10 @@
+{
+  "send": "Send",
+  "offline": "Offline",
+  "hint": "Enter sends, Shift+Enter starts a new line.",
+  "left": "{count} characters left",
+  "over": "{count} characters too many",
+  "rate": "You are writing very fast. Please wait {seconds} seconds, then send again.",
+  "rate.short": "You are writing very fast. Please wait a moment, then send again.",
+  "unverifiable": "Message could not be verified"
+}

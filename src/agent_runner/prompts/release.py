@@ -131,6 +131,10 @@ READ_TYPES = frozenset(
         "github.request_connection",
         "loki.query",
         "mail.find",
+        "milestone.list",
+        "milestone.show",
+        "monitor.result",
+        "telegram.find",
     }
 )
 """The operation types of class `read` (`contracts/ops/classes.json`; `tests/platform/runner/prompts/test_release.py`

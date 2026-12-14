@@ -706,8 +706,10 @@ commands and options as `agent-platform <group> --help` lists them):
     `url <link>` is what the handler runs for a link of the button: it takes only `dfx-agent://open?task=<task>&session=<session>` with two UUIDv7 (anything else `invalid_argument` `link_invalid`, nothing run), asks the hub nothing and opens a Terminal window with `window open <task> --session <session>`;
     `log <task>` prints the task's text log from its beginning and live (`task follow`, control characters removed, times in the computer's local time) and its situation in words.
     Errors `ssh_missing`, `install_failed` (the handler, see above), `terminal_refused` (`osascript` failed, mostly a refused macOS question whether the program may control Terminal; the handler's applet then shows an alert)
-- Command: `credentials list|set-api-key|set-mailbox|set-kas|check|delete|rotate`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
+- Command: `credentials list|set-api-key|set-mailbox|set-kas|check|delete|rotate`, `credentials provider list|set|remove|check`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
   - Effect: credentials sealed under `CK` on this computer (`set-kas --login` stores the login of the KAS account at the mail provider with its password from stdin; `list` shows the login only), checks and logins through a device request, the `CK` rotation the web client's job runs;
+    `credentials provider list|set|remove|check` (ADR-1027) the model access of the families `openai` and `google`, never under `CK`: `set` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one, `hub_refused` `device_not_assigned` for one that does not verify),
+    `list` shows kind, version and whether a central executor can use it now (never a key), `check` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     `github connect --token -` (ADR-065) reads an existing GitHub token from stdin only and sends it only inside the `github.connect` request sealed to the device, which checks and stores it; `github connect --from-gh` (KOR-65) does the same with the token of this computer's GitHub CLI login (`gh auth token --hostname github.com`;
     none: `github_login_missing`), so an agent connects GitHub without a browser in one command; `github connect --app oauth_app|github_app` names the device flow (default: the device's preferred one, the OAuth App when set up); `github status` names login, scopes, source and whether the platform minted the token, `disconnect` whether the devices revoke it at GitHub
 - Command: `org skills show|set|clear --org [--wg]`
@@ -724,8 +726,10 @@ commands and options as `agent-platform <group> --help` lists them):
     the tool reads the App's private key file (never printed), signs the App JWT (`agent_runner.github.app.app_jwt`), reads `GET /app` (an App whose owner is no GitHub organization is `github_app_refused` `owner_not_organization`), `GET /users/<slug>[bot]` and the installations (`GET /app/installations`,
     or `GET /app/installations/{id}` per `--installation`) from GitHub (`AGENT_PLATFORM_GITHUB_API_URL`), builds the App form of `contracts/credentials/github.json`, and stores it like a company connection with `app {app_id,slug}` for the hub, without a device; it prints record ID, slug, App ID and installations;
     `github accounts` names such a record `kind` `github_app` with `slug`, `app_id` and its enabled workgroups (`wg_ids`)
-- Command: `credentials list|set-api-key|set-mailbox|set-kas|check|delete|rotate`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
+- Command: `credentials list|set-api-key|set-mailbox|set-kas|check|delete|rotate`, `credentials provider list|set|remove|check`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
   - Effect: credentials sealed under `CK` on this computer (`set-kas --login` stores the login of the KAS account at the mail provider with its password from stdin; `list` shows the login only), checks and logins through a device request, the `CK` rotation the web client's job runs;
+    `credentials provider list|set|remove|check` (ADR-1027) the model access of the families `openai` and `google`, never under `CK`: `set` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one, `hub_refused` `device_not_assigned` for one that does not verify),
+    `list` shows kind, version and whether a central executor can use it now (never a key), `check` is the device request `model.check` to the central executor the hub prefers for `model_access`;
     every reader (`credentials list`, `github status`/`accounts`, `subscriptions list`, `mailbox list`) accepts as author only the user, the active agent, another active agent of the user that no verified log revokes (ADR-432) or a device the verified logs entitle to the user's `CK` (`author_key`);
     the other reads of a primary record (`read_record`) accept the user, the active agent and another active agent of the user (ADR-432), and for the kind `telegram_bot` only also a device entitled to the user's `CK`, which writes its next version when it links a Telegram account (ADR-706 §3, the addendum of ADR-082 §9.14) (ADR-082 §9.5);
     a record a replaced agent of the user wrote last is `unverifiable` `author_not_writer` with `next` `credentials rotate --force` (only such a record: a foreign or revoked author gets no `next`), whose rotation re-signs it: the primary records in the rotation (§9.5's rule;
@@ -761,7 +765,9 @@ commands and options as `agent-platform <group> --help` lists them):
     `invalid_argument` with reason `vm` for both or neither of `--task` and `--off`, `minutes` outside 1-480; the hub allows it only for a task of a workgroup in which the user is the only writer and no write release to support exists - in any organization for a workgroup's or organization's item, only in the user's private organization for a personal item), and `list` shows the release (`vm`);
     `vm ... --confirm` (ADR-904 S1d, decision 9) switches on the user's confirmation per session of SSH forwarding (`invalid_argument` `vm` with `--off`) and `confirm --id --session` confirms one session of the released task (`PUT /v1/vault/items/{id}/vm/sessions/{session}`); an `ssh_key` item may carry `hosts` (known_hosts lines) besides `private_key`, `public_key` and `user`.
     No command prints a field, also not in an error; none asks for a confirmation of its own (E-11) - the optional confirmation of SSH forwarding is the user's setting.
-    `vault telegram --name [--purpose] [--tag]... [--wg|--org] | --id` (ADR-904 S2b) signs in to the user's Telegram account on this computer - `api_id`, `api_hash`, phone number, then the code Telegram sends and, where the account has one, the two-step password, one per line on stdin, a prompt for each on stderr (`AGENT_PLATFORM_TELEGRAM_DC` `<dc>:<IPv4>:<port>` names another data centre,
+    `vault telegram --name [--purpose] [--tag]... [--wg|--org] | --id` (ADR-904 S2b) signs in to the user's Telegram account on this computer
+    (the program `agent_platform.telegramlogin`, a process of its own that the command starts: the tool never imports the Telegram client library, which the tool in a VM image does not have, key-model.md KM-37) -
+    `api_id`, `api_hash`, phone number, then the code Telegram sends and, where the account has one, the two-step password, one per line on stdin, a prompt for each on stderr (`AGENT_PLATFORM_TELEGRAM_DC` `<dc>:<IPv4>:<port>` names another data centre,
     for a test server; a number of another data centre - Telegram's `PHONE_MIGRATE_<dc>` at the code request - is followed there and the code asked for again, and the stored session holds that home data centre;
     a move at the code step ends `telegram_refused` `code`, one at the password step `telegram_refused` `password`, and in both cases the owner starts the sign-in again) - and stores the account as a new item of kind `telegram_account` or as the new fields of one (`--id`);
     a line of the wrong form is `invalid_argument` with its name as `reason`, Telegram's refusal `telegram_refused` (`reason` `code`, `password`, `phone`, `app`, `flood` or `refused`; Telegram's transport error -429 `flood`, -404 `refused`), no connection, a reset or closed one, a time that ran out or another transport or protocol failure `telegram_unreachable`;
@@ -889,6 +895,11 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `community status|key|serve|messages|post|delete|mutes|mute|unmute`
   - Effect: the Community (KOR-26, `14-community.md`, ADR-069): join and state; the key flow of `14-community.md` §4.2 on this computer (create epoch 1, open the self-wrap, or a key request whose one-off X25519 key stays in `state.json` until a holder's wrap is opened, checked and replaced by the self-wrap; a wrong wrap is rejected; `key --wait`); serving open requests of others;
     messages verified under the authors' pinned identity keys and opened with the key (what fails a check carries no content), the read position; posting (name and text cleaned and checked like the web client; a post refused with `429` names `retry_after` and is sent byte for byte again); deleting own messages; muting as a moderator
+- Command: `message send|reply|list|read`
+  - Effect: direct messages between members of an organization (ADR-1050 C7, `03-api.md` §4.12a; only while the hub's `features.direct_messages` is true, else `hub_refused` `direct_messages_off` before anything is sent):
+    `send --org --to --text` seals the text on this computer under a fresh key wrapped to both persons and their active agents in the organization's verified log and signs it as the actor (a `409 conflict` `readers_changed` reads the log again and seals once more); `reply --message --text` answers the other person of a message;
+    `list --org [--with] [--before]` the conversations with the hub's unread counts, or one conversation with every message verified and opened (what fails a check carries no text); `read --org --with --until` marks as read.
+    The MCP server (`mcp`) offers `send_direct_message` `{org, to, text}` or `{reply_to, text}` for the same commands
 - Command: `notifications list|read`, `quotas`, `monitoring`, `audit`
   - Effect: the user's notifications, subscription quotas (with `unreadable_since` when the subscription refuses the read; `quotas --org`: the model access of an organization – own and operator subscriptions, DFX access, next release, ADR-081 §6), monitoring of devices, VMs, sessions and work VMs, account and org audit (with the chain check;
     `--on-behalf-of USER` and an `actor_text` "Main agent <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" for the actors `main_agent`/`subagent`, KOR-52, ADR-095 §4)
@@ -1042,6 +1053,30 @@ reaches a route of the feature.
 While the hub says on, every answer means what it says: a `404 not_found` is an object
 that does not exist or that the user cannot read.
 The tool holds no switch of its own.
+
+Milestones (ADR-1049 §11, `agent_platform.milestones`, the twin of the web pages `/o/:org/milestones…`):
+`milestone create --org|--wg --title --goal --target <YYYY-MM-DD> [--time <HH:MM>] [--tz <zone>] --responsible
+<user_id>|me`, `milestone list [--org] [--wg] [--state open|ended] [--task]`, `milestone show --milestone`, `milestone
+edit --milestone [--title] [--goal] [--target] [--time|--no-time] [--tz] [--responsible]`, `milestone close
+--milestone` (cancels), `milestone link-pr <owner>/<name>#<n> --milestone [--wg]`, `milestone unlink-pr
+<owner>/<name>#<n> --milestone`, `milestone link-task|unlink-task --milestone --task`, `milestone item add --milestone
+--text`, `milestone item done --milestone --item [--undo]` and `milestone item remove --milestone --item`; `--org` may
+be left out when the user is a member of one organization only (`org_ambiguous` otherwise).
+Every command asks the
+hub's switch first, `features.milestones` of `GET /v1/config`, and ends as `hub_refused` with `reason`
+`milestones_off` before any other request while it is not true.
+The title and goal (`milestone.profile`) and the texts
+of checklist items (`milestone.item`) are sealed and opened with the user's keys; the pull requests of a milestone are
+opened from their link rows with `pulls.open_row`.
+`link-pr` finds the link row with `pulls.lookup` in the milestone's
+workgroup (of a milestone of the organization in every workgroup of it the user reads, `--wg` chooses one): none is
+`pr_not_linked`, links in several workgroups are `invalid_argument` with `reason` `ambiguous` and `wgs`, a pull request
+the milestone holds under another link row is `invalid_argument` with `reason` `pr_in_milestone`.
+The hub's refusals
+`409 conflict` `milestone_ended` and `400 request_invalid` at a milestone field become `hub_refused` with `reason`
+`milestone_ended` and `milestone_field` (with `field`).
+The state, its reasons and the figures are the hub's; the tool
+computes none.
 
 The commands of the watchers (ADR-906 §9, work package WM-16a, `agent_platform.watchers`; 03-api.md §4.6 and
 §4.9): `task watch` and `task unwatch` (the user watches a task or

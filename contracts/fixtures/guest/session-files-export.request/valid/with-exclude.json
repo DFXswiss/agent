@@ -1,0 +1,16 @@
+{
+  "dir": ".",
+  "exclude": {
+    "screenshot_dirs": [
+      ".browser/screenshots"
+    ],
+    "download_dir": ".browser/downloads",
+    "picture_suffixes": [
+      ".png"
+    ],
+    "screenshot_tools": [
+      "browser_screenshot"
+    ],
+    "image_placeholder": "-"
+  }
+}

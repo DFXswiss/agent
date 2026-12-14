@@ -156,6 +156,7 @@ from agent_guest import (
     profiles,
     registry,
     relay,
+    screenshots,
     skills,
     tmux,
     toolsready,
@@ -1831,7 +1832,8 @@ class SessionManager:
         """Remove what is left of the ended session at once (ADR-776: the runner wipes its closed task), whether or not
         the host holds its final state - the host closed the task and keeps what it holds: its directories, harness,
         meta and deferred files and user (``_remove``), then its rows in the journal database (``journal``,
-        ``pending``, ``prompt_registry``, ``ping``, ``session``) with its journal mark (``journalseal.Sealer.unmark``)
+        ``pending``, ``prompt_registry``, ``ping``, ``session``) with its journal mark (``journalseal.Sealer.unmark``),
+        the record of its screenshot files (``guest_meta`` ``screenshots:<session>``, ``screenshots.forget``)
         and the draft pull-request state of its task (``guest_meta`` ``draft_pr:<task>``: ``task_id``, else the task of
         its meta file). ``StateError state_conflict`` for a session that has not ended, ``not_found`` for an unknown one
         (also once purged). None when everything went, else why the runner must ask again: ``journal_unacked`` while
@@ -1863,6 +1865,7 @@ class SessionManager:
         with journal.transaction() as db:
             for table in ("journal", "pending", "prompt_registry", "ping"):
                 db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+            screenshots.forget(db, session_id)
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)

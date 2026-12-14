@@ -322,6 +322,32 @@
       "request": "guest/profile.request.json",
       "response_kind": "json",
       "response": "guest/profile.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/{id}/monitor/check",
+      "name": "session-monitor-check",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/session-monitor-check.request.json",
+      "response_kind": "json",
+      "response": "guest/session-monitor-check.response.json"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/sessions/{id}/monitor/run",
+      "name": "session-monitor-run",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/session-monitor-run.request.json",
+      "response_kind": "json",
+      "response": "guest/session-monitor-run.response.json"
     }
   ]
 }

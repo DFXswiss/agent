@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/milestone.state.json",
+  "title": "audit detail milestone.state",
+  "description": "detail of audit rows with action milestone.state: the hub recorded a transition of a milestone (ADR-1049 section 4; actor the hub): its seq, the state before (null for the first), the new state, its reasons, whether a write or the job caused it and the notification written (null: none). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "from": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/milestone_state"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/milestone_state"
+    },
+    "reasons": {
+      "type": "string",
+      "description": "the reason codes of the state, comma-separated in their order (contracts/enums/milestone-reasons.json); empty for none",
+      "pattern": "^((due_soon|pr_closed|pr_missing|empty|prs_open|items_open)(,(due_soon|pr_closed|pr_missing|empty|prs_open|items_open)){0,5})?$",
+      "maxLength": 64
+    },
+    "cause": {
+      "type": "string",
+      "enum": [
+        "write",
+        "job"
+      ]
+    },
+    "notified": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "seq",
+    "from",
+    "to",
+    "reasons",
+    "cause",
+    "notified"
+  ],
+  "additionalProperties": false
+}
