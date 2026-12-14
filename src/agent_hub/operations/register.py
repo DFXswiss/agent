@@ -81,7 +81,8 @@ registration runs in one transaction:
    which it then runs on -, ADR-1012 section 4)
    and answers its ID, and when the registration named a `child_profile`, or the requesting session is an
    orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
-   effective profile (`child_profile`, null for every right); `child_elsewhere: true` when the hub placed
+   effective profile (`child_profile`, null for every right, in the device's form, `profiles.device_state.device_json`);
+   `child_elsewhere: true` when the hub placed
    the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
@@ -91,10 +92,14 @@ registration runs in one transaction:
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
    while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model the hub decided that
-   access for - the registration's, else the task's, both required, else the owner's default -, so the child's runner
-   starts it on that model and as a required one where the hub says so, also when the request named none (ADR-641
-   section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409
-   peer_outdated`, nothing stored).
+   access for - the registration's, else the model of the task owner's setting for subagents (ADR-1032, then with
+   `source` `subagent_setting`), else the task's, all three required, else the owner's default -, so the child's
+   runner starts it on that model and as a required one where the hub says so, also when the request named none
+   (ADR-641 section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first
+   (`409 peer_outdated`, nothing stored). One whose child would take the subagent setting follows the rule of the
+   task's model above: while the requesting device has not announced `model.access_order` it is `denied` with
+   `model_not_allowed`, no child is created, and a child placed elsewhere goes only to a device that announced it
+   (`agent_hub.operations.children.child_device`, ADR-1032 section 6).
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
    with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
@@ -127,7 +132,7 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
@@ -154,7 +159,7 @@ from agent_hub.outbox.bodies import OperationErrorCode, Time
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
-from agent_hub.profiles.device_state import for_device
+from agent_hub.profiles.device_state import device_json
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -307,11 +312,13 @@ def _answer(
     with_profile: bool = False,
     with_access: bool = False,
     lookups: bool = False,
+    tools: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
-    (`profiles.device_state.for_device`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4 - a runner
-    stores this answer and starts the child with it before the next desired state), `child_access` (the child's access
+    (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
+    `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
+    before the next desired state), `child_access` (the child's access
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
@@ -334,7 +341,7 @@ def _answer(
             body["child_elsewhere"] = True
         if with_profile:
             found = profiles.effective(connection, child)
-            body["child_profile"] = None if found is None else for_device(found, lookups).as_json()
+            body["child_profile"] = None if found is None else device_json(found, lookups=lookups, tools=tools)
         if with_access:
             body["child_access"] = access.orders(connection, [child]).get(str(child))
             # the model that order was decided for: the child starts on it, required where the hub says so
@@ -449,6 +456,7 @@ def _replay(
         with_profile=_with_profile(connection, request),
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
+        tools=announced(connection, row[11], PROFILE_TOOLS),
     )
     captured = requests.request_task(connection, operation)
     if captured is not None:
@@ -664,8 +672,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
-        # ADR-1027 section 13 (detail `subagents`): a further program runs no subagent yet - refused before any device
-        # is asked, never a child that would fail at its guest
+        # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
+        # is asked, never a child that would fail at its guest; the first and the second program run them (the
+        # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
+        # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
     if held is None or request.child_model is None:
         return None
@@ -726,12 +736,20 @@ def _child_placement(
     capacity_move: bool,
 ) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
-    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model is
-    refused (`CHILD_MODEL_REFUSAL`); every other decision unchanged, without a device."""
+    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
+    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
+    other decision unchanged, without a device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
-    device = children.child_device(connection, task, parent, now, capacity_move=capacity_move)
+    device = children.child_device(
+        connection,
+        task,
+        parent,
+        now,
+        capacity_move=capacity_move,
+        requested_model=_requested(connection, task, parent, request)["requested_model"],
+    )
     if device is None:
         return "denied", CHILD_MODEL_REFUSAL, None
     return state, error_code, device
@@ -953,6 +971,7 @@ def register(
         with_profile=_with_profile(connection, request),
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
+        tools=announced(connection, device, PROFILE_TOOLS),
     )
     _announce_executor(outcome, executor)
     if copy is not None:

@@ -298,6 +298,13 @@ def test_interrupt_is_sent_once_and_an_interrupted_turn_does_not_close_the_threa
         (ThreadConfig("gpt-safe", CONFIG.workspace, ""), 1.0),
         (ThreadConfig("gpt-safe", CONFIG.workspace, "nul\x00text"), 1.0),
         (ThreadConfig("gpt-safe", CONFIG.workspace, 3), 1.0),  # type: ignore[arg-type]
+        (ThreadConfig("gpt-safe", CONFIG.workspace, resume_thread_id="bad id"), 1.0),
+        (ThreadConfig("gpt-safe", CONFIG.workspace, resume_thread_id=3), 1.0),  # type: ignore[arg-type]
+        (ThreadConfig("gpt-safe", CONFIG.workspace, resume_path="/srv/r.jsonl"), 1.0),  # a path without a thread
+        (ThreadConfig("gpt-safe", CONFIG.workspace, resume_thread_id=THREAD, resume_path="relative.jsonl"), 1.0),
+        (ThreadConfig("gpt-safe", CONFIG.workspace, resume_thread_id=THREAD, resume_path="/srv/../r.jsonl"), 1.0),
+        (ThreadConfig("gpt-safe", CONFIG.workspace, resume_thread_id=THREAD, resume_path="/srv/n\x00l"), 1.0),
+        (ThreadConfig("gpt-safe", CONFIG.workspace, resume_thread_id=THREAD, resume_path=3), 1.0),  # type: ignore[arg-type]
         (CONFIG, 0),
         (CONFIG, True),
         (CONFIG, float("nan")),
@@ -314,6 +321,38 @@ def test_invalid_configuration_is_typed_and_replayed(config: ThreadConfig, timeo
     assert second.failure == first.failure
     assert transport.writes == []
     assert transport.closed == 0
+
+
+@pytest.mark.parametrize("path", [None, "/srv/sessions/example/codex/sessions/2026/12/14/rollout-x.jsonl"])
+def test_a_resume_continues_exactly_its_own_thread_with_the_guests_selections(path: str | None) -> None:
+    """The owner's decision of 2026-12-14 (ADR-1027): a resumed or restored session of the second program continues
+    its thread (`thread/resume`) with the same fixed provider, approvals, sandbox, model and instructions as a new
+    thread - never under those its rollout recorded - and never starts a new one."""
+    config = ThreadConfig(CONFIG.model_id, CONFIG.workspace, "fixed harness", resume_thread_id=THREAD, resume_path=path)
+    transport = FakeTransport(opening())
+    session = CodexStdioSession(transport, config)
+    assert session.start().thread_id == THREAD
+    messages = transport.messages()
+    assert [message.get("method") for message in messages] == ["initialize", "initialized", "thread/resume"]
+    expected = {
+        "threadId": THREAD,
+        "modelProvider": MODEL_PROVIDER,
+        "cwd": CONFIG.workspace,
+        "approvalPolicy": APPROVAL_POLICY,
+        "sandbox": SANDBOX_MODE,
+        "model": CONFIG.model_id,
+        "developerInstructions": "fixed harness",
+    }
+    assert messages[2]["params"] == (expected if path is None else {**expected, "path": path})
+
+
+def test_a_resume_answered_with_another_thread_fails_closed() -> None:
+    config = ThreadConfig(CONFIG.model_id, CONFIG.workspace, resume_thread_id="thread-2")
+    transport = FakeTransport(opening())  # the program answers with THREAD
+    session = CodexStdioSession(transport, config)
+    opened_result = session.start()
+    assert code(opened_result.failure) == FailureCode.PROTOCOL_ERROR
+    assert opened_result.thread_id is None
 
 
 @pytest.mark.parametrize("turn_timeout", [0, True, float("nan"), float("inf")])

@@ -1622,7 +1622,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-65
   - Ref: [E-65](../KONZEPT.md#e-65)
   - Rule (short): Whoever starts an agent (a task in the web form, `task create` or `task start` of the agent tool, `window new`) chooses its cloud model freely from every model the platform can run on the person's accesses, older ones included;
-    the choice holds per task for its main session and every subagent that names no model of its own, is visible at the task and the session and changeable for the task's next session (change of 2026-12-08: every session keeps one model and provider family for its lifetime); without a choice the person's default applies.
+    the choice holds per task for its main session and every subagent that names no model of its own
+    (change of 2026-12-11: unless the task's owner set a model for their subagents, `settings.subagent_model_id`, by default empty = like the main agent - such a subagent then runs that model, before the task's, as a required model that is never replaced),
+    is visible at the task and the session and changeable for the task's next session (change of 2026-12-08: every session keeps one model and provider family for its lifetime); without a choice the person's default applies.
     The list of models comes from the platform, one source for web and tool, with the access that offers each and the reason one does not; a model the provider does not offer is listed with its reason and never replaced by another.
     Quota and billing follow the chosen model; the desktop program asks nothing (E-56).
   - Status: gebaut

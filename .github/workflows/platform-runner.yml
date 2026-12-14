@@ -121,6 +121,10 @@ jobs:
             python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
           fi
           pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
+      # The image's apt source packages.microsoft.com answered 403 and was "no longer signed" on 14 December (run
+      # 49248094058, shard 9): `apt-get update` then ends with exit code 100. No step needs a package of it.
+      - name: Drop the image's packages.microsoft.com apt sources
+        run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
       - run: python -m playwright install --with-deps chromium
       - run: >-

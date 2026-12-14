@@ -312,7 +312,11 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
     """`settings set`: `PUT /v1/me/settings` with the given options over the stored settings. `--theme` is the
     theme of the web client (ADR-906 section 10, work package WM-04): it belongs to work management, so the hub is
     asked for the switch first and the command ends with `work_management_off` before it writes anything; without the
-    option the body names no theme and the hub keeps the stored one."""
+    option the body names no theme and the hub keeps the stored one. `--subagent-model <model-id|default>` is the
+    model of the person's subagents (ADR-1032, `modelaccess.subagent_body`): `default` clears it (like the main
+    agent), without the option the hub keeps the stored one; a model the hub does not offer for the access preference
+    is `invalid_argument` `model_unknown`, whose next step names `agent-platform models`."""
+    subagents = modelaccess.subagent_body(args.subagent_model)
     if args.theme is not None:
         work.require(account)
     current = account.me().get("settings")
@@ -327,7 +331,11 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
         body["fallback"] = fallback
     if args.theme is not None:
         body["theme"] = args.theme
-    return {"settings": account.call("PUT", "/v1/me/settings", body)}
+    body.update(subagents)
+    try:
+        return {"settings": account.call("PUT", "/v1/me/settings", body)}
+    except PlatformError as error:
+        raise modelaccess.model_refusal(error, modelaccess.SUBAGENT_POINTER) from None
 
 
 API_KEY_KINDS = {"claude": "anthropic_api_key", "openai": "openai_api_key"}
@@ -788,7 +796,7 @@ def _account_commands(tree: Tree) -> None:
         words=(
             "einstellungen modell sprache abo ausweichen erschöpft dfx-zugang immer so preferences model language "
             "locale configure fallback exhausted darstellung design hell dunkel dunkelmodus theme appearance light "
-            "dark mode"
+            "dark mode subagent subagenten hauptagent subagents main agent"
         ),
     )
     sub.add_argument(
@@ -797,7 +805,12 @@ def _account_commands(tree: Tree) -> None:
         help="the theme of the web client: light, dark, or system (follow the device; needs work management on)",
     )
     sub.add_argument("--model-access", choices=["auto", "subscription", "api_key", "platform"])
-    sub.add_argument("--model", help="model ID ('' clears it)")
+    sub.add_argument("--model", help="model ID of the main agent ('' clears it)")
+    sub.add_argument(
+        "--subagent-model",
+        metavar="MODEL|default",
+        help="model ID for the subagents your main agents start without a model of their own, or default (like them)",
+    )
     sub.add_argument("--locale", choices=["de", "en"])
     sub.add_argument(
         "--fallback",
@@ -896,8 +909,8 @@ def _task_commands(tree: Tree) -> None:
         nargs="?",
         const="",
         metavar="INTERVAL",
-        help="the task is a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs: seconds or"
-        " 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
+        help="makes the new task a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs:"
+        " seconds or 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)

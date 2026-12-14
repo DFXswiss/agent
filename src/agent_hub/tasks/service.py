@@ -540,11 +540,13 @@ def create_task(
             combination=combination,
             model_id=model_id,
             orchestrator=orchestrator,
-            # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into the
-            # first program's terminal) run only the first program for now (ADR-1027 section 13), and so does a task
-            # handled by an orchestrator session (the owner's decision of 2026-12-13: its computed profile and its
-            # subagents run only there)
-            first_only=captured or start or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
+            # a captured task and an analysis run the first and the second program (the owner's decision of
+            # 2026-12-14, ADR-1027); a window of the agent tool (E-56, ADR-544: the person types into the first
+            # program's terminal) only the first, and so does a task handled by an orchestrator session (the owner's
+            # decision of 2026-12-13: its computed profile and its subagents run only there)
+            limited=captured or analysis is not None,
+            window=start,
+            first_only=stored_handling == handling_settings.ORCHESTRATOR,
         )
         if github_identity is not None:
             identities.require_choice(
@@ -691,6 +693,8 @@ def _pin_for_new_task(
     combination: pinning.Requested,
     model_id: str | None,
     orchestrator: bool,
+    limited: bool,
+    window: bool,
     first_only: bool,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
@@ -707,6 +711,8 @@ def _pin_for_new_task(
             context.config.model_catalog,
             creator=pinning.Creator(user, context.config.platform_root_key),
             orchestrator=orchestrator,
+            limited=limited,
+            window=window,
             first_only=first_only,
         )
     if found[0] is None or not found[0].further:

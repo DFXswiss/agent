@@ -271,6 +271,52 @@ def test_the_session_start_carries_the_profile(store_dsn: str) -> None:
     with_pool(store_dsn, body)
 
 
+APPLIED = {
+    "name": "task_orchestrator",
+    "operations": ["github.get_issue"],
+    "reads": "all",
+    "withheld_tools": ["Edit", "NotebookEdit", "Write"],
+    "brief": "orchestrator_session",
+    "children_at_hub": True,
+}
+"""A profile as the hub sends it to a runner with `profile.tools` (rule E-76, ADR-1012 section 2)."""
+
+
+def test_the_guest_gets_the_hubs_withheld_tools_only_when_it_knows_them(store_dsn: str) -> None:
+    """Rule E-76: the withheld tools and the brief go to a new VM and to a guest with the change `ADR-1012-tools`; an
+    older guest gets the profile without them (its contract is closed), and no guest gets `children_at_hub`."""
+    plain = {key: value for key, value in APPLIED.items() if key in ("name", "operations", "reads")}
+    knowing = {key: value for key, value in APPLIED.items() if key != "children_at_hub"}
+
+    async def body(pool: Any) -> None:
+        context = SimpleNamespace(pool=pool)
+        await _store(pool, APPLIED)
+        fresh: dict[str, Any] = {"harness": {"context_markdown": "x"}}
+        await session_request.amend(context, local(), fresh)
+        assert fresh["profile"] == knowing
+        async with pool.connection() as conn:
+            await _session(conn, MAIN, None, 0)
+            for golden, changes in (("g1", []), ("g2", ["ADR-1012-tools"])):
+                await conn.execute(
+                    "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, guest_changes,"
+                    " image_digest, state) VALUES (%s, %s, '1', '0.40.0', %s, 'sha256:x', 'ready')",
+                    (golden, f"golden-{golden}", changes),
+                )
+                await conn.execute(
+                    "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                    " VALUES (%s, %s, %s, 'running', 'x', 1, 1024)",
+                    (f"vm-0000000{golden[1]}", f"vm-0000000{golden[1]}", golden),
+                )
+        older: dict[str, Any] = {"harness": {"context_markdown": "x"}}
+        await session_request.amend(context, local(vm_id="vm-00000001"), older)
+        assert older["profile"] == plain
+        newer: dict[str, Any] = {"harness": {"context_markdown": "x"}}
+        await session_request.amend(context, local(vm_id="vm-00000002"), newer)
+        assert newer["profile"] == knowing
+
+    with_pool(store_dsn, body)
+
+
 def test_guest_versions() -> None:
     assert session_request.knows_profiles("0.4.0")
     assert session_request.knows_profiles("1.0.0-rc1")
