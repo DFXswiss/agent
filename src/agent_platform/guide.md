@@ -454,6 +454,10 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 # the answer is a main session's output, never a subagent's
 # an idle task is waited for up to 300 s more until the main session's final message of its last turn reached the hub
 # timed_out true: the answer may be an older one
+# agent_state and next_action as task show names them; next_action answer or approve: the task waits for a person
+# a task that no longer works and waits for a person's answer returns at once, without the 300 s
+# a prompt still in its queue is waited for there too (prompt_pending), question or not
+# while the task still works with an open question, it is waited for as every task
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
@@ -461,6 +465,16 @@ Every result that names one task carries `url` beside its `task_id`: the link of
 `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
+
+`task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
+It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
+Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
+A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
+`outstanding` means the hub knows the change is not in that branch; where it cannot know it, the stage is `unknown` (for example `carrier_unknown`), so never report an unknown stage as missing.
+A stage says only that the change is contained in that branch; the platform does not know a deployment, so never report one from it.
+`release_pull` names the release pull request that carried the change, or the open one that would; `reverted_by` names a merged revert.
+When your user asks whether a pull request exists, what state it is in or whether a change is on `develop`, `staging` or `main`, answer from `glance` and give the task's link.
 The link opens the task for everyone who may read it; a person who is signed out signs in first and lands on the task.
 Prompts and answers are encrypted on this computer; the hub never sees them.
 A task is created even
@@ -870,6 +884,7 @@ agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
+agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
@@ -1046,6 +1061,11 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 `last_change_at`).
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
+`task wait` answers with the same `agent_state` and `next_action`.
+A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
+While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
+A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
+While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -1092,11 +1112,12 @@ workgroup's booking: at least 24 hours (Apple's macOS licence, section 3A(ii)), 
 organization, held by one agent of the workgroup at a time.
 An agent's `mac.request` takes the booked Mac from another agent of the workgroup at once, without a new minimum and
 without an erase (the other agent's running jobs end); its `mac.release` gives it back to the workgroup.
-`wg mac-booking --wg` shows the booking (state, minimum period, end, every holder), the agents that can take it and
-the prices; a member with write access books it with `--book <session_id> --hours <24-168>` for an agent of the
-workgroup (`conflict` with `exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict`
-with `other_device` for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed
-(`conflict` with `minimum_not_passed` before); only then is the Mac erased.
+`wg mac-booking --wg` shows the booking (state, minimum period, end, the newest 100 holders and with
+`holders_truncated` whether older ones exist), the agents that can take it and the prices; a member with write
+access books it with `--book <session_id> --hours <24-168>` for an agent of the workgroup (`conflict` with
+`exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict` with `other_device`
+for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed (`conflict` with
+`minimum_not_passed` before); only then is the Mac erased.
 While the booking lives, the workgroup's new sessions start on the device of the booked Mac.
 Its `mac.state` events carry `scope` `workgroup` and, for a move, `reason` `moved`.
 
@@ -1430,14 +1451,16 @@ scores.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
-agent-platform credentials provider list                            # OpenAI and Gemini access: version, usable (ADR-1027)
-printf '%s' "$KEY" | agent-platform credentials provider set --kind openai_api_key  # sealed to the central executors only
-agent-platform credentials provider check --kind openai_api_key     # the central executor tests it; --request <id>
-agent-platform credentials provider remove --kind openai_api_key
+agent-platform credentials provider list                            # Gemini access: version, usable (ADR-1027)
+printf '%s' "$KEY" | agent-platform credentials provider set --kind google_api_key  # sealed to the central executors only
+agent-platform credentials provider check --kind google_api_key     # the central executor tests it; --request <id>
+agent-platform credentials provider remove --kind google_api_key    # also a kept row of openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync

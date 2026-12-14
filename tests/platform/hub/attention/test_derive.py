@@ -87,30 +87,125 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         # the task's reason stands in for a missing main reason; no main session: no ref
         (_inputs("failed", task_reason="unassigned"), Attention("needs_decision", "device_missing", "session", MAIN)),
         (_inputs("failed", main_id=None), Attention("blocked", "session_failed")),
-        # 3a. a question or an approval of the last turn
+        # 3a. the task's open question or approval
         (
-            _inputs("idle", main_state="idle", last_turn=[_op("human.question", "succeeded")]),
+            _inputs("idle", main_state="idle", asked=_op("human.question", "succeeded")),
             Attention("needs_decision", "question", "operation", OP),
         ),
         (
-            _inputs("idle", main_state="idle", last_turn=[_op("human.approval", "succeeded")]),
+            _inputs("idle", main_state="idle", asked=_op("human.approval", "succeeded")),
             Attention("needs_decision", "approval", "operation", OP),
         ),
         # ... also while subagents keep the task working, and for a stopped main session
         (
+            _inputs("working", main_state="idle", subagent_working=True, asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        (
+            _inputs("idle", main_state="stopped", asked=_op("human.approval", "succeeded")),
+            Attention("needs_decision", "approval", "operation", OP),
+        ),
+        # ... also while the main session works in a later turn the platform started (the store passes no question of
+        # the turn it works in now) - ADR-076 addendum 2026-12-14
+        (
             _inputs(
-                "working", main_state="idle", subagent_working=True, last_turn=[_op("human.question", "succeeded")]
+                "working",
+                main_state="working",
+                main_working=True,
+                operation_running=True,
+                asked=_op("human.question", "succeeded"),
+            ),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        # ... before a refused operation of the last turn and a timed wait
+        (
+            _inputs(
+                "idle",
+                main_state="idle",
+                asked=_op("human.question", "succeeded", op_id=OLDER),
+                last_turn=[_op("github.push", "rejected", "github_not_connected")],
+                retry_until=datetime(2026, 12, 14, 15, 0, tzinfo=UTC),
+            ),
+            Attention("needs_decision", "question", "operation", OLDER),
+        ),
+        # ... before every `blocked` record of a failed task (the answer starts its next main session) and of a quota
+        # wait, but after a failure or a quota wait that needs another decision of a person first
+        (
+            _inputs("failed", main_reason="oom", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        (
+            _inputs("failed", main_reason="vm_start_failed", asked=_op("human.approval", "succeeded")),
+            Attention("needs_decision", "approval", "operation", OP),
+        ),
+        (
+            _inputs("failed", main_reason="budget_exceeded", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "credit_empty", "session", MAIN),
+        ),
+        (
+            _inputs(
+                "idle",
+                main_state="suspended",
+                main_reason="model_quota_exhausted",
+                asked=_op("human.question", "succeeded"),
             ),
             Attention("needs_decision", "question", "operation", OP),
         ),
         (
-            _inputs("idle", main_state="stopped", last_turn=[_op("human.approval", "succeeded")]),
+            _inputs(
+                "idle",
+                main_state="suspended",
+                main_reason="model_quota_exhausted",
+                main_dfx_choice=True,
+                asked=_op("human.question", "succeeded"),
+            ),
+            Attention("needs_decision", "quota_choice", "session", MAIN),
+        ),
+        # ... after every other decision the answer needs first (`BEFORE_ANSWER`, Review 1 of #1229): a device of a
+        # scheduling task, the credit of an idle task and of a refused operation
+        (
+            _inputs("scheduling", task_reason="no_device", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "device_missing"),
+        ),
+        (
+            _inputs("scheduling", device_assigned=False, asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "device_missing"),
+        ),
+        (
+            _inputs("idle", main_state="idle", main_reason="budget_exceeded", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "credit_empty", "session", MAIN),
+        ),
+        (
+            _inputs(
+                "idle",
+                main_state="idle",
+                asked=_op("human.question", "succeeded", op_id=OLDER),
+                last_turn=[_op("subagent.request", "denied", "budget_exceeded")],
+            ),
+            Attention("needs_decision", "credit_empty", "operation", OP),
+        ),
+        # ... but before a scheduling task that waits quietly, a pull request waiting for the merge and a conflict
+        (
+            _inputs("scheduling", task_reason="capacity_exhausted", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        (
+            _inputs("idle", main_state="idle", pulls_open=True, asked=_op("human.approval", "succeeded")),
             Attention("needs_decision", "approval", "operation", OP),
         ),
-        # ... never while the main session works
         (
-            _inputs("working", main_state="working", main_working=True, last_turn=[_op("human.question", "succeeded")]),
-            Attention("working", "working"),
+            _inputs("idle", main_state="idle", conflict_untold=True, asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        # ... and never a closed task
+        (
+            _inputs("closed", main_state="stopped", asked=_op("human.question", "succeeded")),
+            Attention("done", "closed"),
+        ),
+        # a question in the last turn is no refused operation: only `asked` opens a question
+        (
+            _inputs("idle", main_state="idle", last_turn=[_op("human.question", "succeeded")]),
+            Attention("done", "idle"),
         ),
         # a refused question is a refused operation; another successful type does not matter
         (
@@ -180,10 +275,20 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
                 last_turn=[
                     _op("github.push", "succeeded"),
                     _op("github.commit", "rejected", "secret_detected"),
-                    _op("human.question", "succeeded", op_id=OLDER),
+                    _op("github.push", "rejected", "github_not_connected", op_id=OLDER),
                 ],
             ),
             Attention("blocked", "operation_refused", "operation", OP),
+        ),
+        # ... and never while the main session works
+        (
+            _inputs(
+                "working",
+                main_state="working",
+                main_working=True,
+                last_turn=[_op("github.push", "rejected", "github_not_connected")],
+            ),
+            Attention("working", "working"),
         ),
         # 4. scheduling: the waiting reasons of KOR-41 first
         *[

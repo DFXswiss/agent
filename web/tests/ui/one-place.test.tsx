@@ -94,14 +94,26 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1027: the agent a task is pinned to and what is missing while it cannot run, only in the head of the task
   // page (its model is the tab "Details", `TaskModel`; the chat's status line names the failure by its title only)
   TaskCombination: 'src/ui/screens/task/TaskScreen.tsx',
-  // ADR-1027: the model access records of the families openai and google, only on the page "Model access"
+  // ADR-1027: the model access records of the family google, plus the kept older rows of the family openai (listed and
+  // removable only), only on the page "Model access"
   ModelAccess: 'src/ui/settings/sections/credentials/index.tsx',
+  // the owner decision of 2026-12-14: the second agent program's subscription login, a record under CK in the section
+  // "Credentials" like the first program's
+  ProgramSubscription: 'src/ui/settings/sections/credentials/index.tsx',
   // a task's monitor (ADR-940 P4): its block on the task's tab "Details"; the monitors of the user on the page
   // "Monitors" and its full list (their rows, `MonitorRow`, are rendered by these two pages of one module only); the
   // task list shows at most the chip with the state word
   TaskMonitor: 'src/ui/task-tabs/details/DetailsTab.tsx',
   MonitorsScreen: 'src/ui/screens/monitors/routes.tsx',
   MonitorsAllScreen: 'src/ui/screens/monitors/routes.tsx',
+  // TASK-GLANCE: the task at a glance, only in the head of the task page; its pull requests (`GlancePulls`, each a
+  // `PullCard`) are the hub's facts of the core pull requests (reviews on the head, CI, merge state, stages on the
+  // release branches, revert) that no other view shows, around the identity of the pull request that its row on the tab
+  // "Pull requests" renders (`PullName`, `KEPT`); that tab stays the one list of the linked pull requests with their
+  // actions (fix conflicts, check again, unlink), the migration check, the responsible person and the auto-merge
+  TaskGlance: 'src/ui/screens/task/TaskScreen.tsx',
+  GlancePulls: 'src/ui/screens/task/glance/TaskGlance.tsx',
+  PullCard: 'src/ui/screens/task/glance/GlancePulls.tsx',
 };
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
@@ -175,6 +187,15 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
+  },
+  // the answer form of an attention record (`screens/home/Actions.tsx`): the controls of the next step of a task
+  Actions: {
+    modules: ['src/ui/screens/home/AttentionItem.tsx', 'src/ui/screens/task/glance/TaskGlance.tsx'],
+    reason:
+      'the one form that answers what a task waits for (the answer field, "Approve" / "Decline", connect, assign, ' +
+      'continue): on an entry of the situation view of the start page, and in the head of the task page where the ' +
+      'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
+      'next step at the two places where a person decides it',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -293,6 +314,21 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "composer (no task exists yet) and the card of an existing task's waiting or failed session in the head of its " +
       'page - the chat names that failure by its title only',
   },
+  // TASK-GLANCE: the identity of a pull request (`owner/name#n` as the link to GitHub and its title), one component
+  PullName: {
+    modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/task/glance/GlancePulls.tsx'],
+    reason:
+      'the identity of a pull request rendered by one component: in its row on the tab "Pull requests" (the list ' +
+      "with the actions) and in its card of the task at a glance, which adds only the hub's facts no other view " +
+      'shows (reviews on the head, CI, merge state, stages, revert)',
+  },
+  // TASK-GLANCE: the text of a waiting question or approval for a reader of the task, beside the answer form
+  Question: {
+    modules: ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/task/glance/TaskGlance.tsx'],
+    reason:
+      'the question of the agent above its answer form (`Actions`), and alone for a reader of the task in the head ' +
+      'of the task page, who may not answer - the same component and the same record, never both on one page',
+  },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {
     modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
@@ -304,10 +340,10 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   },
 };
 
-/** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names, and the
- *  fields of how a task is handled (ADR-1012). */
+/** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names, the
+ *  fields of how a task is handled (ADR-1012), and the answer form of an attention record (`Actions`, TASK-GLANCE). */
 const VIEW_NAME =
-  /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab|Handling|HandlingChoice|HandlingSelect)$/;
+  /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab|Handling|HandlingChoice|HandlingSelect)$|^Actions$/;
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
@@ -371,7 +407,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
-  '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the charges total of a task (`charges.ts`): on the tab "Details", or as "Cost so far" in the head with the glance
+  '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
   // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
   '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)

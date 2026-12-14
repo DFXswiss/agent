@@ -295,6 +295,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
+    TableRule("core_pull_stage", ORG_ROWS),
+    TableRule("core_pull_revert", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),

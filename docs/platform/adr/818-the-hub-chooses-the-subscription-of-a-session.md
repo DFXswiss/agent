@@ -9,6 +9,7 @@ Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): sect
 the request's, else the task owner's setting for subagents, else the task's, else the owner's default.
 Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §2 - the
 access order of the provider families `openai` and `google` is the route `relay` only.
+Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)"): §2 - the relay-only order holds for `google` alone; a session of `openai` walks the one own step of its pinned kind over the owner's record under `CK`, like the first program's own step.
 Amended by the guest change OWN-REFUSAL (`contracts/changes/OWN-REFUSAL.md`, 2026-12-14): §6, §10, decision h of §13 and step 5 of §14 - a `usage` record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`) is no answer of the provider, so it becomes no `access_observation` and brings no quota read forward.
 
 - [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
@@ -117,6 +118,14 @@ preference and the crossing rules do not apply.
 While the relay is not deployed, or the record is missing, the hub
 fails the start with `combination_unavailable` (detail `relay` or `credential`) instead of ordering anything else.*
 
+*Amended 2026-12-14 for `openai` (owner decision 14.12.2026, ADR-1027 section "Amendment (2026-12-14, pull request
+#1069)"): the relay-only order above holds for `google` alone.
+A session of `openai` walks the one own step of its pinned kind, the owner's `openai_api_key` or `openai_subscription`
+record under `CK`, exactly like the first program's own step (`agent_hub.models.access.program_step`): a missing record
+fails with `combination_unavailable` detail `credential`, a record the device cannot open is tried again later, and
+once the task has read production logs the step is left out.
+The relay is no condition of it.*
+
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
 The model picker (`agent_hub.models.choice`) stops
@@ -145,6 +154,7 @@ and says how to do it again; the runner's walk itself is gone with step 5.
   - When: used up for the session's model: `quotas.subscription_state` with the model's family names a release
 - Reason: `blocked`
   - When: the provider refused its credential (`401`/`403`), until a new login or a new file content
+  - Amendment 2026-12-14: for a record of the organization also until its current version is shown to work after the block (a readable reading or an answered request, section 6), unless the block is confirmed.
 - Reason: `deferred`
   - When: the provider answered `429`, for 300 s, for new placements only: a session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one
 - Reason: `refuses_model`
@@ -314,9 +324,21 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
-  new version of the record.
+  new version of the record or when its current version is shown to work after the block (below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
+  A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
+  A reading the usage endpoint refused (`unavailable`) ends nothing, and a usage item without the time of its request ends nothing either.
+  The end is kept with its cause in `hub.access_limit.ended_by` (`reading` or `success`); nothing is deleted.
+  After a reading or an answered request ended its block the record is on probation until an answered request on it made after that end, at most for 24 hours after the end.
+  The request that ended the block does not end the probation; a record that really works leaves it with the next answer of the session placed on it.
+  While it is on probation the decision places one session at a time on it: a further session finds it deferred until 600 s after the newest order that placed a session on it since the end.
+  A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed when the refused session ran on an order the hub made since that end: only a new version ends it.
+  A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
+  So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
+  The next block of that version by a session placed since the end is confirmed.
+  A healthy record pays for this with the wait of its sessions for the one session on probation, and with a block until its next version when that session is refused for another reason of the same version within 24 hours.
+  The untrusted guest can forge an answered request only for a record its session's order named at that time and cannot end a confirmed block, so forged answers cost at most that bound.
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
   (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the

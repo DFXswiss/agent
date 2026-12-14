@@ -9,6 +9,7 @@ The primary record gets no login command as `next`; a primary record whose accou
 **Login needed** (`login_needed`) also names a subscription the provider refuses (a `401`/`403` of a session on it): its `need` is `{"cause": "provider_refused", "blocker": "manual"}` with `since` the time of the first refusal that still holds.
 A need the measuring device reported wins over it, and it wins over the need of an unreadable reading.
 While such a subscription counts in the figure of its category (read, readable and verified by the hub), `subscriptions summary` names it among those "refused by the provider (a new login: …)".
+A further subscription's refusal may also end by itself, without a login, when a reading or an answered request shows its current version works after the block, unless the block is confirmed (ADR-818 §6); a refusal that still holds after the next reading needs the login.
 Placeholders: `<subscription_id>`,
 `<request_id>`, `<address>` (the address the subscription signs in with).
 

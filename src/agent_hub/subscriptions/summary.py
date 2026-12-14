@@ -263,8 +263,9 @@ class Row:
     window is the file's fullest, also when the file names none)."""
     blocked: bool = False
     """The provider refused it (`401`/`403`: a `blocked` limit of `agent_hub.models.limits`, a token file in the state
-    `blocked`): it is usable again only after a new login or reading, never by a reset - the preview names it apart
-    (`HELD_BLOCKED`)."""
+    `blocked`): it is usable again only after a new login, a reading of a token file or - for a record whose block is
+    not confirmed - when its current version is shown to work after the block (a reading or an answered request,
+    `limits.read`, `limits.worked`), never by a reset - the preview names it apart (`HELD_BLOCKED`)."""
     deferred_until: int | None = None
     """The end of the hub's deferral of a token file in the state `deferred` (its `until`), also on a record that takes
     the file's reading: the preview counts it from then on (`outlook`); None otherwise."""
@@ -653,8 +654,10 @@ subscription leaving its line - happens this long after now, so the preview star
 (2026-12-12)."""
 HELD_BLOCKED, HELD_UNKNOWN = "blocked", "unknown_release"
 HELD_REASONS = (HELD_BLOCKED, HELD_UNKNOWN)
-"""Why a subscription does not recover without further use (`Outlook.held`): the provider refused it (a new login or
-reading is needed), or it is not usable without any known end that a reset or a release would bring."""
+"""Why a subscription does not recover without further use (`Outlook.held`): the provider refused it (a new login, a
+reading of a token file, or for a record whose block is not confirmed a reading or an answered request that shows its
+current version works ends it: `Row.blocked`), or it is not usable without any known end that a reset or a release
+would bring."""
 
 
 def period(window: str) -> int:
@@ -1168,7 +1171,8 @@ def _records(
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
     stored = owner_records(connection, user)
     verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
-    # the limits the hub keeps centrally (ADR-818 section 6): a block ends only with a new login (`Row.blocked`)
+    # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
+    # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
     own = limits.own_key(user)
     held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
     rows = []

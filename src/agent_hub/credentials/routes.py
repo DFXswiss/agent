@@ -6,7 +6,7 @@
 | `GET/PUT/DELETE /v1/me/credentials/{kind}` | `user`: the caller's record of `kind` (author = the caller) |
 | `POST /v1/me/credentials/rotate` | `user`: `CK` rotation with every record re-encrypted, atomically |
 | `GET /v1/device/credentials/{owner}/{kind}` | `device_eligible`: the device is eligible for the owner's `CK` |
-| `PUT /v1/device/credentials/{owner}/{kind}` | `device_eligible` and answering an active request (`request_id`) |
+| `PUT /v1/device/credentials/{owner}/{kind}` | `device_eligible`: answering a request (`request_id`) or a renewal |
 | `GET /v1/me/personal-rules` | `user`: every own `personal_rules` record with its workgroup mirror, no text |
 | `GET/PUT/DELETE /v1/personal-rules/{id}` | `user`: an own `personal_rules` record of one workgroup (ADR-478) |
 | `GET /v1/device/personal-rules/{owner}?wg_id=` | `device_eligible`: the owner's record of the workgroup |
@@ -14,7 +14,7 @@
 Of kind `github` these endpoints address the user's primary record only, and only user-owned records at all
 (`agent_hub.credentials.records`, ADR-078 section 1); further and company records live behind the routes of
 `agent_hub.github`. A device write needs an active device request of the owner addressed to the device whose kind
-produces the credential kind (`agent_hub.requests.store.CREDENTIAL_KINDS`).
+produces the credential kind (`agent_hub.requests.store.CREDENTIAL_KINDS`), except the renewal below.
 
 The rules live in `agent_hub.credentials.records`. A device read clears the device's change notice of the owner and
 kind, also when the answer is `404` (the record was deleted; also for an organization whose credential key the
@@ -22,6 +22,21 @@ device holds: these endpoints address user records only, ADR-078, so an older ru
 company record gets `404` and the notice is cleared). After a committed change the eligible devices get the hint
 `credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps` frame/hint. Unknown kinds
 and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
+
+**Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
+exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
+`renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
+`/renewal` - only from the device the hub names for the owner in `quota_poll_owners` (the one renewing party of the
+first program's further subscriptions, `PUT /v1/device/subscriptions/{id}`, with the central executors that take the
+measurement; `agent_hub.credentials.renewal.measures_owner`), announced with `subscriptions.api` 7. The record is
+checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the current
+epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; the measuring
+device without a stored record `404 not_found`.
+
+**The switch `multi_agent`** (condition 3 of the owner decision of 2026-12-14). The second program's kinds
+(`records.PROGRAM_KINDS`) belong to the feature: while it is off in the hub's environment every route here answers them
+like an unknown kind (`records.kinds_on`: reads and the owner's writes `404 not_found`, the device's write and its
+renewal `403 forbidden`).
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
@@ -62,7 +77,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -70,7 +85,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.store import agent_author_key
-from agent_hub.credentials import notices, personal_rules, records
+from agent_hub.credentials import notices, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -117,10 +132,21 @@ class PutBody(RecordBody):
 
 
 class DevicePutBody(RecordBody):
-    """Body of `PUT /v1/device/credentials/{owner}/{kind}`; `bot_id` the stored one for `telegram_bot`."""
+    """Body of `PUT /v1/device/credentials/{owner}/{kind}`; `bot_id` the stored one for `telegram_bot`; exactly one of
+    `request_id` (answering a device request) and `renewal` (the renewal of a kind of `RENEWABLE` by the elected
+    measuring device; no re-seal - the owner's rotation of `CK` re-seals the record)."""
 
-    request_id: Annotated[str, Field(pattern=UUID7)]
+    request_id: Annotated[str, Field(pattern=UUID7)] | None = None
+    renewal: Literal[True] | None = None
     bot_id: BotId | None = None
+
+
+RENEWABLE = frozenset({"openai_subscription"})
+"""The kinds a device renews without a request (`renewal: true`): the second agent program's subscription login, renewed
+only by the elected measuring device (rules 2 and 3 of `agent_hub.credentials.renewal`, the rule is
+`agent_hub.credentials.renewal.measures_owner`; the owner decision of 2026-12-14). The rules 1 and 4 of the first
+program's further subscriptions (`PUT /v1/device/subscriptions/{id}`, ADR-092 section 2: a re-seal under an older
+epoch, the author of the stored version) do not hold here: no device re-seals it, the owner's rotation of `CK` does."""
 
 
 class RulesPutBody(RecordBody):
@@ -146,8 +172,10 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
-def _kind(kind: str) -> str:
-    if kind not in records.KINDS:
+def _kind(context: HubContext, kind: str) -> str:
+    """A kind these routes take in this hub (`records.kinds_on`: the second program's kinds only while the feature
+    `multi_agent` is on), else `404 not_found` like an unknown kind."""
+    if kind not in records.kinds_on(context.config.features):
         raise HubError("not_found")
     return kind
 
@@ -174,7 +202,7 @@ async def get_credentials(context: Context, principal: CurrentPrincipal) -> dict
 
 @router.get("/v1/me/credentials/{kind}", auth="browser", right="user", read_resource="me.credential")
 async def get_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
-    user, found_kind = user_id(principal), _kind(kind)
+    user, found_kind = user_id(principal), _kind(context, kind)
     record = await _in_transaction(context, lambda c: records.get_record(c, user, found_kind))
     if record is None:
         raise HubError("not_found")
@@ -183,7 +211,7 @@ async def get_credential(context: Context, principal: CurrentPrincipal, kind: st
 
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
-    user, found_kind, now = user_id(principal), _kind(kind), context.clock()
+    user, found_kind, now = user_id(principal), _kind(context, kind), context.clock()
     subscription = found_kind == records.SUBSCRIPTION
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
@@ -224,7 +252,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
 
 @router.delete("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def delete_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
-    user, found_kind, now = user_id(principal), _kind(kind), context.clock()
+    user, found_kind, now = user_id(principal), _kind(context, kind), context.clock()
     owner = records.Author(id=user, kind="user", sig_public=b"")
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
@@ -285,7 +313,7 @@ def _owner(text: str, *, write: bool) -> UUID:
 )
 async def get_device_credential(context: Context, principal: ActiveDevice, owner: str, kind: str) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), _owner(owner, write=False), context.clock()
-    found_kind = _kind(kind)
+    found_kind = _kind(context, kind)
 
     def work(connection: Any) -> dict[str, Any] | None:
         if not holds(connection, device, owner_id, context.config.platform_root_key):
@@ -304,15 +332,29 @@ async def put_device_credential(
     context: Context, principal: ActiveDevice, owner: str, kind: str, body: DevicePutBody
 ) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), _owner(owner, write=True), context.clock()
-    if kind not in records.KINDS:
+    # an unknown kind - and the second program's kinds, with their renewal, while `multi_agent` is off - is no write
+    if kind not in records.kinds_on(context.config.features):
         raise HubError("forbidden")
+    if (body.request_id is None) == (body.renewal is None):
+        raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
 
     effects = Effects()
 
-    def work(connection: Any) -> records.Change:
-        if not is_eligible(connection, device, owner_id) or not authorizes_write(
-            connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now
+    def allowed(connection: Any) -> bool:
+        if body.request_id is not None:
+            return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
+        if kind not in RENEWABLE:
+            return False
+        if not renewal.measures_owner(
+            connection, owner=owner_id, device=device, now=now, root_key=context.config.platform_root_key
         ):
+            return False
+        if records.stored_epoch(connection, owner_id, kind) is None:
+            raise HubError("not_found")  # nothing to renew: a new login comes with its request
+        return True
+
+    def work(connection: Any) -> records.Change:
+        if not is_eligible(connection, device, owner_id) or not allowed(connection):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
