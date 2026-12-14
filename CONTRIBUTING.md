@@ -253,6 +253,7 @@ Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen w
 A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the check of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
+The one removal so far was ordered by the owner on 2026-12-14 with pull request #1157: `/community`, whose visit reads nothing from the hub and therefore proves no hub time, which the check now refuses (06-web.md section 12.2a).
 
 ## Complete test coverage is mandatory
 
