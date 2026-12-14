@@ -18,8 +18,8 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
   (`agent_hub.agents.programs.session_model`), else the program's own.
 - `UNAVAILABLE` with the details of `DETAILS`: the failure of a session whose combination cannot run - no device with
   the program's runtime, no credential of the combination, no relay, the feature switched off, or a session the
-  further programs cannot run yet (a subagent, a rights profile, a re-placement that would restore a checkpoint,
-  ADR-1027 section 13). Nothing falls back to another combination (the owner's decision 6 of 2026-12-12): the session
+  third program cannot run yet (a subagent, a rights profile, a re-placement that would restore a checkpoint,
+  ADR-1027 section 13; the first and the second program run them all, `FULL_PROGRAMS`). Nothing falls back to another combination (the owner's decision 6 of 2026-12-12): the session
   fails visibly.
 - `OPEN`: the subscription combinations of the relayed families, refused until the owner decides (`refuse_open`,
   `409 combination_unavailable` with the reason `owner_decision_open`, ADR-1027 section 12).

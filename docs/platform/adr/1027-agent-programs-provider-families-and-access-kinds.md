@@ -274,7 +274,7 @@ orchestrator run only `claude-code` for now: the orchestrator's second MCP serve
 and a window is that program's terminal. A request that names another program for such a task is `400
 request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all. A workgroup
 default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
-the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.first_program`). A session of a task pinned to another program never becomes the main
+the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.within`). A session of a task pinned to another program never becomes the main
 orchestrator (`409 orchestrator_unavailable`, reason `program`).
 
 Inside a task pinned to the second or the third program, three kinds of session are not run yet, because these
