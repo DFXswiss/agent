@@ -321,6 +321,7 @@ and `agent-parity.md`.
 - Profiles evaluated by name at each request (live definitions): a change of a definition would widen running
   sessions and a child could outgrow its parent's snapshot; snapshots make "never more" checkable at one moment.
 - Merge criteria checked by the hub: the hub cannot read the repository, the pull request or the head (zero knowledge).
+  Changed by rule E-83 (2026-12-14) for the core repositories: the hub reads their pull requests and heads itself ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)); this ADR's checks stay as they are.
 - Verdicts as GitHub reviews: they would need a GitHub account per role and are not platform objects bound to a
   session; GitHub's reviews are read and shown beside them.
 
