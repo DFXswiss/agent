@@ -1,12 +1,10 @@
 // The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42, interpretation A23), in the look of dfx.swiss:
 // a navy header with the logo on the left and the sign-in on the right, the sections that present the platform, and the
-// DFX footer; the sizes of a VM a customer can order close the presentation. Every statement names something the platform has built (spec/01-requirements.md); nothing of a user is
+// DFX footer. Every statement names something the platform has built (spec/01-requirements.md); nothing of a user is
 // read before sign-in. The button top right is "Sign in" (→ `/login`), on an unlocked browser "Open app" (→ the landing
 // org, else the settings, like `/app`). The page renders without the app shell (`shell/layout.tsx`).
 import '../../../core/i18n/lazy/landing';
 import { Link } from 'react-router-dom';
-import { formatNumber } from '../../../core/i18n/format';
-import { diskGib, memoryMib, VM_CPUS } from '../../../core/vmsize';
 import { CONTENT_ID, SkipLink } from '../../a11y/SkipLink';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -17,7 +15,7 @@ import { startTarget } from '../login/StartRedirect';
 import { FeatureIcon, HeroArt, ICON_NAMES } from './art';
 import { LandingFooter, supportUrl } from './LandingFooter';
 
-const SECTIONS = ['how', 'features', 'security', 'teams', 'sizes'] as const;
+const SECTIONS = ['how', 'features', 'security', 'teams'] as const;
 const STEPS = ['1', '2', '3'] as const;
 const HIDDEN = ['content', 'names', 'credentials', 'keys'] as const;
 const TEAMS = ['rights', 'shared', 'whiteboards', 'devices', 'subscriptions', 'support'] as const;
@@ -266,59 +264,6 @@ function Teams() {
   );
 }
 
-/** MiB per GiB: RAM is counted in MiB (`memory_mib`), the page shows GiB. */
-const MIB_PER_GIB = 1024;
-/** The label of a value of a VM size: a long German word ("Arbeitsspeicher") breaks inside a narrow phone tile. */
-const TERM = 'hyphens-auto break-words text-xs text-gray-200';
-
-/** The sizes of a VM (KONZEPT E-83), one entry per number of CPU cores, each with the RAM and disk space that come with
- *  it; derived from the sizes of `core/vmsize.ts` (contract `contracts/vm/packages.json`), no price. */
-function VmSizes() {
-  const { t, locale } = useI18n();
-  const gib = (amount: number) => t('landing.sizes.gib', { amount: formatNumber(amount, locale) });
-  return (
-    <Section id="sizes" band>
-      <div className="flex max-w-3xl flex-col gap-4">
-        <Heading id="sizes">{t('landing.sizes.title')}</Heading>
-        <p className={LEAD}>
-          {t('landing.sizes.lead', { memory: gib(memoryMib(1) / MIB_PER_GIB), disk: gib(diskGib(1)) })}
-        </p>
-      </div>
-      <ul aria-labelledby="landing-sizes" className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-        {VM_CPUS.map((cores) => (
-          <li
-            key={cores}
-            className="rounded-lg border border-dfx-line bg-dfx-panel p-3"
-            data-testid="landing.size"
-            data-cores={cores}
-          >
-            <dl className="flex flex-col gap-2">
-              <div>
-                <dt className={TERM}>{t('landing.sizes.cores')}</dt>
-                <dd className="text-2xl font-bold text-white" data-testid="landing.size.cores">
-                  {formatNumber(cores, locale)}
-                </dd>
-              </div>
-              <div>
-                <dt className={TERM}>{t('landing.sizes.memory')}</dt>
-                <dd className="font-semibold text-white" data-testid="landing.size.memory">
-                  {gib(memoryMib(cores) / MIB_PER_GIB)}
-                </dd>
-              </div>
-              <div>
-                <dt className={TERM}>{t('landing.sizes.disk')}</dt>
-                <dd className="font-semibold text-white" data-testid="landing.size.disk">
-                  {gib(diskGib(cores))}
-                </dd>
-              </div>
-            </dl>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
-
 function CallToAction() {
   const { t, locale } = useI18n();
   return (
@@ -352,7 +297,6 @@ export function LandingScreen() {
         <Features />
         <Security />
         <Teams />
-        <VmSizes />
         <CallToAction />
       </main>
       <LandingFooter />

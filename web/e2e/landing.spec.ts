@@ -1,11 +1,7 @@
 // The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42) on the desktop and both phone projects: visible
 // without sign-in under the hub CSP, in English and German, with the layout, touch-target and accessibility checks of
 // the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the passkey sign-in and from
-// there into the app, an unlocked browser gets "Open app" instead; the sizes of a VM come from the contract
-// `contracts/vm/packages.json` (KONZEPT E-83).
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { WEB_DIR } from './fixtures/env.ts';
+// there into the app, an unlocked browser gets "Open app" instead.
 import { CONTENT_SECURITY_POLICY } from './fixtures/headers.ts';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
@@ -13,31 +9,16 @@ import { layoutProblems } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 
 const LANGUAGES = [
-  {
-    locale: 'en-US',
-    lang: 'en',
-    signin: 'Sign in',
-    title: 'Your AI agents at work – encrypted and always in view',
-    sizes: 'VM sizes',
-  },
+  { locale: 'en-US', lang: 'en', signin: 'Sign in', title: 'Your AI agents at work – encrypted and always in view' },
   {
     locale: 'de-CH',
     lang: 'de',
     signin: 'Anmelden',
     title: 'Ihre KI-Agenten bei der Arbeit – verschlüsselt und stets im Blick',
-    sizes: 'VM-Grössen',
   },
 ] as const;
 
-/** The sizes of a VM as the contract defines them (KONZEPT E-83). */
-const SIZES = JSON.parse(readFileSync(join(WEB_DIR, '../contracts/vm/packages.json'), 'utf8')) as {
-  readonly cores_min: number;
-  readonly cores_max: number;
-  readonly memory_mib_per_core: number;
-  readonly disk_gib_per_core: number;
-};
-
-for (const { locale, lang, signin, title, sizes } of LANGUAGES) {
+for (const { locale, lang, signin, title } of LANGUAGES) {
   test.describe(`in ${lang}`, () => {
     test.use({ locale });
 
@@ -51,26 +32,6 @@ for (const { locale, lang, signin, title, sizes } of LANGUAGES) {
       await expect(page.getByTestId('landing.header.signin')).toBeInViewport();
       await expect(page.getByTestId('shell.layout')).toHaveCount(0);
       await expect(page.getByTestId('landing.footer')).toBeVisible();
-      expect(await layoutProblems(page)).toEqual([]);
-    });
-
-    test('lists every VM size of the contract with its cores, RAM and disk space', async ({ page }) => {
-      await page.goto('/');
-      const list = page.getByTestId('landing.sizes').getByRole('list', { name: sizes });
-      const entries = list.getByTestId('landing.size');
-      await expect(entries).toHaveCount(SIZES.cores_max - SIZES.cores_min + 1);
-      for (const [entry, cores] of [
-        [entries.first(), SIZES.cores_min],
-        [entries.last(), SIZES.cores_max],
-      ] as const) {
-        await entry.scrollIntoViewIfNeeded();
-        await expect(entry).toBeVisible();
-        await expect(entry.getByTestId('landing.size.cores')).toHaveText(String(cores));
-        await expect(entry.getByTestId('landing.size.memory')).toHaveText(
-          `${(cores * SIZES.memory_mib_per_core) / 1024} GiB`,
-        );
-        await expect(entry.getByTestId('landing.size.disk')).toHaveText(`${cores * SIZES.disk_gib_per_core} GiB`);
-      }
       expect(await layoutProblems(page)).toEqual([]);
     });
   });

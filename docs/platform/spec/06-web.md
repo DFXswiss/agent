@@ -366,12 +366,6 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   of information is shown once (§12.3b): the hero names no single feature, the execution devices are named once in
   security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in
   the closing band.
-- **VM sizes.**
-  Between teams and the closing band stands the section "VM sizes" ([E-83](../KONZEPT.md#e-83)), with its anchor in the header.
-  Its sentence says that the customer chooses the number of CPU cores and that RAM and disk space follow from it.
-  It lists one entry per number of CPU cores from 1 to 12, each with its CPU cores, RAM and disk space, from the sizes of `core/vmsize.ts`.
-  Its tests derive every entry from `contracts/vm/packages.json`.
-  It shows no price.
 - **Footer.**
   As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG.
@@ -4345,7 +4339,6 @@ the bundler runtime; what only lazy chunks share stays out of it.
 The lazily loaded screens share one chunk
 (`screens`), loaded on the first switch to any of them; Markdown, charts and the terminal keep chunks of their own with
 their libraries.
-The VM sizes (`core/vmsize.ts`) are a small chunk of their own (`sizes`), loaded by the screens and by the landing page, which so loads no screens (§2.4a).
 While a screen's chunk loads, its frame is shown at
 once (`screen.loading`), also on the first switch to it.
 A chunk that cannot be loaded or fails its integrity check

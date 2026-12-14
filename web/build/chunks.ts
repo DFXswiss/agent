@@ -29,12 +29,6 @@ const APP = /^src\//;
  */
 const LAZY_PARTS =
   /^src\/(?:ui\/(?:task-tabs\/chat\/Markdown\.tsx$|charts\/UPlotChart\.tsx$|screens\/monitoring\/JobMemoryPanel\.tsx$|browser\/|settings\/sections\/(?:mailboxes|push|telegram|vault)\/(?!index\.tsx$)|screens\/landing\/(?!routes\.tsx$))|core\/(?:push\/|i18n\/lazy\/landing\.))/;
-/**
- * The VM sizes (`src/core/vmsize.ts`, KONZEPT E-83): read by the screens and by the landing page, which lists them. A
- * module both read stays in the screens chunk and would make the landing page load it, so the sizes are a small chunk
- * of their own that both load.
- */
-const SIZES = /^src\/core\/vmsize\.ts$/;
 
 /** Path of a module relative to `web` with `/` separators; '' for a virtual module or one outside `web`. */
 export function fromWebDir(web: string, id: string): string {
@@ -51,8 +45,6 @@ export function chunkGroups(web: string): ChunkGroup[] {
   return [
     { name: 'framework', test: at(FRAMEWORK), priority: 30 },
     { name: 'start', test: at(APP), tags: ['$initial'], priority: 20 },
-    // the VM sizes of the screens and the landing page, before the screens take them
-    { name: 'sizes', test: at(SIZES), priority: 15 },
     // every lazily loaded screen in one chunk (the heavy parts – Markdown, charts – stay apart)
     { name: 'screens', test: at(APP, LAZY_PARTS), priority: 10 },
   ];
