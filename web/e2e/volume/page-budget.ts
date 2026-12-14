@@ -17,10 +17,8 @@ export const PHONE_FACTOR = 4;
 
 /** The pages held to the bound, by their measured id, each with the CSS selector of its content: a page enters with the
  *  pull request that brings it under the bound (CONTRIBUTING.md, "Every page within 100 ms"), with its numbers before
- *  and after; none ever leaves. */
-export const HELD: ReadonlyMap<string, string> = new Map([
-  ['route:/community', '[data-testid="community.message"][data-status="verified"]'],
-]);
+ *  and after, and reads what it shows from the hub at the visit; none ever leaves. No page is held yet. */
+export const HELD: ReadonlyMap<string, string> = new Map<string, string>([]);
 
 /** The light page of the shell an in-app visit starts from (never the measured page itself). */
 export const awayOf = (path: string): string => (path.startsWith('/settings') ? '/notifications' : '/settings');
@@ -37,14 +35,17 @@ export interface Waited {
   readonly hubMs: number | null;
 }
 
-/** What a visit broke: its time over `bound` (null: the content did not show), a request over `hubBound` at the hub. */
+/** What a visit broke: its time over `bound` (null: the content did not show), a request over `hubBound` at the hub,
+ *  a request that names no hub time (the check would be blind to it), and a visit that read nothing from the hub (a held
+ *  page reads what it shows at every visit). */
 export function violations(ms: number | null, waited: readonly Waited[], bound: number, hubBound: number): string[] {
   const found: string[] = [];
   if (ms === null) found.push('the content did not show');
   else if (ms > bound) found.push(`in-app visit ${ms} ms > ${bound} ms`);
+  if (ms !== null && waited.length === 0) found.push('the visit read nothing from the hub');
   for (const request of waited)
-    if (request.hubMs !== null && request.hubMs > hubBound)
-      found.push(`${request.name} ${request.hubMs} ms at the hub > ${hubBound} ms`);
+    if (request.hubMs === null) found.push(`${request.name} names no hub time`);
+    else if (request.hubMs > hubBound) found.push(`${request.name} ${request.hubMs} ms at the hub > ${hubBound} ms`);
   return found;
 }
 

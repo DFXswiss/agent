@@ -15,6 +15,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.auth.keys import KeyContext, ResolvedKey
 from agent_hub.config import HubConfig, load_config
+from agent_hub.errors import HubError
 from agent_hub.http.headers import CSP, server_timing
 from agent_hub.http.routing import HubRouter
 from agent_hub.static_routes import SPA_ROUTES, asset_path
@@ -120,21 +121,49 @@ async def own_timing() -> JSONResponse:
     return JSONResponse({}, headers={"Server-Timing": "db;dur=1"})
 
 
-def test_api_responses_name_the_hub_time_once(web: HubHarness) -> None:
-    """06-web.md section 12.2a: every API answer, also an error, names the hub's own time once (`Server-Timing`, a
-    route's own value replaced); the web build and the SPA page do not."""
+@router.get("/v1/test/signed-timing", auth="browser", right="user", read_resource="monitoring.overview")
+async def signed_timing() -> JSONResponse:
+    return JSONResponse({}, headers={"Server-Timing": "db;dur=1"})
+
+
+@router.get("/v1/test/signed-failure", auth="browser", right="user", read_resource="monitoring.overview")
+async def signed_failure() -> JSONResponse:
+    raise HubError("conflict")
+
+
+@pytest.fixture
+def signed_web(
+    migrated_db: HubDatabase, static_dir: Path, hub_pool: ConnectionPool[Any], clock: FixedClock
+) -> Iterator[HubHarness]:
+    """The hub with the test routes and the test keys' own resolvers (browser sessions resolve)."""
+    config = load_config(hub_environ(migrated_db, AGENT_HUB_STATIC_DIR=str(static_dir)))
+    yield from start_hub(config, hub_pool, clock, routers=[("test", router)])
+
+
+def test_signed_in_answers_name_the_hub_time_once(signed_web: HubHarness) -> None:
+    """06-web.md section 12.2a: every API answer to a signed-in caller, also an error, names the hub's own time once
+    (`Server-Timing`, a route's own value replaced)."""
+    session = signed_web.client(signed_web.keys.session())
+    for response in (session.get("/v1/test/signed-timing"), session.get("/v1/test/signed-failure")):
+        values = response.headers.get_list("server-timing")
+        assert len(values) == 1, (response.status_code, response.text, values)
+        assert SERVER_TIMING_RE.fullmatch(values[0]), values
+
+
+def test_anonymous_answers_and_the_build_name_no_hub_time(web: HubHarness) -> None:
+    """An anonymous answer never names the hub's time (ADR-563: an unknown handle answers in the timing class of a real
+    one), a route's own value removed; nor do the web build and the SPA page."""
     answers = [
         web.anon.get("/v1/config"),
         web.anon.get("/v1/nothing"),
         web.anon.get("/v1/test/loose-csp"),
         web.anon.get("/v1/test/own-timing"),
+        web.anon.get("/v1/test/signed-timing"),
+        web.anon.get("/assets/app-1a2b.js"),
+        web.anon.get("/"),
     ]
     for response in answers:
-        values = response.headers.get_list("server-timing")
-        assert len(values) == 1, values
-        assert SERVER_TIMING_RE.fullmatch(values[0]), values
-    for response in (web.anon.get("/assets/app-1a2b.js"), web.anon.get("/")):
-        assert "server-timing" not in response.headers
+        assert "server-timing" not in response.headers, response.request.url
 
 
 def test_server_timing_value() -> None:
@@ -150,6 +179,8 @@ def test_failure_below_the_pipeline_is_unavailable_with_headers(
     assert response.json() == {"error": "unavailable"}
     assert "resolver bug" not in response.text
     assert_security_headers(response)
+    # a failure before the authentication names no hub time (no caller is known yet)
+    assert "server-timing" not in response.headers
     assert "failed before a response" in caplog.text
     head = web.base.request("HEAD", "/v1/config", headers=dict(response.request.headers))
     assert head.status_code == 503
