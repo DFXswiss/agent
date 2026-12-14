@@ -2079,7 +2079,13 @@
           ]
         },
         "scope": {
-          "$ref": "../ops/objects.json#/$defs/workvm_scope"
+          "type": "string",
+          "enum": [
+            "task",
+            "session",
+            "workgroup"
+          ],
+          "description": "task or session (ADR-325), or workgroup: the Mac of the workgroup's booking this session holds (ADR-1106)"
         },
         "box": {
           "$ref": "../ops/objects.json#/$defs/mac_box"

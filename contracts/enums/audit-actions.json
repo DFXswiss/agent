@@ -1210,6 +1210,22 @@
       "group": "read"
     },
     {
+      "action": "mac_booking.book",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.assign",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.end",
+      "group": "settings"
+    },
+    {
+      "action": "read.workgroup.mac_booking",
+      "group": "read"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },

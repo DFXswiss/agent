@@ -43,5 +43,8 @@ TOOL = _forward.workvm_tool(
     "with them while it runs; the keys never enter the VM. For an own VM of a subagent use request_operation type "
     "workvm.request. "
     'With target "mac" the command runs on your dedicated Mac instead (a whole Mac mini with Xcode, ordered with '
-    "request_operation type mac.request; the workvm_* tools take the same target).",
+    "request_operation type mac.request; the workvm_* tools take the same target). Where your workgroup books "
+    "Macs, mac.request takes the workgroup's Mac for you (booked for at least 24 hours, charged for at least 24 "
+    "hours; another agent of the workgroup loses it and its running jobs, the files stay) and mac.release gives it "
+    "back to the workgroup without ending the booking.",
 )

@@ -425,6 +425,8 @@ TABLES = {
         "impossible_vm_id",
         "checkpoint_refs",  # 20261212201800_checkpoint_references (ADR-072 addendum 2026-12-12)
         "archive_state",
+        "turn_ended",  # 20261214122509_checkpoint_turn_ended
+        "due_seq",  # 20261214134542_checkpoint_request_seq
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [

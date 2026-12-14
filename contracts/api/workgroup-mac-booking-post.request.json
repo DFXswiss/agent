@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-mac-booking-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/mac-booking request",
+  "description": "Body of POST /v1/workgroups/{wg}/mac-booking (03-api.md section 4.5, ADR-1106): the agent of the workgroup the member books the Mac for, and the hours (24 to 168).",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "hours": {
+      "type": "integer",
+      "minimum": 24,
+      "maximum": 168
+    }
+  },
+  "required": [
+    "session_id",
+    "hours"
+  ],
+  "additionalProperties": false
+}

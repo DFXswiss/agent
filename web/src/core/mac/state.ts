@@ -23,6 +23,7 @@ export const MAC_REASONS = [
   'credit_exhausted',
   'failed',
   'timeout',
+  'moved',
 ] as const;
 
 export type MacReason = (typeof MAC_REASONS)[number];
@@ -30,7 +31,8 @@ export type MacReason = (typeof MAC_REASONS)[number];
 export interface MacState {
   readonly mac_id: string;
   readonly state: (typeof MAC_STATES)[number];
-  readonly scope: 'task' | 'session';
+  // `workgroup`: a Mac of the workgroup's booking (ADR-1106), held by the event's session
+  readonly scope: 'task' | 'session' | 'workgroup';
   readonly purpose: string;
   readonly box: string | null;
   readonly model: string | null;
@@ -51,7 +53,7 @@ const nonEmpty =
 const STATE_SHAPE: Readonly<Record<keyof MacState, Check>> = {
   mac_id: pattern(/^mac-[0-9a-f]{8}$/),
   state: oneOf(...MAC_STATES),
-  scope: oneOf('task', 'session'),
+  scope: oneOf('task', 'session', 'workgroup'),
   purpose: nonEmpty(500),
   box: nullable(pattern(/^[a-z][a-z0-9-]{0,31}$/)),
   model: nullable(nonEmpty(64)),

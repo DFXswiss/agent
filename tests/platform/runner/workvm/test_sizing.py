@@ -1332,6 +1332,26 @@ def test_a_refused_release_answers_older_guests_without_in_use(world: World) -> 
     }
 
 
+def test_a_booked_mac_answers_older_guests_with_the_task_scope(world: World) -> None:
+    """The scope `workgroup` of a booked Mac (ADR-1106, contracts/changes/ADR-1106.md): a guest without the change gets
+    the result of `mac.request` with the scope `task` it knows; a guest with it gets the whole answer."""
+    answer = {"status": "succeeded", "result": {"mac_id": "mac-0000000a", "scope": "workgroup", "created": False}}
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms, "0.40.0")
+        found = [await guest_features.answer_for(vms.deps.db, VM_ID, answer)]
+        async with vms.deps.db.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([guest_features.MAC_BOOKING.name],))
+        found.append(await guest_features.answer_for(vms.deps.db, VM_ID, answer))
+        return found
+
+    older, current = world.run(body)
+    assert older["result"] == {"mac_id": "mac-0000000a", "scope": "task", "created": False}
+    assert current == answer
+    for other in ({"status": "failed", "error": {"code": "x"}}, {"result": {"scope": "workgroup"}}):
+        assert guest_features.task_scope(other) == other
+
+
 def test_a_guest_with_every_change_gets_the_answer_unchanged(world: World) -> None:
     """`answer_for`: a guest that has every gated change (and an answer without a VM, `vm_id` None: the current guest)
     passes every gate - no field is taken away."""
@@ -1353,6 +1373,7 @@ def test_a_guest_with_every_change_gets_the_answer_unchanged(world: World) -> No
         guest_features.SHA256.name,
         guest_features.RELEASE_IN_USE.name,
         guest_features.APP_LOGINS.name,
+        guest_features.MAC_BOOKING.name,
     ]
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:

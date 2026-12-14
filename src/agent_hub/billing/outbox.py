@@ -52,6 +52,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
+from agent_hub.billing import mac as booked_mac
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -252,6 +253,8 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
         # a VM no session held (a workgroup's idle VM, the warm pool, a Mac between tasks): no charge applies, its
         # consumption is computed all the same by the extension `agent_hub.consumption.outbox`
         return
+    if booked_mac.charged_as_booking(item, ids, body):
+        return  # a Mac of a workgroup's booking (ADR-1106): `agent_hub.billing.mac`
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return

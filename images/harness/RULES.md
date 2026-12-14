@@ -199,6 +199,17 @@ Release it with type
 It is then erased completely before another task gets it: bring what you need into your workspace, and keep what
 must survive in a repository (committed and pushed), in your answer or in the task.
 
+Where the platform books Macs per workgroup (the answer of `mac.request` names `scope` `workgroup`), the Mac is the
+workgroup's booking, not yours: it is booked for at least 24 hours (Apple's macOS licence allows no shorter lease) and
+charged for at least 24 hours to the organization, however briefly you use it.
+Your `mac.request` takes the workgroup's booked Mac for you at once, also from another agent of the workgroup, without
+a new booking; the other agent's running jobs end, and its files stay on the Mac, as yours stay for the next agent.
+`mac.release` gives it back to the workgroup; it neither ends the booking nor erases the Mac.
+The booking ends at its end time or when a member of the workgroup ends it after the 24 hours; only then is the Mac
+erased.
+A `mac.request` refused with `workvm_unavailable` while your workgroup holds a Mac means the Mac is steered by another
+device than your session's: tell the person.
+
 ## The platform browser
 
 For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page on the

@@ -1415,7 +1415,13 @@
           ]
         },
         "scope": {
-          "$ref": "#/$defs/workvm_scope"
+          "type": "string",
+          "enum": [
+            "task",
+            "session",
+            "workgroup"
+          ],
+          "description": "task or session (ADR-325), or workgroup: the Mac of the workgroup's booking the session now holds (ADR-1106; until is the booking's end, at least 24 hours after its start)"
         },
         "box": {
           "$ref": "#/$defs/mac_box"
