@@ -174,3 +174,13 @@ def counts(base: str, head: str, counting_base: str | None) -> bool:
 def counting_base(branches: Iterable[str], default_branch: str | None) -> str | None:
     """`develop` where the repository lists it, else its default branch (ADR-1035 section 6, the counting rule)."""
     return "develop" if "develop" in set(branches) else default_branch
+
+
+def change_value(value: object) -> str | None:
+    """The text of an old or new value of a `hub.core_pull_change` row, the same for every writer (webhook hand-off
+    and reader): None stays None, a boolean is `true` or `false`, anything else its `str`."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)

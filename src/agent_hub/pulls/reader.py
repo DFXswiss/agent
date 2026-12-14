@@ -12,9 +12,11 @@ pass at a time. A pass:
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
    listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
    it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key); it puts every pull request
-   whose state fields differ from the stored ones or whose stored `counted` the repository's counting base (its
-   listed branches and the default branch just read) no longer gives, and every one the hub holds open that GitHub
-   no longer lists, into the dirty queue (`queue.QUEUE`, reason `reconcile`);
+   whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
+   differing once GitHub lists an answer) or whose stored `counted` the repository's counting base (its listed
+   branches and the default branch just read) no longer gives, every one the hub holds open that GitHub no longer
+   lists, and every one the hub holds open when the `one_review_authors` it just read differ from the stored list,
+   into the dirty queue (`queue.QUEUE`, reason `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
@@ -172,6 +174,7 @@ class Reader:
         cursor: str | None = None
         counting_base: str | None = None
         changed = False
+        waiver_changed = False
         while True:
             first = cursor is None
             answer = await self.app.graphql(
@@ -194,6 +197,9 @@ class Reader:
             if first:
                 changed = self._write_first(context, repo, page, now) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
+                # `merge_ready` of a stored pull request may rest on the one-review waiver: a list other than the one
+                # the database kept makes every open pull request the hub holds be read and derived again
+                waiver_changed = page.guard is not None and page.guard != repo.one_review_authors
             for listed in page.pulls:
                 seen.add(listed.number)
                 if _differs(stored.get(listed.number), listed, counting_base):
@@ -202,7 +208,7 @@ class Reader:
                 break
             cursor = page.cursor
         for number, row in stored.items():
-            if row.state == "open" and number not in seen:
+            if row.state == "open" and (number not in seen or waiver_changed):
                 self.queue.enqueue(Key.pull(repo.id, number), "reconcile")
         return changed
 
@@ -321,8 +327,10 @@ def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | N
     ):
         return True
     if listed.mergeable in ANSWERED:
+        # a stored row still waiting for the merge state (its retry lost with the process that queued it) is read
+        # once GitHub lists an answer, which ends its wait; while GitHub answers UNKNOWN it is not read here
         answer = "clean" if listed.mergeable == "MERGEABLE" else "conflict"
-        return stored.mergeable != answer or not stored.mergeable_current
+        return stored.mergeable != answer or not stored.mergeable_current or stored.pending
     return not stored.pending
 
 

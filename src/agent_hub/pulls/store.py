@@ -314,7 +314,10 @@ def _review_text(first: str | None, first_on_head: bool, second: str | None, sec
 
 
 def _value(value: Any) -> str | None:
-    return None if value is None else str(value).encode()[:MAX_VALUE_BYTES].decode(errors="ignore")
+    """`derive.change_value` (the webhook hand-off writes the same texts into the same table), cut to
+    `MAX_VALUE_BYTES` of UTF-8."""
+    text = derive.change_value(value)
+    return None if text is None else text.encode()[:MAX_VALUE_BYTES].decode(errors="ignore")
 
 
 def _changes(before: dict[str, Any] | None, after: dict[str, Any]) -> list[tuple[str, Any, Any]]:

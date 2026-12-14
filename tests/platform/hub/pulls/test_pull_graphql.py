@@ -15,7 +15,7 @@ import pytest
 from agent_hub.pulls import graphql, reader, store
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid, Check
-from tests.platform.hub.pulls.github_double import FakePull, check_run, comment, status
+from tests.platform.hub.pulls.github_double import FakePull, actor, check_run, comment, status
 
 SHA = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
 AT = datetime(2026, 11, 21, 11, 0, tzinfo=UTC)
@@ -65,7 +65,7 @@ def test_the_queries_ask_the_rate_limit_and_the_listed_branches() -> None:
 
 
 def test_a_full_pull_request_is_parsed() -> None:
-    pull = graphql.parse_pull(full_node(mergedBy={"login": "dev-four"}, author={"login": ""}))
+    pull = graphql.parse_pull(full_node(mergedBy=actor("dev-four"), author={"__typename": "User", "login": ""}))
     assert (pull.number, pull.state, pull.author, pull.merged_by, pull.head_sha) == (
         5,
         "open",
@@ -94,6 +94,29 @@ def test_a_full_pull_request_is_parsed() -> None:
     node["allComments"]["nodes"] = [comment(2, "x", author=None) | {"body": None}]
     assert graphql.parse_pull(node).comments[0].author == "ghost"
     assert graphql.parse_pull(node).comments[0].body == ""
+
+
+def test_an_apps_login_carries_the_bot_suffix_of_the_webhook_payloads() -> None:
+    # GraphQL answers a GitHub App as a `Bot` whose login lacks `[bot]`; the webhook hand-off stores the payload's
+    # `name[bot]`, so the reader stores the same login for author, merger and comment author
+    assert actor("invented-app[bot]") == {"__typename": "Bot", "login": "invented-app"}
+    node = full_node(author=actor("invented-app[bot]"), mergedBy=actor("other-app[bot]"))
+    node["allComments"]["nodes"] = [comment(3, "x", author="invented-app[bot]")]
+    pull = graphql.parse_pull(node)
+    assert (pull.author, pull.merged_by, pull.comments[0].author) == (
+        "invented-app[bot]",
+        "other-app[bot]",
+        "invented-app[bot]",
+    )
+    # a login that already carries the suffix keeps one, a person's login stays as it is
+    assert graphql.parse_pull(full_node(author={"__typename": "Bot", "login": "x[bot]"})).author == "x[bot]"
+    assert graphql.parse_pull(full_node(author={"__typename": "User", "login": "dev-one"})).author == "dev-one"
+    # the actor's type is part of the answer
+    with pytest.raises(AnswerInvalid):
+        graphql.parse_pull(full_node(author={"login": "dev-one"}))
+    assert "author { __typename login }" in graphql.PULL_QUERY
+    assert "mergedBy { __typename login }" in graphql.PULL_QUERY
+    assert "author { __typename login }" in graphql.reconcile_query(0)
 
 
 @pytest.mark.parametrize(
@@ -290,6 +313,9 @@ def test_what_makes_a_listed_pull_request_differ() -> None:
     assert reader._differs(stored(), listed(rollup="FAILURE"), base)
     assert reader._differs(stored(), listed(mergeable="CONFLICTING"), base)
     assert reader._differs(stored(mergeable_current=False), listed(), base)
+    # a stored row still waiting for the merge state is read once GitHub lists an answer (a lost retry heals)
+    assert reader._differs(stored(pending=True), listed(), base)
+    assert reader._differs(stored(pending=True, mergeable="conflict"), listed(mergeable="CONFLICTING"), base)
     # GitHub still computes: only a merge state nobody waits for is read
     assert reader._differs(stored(), listed(mergeable="UNKNOWN"), base)
     assert not reader._differs(stored(pending=True), listed(mergeable="UNKNOWN"), base)

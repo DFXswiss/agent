@@ -34,6 +34,8 @@ MAX_TITLE_CHARS = 300
 MAX_LOGIN_BYTES = 100
 GHOST = "ghost"
 """GitHub's name for a deleted account (an author or merger GitHub answers as null)."""
+BOT_SUFFIX = "[bot]"
+"""The suffix of a GitHub App's login outside GraphQL (REST, webhook payloads)."""
 
 _CHECK_FIELDS = """
         __typename
@@ -45,7 +47,7 @@ _CHECK_FIELDS = """
 
 _LIST_FIELDS = """
       number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision
-      author { login }
+      author { __typename login }
       labels(first: 100) { nodes { name } }
       comments { totalCount }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
@@ -59,10 +61,10 @@ PULL_QUERY = (
     + _LIST_FIELDS
     + """
       baseRefOid merged mergedAt closedAt
-      mergedBy { login }
+      mergedBy { __typename login }
       allComments: comments(first: 100, after: $comments) @include(if: $withComments) {
         pageInfo { hasNextPage endCursor }
-        nodes { databaseId createdAt body author { login } }
+        nodes { databaseId createdAt body author { __typename login } }
       }
       head: commits(last: 1) @include(if: $withContexts) { nodes { commit { oid statusCheckRollup {
         contexts(first: 100, after: $contexts) { pageInfo { hasNextPage endCursor } nodes {"""
@@ -182,11 +184,17 @@ def _optional_time(value: Any, *path: str | int) -> datetime | None:
 
 
 def _login(value: Any, *path: str | int) -> str | None:
-    """The login of an actor object (`author`, `mergedBy`), GHOST for a deleted account, None for no actor."""
+    """The login of an actor object (`author`, `mergedBy`), GHOST for a deleted account, None for no actor.
+
+    GraphQL answers a GitHub App's login without the suffix `[bot]` that the REST API and the webhook payloads carry
+    (and that the hand-off stores); a `Bot` actor gets it here, so every writer stores the same login."""
     actor = _get(value, *path)
     if actor is None:
         return None
-    return _text(actor, "login")[:MAX_LOGIN_BYTES] or GHOST
+    login = _text(actor, "login")
+    if login and _text(actor, "__typename") == "Bot" and not login.endswith(BOT_SUFFIX):
+        login += BOT_SUFFIX
+    return login[:MAX_LOGIN_BYTES] or GHOST
 
 
 def _cut(text: str, limit: int = MAX_NAME_BYTES) -> str:

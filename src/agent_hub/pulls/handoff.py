@@ -372,16 +372,8 @@ def _change(
     connection.execute(
         "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause,"
         " delivery_seq) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'delivery', %s)",
-        (new_id(now), repo.org_id, repo.id, number, now, kind, _value(old), _value(new), seq),
+        (new_id(now), repo.org_id, repo.id, number, now, kind, derive.change_value(old), derive.change_value(new), seq),
     )
-
-
-def _value(value: object) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
 
 
 def derived(facts: derive.Facts, repo: Repo, author: str, old: Mapping[str, Any] | None) -> dict[str, object]:

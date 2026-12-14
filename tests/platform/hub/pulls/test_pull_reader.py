@@ -280,17 +280,24 @@ def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryP
     # both repositories are due again; the differing pull request alone is read in full
     assert scene.operations()[count:] == ["reconcile", "reconcile", "pull"]
     assert scene.github.queries[-1][1]["number"] == 12
-    assert ("draft", "True", "False", "reconcile") in scene.changes(12)
+    # a boolean reads `true`/`false`, as the webhook hand-off writes it into the same table
+    assert ("draft", "true", "false", "reconcile") in scene.changes(12)
     assert ("class", "draft", "conflict", "reconcile") in scene.changes(12)
 
 
 def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
     scene.run()
     pull = scene.github.repos[NAME].pulls[11]
-    pull.state, pull.merged, pull.merged_by = "MERGED", True, "dev-four"
+    # merged by a GitHub App: GraphQL answers its login without `[bot]`, the hub stores it as the webhook carries it
+    pull.state, pull.merged, pull.merged_by = "MERGED", True, "invented-merger[bot]"
     pull.merged_at = pull.closed_at = "2026-11-21T12:00:30Z"
     scene.run(60)
-    assert scene.pull(11, "state, merged_by, merge_ready, class") == ("merged", "dev-four", False, "waiting")
+    assert scene.pull(11, "state, merged_by, merge_ready, class") == (
+        "merged",
+        "invented-merger[bot]",
+        False,
+        "waiting",
+    )
     assert "state" not in {kind for kind, *_ in scene.changes(11)}
     assert ("merged", "open", "merged", "reconcile") in scene.changes(11)
     # closed and opened again
@@ -376,6 +383,30 @@ def test_an_unknown_merge_state_keeps_the_last_answer_for_its_head(scene: Scene)
     pull.state, pull.merged = "CLOSED", False
     scene.run(60)
     assert scene.pull(11, "state, mergeable_pending_since") == ("closed", None)
+
+
+def test_a_pending_merge_state_whose_retry_was_lost_is_read_once_github_answers(scene: Scene) -> None:
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.mergeable, pull.updated = "UNKNOWN", "2026-11-21T12:01:00Z"
+    scene.run(60)
+    assert scene.pull(11, "mergeable, mergeable_current, mergeable_pending_since IS NOT NULL") == ("clean", True, True)
+    # the process that queued the retries ends: a new reader has no retry and an empty queue
+    scene.reader.queue = DirtyQueue(clock=scene.now)
+    scene.reader.retries.clear()
+    # while GitHub still answers UNKNOWN the reconciliation leaves the waiting row alone (no read loop)
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]
+    # GitHub lists the same answer the row keeps, and its updatedAt does not move: the row is read and its wait ends
+    pull.mergeable = "MERGEABLE"
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 1
+    assert scene.pull(11, "mergeable, mergeable_current, mergeable_pending_since") == ("clean", True, None)
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]
 
 
 def test_the_reader_is_throttled_until_the_reset(scene: Scene, frames: MemoryPublisher) -> None:
@@ -535,6 +566,29 @@ def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene
     scene.run(600)
     assert scene.pull(11, "merge_ready, class") == (False, "waiting")
     assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == ([],)
+
+
+def test_a_changed_waiver_list_derives_the_unchanged_pull_requests_again(scene: Scene) -> None:
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.author = "dev-one"
+    pull.comments = [comment(102, review(1))]
+    scene.run()
+    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
+    # only the guard file changes at GitHub; no pull request does
+    scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
+    scene.run(600)
+    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == ([],)
+    assert scene.pull(11, "merge_ready, class") == (False, "waiting")
+    assert ("class", "merge_ready", "waiting", "reconcile") in scene.changes(11)
+    # the same list read again reads no pull request
+    count = len(scene.github.queries)
+    scene.run(600)
+    assert [
+        variables["guard"]
+        for operation, variables in scene.github.queries[count:]
+        if operation == "reconcile" and variables["name"] == "invented-core"
+    ] == [True]
+    assert "pull" not in scene.operations()[count:]
 
 
 def test_a_reader_that_has_not_read_the_guard_file_derives_with_the_stored_list(scene: Scene) -> None:

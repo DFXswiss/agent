@@ -67,6 +67,16 @@ def status(context: str, state: str = "SUCCESS", node_id: str = "SC_kwDOAAAAAc8A
     }
 
 
+def actor(login: str | None) -> dict[str, Any] | None:
+    """An actor object as GraphQL answers it for the login the REST API and webhook payloads carry: a GitHub App
+    (`name[bot]`) is a `Bot` whose login lacks the suffix `[bot]`, anyone else a `User`; None for no actor."""
+    if login is None:
+        return None
+    if login.endswith("[bot]"):
+        return {"__typename": "Bot", "login": login.removesuffix("[bot]")}
+    return {"__typename": "User", "login": login}
+
+
 def comment(
     database_id: int, body: str, *, author: str | None = "dev-one", at: str = "2026-11-21T11:40:00Z"
 ) -> dict[str, Any]:
@@ -74,7 +84,7 @@ def comment(
         "databaseId": database_id,
         "createdAt": at,
         "body": body,
-        "author": None if author is None else {"login": author},
+        "author": actor(author),
     }
 
 
@@ -115,7 +125,7 @@ class FakePull:
             "headRefOid": self.head_sha,
             "mergeable": self.mergeable,
             "reviewDecision": self.review_decision,
-            "author": None if self.author is None else {"login": self.author},
+            "author": actor(self.author),
             "labels": {"nodes": [{"name": name} for name in self.labels]},
             "comments": {"totalCount": len(self.comments)},
             "commits": {
@@ -253,7 +263,7 @@ class GitHub:
                 "merged": pull.merged,
                 "mergedAt": pull.merged_at,
                 "closedAt": pull.closed_at,
-                "mergedBy": None if pull.merged_by is None else {"login": pull.merged_by},
+                "mergedBy": actor(pull.merged_by),
             }
         )
         if variables["withComments"]:
