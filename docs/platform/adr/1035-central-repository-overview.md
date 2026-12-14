@@ -12,7 +12,18 @@ Status: Accepted (2026-12-12); amended by [ADR-1137](1137-the-hub-keeps-the-pull
 (Numbered after its pull request, `adr/README.md`.)
 
 Amended 2026-12-14 (owner decision of that day, pull request #1137): the hub itself reads the pull requests of the core repositories of `docs/a38.md` with a read-only GitHub App and keeps their state in the clear.
-Sections 1 to 5 and 9 of this ADR are retired by ADR-1137; the counting rule, the classes of section 6 and the page and CLI of sections 7 and 8 stay, on the routes of ADR-1137 section 7.
+Sections 1 to 5, 9 and 10 of this ADR are retired by ADR-1137 (`agent-platform repo watch add` and the watched list are gone; the owner's steps are those of the runbook `hub-operation.md` section 2.1).
+Of sections 6 to 8, ADR-1137 section 9 names each part; in short:
+
+- Stays: the counting rule, the classes `release`, `superseded`, `draft`, `conflict`, `red` and `waiting`, the counts and `blocked`; the page `/o/:org/repos` with its table, total row, summary figures, list and filters; the CLI `agent-platform repo overview` and its options.
+- Replaced:
+  - the classes decided by the executor → computed by the hub at write time (ADR-1137 section 5);
+  - class 6 `ready`, its count and the filter value `ready` → `merge_ready` (ADR-1137 section 5);
+  - the task join over `pr_link` tags → the clear join of ADR-1137 section 6;
+  - the address `:watch` → `/o/:org/repos/:owner/:name`;
+  - the frame `repo_overview` per workgroup → the frame `pulls` `{org_id}`;
+  - `GET /v1/orgs/{org}/repo-overview` with `watch=`, the watched list and the opening with workgroup keys → the clear routes per organization of ADR-1137 section 7.
+- Retired: `/o/:org/repos/manage`.
 
 ## Context
 

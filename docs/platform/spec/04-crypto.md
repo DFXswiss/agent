@@ -2025,7 +2025,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   Retired by ADR-1137 (2026-12-14): these rows stay (E-66) and are no longer written
   - Purpose: counts, totals, filters and the change feed of the overview without opening anything; the task of a pull request
 - Data: Pull requests of the core repositories (ADR-1137, rule E-83), only for the repositories `docs/a38.md` lists as core repositories: per repository its name (also of a private one), alias, GitHub's ID, whether it is private, its default branch, the heads and CI states of its listed branches, the count of open issues, the time and error of its newest read;
-  per pull request its number, title (at most 300 characters), author login, draft, state, base and head branch, head SHA, merge state with the SHAs it was computed for, CI of the head, the A38 review results and the head they name, the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, its class and its task (from a device's involvement or the title);
+  per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
+  its merge state with the SHAs it was computed for, CI of the head, the A38 review results and the head they name, the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, its class and its task (from a device's involvement or the title);
   per check run or commit status of such a head its name, workflow, state and times; every change of these fields with its old and new value.
   The hub reads them itself with a read-only GitHub App whose private key lies in the hub's service environment and whose tokens stay in its memory, never in the database.
   Never the text of a pull request, a comment or a review, a diff, a file or a log of a check run

@@ -63,8 +63,17 @@ The design also needed the workgroup keys on that device to seal names, titles a
 - A separate GitHub App "agent hub reader", owned by the GitHub organization DFXswiss, installed on DFXswiss for the selected core repositories (or all repositories, so a new core repository needs no change at GitHub).
 - Repository permissions, all read-only: Metadata, Pull requests, Contents, Checks, Commit statuses, Issues, Actions (for the workflow names of check suites); no organization or account permission, no write permission of any kind.
 - The hub holds the App's ID, the installation's ID and the private key (`AGENT_HUB_GITHUB_APP_ID`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID`, `AGENT_HUB_GITHUB_APP_KEY` with the PEM in base64), in its service environment like the other hub secrets (runbook `hub-operation.md` section 1), never in a file of the repository and never in the database.
-- The hub signs an App JWT (RS256, 9 minutes) in memory, exchanges it for an installation token (one hour, renewed after 50 minutes) and keeps the token in memory only; neither the key nor a token is logged, audited or answered.
-- Without these variables the reader does not run and every answer says `reader: "not_configured"`; that is the only switch (no feature switch).
+- The hub checks these variables at its start: the three App variables are set all together or not at all, and a malformed or partial set refuses the start with a message that names the variable and never the value, like an unknown `AGENT_HUB_*` name (runbook section 2).
+- The hub signs an App JWT (RS256, 9 minutes) in memory and exchanges it for an installation token (one hour), which it keeps in memory only and renews 50 minutes after its issue or 5 minutes before its expiry, whichever comes first; neither the key nor a token is logged, audited, stored or answered.
+- Without these variables the reader does not run; that is the only switch (no feature switch).
+
+**The reader's state**, answered with every read of section 7:
+
+- `ok`, with `reconcile_seconds` (60, or 300 while the bucket runs low, section 3);
+- `throttled`, with `reset_at`: the bucket is spent or GitHub's secondary limit holds the reader (section 3);
+- `not_configured`: the App variables are not set.
+
+A repository the reader cannot read carries its read error instead of a new state: `not_installed` (GraphQL `NOT_FOUND` on the repository's path: the App is not installed on it), `forbidden` (GraphQL `FORBIDDEN` on that path) or `alias_unmapped` (section 1); its last read state stays with its `read_at`.
 - One App installation is one rate limit bucket, so only one hub reads with it: production.
   Staging and development run the reader only with an App of their own, or not at all.
 - The App's key is a credential on the hub: the hub can read the code of every repository the App is installed on.
@@ -93,7 +102,9 @@ What the reader writes in the clear lies only in the tables of section 4.
 - `pull_request`: the payload's own fields (number, title, author, draft, state, base, head branch and SHA, merged, merged by, times) are written at once when the payload's `updated_at` is not older than the stored one.
   Then the pull request is read (below) for the fields the payload lacks.
 - `issue_comment` of a pull request, `pull_request_review`, `pull_request_review_comment`: the pull request is read, with its comments newer than the newest stored one.
-- `check_run`, `check_suite`, `status`: the pull requests whose head is the named commit (an index on `head_sha`) are read; for the head of a listed branch the branch's CI is read.
+- `check_run`, `status`: written straight from the payload into `hub.core_check` (head SHA, name, status, conclusion, times), without a call to GitHub; the hub then recomputes the CI rollup of every pull request and listed branch whose head is that commit (an index on `head_sha`).
+- `check_suite`: its state is written the same way; on the action `completed` the pull requests with that head are read (the rollup's confirmation and the merge state).
+- A check event other than a completed check suite reads a pull request only when the rollup the hub recomputed changed (for example the first failure), and at most once per 30 seconds per pull request.
 - `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch is marked `mergeable_stale` and read in batches (GitHub computes the merge state again after a move of the base).
 - `push` to another branch: the pull requests with that head branch are read.
 - `issues`: the repository's count of open issues is read.
@@ -110,13 +121,36 @@ GitHub answers `UNKNOWN` while it computes the merge state.
 The hub never stores `UNKNOWN` as an answer: it keeps the last known state with the head and base SHA it was computed for, sets `mergeable_pending_since`, and reads the merge state again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds until GitHub answers `MERGEABLE` or `CONFLICTING`.
 An answer is `mergeable: "clean"` or `"conflict"` with `mergeable_for` (the head and base SHA) and `mergeable_current` (false while a newer head or base waits for GitHub); it is `null` only for a pull request GitHub never computed yet.
 
-**Rate budget** (an installation of a GitHub App has at least 5,000 GraphQL points per hour; the secondary limit is 2,000 points per minute):
+**Rate budget** (an installation of a GitHub App has at least 5,000 GraphQL points per hour; the secondary limit is 2,000 points per minute).
 
-- Reconciliation: one query per page of 100 open pull requests costs about 3 points; about 280 open pull requests in 8 repositories are about 10 pages per minute, about 30 points per minute or 1,800 points per hour.
-- Reads on events: about 1 to 2 points per pull request read; a busy hour of 300 changed pull requests costs about 600 points.
-- Merge state after pushes to a base: one batched query of 50 pull requests costs about 1 point; 30 pushes per hour with retries cost about 300 points.
-- Together about 2,700 points per hour at a busy hour, 54 % of the bound.
-- Every query asks GitHub's `rateLimit { remaining resetAt }`; below 1,000 remaining points the reconciliation stretches to 300 seconds, below 200 it pauses until `resetAt` and only events are read, and every answer then says `reader: "throttled"` with `reset_at`.
+The deliveries of one push to the head of a pull request with a typical CI of 60 jobs in 5 workflows:
+
+- `pull_request` `synchronize`: 1;
+- `check_run`: `created` and `completed` per job, 60 × 2 = 120;
+- `check_suite`: `requested` and `completed` per workflow, 5 × 2 = 10;
+- `status`: about 4 commit statuses of other apps (for example `agent/migrations` and the guard), each `pending` then final, 4 × 2 = 8;
+- together about 139 deliveries per push.
+
+What they cost:
+
+- If each delivery read the pull request (about 1.5 points, coalesced only per 3 seconds over a CI of about 15 minutes), one push could cost up to about 139 × 1.5 ≈ 210 points; 60 pushes an hour would be 12,600 points, more than twice the bound.
+- With the decision above: the 128 `check_run` and `status` deliveries cost nothing (payload only); the `synchronize` read costs about 2 points; at most 5 reads for the completed check suites and at most 2 for a changed rollup cost about 7 × 1.5 ≈ 10.5 points; the merge state of the new head costs about 3 points with its retries.
+  Together at most about 16 points per push.
+- Reconciliation: one query per page of 100 open pull requests costs about 3 points; about 280 open pull requests in 8 repositories are about 10 pages per minute, 10 × 3 × 60 = 1,800 points per hour.
+- Pushes: a busy hour of 60 pushes to heads costs 60 × 16 = 960 points.
+- Comments and reviews: about 200 such deliveries an hour, one read each of about 1.5 points, 300 points.
+- Merge state after pushes to a base: one batched query of 50 pull requests costs about 1 point; 30 pushes to bases an hour with retries cost about 300 points.
+- Together 1,800 + 960 + 300 + 300 = 3,360 points per hour at a busy hour, 67 % of the bound; at 120 pushes an hour 4,320 points (86 %), where the guard below stretches the reconciliation.
+
+The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
+
+- Below 1,000 remaining points the reconciliation runs every 300 seconds instead of 60 (`ok` with `reconcile_seconds` 300), which saves 1,440 points an hour.
+- Below 200 remaining points, or when GitHub answers that the bucket is spent, the reader is `throttled` with `reset_at`:
+  - payload-only writes go on (`pull_request` fields, `check_run`, `check_suite` and `status` into `hub.core_check` and the recomputed rollup), because they need no call to GitHub;
+  - every read is queued, once per pull request, and no query is sent until `reset_at`;
+  - after the reset the reconciliation runs first, one full pass of every repository, and only then the queued reads that pass did not already settle.
+- GitHub's secondary limit: a refusal that names a wait (`Retry-After`, or `x-ratelimit-reset` with no remaining points) holds every query for that wait; one that names none holds every query for 60 seconds.
+  The reader is `throttled` with `reset_at` meanwhile, and the same rules apply.
 
 ### 4. What the hub keeps
 
@@ -191,16 +225,33 @@ Privacy effect: for the core repositories only, the hub sees which task worked o
 ### 8. Clear and sealed
 
 The owner's decision is the authority: the state of the core repositories' pull requests lies in the hub's database, in the clear, so the hub can answer it within 100 ms.
-In the clear: the repository's name (also of a private core repository), number, title, author, branches, SHAs, states, times, who merged, the names and states of checks, the review results, the newest comment's author and time, the task link of section 6.
+In the clear: the repository's name (also of a private core repository), number, title, author, the names of its labels, branches, SHAs, states, GitHub's review decision (`reviewDecision`), times, who merged, the names and states of checks, the A38 review results, the newest comment's author and time, the task link of section 6.
 Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
 Not stored at all: the texts of section 4.
 Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
 
 ### 9. What happens to ADR-1035's parts
 
-- Retired: the watched list (`hub.repo_watch` routes, `agent-platform repo watch`), the executor's assignment and report (`GET`/`POST /v1/device/repo-overview`, `agent_runner/github/overview.py`), the sealing of section 5 and the feature switch `repo_overview`.
-  Their tables stay with their rows (E-66) and are no longer written.
-- Kept: the counting rule, the classes of section 6, the page of section 7 and the CLI of section 8, now on the routes of section 7 above.
+Retired, sections 1 to 5 and 9 as a whole: the watched list (`hub.repo_watch`, its routes, `agent-platform repo watch`), the executor's assignment and report (`GET`/`POST /v1/device/repo-overview`, `agent_runner/github/overview.py`), the sealing of section 5 and the feature switch `repo_overview`.
+Their tables stay with their rows (E-66) and are no longer written.
+
+Section 6 (classes and counts):
+
+- Kept: the counting rule (`counted`), the classes `release`, `superseded`, `draft`, `conflict`, `red` and `waiting` in their order, the counts per repository and in total, `blocked` for a red `develop` or `staging`, and that the client computes no figure.
+- Replaced: the classes decided by the executor are computed by the hub at write time (section 5); class 6 and the count `ready` are `merge_ready` (section 5); the task join over the `pr_link` tags is the clear join of section 6.
+
+Section 7 (the page):
+
+- Kept: the page `/o/:org/repos` with one row per repository, the total row, the two summary figures, the marking of a red `develop` or `staging`, the list of a repository's pull requests with its filters, and the links to GitHub and to each task.
+- Replaced: a repository is addressed by its name (`/o/:org/repos/:owner/:name`) instead of `:watch`; the class filter value `ready` is `merge_ready`; the frame `repo_overview` (`{org_id, wg_id}`, per workgroup) is the frame `pulls` (`{org_id}`, section 7).
+- Retired: `/o/:org/repos/manage`, because the list comes from `docs/a38.md` (section 1).
+
+Section 8 (the read):
+
+- Kept: one call answers sessions and the orchestrator; the CLI `agent-platform repo overview` with `--repo`, `--summary`, `--fields`, `--class`, `--author`, `--no-task`, `--release`, `--since`, without a GitHub token.
+- Replaced: `GET /v1/orgs/{org}/repo-overview` with `watch=`, `pulls=1` and the sealed bodies is replaced by the clear routes per organization of section 7 (`/pulls/summary`, `/pulls`, `/pulls/{owner}/{name}/{number}`, `/pulls/changes`); the CLI reads them and opens no key and no watched list.
+
+Section 10 (the owner's checklist): retired as a whole; `agent-platform repo watch add` is gone, and the owner's steps are those of the runbook `hub-operation.md` section 2.1.
 
 ## Rules this decision changes
 
@@ -239,5 +290,5 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - The hub answers "how many open", "which conflict", "which are ready to merge" and the full list for every core repository in one call below 100 ms, without any device.
 - A change at GitHub is in the hub's database within seconds while webhooks are delivered, and within about 65 seconds without them.
 - The hub holds a GitHub App key that reads the code of the installed repositories; its loss lets a reader read those repositories until the key is revoked at GitHub.
-- About 2,700 of at least 5,000 GraphQL points per hour of the App's installation are used at a busy hour.
+- About 3,360 of at least 5,000 GraphQL points per hour of the App's installation are used at a busy hour of 60 pushes (section 3); CI deliveries cost no point.
 - Seven small tables more; their size shows in `agent_hub_table_bytes`.
