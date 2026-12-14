@@ -76,7 +76,7 @@
   "switch.model-unavailable": "Wartet: kein Abo mit Zugang zu {model} frei",
   "urgency.hold": "Pausiert wegen der Dringlichkeit „{urgency}“: Das {quota} der Organisation liegt bei {free} (Stand {time}); die Schwelle dieser Dringlichkeit ist {threshold}.",
   "urgency.hold.none": "Pausiert wegen der Dringlichkeit „{urgency}“: Das {quota} der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist {threshold}.",
-  "urgency.hold.continue": "Die Aufgabe geht von selbst weiter, sobald der Wert bei {threshold} oder darüber liegt; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „{urgent}“ immer.",
+  "urgency.hold.continue": "Die Aufgabe geht von selbst weiter, sobald der Wert bei {threshold} oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „{urgent}“ immer.",
   "urgency.quota.general": "freie Abo-Kontingent",
   "urgency.quota.fable": "freie Fable-Kontingent",
   "consent": "Mit DFX-Zugang weiterarbeiten",

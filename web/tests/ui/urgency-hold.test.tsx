@@ -54,8 +54,8 @@ describe('the line of the task page', () => {
     const line = screen.getByTestId('task.urgency-hold');
     expect(line).toHaveTextContent(
       `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}); ` +
-        'the threshold of this urgency is 6%. It continues by itself once the figure is at 6% or above; a higher ' +
-        'urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does.',
+        'the threshold of this urgency is 6%. It continues by itself once the figure is at 6% or above and the pause ' +
+        'has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does.',
     );
     expect(line).toHaveAttribute('data-urgency', 'normal');
     expect(line).toHaveAttribute('data-variant', 'general');
@@ -64,7 +64,7 @@ describe('the line of the task page', () => {
     // states the threshold and never calls the figure "below" it (a hold stands for its minimum time also above it)
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'low', threshold: 10 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above;/,
+      /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above and the pause has lasted at least 15 minutes;/,
     );
     // without a measured figure it says so; a session on Fable is held by the Fable quota
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, urgency: 'low', threshold: 10 })));
@@ -90,7 +90,7 @@ describe('the line of the task page', () => {
     putUrgencyHold(t.store, row.task_id, servedHold({ figure: null }));
     mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t', 'de');
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer\.$/,
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer\.$/,
     );
   });
 
@@ -379,13 +379,13 @@ describe('the card of a held task', () => {
     );
     expect(screen.getByTestId('attention.urgency')).toHaveTextContent(
       "The task continues by itself once the organization's free subscription quota is back at the threshold of its " +
-        'urgency. A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and ' +
-        '“Urgent” always does.',
+        'urgency and the pause has lasted at least 15 minutes. A higher urgency on the task lifts the pause at once ' +
+        'when the quota reaches its threshold, and “Urgent” always does.',
     );
     expect(DE.t('attention.urgency.hint')).toBe(
       'Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer ' +
-        'Dringlichkeit erreicht. Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das ' +
-        'Kontingent ihre Schwelle erreicht, „Dringend“ immer.',
+        'Dringlichkeit erreicht und die Pause mindestens 15 Minuten gedauert hat. Eine höhere Dringlichkeit in der ' +
+        'Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer.',
     );
   });
 });

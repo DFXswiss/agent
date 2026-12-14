@@ -1,7 +1,8 @@
 // The line of a task held by its urgency (ADR-1148 section 7.2), beside the line of a model switch (`ModelSwitchLine`):
 // "Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of
-// this urgency is 6%. It continues by itself once the figure is at 6% or above; a higher urgency lifts the pause at
-// once when the figure reaches its threshold, and “Urgent” always does." The urgency and the threshold are the task's
+// this urgency is 6%. It continues by itself once the figure is at 6% or above and the pause has lasted at least 15
+// minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does."
+// The urgency and the threshold are the task's
 // current ones, which decide the release (also after the urgency changed during the hold); the line never says that
 // the figure is below the threshold, as a hold stands for its minimum time also above it (ADR-1148 section 3). Without
 // a measured figure it says so. The hub names the hold with the task (`urgency_hold` of

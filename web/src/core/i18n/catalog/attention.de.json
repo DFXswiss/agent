@@ -124,7 +124,7 @@
   "assign.hint": "Die Admins der Organization sind gebeten, dieser Workgroup einen Rechner zuzuweisen.",
   "model": "Claude-Abo verbinden",
   "credit.hint": "Guthaben ist bei DFX beantragt. Die Aufgabe geht weiter, sobald es gesetzt ist.",
-  "urgency.hint": "Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer Dringlichkeit erreicht. Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer.",
+  "urgency.hint": "Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer Dringlichkeit erreicht und die Pause mindestens 15 Minuten gedauert hat. Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer.",
   "continue": "Weitermachen",
   "retry": "Erneut versuchen",
   "sent": "Gesendet. Der Agent macht weiter.",
