@@ -1151,9 +1151,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         settled = row.get("state") in SETTLED and not pending
         # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
         # starts the grace anew - never for a task that waits for a person's answer
-        held = (
-            settled and not asks and row.get("state") in WAITING_FOR_ANSWER and not turn_ended(account, place, found)
-        )
+        held = settled and not asks and row.get("state") in WAITING_FOR_ANSWER and not turn_ended(account, place, found)
         grace = (time.monotonic() + ANSWER_GRACE_S if grace is None else grace) if held else None
         settled = settled and not held
         remaining = (deadline if grace is None else min(deadline, grace)) - time.monotonic()

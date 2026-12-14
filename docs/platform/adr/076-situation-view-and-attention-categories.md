@@ -248,6 +248,7 @@ The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
 
 `task wait` of the agent tool names `agent_state` and `next_action` as `task show` does.
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`) has settled at once, without the grace it waits for the final message of a turn.
+Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
 While the task still works with an open question (its agent works on in a turn the platform started), `task wait` waits as for every task, so a caller's loop never spins, and names the two fields once the task settled.
 The web's task list and task page read the same record and need no change.
 
