@@ -1,4 +1,4 @@
--- 20261214120002_unheld_cost_hour: the consumption of VMs no session held, per hour, device, bearer and VM, with its market price
+-- 20261214122510_unheld_cost_hour: the consumption of VMs no session held, per hour, device, bearer and VM, with its market price
 -- requires: 20261214092727_device_vm_class
 --
 -- Owner decision of 2026-12-14: every consumption is computed with its USD equivalent, also that of a VM no session

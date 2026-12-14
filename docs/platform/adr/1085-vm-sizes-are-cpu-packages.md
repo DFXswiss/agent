@@ -182,7 +182,7 @@ The database changes in five migrations, all additive:
 - series `hub` (`src/agent_hub/db/migrations`):
   - `20261214082227_session_vm_cpus`: `hub.wg.session_vm_cpus` with a CHECK of 1 to 12, 4 for every existing workgroup (D5);
   - `20261214092727_device_vm_class`: `hub.device.vm_class`, `M6` or `M5`, `M6` for every existing and new device until an operator marks a device `M5` (D15);
-  - `20261214120002_unheld_cost_hour`: `hub.unheld_cost_hour`, the consumption of VMs no session held (an idle workgroup VM, a pool VM, a dedicated Mac between tasks) per hour, device, bearer and VM with its market price, so every consumption is computed (D15); no row is a charge.
+  - `20261214122510_unheld_cost_hour`: `hub.unheld_cost_hour`, the consumption of VMs no session held (an idle workgroup VM, a pool VM, a dedicated Mac between tasks) per hour, device, bearer and VM with its market price, so every consumption is computed (D15); no row is a charge.
 
 Reason: a record must say what was handed out in the unit that is billed; history is not rewritten ([E-66](../KONZEPT.md#e-66)).
 
