@@ -235,7 +235,18 @@ The figures are those of the one hub process (§1) since its start.
 - The textfile `agent_hub.prom` (job `storage.textfile`, every minute, only with `AGENT_HUB_TEXTFILE_DIR`): per route the histogram `agent_hub_request_duration_seconds`, the counter `agent_hub_requests_over_budget_total` and the longest request of the last interval; per statement shape and owner the count, the time, the count over 100 ms and the longest of the last interval.
 - `route` is the route's template, never the concrete path; `(unmatched)` is a request no route serves, and `OTHER` a method no route has.
 - `kind` is `plain` (timed until the response is fully sent), `stream`, `long_poll` or `websocket` (timed until the response starts, a WebSocket until it is accepted or closed).
-- `owner` is the route (`GET /v1/tasks/{task}`), the background job (`job monitoring.rollup`) or `(unattributed)` (the pool's own connection setup, the live channels and the read-log writer).
+- `owner` is what ran the statement:
+  - a request, by its route (`GET /v1/tasks/{task}`), until its line is written;
+  - after that, `GET /v1/x (open)` for what an open stream, long poll or WebSocket and the tasks it started still run, and `GET /v1/x (late)` for what a task of a plain route runs after the answer;
+  - a periodic job (`job monitoring.rollup`);
+  - the worker thread of a signal area (`signal scheduler`, `signal notifications`, `signal device`, `signal modes`, `signal invites`, `signal push`);
+  - a thread of the live bus (`thread live_bus.listen`, `thread live_bus.send`);
+  - the pool itself (`thread pool`): the settings of a new connection and the reset after every borrower, which the pool runs in its own threads once the connection is back;
+  - a task of the process (`task lifespan` for the start and the shutdown, `task read_log` for the read-log writer, `task live.leases` for the watch leases of the live service);
+  - `(unattributed)`: a statement none of these claims; the running hub has none (a test pins it), so a statement there names a new way work left its owner.
+- Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool`).
+- Not timed: server-side cursors and `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects as the owner outside the pool, and the listening connection of the live bus.
+- A command of the command line that opens a pool (`export`, `restore`, `audit verify` and others) times its statements in its own process: its figures end with it, and a statement over 100 ms writes its WARNING line there (without a log configuration of the command, Python prints it on standard error).
 - `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
 - No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
 
@@ -259,14 +270,3 @@ One request line is about 120 bytes, and a statement over 100 ms adds one line o
 Measured on 2026-12-14 in a 4-CPU Linux VM against a local PostgreSQL 16: the bookkeeping of a statement costs 0.4 to 0.6 µs and that of a request 1.3 µs (5.5 µs with its line written).
 A `SELECT 1` through the timed cursor took 10 to 18 µs longer than through a plain one, on a round trip of 180 to 260 µs.
 The counters live in the process: a restart starts them again at 0, which `rate` and `increase` take into account.
-
-### 7.1 Proposal: `pg_stat_statements` on the hub database
-
-The database server of the hub is not set up by this repository, so this is a proposal for its operator.
-`pg_stat_statements` would show the server's own time of each statement shape without the network, also for statements of other clients (`migrate`, `audit verify`, exports), and its buffer and I/O figures, which the hub's own measurement does not see.
-
-1. Add `pg_stat_statements` to `shared_preload_libraries` of the server and restart it once.
-2. Set `pg_stat_statements.track = top` and `pg_stat_statements.max = 5000`.
-3. As the owner role, `CREATE EXTENSION IF NOT EXISTS pg_stat_statements` in the hub's database (a migration of the hub would need the library to be loaded first, so it is no migration).
-4. Read it as the owner: `SELECT calls, mean_exec_time, max_exec_time, left(query, 80) FROM pg_stat_statements WHERE max_exec_time > 100 ORDER BY max_exec_time DESC LIMIT 20`.
-5. Its normalized texts carry `$1` for values, never the values themselves; grant the view only to the owner role, never to the writer.

@@ -416,21 +416,30 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   A `stream`, a `long_poll` (a route declared with `long_poll`) and a `websocket` stop at the response start (a WebSocket when it is accepted or closed); `kind` tells them from a `plain` route.
   The route is the template the router matched, never the concrete path or a query string; a request no route serves is `(unmatched)`, a method no route has `OTHER`.
 - **Statement.**
-  Every statement of the pool's connections is timed by their cursor class (`TimedCursor`, from the call to the end of `execute` or `executemany`).
-  It belongs to the request whose clock runs in its context, to the background job that runs it (`job <name>`), or to `(unattributed)`.
+  Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool` installs the cursor class `TimedCursor`), from the call until the results are transferred.
+  Not timed are server-side cursors and `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects outside the pool, and the listening connection of the live bus.
+  A statement belongs to the request whose clock runs in its context; once the request's line is written, it is named `(open)` or `(late)`.
+  Other statements belong to their owner where the work leaves a request's context:
+  - the periodic job (`job <name>`);
+  - the worker thread of a signal area (`signal <area>`);
+  - a thread of the live bus (`thread live_bus.listen`, `thread live_bus.send`);
+  - the pool's own settings and resets (`thread pool`);
+  - a task of the process (`task lifespan`, `task read_log`, `task live.leases`).
+
+  `(unattributed)` is a statement none of these claims; the running hub has none.
   Its shape is its SQL text with every quoted string and number replaced by `?` (a composed query keeps its SQL and identifiers, its literals become `?`), named by a 12-digit hash.
 - **Log.**
   One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
   `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<route or job>" ms= statement=<hash> sql="<first 80 characters of the shape>"`.
   `status` is `101` for an accepted WebSocket, `403` for one closed before, and `499` when the client left before an answer.
-- **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start; `_max` is the longest since the file was written before.
+- **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start; `_max` is the longest since the file was last written, kept through a failed write.
   The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.
 - **Not on the request path.**
   The measurement writes nothing to the database, holds no lock during I/O and never fails a request or a statement: a failure of its own is counted in `agent_hub_timing_failures_total` and logged once per process.
   No line and no metric carries a value, a body, a header, a token, a path ID, a query string or a client address.
 - **Stored form.**
-  The figures are measurement, not an answer of the API: no route reads them.
-  A later view of them through a route needs them stored; `Timings.snapshot` is the immutable copy a job would write as rows per interval.
+  The figures are measurement, not an answer of the API: no route reads them, and nothing stores them in the database.
+  `Timings.snapshot` is an immutable copy of them.
 
 - Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`)
   - Type: histogram
