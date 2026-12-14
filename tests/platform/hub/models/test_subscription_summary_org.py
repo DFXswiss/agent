@@ -1,0 +1,184 @@
+"""U-HUB-subscriptions (ADR-1148 section 1): the net free figure of an organization - `summary.org_rows` and
+`summary.org_figure` - against a real PostgreSQL: the further subscriptions the one rule releases for the organization
+(by name, and the operator's pool only for a granted organization and an owner with the verified role), the token files
+only while the verified platform log grants them, never a member's own subscription, and the subscriptions without a
+figure left out; equal to the headline of a viewer who sees the same rows."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import timedelta
+from uuid import UUID
+
+from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.log.platform import PlatformState
+from agent_hub.orgs.logs import platform_state
+from agent_hub.subscriptions import summary
+from agent_hub.subscriptions.summary import OrgFigure, Query, Row
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further
+from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.usage.support import window
+
+UNREADABLE = "UPDATE hub.subscription_quota SET unreadable = true, windows = NULL WHERE credential_id = %s"
+"""A reading the device could not take (an unreadable reading has no windows)."""
+
+
+def _platform(keys: Keys, *, operators: tuple[str, ...], granted: bool) -> PlatformState | None:
+    """The verified platform log: `operators` hold the platform role `operator`, the organization is granted the
+    operator's subscriptions (or not); the hub's verified state of it."""
+    log = PlatformLog()
+    log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
+    for user in operators:
+        log.add("role_grant", subject=user, role="operator")
+    log.add("org_operator_subscriptions", org=keys.org, granted=granted)
+    insert_platform_entries(keys.hub.pool, log.entries, keys.hub.clock())
+    with keys.hub.pool.connection() as connection:
+        return platform_state(connection, keys.hub.config.platform_root_key)
+
+
+def _rows(keys: Keys, platform: PlatformState | None) -> list[Row]:
+    with keys.hub.pool.connection() as connection:
+        return summary.org_rows(connection, UUID(keys.org), T0, platform)
+
+
+def _figure(found: OrgFigure | None) -> tuple[float, str, int] | None:
+    return None if found is None else (round(found.free_percent, 9), format_time(found.measured_at), found.accounts)
+
+
+def _expected(free: float, accounts: int) -> tuple[float, str, int]:
+    return (round(free, 9), format_time(T0), accounts)
+
+
+def _own(keys: Keys, owner: str) -> str:
+    """A further subscription of `owner` with a reading (10 free) that its owner released to nobody: no use mirror."""
+    record = _further(keys, owner, 90)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
+    return record
+
+
+def _scene(keys: Keys, *, own: bool = True) -> dict[str, str]:
+    """The subscriptions around the organization; the record IDs by role. The pool's record belongs to `admin`, the
+    one released by name to `reader`; the writer's own records (`own`: a further one not released and the primary
+    one with a use naming the organization) are never the organization's."""
+    scene = keys.bill.scene
+    writer, reader, admin = scene.writer.id, scene.reader.id, scene.admin.id
+    later = format_time(LATER)
+    found = {
+        # 80 free in general; with Fable its week of Fable (10 free) binds: 8 free
+        "named": _further(keys, reader, windows=[window("five_hour", 20, later), window("weekly:Fable", 90, later)]),
+        "pooled": _further(keys, admin, 50, orgs=[], pool=True),
+        "forged": _further(keys, reader, 0, forged=True),
+        "unmeasured": _further(keys, reader),
+        "unreadable": _further(keys, reader, 0),
+        "elsewhere": _further(keys, reader, 0, orgs=[new_id()]),
+    }
+    keys.execute(UNREADABLE, found["unreadable"])
+    if own:
+        found["own"] = _own(keys, writer)
+        found["primary"] = _further(keys, writer, 0)
+        keys.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", found["primary"])
+    device = keys.bill.platform(keys.device)
+    # 70 free; one the device cannot read; one never read
+    _files(keys, device, _file("max-01", 30), _file("max-02", 10, readable=False), _file("max-03"))
+    return found
+
+
+RELEASED = ("named", "forged", "unmeasured", "unreadable")
+"""The records the organization's sessions may use by name, whatever their figure."""
+FILES = ["operator:max-01", "operator:max-02", "operator:max-03"]
+
+
+def _keys(rows: list[Row], found: dict[str, str]) -> set[str]:
+    names = {record: name for name, record in found.items()}
+    return {names.get(row.key, row.key) for row in rows}
+
+
+def test_the_releases_by_name_and_pool_and_the_granted_token_files_make_the_figure(keys: Keys) -> None:
+    scene = keys.bill.scene
+    found = _scene(keys, own=False)
+    platform = _platform(keys, operators=(scene.admin.id, scene.writer.id), granted=True)
+    rows = _rows(keys, platform)
+    # the token files first, once each, then the releases; never another organization's release
+    assert [row.key for row in rows[:3]] == FILES
+    assert _keys(rows, found) == {*FILES, *RELEASED, "pooled"}
+    assert {row.source for row in rows[3:]} == {"shared"}
+    # 70 (max-01), 80 (named) and 50 (pooled); unreadable, unmeasured, unverifiable and never read left out
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((70 + 80 + 50) / 3, 3)
+    assert _figure(summary.org_figure(rows, T0, fable=True)) == _expected((70 + 80 * 10 / 100 + 50) / 3, 3)
+    # a viewer who sees the same rows - an operator without own records - reads the same headline
+    with keys.hub.pool.connection() as connection:
+        inputs = summary.read(connection, UUID(scene.writer.id), Query({}, None), platform, T0)
+    assert [row.key for row in inputs.rows] == [row.key for row in rows]
+    answer = summary.compute(inputs, Query({}, None), T0)
+    for name, fable in (("general", False), ("fable", True)):
+        headline = answer[name]["sections"][0]["headline"]
+        figure = summary.org_figure(rows, T0, fable=fable)
+        assert figure is not None
+        assert (figure.free_percent, format_time(figure.measured_at), figure.accounts) == (
+            headline["free_percent"],
+            headline["measured_at"],
+            headline["accounts"],
+        )
+    # the time of its oldest reading
+    keys.execute(
+        "UPDATE hub.subscription_quota SET fetched_at = %s WHERE credential_id = %s",
+        T0 - timedelta(minutes=7),
+        found["pooled"],
+    )
+    older = summary.org_figure(_rows(keys, platform), T0, fable=False)
+    assert older is not None
+    assert older.measured_at == T0 - timedelta(minutes=7)
+
+
+def test_the_pool_needs_the_owners_verified_role_and_no_own_record_counts(keys: Keys) -> None:
+    found = _scene(keys)
+    # granted, but the pool's owner holds no verified role: the token files count, the pool does not
+    platform = _platform(keys, operators=(keys.bill.scene.writer.id,), granted=True)
+    rows = _rows(keys, platform)
+    assert _keys(rows, found) == {*FILES, *RELEASED}
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((70 + 80) / 2, 2)
+
+
+def test_without_the_grant_neither_the_pool_nor_the_token_files_count(keys: Keys) -> None:
+    found = _scene(keys)
+    platform = _platform(keys, operators=(keys.bill.scene.admin.id,), granted=False)
+    assert _keys(_rows(keys, platform), found) == set(RELEASED)
+    # without a verified platform state the same
+    rows = _rows(keys, None)
+    assert _keys(rows, found) == set(RELEASED)
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected(80, 1)
+    assert _figure(summary.org_figure(rows, T0, fable=True)) == _expected(8, 1)
+
+
+def test_no_figure_without_a_subscription_that_has_one(keys: Keys) -> None:
+    scene = keys.bill.scene
+    assert _rows(keys, None) == []
+    assert summary.org_figure([], T0, fable=False) is None
+    # unverifiable, unmeasured, unreadable and the own records: rows without a figure, or none
+    _further(keys, scene.reader.id, 0, forged=True)
+    _further(keys, scene.reader.id)
+    unreadable = _further(keys, scene.reader.id, 0)
+    keys.execute(UNREADABLE, unreadable)
+    _own(keys, scene.writer.id)
+    rows = _rows(keys, None)
+    assert len(rows) == 3
+    assert summary.org_figure(rows, T0, fable=False) is None
+    assert summary.org_figure(rows, T0, fable=True) is None
+
+
+def test_a_row_only_to_look_at_is_in_no_figure() -> None:
+    """Only `workspace` makes the figure: a row of the category `view` is left out (no row of `org_rows` has it)."""
+    entry = {
+        "label": "max-01",
+        "state": "usable",
+        "until": None,
+        "used_percent": 40.0,
+        "resets_at": format_time(LATER),
+        "fetched_at": format_time(T0),
+        "readable": True,
+    }
+    shown = summary.file_row(entry)
+    view = replace(shown, key="operator:view", category=summary.VIEW)
+    assert _figure(summary.org_figure([shown, view], T0, fable=False)) == _expected(60, 1)
+    assert summary.org_figure([view], T0, fable=False) is None

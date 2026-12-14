@@ -63,6 +63,14 @@ transaction (`read`) and computes afterwards (`compute`).
 
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
 left for Fable counts). Times are those of the hub's clock (`at`).
+
+**The figure of an organization** (ADR-1148 section 1): beside the figure per viewer, the same headline "net free" of
+`workspace` over the subscriptions the sessions of one organization may use - `org_rows` gives the rows, `org_figure`
+the headline of a variant (`OrgFigure`, None without a figure). The rows are the further subscriptions the one rule
+releases for the organization (`agent_hub.subscriptions.shared.released_in`: named by their use, or the operator's
+pool while the verified platform log grants it), built by `shared_rows`, and, while the log grants it the operator's
+subscriptions, the token files of `operator_subscriptions` (`file_row`, once per label by `newest_files`). No own
+subscription of a member counts: it serves only its owner's sessions. No other module computes this figure.
 """
 
 from __future__ import annotations
@@ -88,7 +96,7 @@ from agent_hub.models.quotas import further_state, is_fable, operator_subscripti
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Shared, usable_by
+from agent_hub.subscriptions.shared import Shared, released_in, usable_by
 from agent_hub.subscriptions.store import owner_records, readings_of, rows_for
 from agent_hub.subscriptions.usage import WINDOWS
 
@@ -1388,6 +1396,39 @@ def course_of(inputs: Inputs, span: history.Query) -> Course | None:
         return None
     per_org = (history.operator_grouped(rows, span.until) for rows in inputs.files or ())
     return Course(_record_rows(inputs.own), _file_samples(per_org, ms_of(span.since), span.step * 1000))
+
+
+@dataclass(frozen=True)
+class OrgFigure:
+    """The headline "net free" of an organization (module docstring): the mean figure, the time of its oldest reading
+    and how many subscriptions it counts."""
+
+    free_percent: float
+    measured_at: datetime
+    accounts: int
+
+
+def org_rows(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Row]:
+    """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
+    verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
+    for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike."""
+    usable = [
+        Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled)
+        for release in released_in(connection, [str(org)], platform)
+    ]
+    granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
+    files = [file_row(entry) for entry in _files(connection, granted, now)]
+    return [*files, *shared_rows(connection, usable, now, platform)]
+
+
+def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool) -> OrgFigure | None:
+    """The headline of `workspace` (`totals`) over `rows` as the switch "Fable" counts them (`for_fable`); None when no
+    subscription has a figure."""
+    shown = [row for row in for_fable(rows, fable) if row.category == WORKSPACE]
+    headline = totals(shown, ms_of(now))["headline"]
+    if headline is None:
+        return None
+    return OrgFigure(headline["free_percent"], parse_time(headline["measured_at"]), headline["accounts"])
 
 
 def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
