@@ -459,6 +459,26 @@ def test_an_update_is_kept_in_the_scope_the_row_had(writer: Connection) -> None:
     assert (op, old, kind, sel) == ("update", {"owner_id": str(first)}, "user", first)
 
 
+def test_a_mac_booking_keeps_its_earlier_duration(writer: Connection) -> None:
+    """A request that takes a pending booking raises its duration (`macbooking/store.py:take`); the history keeps the
+    value before (20261214170512_mac_booking_duration)."""
+    booking, wg = uuid7(), uuid7()
+    until = FIXED_NOW + timedelta(hours=24)
+    writer.execute(
+        "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, operation_id, state, minimum_hours, created_at,"
+        " minimum_until, ends_at, duration_minutes) VALUES (%s, %s, %s, %s, %s, 'pending', 24, %s, %s, %s, 60)",
+        (booking, uuid7(), wg, uuid7(), uuid7(), FIXED_NOW, until, until),
+    )
+    writer.execute("UPDATE hub.mac_booking SET minimum_charged = true")  # not watched
+    assert _history(writer, "mac_booking") == []
+    writer.execute("UPDATE hub.mac_booking SET duration_minutes = 1800")
+    writer.execute("UPDATE hub.mac_booking SET duration_minutes = 2400")
+    assert _history(writer, "mac_booking") == [
+        ("update", {"id": str(booking)}, {"duration_minutes": 60}, "wg", wg),
+        ("update", {"id": str(booking)}, {"duration_minutes": 1800}, "wg", wg),
+    ]
+
+
 def test_a_notification_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
     """D1: an org's notification belongs to that org (also for a user of several orgs), an account notification
     (no org) to its user."""

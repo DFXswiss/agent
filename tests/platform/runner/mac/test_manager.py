@@ -249,7 +249,9 @@ def test_a_box_that_cannot_be_prepared_is_erased(world: MacWorld) -> None:
         world.run(ask)
     assert (caught.value.code, caught.value.message) == ("upstream_error", PREPARE_FAILED)
     assert world.box_rows()["mini-01"]["state"] == "erasing"
-    assert world.mac_rows()[0]["reason"] == "failed"
+    # its own release reason; the event says `failed`, the reason the events know
+    assert world.mac_rows()[0]["reason"] == "prepare_failed"
+    assert [(body["state"], body["reason"]) for body in world.states()] == [("released", "failed")]
     assert any("prepare_failed" in line and "error=OSError" in line for line in world.logs)
 
 
