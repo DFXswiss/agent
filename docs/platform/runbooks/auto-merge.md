@@ -90,6 +90,8 @@ The conditions of ADR-695 §3 stay the same.
   one whose list GitHub may have cut are in no class.
 - Write the test patterns from the repository's real conventions; leave out test configuration (`jest.config.*`,
   `playwright.config.*`, `pytest.ini`, `conftest.py`), test workflows and anything that ships.
+- Prefer listing the folders a class may take over listing exceptions: a document nobody listed, also a new one, then
+  stays with a person.
 - Leave out every Markdown file a push deploys or publishes (a handbook, a package's README, legal texts) and every
   document that sets rules (contribution and review rules, decisions, policies, specifications).
 - The file is a protected path: a person merges every change of it.

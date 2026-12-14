@@ -2677,7 +2677,18 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
     root = Path(__file__).resolve().parents[4]
     own = automerge.parse_classes((root / ".github/auto-merge.json").read_text(encoding="utf-8"))
     assert set(own) == {"markdown", "tests"}
-    assert automerge.change_class(["docs/platform/runbooks/auto-merge.md"], own) == "markdown"
+    # Markdown only in the listed descriptive folders: any other document - a new one too - stays with a person
+    described = ["docs/platform/acceptance/M0.md", "docs/platform/measurements/M0.md"]
+    assert automerge.change_class(described, own) == "markdown"
+    for path in (
+        "docs/platform/runbooks/auto-merge.md",
+        "docs/platform/key-model.md",
+        "docs/platform/CUTOVER.md",
+        "docs/platform/security/threats.md",
+        "docs/platform/new-document.md",
+        "web/README.md",
+    ):
+        assert automerge.change_class([path], own) == "none", path
     both = ["tests/platform/hub/automerge/test_decision.py", "web/tests/a.test.ts"]
     assert automerge.change_class(both, own) == "tests"
     gate = (

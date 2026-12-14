@@ -2,29 +2,14 @@
   "schema": "auto-merge/v1",
   "classes": {
     "markdown": {
-      "paths": ["**/*.md"],
-      "except": [
-        ".github/**",
-        "src/**",
-        "images/**",
-        "skills/**",
-        "**/SKILL.md",
-        "README.md",
-        "CONTRIBUTING.md",
-        "REVIEW.md",
-        "AGENTS.md",
-        "CLAUDE.md",
-        "DESIGN.md",
-        "*PROTOCOL.md",
-        "docs/*.md",
-        "examples/**",
-        "contracts/**",
-        "docs/platform/KONZEPT.md",
-        "docs/platform/PLATFORM-DESIGN.md",
-        "docs/platform/adr/**",
-        "docs/platform/decisions/**",
-        "docs/platform/spec/**"
-      ]
+      "paths": [
+        "docs/platform/acceptance/**/*.md",
+        "docs/platform/measurements/**/*.md",
+        "docs/platform/manual-checks/**/*.md",
+        "docs/platform/performance/**/*.md",
+        "docs/platform/runner-logic-inventory.md"
+      ],
+      "except": ["**/SKILL.md"]
     },
     "tests": {
       "paths": [
