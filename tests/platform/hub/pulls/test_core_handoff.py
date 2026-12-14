@@ -1,0 +1,704 @@
+"""The hand-off of a webhook delivery to the pull reader (ADR-1137 section 3, `agent_hub.pulls.handoff`), on a real
+PostgreSQL: every event form, what it writes at once and the reads it queues. The payloads are what the GitHub double
+sends (`agent_doubles.github.webhooks`); the repository names are invented."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
+from agent_hub.pulls import handoff, sync
+from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.pulls.handoff import Read
+from agent_hub.pulls.queue import DirtyQueue, Key
+from tests.platform.hub.conftest import FIXED_NOW
+
+ORG = "01a274bd-0000-7000-8000-0000000000aa"
+CORE = CoreRepo("Invented-Org/Core", None, ("develop", "staging", "main"), ())
+NO_ALIASES: Mapping[str, str] = MappingProxyType({})
+HEAD = "a" * 40
+NEW_HEAD = "c" * 40
+DEVELOP = "d" * 40
+DEVELOP_NEXT = "e" * 40
+FAR = "f" * 40
+
+Connection = psycopg.Connection[Any]
+
+
+def listed(writer: Connection, entries: tuple[CoreRepo, ...] = (CORE,)) -> UUID:
+    with writer.transaction():
+        sync.write_list(writer, ORG, entries, NO_ALIASES, FIXED_NOW)
+    row = writer.execute("SELECT id FROM hub.core_repo WHERE full_name = 'invented-org/core'").fetchone()
+    assert row is not None
+    return UUID(str(row[0]))
+
+
+def double(name: str = "Core") -> Repo:
+    found = Repo("Invented-Org", name, 7, 70, "Organization", False, "main", None, 0)
+    found.refs["refs/heads/feature"] = HEAD
+    found.refs["refs/heads/develop"] = DEVELOP
+    return found
+
+
+def pull(number: int = 12, **change: Any) -> Pull:
+    values: dict[str, Any] = {
+        "number": number,
+        "id": 1200 + number,
+        "title": "01a274bd - Add a thing",
+        "body": None,
+        "head": "feature",
+        "base": "develop",
+        "draft": False,
+        "state": "open",
+        "user": "octocat",
+        "created": 1000,
+        "labels": ["ci"],
+    }
+    return Pull(**{**values, **change})
+
+
+def hand(writer: Connection, event: str, payload: Mapping[str, Any], seq: int = 1, at: int = 0) -> list[Read]:
+    with writer.transaction():
+        return handoff.hand_off_safely(writer, event, payload, seq, FIXED_NOW + timedelta(seconds=at))
+
+
+def row(writer: Connection, number: int = 12, columns: str = "*") -> dict[str, Any]:
+    cursor = writer.execute(f"SELECT {columns} FROM hub.core_pull WHERE number = %s", (number,))
+    found = cursor.fetchone()
+    assert found is not None
+    return dict(zip([item.name for item in cursor.description or []], found, strict=True))
+
+
+def changes(writer: Connection, number: int = 12) -> list[tuple[Any, ...]]:
+    """The change rows of a pull request, per delivery in the order of their kind."""
+    return writer.execute(
+        "SELECT kind, from_value, to_value, cause, delivery_seq FROM hub.core_pull_change WHERE number = %s"
+        " ORDER BY delivery_seq, kind",
+        (number,),
+    ).fetchall()
+
+
+def checks(writer: Connection) -> list[tuple[Any, ...]]:
+    return writer.execute(
+        "SELECT head_sha, kind, workflow, name, status, conclusion, github_id FROM hub.core_check"
+        " ORDER BY kind, name, github_id"
+    ).fetchall()
+
+
+def opened(writer: Connection, number: int = 12, seq: int = 1, **change: Any) -> list[Read]:
+    return hand(writer, "pull_request", gh.pull_request(double(), pull(number, **change), "opened", 1000), seq)
+
+
+def at(seconds: int) -> datetime:
+    return datetime.fromtimestamp(seconds, UTC)
+
+
+# --- pull_request -------------------------------------------------------------------------------------------------
+
+
+def test_a_pull_request_payload_is_written_at_once_and_its_read_queued(writer: Connection) -> None:
+    repo = listed(writer)
+    assert opened(writer, seq=7) == [Read(Key.pull(repo, 12), "pull_request")]
+    found = row(writer)
+    assert {name: found[name] for name in handoff.WRITTEN} == {
+        "title": "01a274bd - Add a thing",
+        "author": "octocat",
+        "draft": False,
+        "labels": ["ci"],
+        "state": "open",
+        "base": "develop",
+        "head": "feature",
+        "head_sha": HEAD,
+        "merged_by": None,
+        "created_at": at(1000),
+        "updated_at": at(1000),
+        "merged_at": None,
+        "closed_at": None,
+        "mergeable_current": False,
+        "ci": "none",
+        "ci_counts": {},
+        "class": "waiting",
+        "counted": True,
+        "merge_ready": False,
+        "release": False,
+        "review1_on_head": False,
+        "review2_on_head": False,
+    }
+    assert (found["org_id"], found["repo_id"], found["read_at"]) == (UUID(ORG), repo, FIXED_NOW)
+    assert (found["written_by"], found["delivery_seq"], found["mergeable"]) == ("delivery", 7, None)
+    assert changes(writer) == [("class", None, "waiting", "delivery", 7), ("opened", None, "open", "delivery", 7)]
+
+
+def test_an_older_payload_writes_nothing_and_one_of_the_same_time_writes(writer: Connection) -> None:
+    listed(writer)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(), "opened", 2000), 1)
+    older = gh.pull_request(double(), pull(title="Older"), "edited", 1999)
+    assert hand(writer, "pull_request", older, 2) == [Read(Key.pull(row(writer)["repo_id"], 12), "pull_request")]
+    assert (row(writer)["title"], row(writer)["delivery_seq"]) == ("01a274bd - Add a thing", 1)
+    same = gh.pull_request(double(), pull(title="Superseded by #13"), "edited", 2000)
+    hand(writer, "pull_request", same, 3)
+    assert (row(writer)["title"], row(writer)["class"], row(writer)["delivery_seq"]) == (
+        "Superseded by #13",
+        "superseded",
+        3,
+    )
+    assert changes(writer)[-1] == ("class", "waiting", "superseded", "delivery", 3)
+
+
+def test_a_new_head_takes_its_ci_from_the_stored_checks_and_makes_the_merge_state_not_current(
+    writer: Connection,
+) -> None:
+    repo = listed(writer)
+    opened(writer)
+    writer.execute(
+        "UPDATE hub.core_pull SET mergeable = 'clean', mergeable_head_sha = %s, mergeable_base_sha = %s,"
+        " mergeable_current = true",
+        (HEAD, DEVELOP),
+    )
+    # a check run of the new head arrived first: the payload names the pull request, so it is kept
+    run = CheckRun(50, "test", NEW_HEAD, "completed", "failure")
+    assert hand(writer, "check_run", gh.check_run(double(), run, "completed", 1500, [12]), 2) == []
+    moved = double()
+    moved.refs["refs/heads/feature"] = NEW_HEAD
+    hand(writer, "pull_request", gh.pull_request(moved, pull(), "synchronize", 1600), 3)
+    found = row(writer)
+    assert (found["head_sha"], found["ci"], found["ci_counts"], found["class"]) == (
+        NEW_HEAD,
+        "failure",
+        {"failure": 1},
+        "red",
+    )
+    assert (found["mergeable"], found["mergeable_current"]) == ("clean", False)
+    assert changes(writer)[-3:] == [
+        ("ci", "none", "failure", "delivery", 3),
+        ("class", "waiting", "red", "delivery", 3),
+        ("head", HEAD, NEW_HEAD, "delivery", 3),
+    ]
+    assert repo == found["repo_id"]
+
+
+def test_a_new_base_makes_the_merge_state_not_current(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
+    hand(writer, "pull_request", gh.pull_request(double(), pull(base="main"), "edited", 1100), 2)
+    found = row(writer)
+    assert (found["base"], found["mergeable_current"], found["counted"]) == ("main", False, False)
+
+
+def test_the_same_head_and_base_keep_the_merge_state_and_the_ci(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true, ci = 'success'")
+    hand(writer, "pull_request", gh.pull_request(double(), pull(labels=["x"]), "labeled", 1100), 2)
+    found = row(writer)
+    assert (found["labels"], found["mergeable_current"], found["ci"]) == (["x"], True, "success")
+
+
+def test_merged_closed_reopened_and_draft_are_changes(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(draft=True), "converted_to_draft", 1100), 2)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(state="closed", closed=1200), "closed", 1200), 3)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(), "reopened", 1300), 4)
+    merged = pull(state="closed", closed=1400, merged_at=1400)
+    hand(writer, "pull_request", gh.pull_request(double(), merged, "closed", 1400, merged_by="merger"), 5)
+    found = row(writer)
+    assert (found["state"], found["merged_by"], found["merged_at"], found["closed_at"]) == (
+        "merged",
+        "merger",
+        at(1400),
+        at(1400),
+    )
+    assert [item[:3] for item in changes(writer)] == [
+        ("class", None, "waiting"),
+        ("opened", None, "open"),
+        ("class", "waiting", "draft"),
+        ("draft", "false", "true"),
+        ("class", "draft", "waiting"),
+        ("closed", "open", "closed"),
+        ("draft", "true", "false"),
+        ("reopened", "closed", "open"),
+        ("merged", "open", "merged"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "state", "kind"),
+    [({"state": "closed", "closed": 1}, "closed", "closed"), ({"state": "merged", "merged_at": 1}, "merged", "merged")],
+)
+def test_a_pull_request_first_seen_closed_is_stored_with_its_end(
+    writer: Connection, change: dict[str, Any], state: str, kind: str
+) -> None:
+    listed(writer)
+    opened(writer, **change)
+    assert row(writer)["state"] == state
+    assert changes(writer)[1][:3] == (kind, None, state)
+
+
+def test_a_long_title_is_cut_and_a_release_pull_request_is_no_count(writer: Connection) -> None:
+    listed(writer)
+    release = double()
+    release.refs["refs/heads/staging"] = FAR
+    payload = gh.pull_request(release, pull(title="x" * 400, head="develop", base="staging"), "opened", 1000)
+    hand(writer, "pull_request", payload)
+    found = row(writer)
+    assert (len(found["title"]), found["release"], found["counted"], found["class"]) == (300, True, False, "release")
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda p: p.pop("user"),
+        lambda p: p.update(draft="no"),
+        lambda p: p.update(labels="ci"),
+        lambda p: p.update(state="merged"),
+        lambda p: p.update(head={"ref": "feature", "sha": "0" * 40}),
+        lambda p: p.update(updated_at="yesterday"),
+        lambda p: p.update(created_at="2026-01-01T00:00:00"),
+        lambda p: p.update(title=None),
+        lambda p: p.update(base={"ref": ""}),
+    ],
+)
+def test_a_payload_without_a_field_it_needs_writes_nothing_but_is_read(writer: Connection, spoil: Any) -> None:
+    repo = listed(writer)
+    payload = gh.pull_request(double(), pull(), "opened", 1000)
+    spoil(payload["pull_request"])
+    assert hand(writer, "pull_request", payload) == [Read(Key.pull(repo, 12), "pull_request")]
+    assert writer.execute("SELECT count(*) FROM hub.core_pull").fetchone() == (0,)
+
+
+def test_labels_without_a_name_are_left_out(writer: Connection) -> None:
+    listed(writer)
+    payload = gh.pull_request(double(), pull(), "opened", 1000)
+    payload["pull_request"]["labels"] = [{"name": "a"}, {"color": "red"}, "b"]
+    hand(writer, "pull_request", payload)
+    assert row(writer)["labels"] == ["a"]
+
+
+def test_a_payload_without_a_number_hands_nothing(writer: Connection) -> None:
+    listed(writer)
+    payload = gh.pull_request(double(), pull(), "opened", 1000)
+    payload["pull_request"]["number"] = True
+    assert hand(writer, "pull_request", payload) == []
+
+
+# --- reviews, comments, issues ------------------------------------------------------------------------------------
+
+
+def test_reviews_comments_and_issues_queue_their_reads(writer: Connection) -> None:
+    repo = listed(writer)
+    review = gh.pull_request_review(double(), pull(), "submitted", 1000)
+    line = gh.pull_request_review_comment(double(), pull(), "created", 1000)
+    assert hand(writer, "pull_request_review", review) == [Read(Key.pull(repo, 12), "review")]
+    assert hand(writer, "pull_request_review_comment", line, 2) == [Read(Key.pull(repo, 12), "review")]
+    assert hand(writer, "issue_comment", gh.issue_comment(double(), 12, "created", 1000), 3) == [
+        Read(Key.pull(repo, 12), "comment")
+    ]
+    assert hand(writer, "issue_comment", gh.issue_comment(double(), 3, "created", 1000, pull=False), 4) == []
+    broken = gh.issue_comment(double(), 12, "created", 1000)
+    broken["issue"]["number"] = "12"
+    assert hand(writer, "issue_comment", broken, 5) == []
+    assert hand(writer, "issues", gh.issues(double(), 3, "opened", 1000), 6) == [Read(Key.repo(repo), "issues")]
+    no_number = gh.pull_request_review(double(), pull(), "submitted", 1000)
+    no_number["pull_request"].pop("number")
+    assert hand(writer, "pull_request_review", no_number, 7) == []
+    # the review payload carries the pull request, but only `pull_request` writes it
+    assert writer.execute("SELECT count(*) FROM hub.core_pull").fetchone() == (0,)
+
+
+def test_a_repository_that_is_not_listed_or_an_event_without_a_reader_hands_nothing(writer: Connection) -> None:
+    listed(writer)
+    other = gh.pull_request(double("Elsewhere"), pull(), "opened", 1000)
+    assert hand(writer, "pull_request", other) == []
+    assert hand(writer, "workflow_run", gh.workflow_run(double(), HEAD, "completed", 1000), 2) == []
+    assert hand(writer, "ping", gh.ping("invented-org", 70), 3) == []
+    assert hand(writer, "issues", {"action": "opened"}, 4) == []
+    with writer.transaction():
+        sync.write_list(writer, ORG, (), NO_ALIASES, FIXED_NOW + timedelta(seconds=1))
+    assert hand(writer, "issues", gh.issues(double(), 3, "opened", 1000), 5) == []
+    assert writer.execute("SELECT count(*) FROM hub.core_pull").fetchone() == (0,)
+
+
+# --- checks -------------------------------------------------------------------------------------------------------
+
+
+def test_a_check_of_an_unknown_head_is_not_kept(writer: Connection) -> None:
+    listed(writer)
+    run = CheckRun(1, "test", FAR, "completed", "success")
+    assert hand(writer, "check_run", gh.check_run(double(), run, "completed", 1000)) == []
+    assert hand(writer, "status", gh.status(double(), CommitStatus(2, FAR, "guard", "success"), 1000), 2) == []
+    assert checks(writer) == []
+
+
+def test_check_runs_go_into_core_check_and_a_changed_rollup_reads_the_pull_request(writer: Connection) -> None:
+    repo = listed(writer)
+    opened(writer)
+    started = CheckRun(1, "test", HEAD, "in_progress", None)
+    assert hand(writer, "check_run", gh.check_run(double(), started, "created", 1100), 2) == [
+        Read(Key.pull(repo, 12), "check", throttled=True)
+    ]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("pending", {"pending": 1})
+    other = CheckRun(2, "lint", HEAD, "in_progress", None)
+    # the rollup stays pending: the counts change, no read
+    assert hand(writer, "check_run", gh.check_run(double(), other, "created", 1110), 3) == []
+    assert row(writer)["ci_counts"] == {"pending": 2}
+    for number, (run, when) in enumerate(
+        [
+            (CheckRun(1, "test", HEAD, "completed", "success"), 1200),
+            (CheckRun(2, "lint", HEAD, "completed", "skipped"), 1210),
+        ]
+    ):
+        reads = hand(writer, "check_run", gh.check_run(double(), run, "completed", when), 4 + number)
+    assert reads == [Read(Key.pull(repo, 12), "check", throttled=True)]
+    found = row(writer)
+    assert (found["ci"], found["ci_counts"], found["delivery_seq"]) == ("success", {"success": 1, "skipped": 1}, 5)
+    assert checks(writer) == [
+        (HEAD, "check_run", "", "lint", "completed", "skipped", 2),
+        (HEAD, "check_run", "", "test", "completed", "success", 1),
+    ]
+    # an older delivery of a run the hub holds changes nothing
+    assert hand(writer, "check_run", gh.check_run(double(), started, "created", 1100), 6) == []
+    assert checks(writer)[1][4:] == ("completed", "success", 1)
+    # the same delivery again rewrites the row but changes no rollup
+    run = CheckRun(1, "test", HEAD, "completed", "success")
+    assert hand(writer, "check_run", gh.check_run(double(), run, "completed", 1200), 7) == []
+
+
+def test_a_rerun_takes_the_row_of_its_name_and_an_older_run_does_not(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    hand(
+        writer,
+        "check_run",
+        gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "failure"), "completed", 1100),
+        2,
+    )
+    assert row(writer)["class"] == "red"
+    rerun = CheckRun(9, "test", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), rerun, "completed", 1300), 3)
+    assert checks(writer) == [(HEAD, "check_run", "", "test", "completed", "success", 9)]
+    assert (row(writer)["ci"], row(writer)["class"]) == ("success", "waiting")
+    stale = CheckRun(5, "test", HEAD, "completed", "failure")
+    assert hand(writer, "check_run", gh.check_run(double(), stale, "completed", 1200), 4) == []
+    assert checks(writer) == [(HEAD, "check_run", "", "test", "completed", "success", 9)]
+
+
+def test_a_run_the_reader_named_a_workflow_for_keeps_its_row(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    hand(writer, "check_run", gh.check_run(double(), CheckRun(1, "test", HEAD, "queued", None), "created", 1100), 2)
+    writer.execute("UPDATE hub.core_check SET workflow = 'CI', updated_at = NULL")
+    hand(
+        writer,
+        "check_run",
+        gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1200),
+        3,
+    )
+    assert checks(writer) == [(HEAD, "check_run", "CI", "test", "completed", "success", 1)]
+
+
+def test_commit_statuses_count_by_their_context(writer: Connection) -> None:
+    repo = listed(writer)
+    opened(writer)
+    pending = CommitStatus(1, HEAD, "agent/migrations", "pending")
+    assert hand(writer, "status", gh.status(double(), pending, 1100), 2) == [
+        Read(Key.pull(repo, 12), "check", throttled=True)
+    ]
+    failed = CommitStatus(2, HEAD, "agent/migrations", "error")
+    hand(writer, "status", gh.status(double(), failed, 1200), 3)
+    assert checks(writer) == [(HEAD, "status", "", "agent/migrations", "completed", "error", 2)]
+    assert (row(writer)["ci"], row(writer)["class"]) == ("failure", "red")
+    nameless = gh.status(double(), CommitStatus(3, HEAD, "x", "success"), 1300)
+    nameless.pop("context")
+    assert hand(writer, "status", nameless, 4) == []
+
+
+def test_check_suites_are_kept_beside_the_rollup_and_a_completed_one_reads_its_pull_requests(
+    writer: Connection,
+) -> None:
+    repo = listed(writer)
+    opened(writer)
+    opened(writer, 13, seq=2)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(13, state="closed", closed=1), "closed", 1001), 3)
+    requested = gh.check_suite(double(), HEAD, "requested", 1100)
+    assert hand(writer, "check_suite", requested, 4) == []
+    completed = gh.check_suite(double(), HEAD, "completed", 1200, conclusion="success")
+    assert hand(writer, "check_suite", completed, 5) == [Read(Key.pull(repo, 12), "check")]
+    assert checks(writer) == [(HEAD, "check_suite", "", "GitHub Actions", "completed", "success", 1)]
+    assert row(writer)["ci"] == "none"  # a suite is no check of the rollup
+    # a suite without an app name is not kept, but its completion still reads the pull requests
+    anonymous = gh.check_suite(double(), HEAD, "completed", 1300, conclusion="success", suite_id=2)
+    anonymous["check_suite"]["app"] = {"slug": "only-slug"}
+    hand(writer, "check_suite", anonymous, 6)
+    assert [item[3] for item in checks(writer)] == ["GitHub Actions", "only-slug"]
+    anonymous["check_suite"]["app"] = {}
+    assert hand(writer, "check_suite", anonymous, 7) == [Read(Key.pull(repo, 12), "check")]
+    anonymous["check_suite"]["head_sha"] = "nope"
+    assert hand(writer, "check_suite", anonymous, 8) == []
+
+
+def test_the_suites_of_one_app_on_one_head_share_one_row_and_leave_the_rollup(writer: Connection) -> None:
+    """The documented gap of ADR-1137: a suite is named by its app, so one workflow's suite overwrites another's."""
+    listed(writer)
+    opened(writer)
+    passed = CheckRun(1, "test", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), passed, "completed", 1001), 2)
+    rollup = (row(writer)["ci"], row(writer)["ci_counts"])
+    assert rollup == ("success", {"success": 1})
+    first = gh.check_suite(double(), HEAD, "completed", 1100, conclusion="failure", suite_id=10)
+    second = gh.check_suite(double(), HEAD, "completed", 1200, conclusion="success", suite_id=11)
+    hand(writer, "check_suite", first, 3)
+    hand(writer, "check_suite", second, 4)
+    suites = [item for item in checks(writer) if item[1] == "check_suite"]
+    # one row: the newest suite's state and ID
+    assert suites == [(HEAD, "check_suite", "", "GitHub Actions", "completed", "success", 11)]
+    # an older suite of the same app does not overwrite the newer one
+    older = gh.check_suite(double(), HEAD, "completed", 1150, conclusion="failure", suite_id=12)
+    hand(writer, "check_suite", older, 5)
+    assert [item for item in checks(writer) if item[1] == "check_suite"] == suites
+    # suites do not count in the CI rollup of the head
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == rollup
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        lambda c: c.update(head_sha=None),
+        lambda c: c.update(status="Queued"),
+        lambda c: c.update(status=None),
+        lambda c: c.update(id=0),
+        lambda c: c.update(name=""),
+    ],
+)
+def test_a_check_run_without_a_field_it_needs_is_not_kept(writer: Connection, spoil: Any) -> None:
+    listed(writer)
+    opened(writer)
+    payload = gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1100, [12])
+    spoil(payload["check_run"])
+    assert hand(writer, "check_run", payload, 2) == []
+    assert checks(writer) == []
+
+
+def test_a_check_of_a_listed_branch_head_sets_the_branch_ci(writer: Connection) -> None:
+    listed(writer)
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", "0" * 40, DEVELOP, 1000))
+    hand(
+        writer,
+        "check_run",
+        gh.check_run(double(), CheckRun(1, "test", DEVELOP, "completed", "failure"), "completed", 1100),
+        2,
+    )
+    branch = writer.execute("SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE name = 'develop'").fetchone()
+    assert branch == (DEVELOP, "failure", {"failure": 1})
+
+
+# --- push ---------------------------------------------------------------------------------------------------------
+
+
+def test_a_push_to_a_listed_branch_marks_the_merge_state_of_its_pull_requests_not_current(writer: Connection) -> None:
+    repo = listed(writer)
+    opened(writer)
+    opened(writer, 13, seq=2)
+    release = double()
+    release.refs["refs/heads/staging"] = FAR
+    hand(writer, "pull_request", gh.pull_request(release, pull(14, head="develop", base="staging"), "opened", 1000), 3)
+    writer.execute(
+        "UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true, ci = 'success',"
+        " review1_result = 'no_defect', review1_head_sha = head_sha, review2_result = 'no_defect',"
+        " review2_head_sha = head_sha, merge_ready = true, class = 'merge_ready' WHERE number = 12"
+    )
+    payload = gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100)
+    assert hand(writer, "push", payload, 4) == [
+        Read(Key.branch_of(repo, "develop"), "push"),
+        Read(Key.pull(repo, 12), "base_moved"),
+        Read(Key.pull(repo, 13), "base_moved"),
+        Read(Key.pull(repo, 14), "push"),
+    ]
+    found = row(writer)
+    assert (found["mergeable_current"], found["merge_ready"], found["class"], found["delivery_seq"]) == (
+        False,
+        False,
+        "waiting",
+        4,
+    )
+    assert changes(writer)[-1] == ("class", "merge_ready", "waiting", "delivery", 4)
+    assert row(writer, 13)["delivery_seq"] == 2  # its merge state was not current: nothing to write
+    branch = writer.execute("SELECT head_sha, ci, read_at FROM hub.core_branch WHERE name = 'develop'").fetchone()
+    assert branch == (DEVELOP_NEXT, "none", FIXED_NOW)
+
+
+def test_a_deleted_branch_a_tag_and_another_branch(writer: Connection) -> None:
+    repo = listed(writer)
+    opened(writer)
+    deleted = gh.push(double(), "refs/heads/staging", FAR, "0" * 40, 1000)
+    assert hand(writer, "push", deleted, 2) == [Read(Key.branch_of(repo, "staging"), "push")]
+    assert writer.execute("SELECT head_sha FROM hub.core_branch WHERE name = 'staging'").fetchone() == (None,)
+    assert hand(writer, "push", gh.push(double(), "refs/tags/v1", "0" * 40, FAR, 1000), 3) == []
+    assert hand(writer, "push", gh.push(double(), "refs/heads/", "0" * 40, FAR, 1000), 4) == []
+    assert hand(writer, "push", gh.push(double(), "refs/heads/feature", HEAD, NEW_HEAD, 1000), 5) == [
+        Read(Key.pull(repo, 12), "push")
+    ]
+    assert hand(writer, "push", gh.push(double(), "refs/heads/lonely", HEAD, NEW_HEAD, 1000), 6) == []
+
+
+# --- the one-review waiver ----------------------------------------------------------------------------------------
+
+
+def one_review_ready(writer: Connection, authors: list[str] | None) -> None:
+    """Pull request 12 merge-ready with only its Review 1, as the reader stored it; the repository's waiver list."""
+    opened(writer)
+    hand(
+        writer,
+        "check_run",
+        gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1001),
+        2,
+    )
+    writer.execute(
+        "UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true, review1_count = 1,"
+        " review1_result = 'no_defect', review1_head_sha = head_sha, review1_on_head = true, merge_ready = true,"
+        " class = 'merge_ready'"
+    )
+    writer.execute("UPDATE hub.core_repo SET one_review_authors = %s", (authors,))
+
+
+WAIVER_CASES = [
+    # the author is in the list (GitHub's logins ignore case): the waiver holds, Review 1 is enough
+    (["OctoCat", "other"], "merge_ready", True),
+    # a list without the author: Review 2 is missing
+    (["other"], "waiting", False),
+    # the reader has not read the list yet: the stored decision stays
+    (None, "merge_ready", True),
+]
+
+
+@pytest.mark.parametrize(("authors", "pull_class", "merge_ready"), WAIVER_CASES)
+def test_a_payload_write_decides_the_waiver_by_the_list_or_keeps_the_stored_one(
+    writer: Connection, authors: list[str] | None, pull_class: str, merge_ready: bool
+) -> None:
+    listed(writer)
+    one_review_ready(writer, authors)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(labels=["ci", "x"]), "labeled", 1100), 3)
+    found = row(writer)
+    assert (found["labels"], found["class"], found["merge_ready"]) == (["ci", "x"], pull_class, merge_ready)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == (
+        [] if merge_ready else [("class", "merge_ready", "waiting")]
+    )
+
+
+@pytest.mark.parametrize(("authors", "pull_class", "merge_ready"), WAIVER_CASES)
+def test_a_check_write_decides_the_waiver_by_the_list_or_keeps_the_stored_one(
+    writer: Connection, authors: list[str] | None, pull_class: str, merge_ready: bool
+) -> None:
+    listed(writer)
+    one_review_ready(writer, authors)
+    hand(writer, "status", gh.status(double(), CommitStatus(5, HEAD, "agent/migrations", "success"), 1100), 3)
+    found = row(writer)
+    assert (found["ci_counts"], found["class"], found["merge_ready"]) == ({"success": 2}, pull_class, merge_ready)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == (
+        [] if merge_ready else [("class", "merge_ready", "waiting")]
+    )
+
+
+def test_without_the_list_a_change_the_waiver_does_not_decide_is_written(writer: Connection) -> None:
+    listed(writer)
+    one_review_ready(writer, None)
+    hand(writer, "status", gh.status(double(), CommitStatus(5, HEAD, "agent/migrations", "failure"), 1100), 3)
+    assert (row(writer)["class"], row(writer)["merge_ready"]) == ("red", False)
+    assert ("class", "merge_ready", "red") in [item[:3] for item in changes(writer)]
+
+
+def test_without_the_list_a_draft_marked_ready_leaves_its_draft_class(writer: Connection) -> None:
+    listed(writer)
+    one_review_ready(writer, None)
+    # the reader stored the draft: not merge-ready
+    writer.execute("UPDATE hub.core_pull SET draft = true, class = 'draft', merge_ready = false")
+    hand(writer, "pull_request", gh.pull_request(double(), pull(), "ready_for_review", 1100), 3)
+    found = row(writer)
+    # the waiver alone would decide merge_ready: the stored false stays, the class is derived again
+    assert (found["draft"], found["class"], found["merge_ready"]) == (False, "waiting", False)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == [
+        ("class", "draft", "waiting"),
+        ("draft", "true", "false"),
+    ]
+
+
+def test_without_the_list_a_red_pull_request_turned_green_leaves_its_red_class(writer: Connection) -> None:
+    listed(writer)
+    one_review_ready(writer, None)
+    failed = CheckRun(1, "test", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), failed, "completed", 1100), 3)
+    assert (row(writer)["ci"], row(writer)["class"], row(writer)["merge_ready"]) == ("failure", "red", False)
+    passed = CheckRun(1, "test", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), passed, "completed", 1200), 4)
+    found = row(writer)
+    # the waiver alone would decide merge_ready: the stored false stays, the class is derived again
+    assert (found["ci"], found["class"], found["merge_ready"]) == ("success", "waiting", False)
+    assert [item[:3] for item in changes(writer) if item[4] == 4] == [
+        ("ci", "failure", "success"),
+        ("class", "red", "waiting"),
+    ]
+
+
+# --- safety, throttle, queue --------------------------------------------------------------------------------------
+
+
+def test_a_database_error_rolls_back_the_hand_off_only(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    listed(writer)
+
+    def broken(hand: handoff.Hand) -> list[Read]:
+        hand.connection.execute("UPDATE hub.core_repo SET open_issues = 1")
+        hand.connection.execute("SELECT 1 / 0")
+        return []
+
+    monkeypatch.setitem(handoff.HANDLERS, "issues", broken)
+    with writer.transaction():
+        with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+            assert handoff.hand_off_safely(writer, "issues", gh.issues(double(), 1, "opened", 1), 9, FIXED_NOW) == []
+        # the caller's transaction goes on and commits what it writes after the hand-off
+        writer.execute("UPDATE hub.core_repo SET read_at = %s", (FIXED_NOW,))
+    assert writer.execute("SELECT open_issues, read_at FROM hub.core_repo").fetchone() == (None, FIXED_NOW)
+    assert "pulls.handoff event=issues seq=9 failed (DivisionByZero)" in caplog.text
+
+
+def test_the_check_throttle_allows_one_read_per_thirty_seconds_and_drops_none() -> None:
+    throttle = handoff.CheckThrottle()
+    key, other = Key.pull(UUID(ORG), 1), Key.pull(UUID(ORG), 2)
+    assert throttle.delay(key, 100.0) == 0.0
+    assert throttle.delay(key, 105.0) == 25.0  # delayed to the end of the 30 seconds
+    assert throttle.delay(key, 106.0) == 24.0  # the same delayed read
+    assert throttle.delay(key, 131.0) == 29.0  # one more after the delayed one
+    assert throttle.delay(other, 131.0) == 0.0
+    assert throttle.delay(key, 500.0) == 0.0  # long past: forgotten, read at once
+
+
+def test_enqueue_puts_the_reads_into_the_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [1000.0]
+    queue = DirtyQueue(bound=2, clock=lambda: now[0])
+    monkeypatch.setattr(handoff, "QUEUE", queue)
+    monkeypatch.setattr(handoff, "THROTTLE", handoff.CheckThrottle())
+    repo = UUID(ORG)
+    reads = [
+        Read(Key.pull(repo, 1), "check", throttled=True),
+        Read(Key.pull(repo, 1), "check", throttled=True),
+        Read(Key.repo(repo), "issues"),
+        Read(Key.pull(repo, 3), "comment"),
+    ]
+    assert handoff.enqueue(reads, clock=lambda: now[0]) == 3  # the third key does not fit
+    assert queue.stats() == {"waiting": 2, "reading": 0, "dropped": 1}
+    taken = queue.take()
+    assert [(item.key, item.reasons) for item in taken] == [
+        (Key.pull(repo, 1), frozenset({"check"})),
+        (Key.repo(repo), frozenset({"issues"})),
+    ]

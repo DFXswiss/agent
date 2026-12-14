@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
 import { signIn } from '../../src/core/account/login';
@@ -212,6 +212,23 @@ describe('LoginScreen', () => {
     expect(app.prefs.staySignedIn()).toBe(false);
     fireEvent.click(stay);
     expect(app.prefs.staySignedIn()).toBe(true);
+  });
+
+  it('brings a task link through the sign-in back to the task, which says plainly when it cannot be read', async () => {
+    // the link the agent tool gives for a task (`agent_platform.weblinks`): `/o/<org>/t/<task>` on the hub's origin
+    const { router, user } = await loginPage();
+    const link = `/o/${user.org}/t/0190f000-0000-7000-8000-00000000000a`;
+    await act(async () => {
+      await router.navigate(link);
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(router.state.location.search).toBe(`?next=${encodeURIComponent(link)}`);
+    fireEvent.click(await screen.findByTestId('login.submit'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(link));
+    // a task the user cannot read: its own page says so (not found and forbidden alike, 06-web.md section 12.6), never
+    // a blank page or the start page
+    expect(await screen.findByTestId('task.error', {}, { timeout: 5000 })).toHaveTextContent('Not available');
+    expect(router.state.location.pathname).toBe(link);
   });
 
   it('sends an unlocked user on', async () => {

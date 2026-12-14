@@ -17,7 +17,12 @@ False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devi
 device that joined the org by itself (ADR-471, `agent_hub.platformjoin.sql.self_joined`) is no candidate while the
 org has no platform access: every verifier excludes it then (`PlatformState.excluded`). A device a central certificate
 names (`hub.central_certificate`, rule E-62, ADR-538 section 1) is never a candidate: a central executor runs no session
-VM.
+VM. A device is a candidate only when its stored class (`agent_hub.vm_size.class_sql`, ADR-1085 D15) offers the
+workgroup's session VM size, and a device without a class is none (`SIZE_ALLOWS`); while the switch `vm_classes` is on,
+a device of class M5 is moreover a candidate only for a workgroup of the organization that owns it (`CLASS_ALLOWS`,
+`class_allows`). Every
+path that places work on a device - a session, a subagent, a move, a handed test run or CI check - takes its candidates
+here.
 
 Refusals for lack of capacity (KOR-14, ADR-049, ADR-819 section 5 point 7; a session the device ended `failed` with
 `capacity_exhausted`). Both rules hold until the device's next heartbeat after the refusal; then the device is judged
@@ -78,11 +83,12 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import vm_size
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import TASK_MODEL, outdated_devices
-from agent_hub.features import MAC_BOOKING, MULTI_AGENT, Switches
+from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health, settings
@@ -102,14 +108,16 @@ from agent_hub.scheduler.core import (
 )
 
 Connection = psycopg.Connection[Any]
-_bound: dict[str, bool] = {"mac_booking": False}
+_bound: dict[str, bool] = {"mac_booking": False, "vm_classes": False}
 
 
 def bind(switches: Switches) -> None:
     """Keep whether this hub process serves the booking of a dedicated Mac (ADR-1106): only then is the device of a
-    workgroup's live booking the preference of `inputs`. The app binds its switches when it is built
-    (`agent_hub.app.create_app`); code that runs without an app places as a hub with the switch off."""
+    workgroup's live booking the preference of `inputs`; and whether it places by device class (`class_allows`,
+    ADR-1085 D15). The app binds its switches when it is built (`agent_hub.app.create_app`); code that runs without an
+    app places as a hub with both switches off."""
     _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
+    _bound["vm_classes"] = switches.enabled(VM_CLASSES)
 
 
 OCCUPYING = (
@@ -125,6 +133,30 @@ OCCUPYING = (
     "stopping",
 )
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
+_SOLD_CLASSES = ", ".join(f"'{name}'" for name, found in vm_size.CLASSES.items() if found.sold)
+SIZE_ALLOWS = vm_size.offered_sql("d", "w.session_vm_cpus")
+"""SQL over a device `d` and the workgroup `w` of the work, whatever the switch `vm_classes`: the stored class of the
+device offers the size of the workgroup's session VM (`session_vm_cpus`: 12 cores only on M6, 16 only on M5); a device
+without a class offers none and takes nothing (`agent_hub.vm_size.class_sql`). It moves no organization."""
+CLASS_ALLOWS = (
+    f"({vm_size.class_sql('d')} IN ({_SOLD_CLASSES}) OR (d.kind = 'org' AND d.owner_org = w.org_id)) AND {SIZE_ALLOWS}"
+)
+"""`SIZE_ALLOWS`, and while the switch `vm_classes` is on also the organization rule of the classes (ADR-1085 D15): a
+device of a class sold (M6) takes every workgroup assigned to it; a device of a class that is not sold (M5) - the
+operator's own workspace device - only a workgroup of the organization that owns it, so a workgroup of another
+organization never gets an M5 VM, whatever is assigned; a platform device of such a class belongs to no organization
+and takes none (fail closed). The assignments are never touched."""
+
+
+def class_allows(switches: Switches | None = None) -> str:
+    """The SQL condition of the device class of every placement (`CLASS_ALLOWS` while the switch `vm_classes` is on,
+    else `SIZE_ALLOWS`); `switches` the hub's feature switches (absent: those the app bound, `bind`). Moving the other
+    organizations off the devices of class M5 is the owner's step on the live hub; until the switch is on, an M5 device
+    serves every workgroup assigned to it as before (ADR-1085 D12, D15)."""
+    on = _bound["vm_classes"] if switches is None else switches.enabled(VM_CLASSES)
+    return CLASS_ALLOWS if on else SIZE_ALLOWS
+
+
 LOAD_COLUMNS = (
     "d.load_score, d.load_measured_at,"
     " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at),"
@@ -242,6 +274,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         f" AND {self_joined('w.org_id', 'd.id')})"
         # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
         " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
+        # the device classes (ADR-1085 D15, switch `vm_classes`): an M5 device serves only its own organization, the
+        # class offers the session VM's size, a device without a class takes nothing
+        f" AND {class_allows()}"
         " ORDER BY d.id",
         (online_after(now, online_seconds), online_seconds, online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()

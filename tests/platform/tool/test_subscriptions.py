@@ -168,6 +168,34 @@ def test_list_says_what_a_subscription_needs_never_not_readable(tool: Tool, hub:
     assert all(item["status"] != "not_readable" for item in entries.values())
 
 
+def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """2026-12-14: a subscription the provider refuses (a `blocked` limit) was listed `logged_in` without a need; the
+    hub's need `provider_refused` with the blocker `manual` makes it `login_needed` since the block, with the command
+    that logs a further one in again - the primary one is logged in with `claude login`, not by `login --id`."""
+    since = "2026-12-14T08:00:00.000Z"
+    primary = sealed(hub, account, body())
+    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
+    refused = add(hub, account.id, sealed(hub, account, body(name="Blocked")), reading(10.0))
+    need = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    state_of(hub).needs.update({refused: need, primary["header"]["id"]: need})
+    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    shown = {"status": "login_needed", "need": {"cause": "provider_refused", "blocker": "manual"}, "since": since}
+    assert {key: entries[refused][key] for key in shown} == shown
+    assert entries[refused]["next"] == f"agent-platform subscriptions login --id {refused}"
+    assert {key: entries[primary["header"]["id"]][key] for key in shown} == shown
+    assert "next" not in entries[primary["header"]["id"]]
+    # the block ended: the hub names no need, the subscription is logged in again
+    state_of(hub).needs.clear()
+    entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    assert (entries[refused]["status"], "need" in entries[refused], "next" in entries[refused]) == (
+        "logged_in",
+        False,
+        False,
+    )
+
+
 def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
     primary = sealed(hub, account, body())

@@ -1,0 +1,422 @@
+"""What a new head of a pull request changed since its last reviewed head (A38, ADR-1193).
+
+A head is classified against a reviewed head of the same pull request from the commits alone:
+
+- ``same``: the reviewed head is the head.
+- ``markdown``: every file changed between the two ends with ``.md`` (the markdown-only rule A38 already knows).
+- ``merge``: the head's own line after the reviewed head holds only merges of the base branch, and commits that
+  change only ``.md`` files. A merge counts when its second parent is in the base branch and the merge changed no
+  file that the branch had not changed itself before it: the only content it adds of its own is the resolution of
+  files both sides changed. Such a head needs one reduced review of the merge's effect, not two full runs.
+- ``full``: anything else, and every fact that cannot be read (fail closed).
+
+The guard decides with ``GitHubReader`` (`a38_review.evaluate_review_gate`); the reviewer's start text is made with
+``GitReader`` on a local clone (``agent a38 review-scope``). Both run the same ``classify``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import posixpath
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from .a38_errors import is_rate_limit_error
+from .readme_only import github_file_paths, is_markdown_path
+
+SAME, MARKDOWN, MERGE, FULL = "same", "markdown", "merge", "full"
+REDUCED = frozenset({MARKDOWN, MERGE})
+MAX_STEPS = 20
+"""Commits of the head's own line walked back to the reviewed head; a longer line is ``full``."""
+COMPARE_FILES_CAP = 300
+"""GitHub cuts a compare file list at 300 entries without saying so: a list that long is unreadable."""
+_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+AHEAD, SAME_COMMIT, OTHER, UNREADABLE = "ahead", "same", "other", "unreadable"
+"""Relations of a compare: ``other`` is a readable answer (behind, diverged, or a commit that does not exist);
+``unreadable`` is a failed read, which no caller may take for ``other``."""
+
+
+class Reader(Protocol):
+    """The commit facts ``classify`` needs."""
+
+    def parents(self, sha: str) -> tuple[str, ...] | None:
+        """The parents of ``sha``; None when unreadable."""
+
+    def compare(self, earlier: str, later: str) -> tuple[str, list[str] | None]:
+        """``ahead`` (``later`` contains ``earlier``), ``same`` or ``other``, and the paths of ``earlier...later``
+        (from their merge base to ``later``); the paths are None when unreadable or possibly cut."""
+
+
+def _markdown(paths: list[str]) -> bool:
+    return all(is_markdown_path(path) for path in paths)
+
+
+def classify(reader: Reader, *, reviewed: str, head: str, base: str) -> str:
+    """The class of ``head`` against the reviewed head ``reviewed``; ``base`` is the base commit the pull request is
+    judged against (a merged parent must be in it)."""
+    if reviewed == head:
+        return SAME
+    relation, changed = reader.compare(reviewed, head)
+    if relation == SAME_COMMIT:
+        return SAME
+    if relation != AHEAD:
+        return FULL
+    if changed is not None and _markdown(changed):
+        return MARKDOWN
+    # The list since the reviewed head also holds everything a merge brought from the base and may be cut; each step
+    # below reads only the head's own line, bounded by the pull request's own files.
+    current, merged = head, False
+    for _ in range(MAX_STEPS):
+        if current == reviewed:
+            return MERGE if merged else MARKDOWN
+        parents = reader.parents(current)
+        if parents is None or len(parents) not in (1, 2):
+            return FULL
+        if len(parents) == 1:
+            relation, own = reader.compare(parents[0], current)
+            if relation != AHEAD or own is None or not _markdown(own):
+                return FULL
+        elif not _clean_merge(reader, current, parents[0], parents[1], base):
+            return FULL
+        merged = merged or len(parents) == 2
+        current = parents[0]
+    return FULL
+
+
+def _clean_merge(reader: Reader, merge: str, first: str, second: str, base: str) -> bool:
+    """Whether ``merge`` takes the base commit ``second`` into the branch ``first`` without a change of its own."""
+    relation, _paths = reader.compare(second, base)
+    if relation not in (AHEAD, SAME_COMMIT):
+        return False
+    relation, result = reader.compare(second, merge)
+    _branch_relation, branch = reader.compare(second, first)
+    if relation != AHEAD or result is None or branch is None:
+        return False
+    return set(result) <= set(branch)
+
+
+class GitHubReader:
+    """``Reader`` over the GitHub REST API the guard uses (``api.request``); a rate limit is raised, as in the
+    guard, every other failure is unreadable."""
+
+    def __init__(self, api: Any, repo: str) -> None:
+        self.api = api
+        self.repo = repo
+
+    def _read(self, path: str) -> tuple[int | None, Any]:
+        """The status and the answer; the status is None when the request failed."""
+        try:
+            status, data, _headers = self.api.request("GET", f"/repos/{self.repo}/{path}")
+        except Exception as exc:
+            if is_rate_limit_error(exc):
+                raise
+            return None, None
+        return status, data
+
+    def _get(self, path: str) -> Any:
+        status, data = self._read(path)
+        return data if status == 200 and isinstance(data, dict) else None
+
+    def parents(self, sha: str) -> tuple[str, ...] | None:
+        if _SHA.fullmatch(sha) is None:
+            return None
+        data = self._get(f"commits/{sha}")
+        found = data.get("parents") if data is not None else None
+        if not isinstance(found, list):
+            return None
+        shas = tuple(entry.get("sha") for entry in found if isinstance(entry, dict))
+        if len(shas) != len(found) or not all(isinstance(s, str) and _SHA.fullmatch(s) for s in shas):
+            return None
+        return shas
+
+    def compare(self, earlier: str, later: str) -> tuple[str, list[str] | None]:
+        if _SHA.fullmatch(earlier) is None or _SHA.fullmatch(later) is None:
+            return OTHER, None
+        if earlier == later:
+            return SAME_COMMIT, []
+        code, data = self._read(f"compare/{earlier}...{later}")
+        if code == 404:
+            return OTHER, None
+        if code != 200 or not isinstance(data, dict):
+            return UNREADABLE, None
+        relation = {"identical": SAME_COMMIT, "ahead": AHEAD, "behind": OTHER, "diverged": OTHER}.get(
+            str(data.get("status")), UNREADABLE
+        )
+        if relation == AHEAD and data.get("behind_by") != 0:
+            relation = UNREADABLE
+        files = data.get("files")
+        if not isinstance(files, list) or len(files) >= COMPARE_FILES_CAP:
+            return relation, None
+        return relation, github_file_paths(files)
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+
+
+class GitReader:
+    """``Reader`` over a local clone (``git``); a failed command is unreadable."""
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+
+    def parents(self, sha: str) -> tuple[str, ...] | None:
+        done = _git(self.repo, "rev-list", "--parents", "-n", "1", sha)
+        if done.returncode != 0 or not done.stdout.split():
+            return None
+        return tuple(done.stdout.split()[1:])
+
+    def compare(self, earlier: str, later: str) -> tuple[str, list[str] | None]:
+        if _git(self.repo, "rev-parse", "--verify", "-q", f"{earlier}^{{commit}}").returncode != 0:
+            return OTHER, None
+        if (
+            _git(self.repo, "rev-parse", f"{earlier}^{{commit}}").stdout
+            == _git(self.repo, "rev-parse", f"{later}^{{commit}}").stdout
+        ):
+            return SAME_COMMIT, []
+        ancestor = _git(self.repo, "merge-base", "--is-ancestor", earlier, later).returncode == 0
+        done = _git(
+            self.repo, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", f"{earlier}...{later}"
+        )
+        if done.returncode != 0:
+            return UNREADABLE, None
+        return (AHEAD if ancestor else OTHER), [path for path in done.stdout.split("\0") if path]
+
+
+# --- the reviewer's start text -------------------------------------------------------------------------------------
+
+
+@dataclass
+class Scope:
+    """What the reduced review of a head reads: its class, the merges of the base on its line and the files to read."""
+
+    head_class: str
+    reviewed: str
+    head: str
+    merges: list[dict[str, str]] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+    dependencies: list[str] = field(default_factory=list)
+    texts: list[dict[str, str]] = field(default_factory=list)
+    """The Markdown-only commits on a ``merge`` head's line (``commit``, ``parent``), whose text the pass reads too."""
+    text_files: list[str] = field(default_factory=list)
+
+
+def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]]:
+    """``(commit, parents)`` of every commit on the head's own line after ``reviewed``, newest first."""
+    found: list[tuple[str, tuple[str, ...]]] = []
+    reader = GitReader(repo)
+    current = head
+    while current != reviewed:
+        parents = reader.parents(current) or ()
+        if not parents:
+            break
+        found.append((current, parents))
+        current = parents[0]
+    return found
+
+
+def python_imports(source: str, path: str) -> set[str]:
+    """Module names a Python file imports, relative imports resolved against its package."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return set()
+    package = posixpath.dirname(path).replace("/", ".")
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parts = package.split(".") if package else []
+                parts = parts[: len(parts) - (node.level - 1)] if node.level > 1 else parts
+                base = ".".join([*parts, base] if base else parts)
+            names.add(base)
+            names.update(f"{base}.{alias.name}" if base else alias.name for alias in node.names)
+    return {name for name in names if name}
+
+
+_TS_IMPORT = re.compile(r"""(?:from\s+|import\s*\(\s*|import\s+)['"](\.{1,2}/[^'"]+)['"]""")
+_TS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js")
+
+
+def script_imports(source: str, path: str) -> set[str]:
+    """Repository paths a TypeScript or JavaScript file imports relatively (every form it may resolve to)."""
+    found: set[str] = set()
+    for target in _TS_IMPORT.findall(source):
+        joined = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+        found.update(joined + suffix for suffix in _TS_SUFFIXES)
+    return found
+
+
+def _module_of(path: str) -> str:
+    module = path[: -len(".py")].replace("/", ".")
+    return module[: -len(".__init__")] if module.endswith(".__init__") else module
+
+
+@dataclass(frozen=True)
+class Imports:
+    """What one file imports directly: Python module names and script paths."""
+
+    modules: frozenset[str] = frozenset()
+    scripts: frozenset[str] = frozenset()
+
+    def reach(self, candidate: str) -> bool:
+        """Whether ``candidate`` (a repository path) is one of these imports."""
+        if candidate.endswith(".py"):
+            module = _module_of(candidate)
+            return any(module == name or module.endswith("." + name) for name in self.modules)
+        return candidate in self.scripts
+
+
+def imports_of(path: str, source: str) -> Imports:
+    """The direct imports of the file ``path`` with ``source``; none for a file of another language."""
+    if path.endswith(".py"):
+        return Imports(modules=frozenset(python_imports(source, path)))
+    if path.endswith((".ts", ".tsx", ".js", ".jsx")):
+        return Imports(scripts=frozenset(script_imports(source, path)))
+    return Imports()
+
+
+def scope_of(repo: Path, *, reviewed: str, head: str, base: str) -> Scope:
+    """The class of ``head`` and what its reduced review reads (local clone)."""
+    head_class = classify(GitReader(repo), reviewed=reviewed, head=head, base=base)
+    scope = Scope(head_class, reviewed, head)
+    if head_class == MARKDOWN:
+        scope.files = GitReader(repo).compare(reviewed, head)[1] or []
+    if head_class != MERGE:
+        return scope
+    reader = GitReader(repo)
+    line = _first_parent_line(repo, reviewed, head)
+    # The pull request's files: those it changes at the head, and those the branch had changed before each merge,
+    # so a file a merge set back to the base's version is read as well.
+    touched = set(reader.compare(base, head)[1] or [])
+    for _commit, parents in line:
+        if len(parents) == 2:
+            touched.update(reader.compare(parents[1], parents[0])[1] or [])
+    imports: list[Imports] = []
+    for path in sorted(touched):
+        source = _git(repo, "show", f"{head}:{path}")
+        if source.returncode == 0:
+            imports.append(imports_of(path, source.stdout))
+    files: set[str] = set()
+    dependencies: set[str] = set()
+    text_files: set[str] = set()
+    for commit, parents in line:
+        if len(parents) != 2:
+            scope.texts.append({"commit": commit, "parent": parents[0]})
+            text_files.update(reader.compare(parents[0], commit)[1] or [])
+            continue
+        scope.merges.append({"merge": commit, "branch": parents[0], "base": parents[1]})
+        brought = set(reader.compare(parents[0], commit)[1] or [])
+        files.update(brought & touched)
+        dependencies.update(c for c in brought - touched if any(found.reach(c) for found in imports))
+    scope.files = sorted(files)
+    scope.dependencies = sorted(dependencies)
+    scope.text_files = sorted(text_files)
+    return scope
+
+
+QUALITY_PROMPT = (
+    "Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent)."
+)
+
+
+def start_text(scope: Scope, *, compliance: str, number: int | None) -> str:
+    """The reviewer's start text of a reduced review (one pass); for ``full`` and ``same`` the full review's."""
+    pull = f"pull request #{number}" if number is not None else "this pull request"
+    lines = [compliance, QUALITY_PROMPT]
+    if scope.head_class not in REDUCED:
+        lines.append(f"Review the complete diff of {pull}.")
+        return "\n".join(lines) + "\n"
+    lines += [
+        f"This is the reduced review of head {scope.head} of {pull} (A38, reduced review, ADR-1193).",
+        f"Its last reviewed head is {scope.reviewed}: read the Review 1 and Review 2 comments of {pull} that name it;"
+        " their verdict stands for everything this head did not change.",
+    ]
+    if scope.head_class == MARKDOWN:
+        lines.append(
+            "Since that head only Markdown changed. Review the changed text below against the rules for texts and"
+            " against the code it describes; one pass."
+        )
+    else:
+        lines += [
+            "Since that head the branch only took in the base branch (merges below, no change of its own).",
+            "Review what the merges changed in the files of the pull request and in the files they import directly:"
+            " does the pull request still do what the earlier review accepted, with the base's new code?"
+            " A behaviour the merge changed in these files is a finding; one pass.",
+        ]
+        for merge in scope.merges:
+            lines.append(f"Merge {merge['merge']}: branch {merge['branch']} with base {merge['base']}.")
+        lines.append("Files of the pull request the merges changed: " + (", ".join(scope.files) or "none") + ".")
+        lines.append("Files they import that the merges changed: " + (", ".join(scope.dependencies) or "none") + ".")
+        if scope.texts:
+            lines.append(
+                "Markdown its own commits changed on this line (review the text too): "
+                + (", ".join(scope.text_files) or "none")
+                + "."
+            )
+    return "\n".join(lines) + "\n"
+
+
+def diff_of(repo: Path, scope: Scope) -> str:
+    """The diff the reduced review reads: the changed text, or what each merge changed in the files above."""
+    if scope.head_class == MARKDOWN:
+        return _git(repo, "diff", scope.reviewed, scope.head, "--", *scope.files).stdout
+    if scope.head_class != MERGE:
+        return ""
+    paths = [*scope.files, *scope.dependencies]
+    merged = (
+        "".join(_git(repo, "diff", merge["branch"], merge["merge"], "--", *paths).stdout for merge in scope.merges)
+        if paths
+        else ""
+    )
+    texts = "".join(_git(repo, "diff", text["parent"], text["commit"]).stdout for text in scope.texts)
+    return merged + texts
+
+
+def _cmd_scope(args: argparse.Namespace) -> int:
+    from .a38_review import COMPLIANCE_PROMPT  # noqa: PLC0415 - the guard's sentence, one source
+
+    repo = Path(args.repo)
+    scope = scope_of(repo, reviewed=args.reviewed, head=args.head, base=args.base_sha)
+    if args.prompt:
+        text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=args.pr)
+        diff = diff_of(repo, scope)
+        Path(args.prompt).write_text(text + ("\n```diff\n" + diff + "```\n" if diff else ""), encoding="utf-8")
+    json.dump(
+        {
+            "class": scope.head_class,
+            "reviewed": scope.reviewed,
+            "head": scope.head,
+            "merges": scope.merges,
+            "files": scope.files,
+            "dependencies": scope.dependencies,
+        },
+        sys.stdout,
+        indent=2,
+        sort_keys=True,
+    )
+    sys.stdout.write("\n")
+    return 0
+
+
+def add_scope_parser(sub: Any) -> None:
+    scope_p = sub.add_parser(
+        "review-scope",
+        help="Classify a head against its last reviewed head and write the reduced review's start text",
+    )
+    scope_p.add_argument("--repo", required=True, help="Path to a clone that holds both heads and the base")
+    scope_p.add_argument("--reviewed", required=True, help="The last reviewed head (of the newest clear Review 2)")
+    scope_p.add_argument("--head", required=True, help="The current head")
+    scope_p.add_argument("--base-sha", required=True, dest="base_sha", help="The pull request's base commit")
+    scope_p.add_argument("--pr", type=int, help="The pull request number named in the start text")
+    scope_p.add_argument("--prompt", help="Write the reviewer's start text with its diff to this file")
+    scope_p.set_defaults(func=_cmd_scope)

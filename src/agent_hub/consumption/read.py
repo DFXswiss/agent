@@ -32,8 +32,9 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   bucket's start): per resource its quantity in the price's unit, the priced amount and the quantity no price was in
   force for (left out of the total, shown "without a price"). `held_ms` is the VM time the sessions bore. A comparison
   value at market prices - never money spent, never the charges. Its `vcpu` and `memory` quantities (vCPU-hours and
-  GiB-hours) are the task's one reserved-capacity figure; `sizes` names the cores, MiB and disk GiB of each work VM
-  size (the table of `agent_hub.consumption.outbox`), so a client shows a test run's size without a table of its own.
+  GiB-hours) are the task's one reserved-capacity figure; `sizes` names the cores, MiB and disk GiB of each old work
+  VM size name (the history table of `agent_hub.consumption.outbox`), so a client still shows the size of a test run
+  stored before the VM packages without a table of its own; a run of the packages names its cores itself.
 - **Subscriptions** (`subscriptions`, ADR-103 section 5), per session of the breakdown: the Claude subscriptions that
   served it with their figures, the one in use now and the tokens no subscription holds
   (`agent_hub.subscriptions.sessions`).
@@ -74,7 +75,8 @@ TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tok
 SIZES = {
     size: {"cpus": cpus, "memory_mib": memory, "disk_gib": disk} for size, (cpus, memory, disk) in SIZE_CAPACITY.items()
 }
-"""The capacity each work VM size reserves (`sizes` of the answer; the one table of `agent_hub.consumption.outbox`)."""
+"""The capacity each old work VM size name reserved (`sizes` of the answer, history; the one table of
+`agent_hub.consumption.outbox`)."""
 _SUMMED = ("samples", "measured_seconds", "cpu_seconds", "mem_seconds")
 _INTEGRALS = ("cpu_core_seconds", "mem_byte_seconds")
 

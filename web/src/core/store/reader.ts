@@ -105,22 +105,39 @@ export class EventReader {
     this.#clock = clock;
   }
 
-  /** Stores new events of a scope of `org` as `pending` and reads them in order. */
+  /**
+   * Stores new events of a scope of `org` as `pending` and reads them in order. An event the store already holds
+   * settled - verified or unverifiable - at the same `scope_seq` with the same ID is not stored as `pending` again: a
+   * scope position is the hub's for good, and a second pull that brings it again (another page that reads the same
+   * kinds) would otherwise take it from every view while it is checked again - a list that shows it is emptied and
+   * mounted anew, and the keyboard focus inside it is lost (WM-06, the whiteboard of a task). Pending and locked
+   * entries are read again as before.
+   */
   async ingest(
     org: string,
     scopeId: string,
     items: readonly StoredEvent[],
     options: IngestOptions = {},
   ): Promise<void> {
+    const held = this.#store.getState().events[scopeId]?.entries;
+    const settled = (item: StoredEvent): boolean => {
+      const known = held?.get(item.scope_seq);
+      return (
+        known !== undefined &&
+        (known.status === 'verified' || known.status === 'unverifiable') &&
+        rawHeader(known.event).id === rawHeader(item.event).id
+      );
+    };
+    const unsettled = held === undefined ? items : items.filter((item) => !settled(item));
     const shown =
       options.skipUnshown === true
-        ? items.filter((item) => {
+        ? unsettled.filter((item) => {
             const header = rawHeader(item.event);
             if (!skips(this.#store, header.kind, header.task, header.session)) return true;
             noteSkipped(this.#store, header.task, header.session);
             return false;
           })
-        : items;
+        : unsettled;
     const arrivedAt = this.#clock.now();
     const entries: EventEntry[] = shown.map((item) => ({
       org,

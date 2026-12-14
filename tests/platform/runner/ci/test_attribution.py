@@ -10,13 +10,14 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Refusal, attribute, release_attribution
-from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError
+from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError, deprecated
 from agent_runner.ci.definition import parse as parse_checks
 from agent_runner.ci.repos import ConfigError, branch_name, load, parse, repo_name
 
-from .kit import FIXED, PR_OWNER, REPO, config, config_data, write_config
+from .kit import FIXED, PR_OWNER, REPO, SIZES, config, config_data, write_config
 
 # -- configuration ---------------------------------------------------------------------------------------------------
 
@@ -73,7 +74,6 @@ def _repo(**changes: Any) -> dict[str, Any]:
         (config_data(repositories=[5]), "/repositories/0"),
         (config_data(repositories=[_repo(installation_id=0)]), "/repositories/0/installation_id"),
         (config_data(repositories=[_repo(installation_id=True)]), "/repositories/0/installation_id"),
-        (config_data(repositories=[_repo(size="huge")]), "/repositories/0/size"),
         (config_data(repositories=[_repo(repo="no-slash")]), "/repositories/0/repo"),
         (config_data(repositories=[_repo(repo="o/..")]), "/repositories/0/repo"),
         (config_data(repositories=[_repo(repo="")]), "/repositories/0/repo"),
@@ -109,6 +109,16 @@ def test_a_configuration_that_does_not_fit_is_refused(data: Any, pointer: str) -
     with pytest.raises(ConfigError) as refused:
         parse(data)
     assert refused.value.pointer == pointer
+
+
+@pytest.mark.parametrize("size", ["standard", "large", "xlarge", "huge", 4])
+def test_the_former_size_of_a_repository_is_ignored_with_a_warning(size: object) -> None:
+    """The repository's default size of its checks is gone (each check names its `cpus`): a device file that still
+    names it keeps running, and the controller logs the warning at its start."""
+    found = parse(config_data(repositories=[_repo(size=size)]))
+    assert not hasattr(found.repositories[0], "size")
+    assert found.warnings == ("/repositories/0/size ignored: each check of .agent/ci.json names its cpus",)
+    assert parse(config_data()).warnings == ()
 
 
 def test_an_unreadable_configuration_is_refused(tmp_path: Path) -> None:
@@ -175,17 +185,77 @@ def _document(*checks: Any, **extra: Any) -> bytes:
 def test_the_checks_are_read_with_their_defaults() -> None:
     found = parse_checks(
         _document(
-            {"name": "lint", "command": "make lint"},
-            {"name": "unit", "command": "pytest", "size": "large", "timeout_seconds": 7200, "cwd": "service/api"},
-        ),
-        default_size="xlarge",
+            {"name": "lint", "command": "make lint", "cpus": 2},
+            {"name": "unit", "command": "pytest", "cpus": 8, "timeout_seconds": 7200, "cwd": "service/api"},
+        )
     )
     assert found == (
-        Check("lint", "make lint", "xlarge", 3600, "."),
-        Check("unit", "pytest", "large", 7200, "service/api"),
+        Check("lint", "make lint", 2, 3600, "."),
+        Check("unit", "pytest", 8, 7200, "service/api"),
     )
     assert found[0].context == "agent/lint"
-    assert parse_checks(_document({"name": "a", "command": "x"}))[0].size == "standard"
+
+
+@pytest.mark.parametrize("cpus", SIZES)
+def test_every_one_of_the_twelve_sizes_is_a_check_s_cpus(cpus: int) -> None:
+    """A VM size is the number of CPU cores (owner rule of 2026-12-14): every size of the catalogue is taken."""
+    assert parse_checks(_document({"name": "a", "command": "x", "cpus": cpus}))[0].cpus == cpus
+
+
+A = {"name": "a", "command": "x", "cpus": 4}
+
+
+def test_a_check_of_16_cores_is_read_without_a_class_and_refused_only_by_the_class() -> None:
+    """Review 2 of 856ae74 (ADR-1085 D10): the controller and the merge gate read the definition for no particular
+    device, so a size of any class passes - 16 cores, a size of M5 (#1173 names `platform` 16); a class given (the
+    runner) refuses what its table does not offer."""
+    [check] = parse_checks(_document({**A, "cpus": 16}))
+    assert check.cpus == 16
+    assert parse_checks(_document({**A, "cpus": 16}), vm_size.M5)[0].cpus == 16
+    with pytest.raises(DefinitionError) as refused:
+        parse_checks(_document({**A, "cpus": 16}), vm_size.M6)
+    assert refused.value.message == vm_size.message("cores not offered on class M6: 16 (offered: 1, 2, 4, 8, 12)")
+
+
+@pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
+def test_a_former_size_name_alone_is_read_during_the_transition(name: str, cpus: int) -> None:
+    """ADR-1085 D10: a check that names only a former size is read (in the class sold here; the runner reads the name
+    by its device's class) and named by the deprecation notice."""
+    [check] = parse_checks(_document({"name": "a", "command": "x", "size": name}))
+    assert (check.size, check.cpus) == (name, cpus)
+    assert deprecated((check,)) == (
+        f".agent/ci.json: check a names the former size {name}; size names are deprecated, name cpus",
+    )
+    assert deprecated(parse_checks(_document(A))) == ()
+
+
+@pytest.mark.parametrize(
+    ("check", "pointer", "reason"),
+    [
+        ({"name": "a", "command": "x"}, "/checks/0/cpus", "cores missing"),  # no default, also not the repository's
+        ({**A, "cpus": None}, "/checks/0/cpus", "cores missing"),
+        # the definition is read for no particular device: a size of any class passes, the reason names no class
+        ({**A, "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
+        ({**A, "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
+        ({**A, "cpus": -4}, "/checks/0/cpus", "cores not offered: -4"),
+        ({**A, "cpus": True}, "/checks/0/cpus", "cores not offered: True"),
+        ({**A, "cpus": "4"}, "/checks/0/cpus", "cores not offered: 4"),
+        ({**A, "cpus": 4.0}, "/checks/0/cpus", "cores not offered: 4.0"),
+        ({**A, "cpus": 3}, "/checks/0/cpus", "cores not offered: 3"),
+        # a former size name next to `cpus`, or one that never was a size, is refused (ADR-1085 D10)
+        ({**A, "size": "large"}, "/checks/0/size", "size names are gone: large"),
+        ({"name": "a", "command": "x", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),
+        ({"name": "a", "command": "x", "size": 8}, "/checks/0/size", "size names are gone: 8"),
+    ],
+)
+def test_a_check_without_its_cores_is_refused_vm_size_invalid(check: dict[str, Any], pointer: str, reason: str) -> None:
+    with pytest.raises(DefinitionError) as refused:
+        parse_checks(_document(check))
+    assert (refused.value.pointer, refused.value.code) == (pointer, "vm_size_invalid")
+    assert refused.value.message is not None
+    assert refused.value.message == vm_size.message(reason)  # the fixed sentence as `vm_size` words it, then why
+    # the status of the definition keeps 140 characters: the code and the short reason, the whole message in the log
+    assert str(refused.value) == f".agent/ci.json invalid at {pointer}: vm_size_invalid, {reason}"
 
 
 @pytest.mark.parametrize(
@@ -196,28 +266,28 @@ def test_the_checks_are_read_with_their_defaults() -> None:
         (b"[]", "/checks"),
         (_document(), "/checks"),
         (json.dumps({"checks": "x"}).encode(), "/checks"),
-        (_document(*({"name": f"c{n}", "command": "x"} for n in range(MAX_CHECKS + 1))), "/checks"),
+        (_document(*({"name": f"c{n}", "command": "x", "cpus": 4} for n in range(MAX_CHECKS + 1))), "/checks"),
         (_document("x"), "/checks/0"),
-        (_document({"name": "a", "command": "x", "runs-on": "ubuntu"}), "/checks/0"),
-        (_document({"name": "Bad", "command": "x"}), "/checks/0/name"),
-        (_document({"name": 5, "command": "x"}), "/checks/0/name"),
-        (_document({"name": "ci", "command": "x"}), "/checks/0/name"),  # `agent/ci` is the aggregate
-        (_document({"name": "a", "command": ""}), "/checks/0/command"),
-        (_document({"name": "a", "command": "a\x00b"}), "/checks/0/command"),
-        (_document({"name": "a", "command": "x" * 4097}), "/checks/0/command"),
-        (_document({"name": "a", "command": "x", "size": "huge"}), "/checks/0/size"),
-        (_document({"name": "a", "command": "x", "timeout_seconds": 59}), "/checks/0/timeout_seconds"),
-        (_document({"name": "a", "command": "x", "timeout_seconds": True}), "/checks/0/timeout_seconds"),
-        (_document({"name": "a", "command": "x", "cwd": "/abs"}), "/checks/0/cwd"),
-        (_document({"name": "a", "command": "x", "cwd": "a/../b"}), "/checks/0/cwd"),
-        (_document({"name": "a", "command": "x", "cwd": 5}), "/checks/0/cwd"),
-        (_document({"name": "a", "command": "x"}, {"name": "a", "command": "y"}), "/checks/1/name"),
+        (_document({**A, "runs-on": "ubuntu"}), "/checks/0"),
+        (_document({**A, "name": "Bad"}), "/checks/0/name"),
+        (_document({**A, "name": 5}), "/checks/0/name"),
+        (_document({**A, "name": "ci"}), "/checks/0/name"),  # `agent/ci` is the aggregate
+        (_document({**A, "command": ""}), "/checks/0/command"),
+        (_document({**A, "command": "a\x00b"}), "/checks/0/command"),
+        (_document({**A, "command": "x" * 4097}), "/checks/0/command"),
+        (_document({**A, "timeout_seconds": 59}), "/checks/0/timeout_seconds"),
+        (_document({**A, "timeout_seconds": True}), "/checks/0/timeout_seconds"),
+        (_document({**A, "cwd": "/abs"}), "/checks/0/cwd"),
+        (_document({**A, "cwd": "a/../b"}), "/checks/0/cwd"),
+        (_document({**A, "cwd": 5}), "/checks/0/cwd"),
+        (_document(A, {**A, "command": "y"}), "/checks/1/name"),
     ],
 )
 def test_a_definition_that_does_not_fit_is_refused(raw: bytes, pointer: str) -> None:
     with pytest.raises(DefinitionError) as refused:
         parse_checks(raw)
     assert refused.value.pointer == pointer
+    assert (refused.value.code, refused.value.message) == (None, None)
     assert str(refused.value) == f".agent/ci.json invalid at {pointer or '/'}"
 
 

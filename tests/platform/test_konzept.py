@@ -42,8 +42,7 @@ PART_A_SHA256 = "37104f3cb44543b95be933efa5341180301f9a6a5357ed427d7989152fe3e91
 # a heading or anchor, and nothing may link to it (the link checks below find any `#e-NN` without an anchor). Remove
 # the number here in the commit that adds its entry.
 # E-48: ADR-344, personal harness rules
-# E-84: given out to pull request 1085 (rule numbers fixed across the parallel pull requests); its entry comes with it
-PENDING_RULES = frozenset({"E-48", "E-84"})
+PENDING_RULES = frozenset({"E-48"})
 # Rule numbers whose entry the owner ordered removed. The number stays given out and, like a pending one, has neither
 # an entry nor an anchor.
 # E-44: removed on 2026-12-11
