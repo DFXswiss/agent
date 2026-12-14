@@ -12,8 +12,10 @@ import pytest
 
 from agent_hub.worklogs import store
 from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.watchers.support import execute, put, told, watch
 from tests.platform.hub.whiteboards.support import Board
+from tests.platform.hub.workflows.support import topic
 from tests.platform.hub.worklogs.support import (
     START,
     audits,
@@ -140,7 +142,14 @@ def test_the_sums_of_a_task_and_its_children(board: Board) -> None:
     assert _sums(board, other)[0] == {"original": None, "remaining": None, "spent": 600}
     # a closed child still counts, a topic move changes nothing
     put(board, writer, first, status="completed")
-    assert _sums(board, story)[0]["spent"] == 3600
+    assert _sums(board, story)[0] == {"original": 7200, "remaining": 3600, "spent": 3600}
+    put(board, writer, story, topic_id=topic(Desk(scene)))
+    assert _sums(board, story) == (
+        {"original": 7200, "remaining": 3600, "spent": 3600},
+        {"original": 36000 + 7200, "remaining": 35700 + 3600, "spent": 300 + 3600},
+    )
+    # the sub-task that followed its parent into the topic counts for it once, and the other parent keeps its own
+    assert _sums(board, other)[0] == {"original": None, "remaining": None, "spent": 600}
 
 
 def test_the_sums_never_reach_beyond_the_workgroup(board: Board, migrated_db: Any) -> None:

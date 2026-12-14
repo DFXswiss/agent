@@ -5,7 +5,7 @@ the hub which does not fit is refused instead of shown. The commands against the
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -49,7 +49,9 @@ class Double:
     def __init__(self, hub: HubFake) -> None:
         self.hub = hub
         hub.tasks[TASK] = {"task": ROW, "reader": READER}  # `GET /v1/tasks/{task}` of the double
-        self.answers: dict[str, tuple[int, Json]] = {"PUT fields": (200, {"task": ROW})}
+        self.answers: dict[str, tuple[int, Json] | Callable[[Any], tuple[int, Json]]] = {
+            "PUT fields": (200, {"task": ROW})
+        }
         self.bodies: list[tuple[str, str, Any]] = []
         for method, path, name in (
             ("PUT", rf"/v1/tasks/{TASK}/fields", "PUT fields"),
@@ -162,7 +164,7 @@ def test_every_reason_has_its_next_step() -> None:
 
 
 def test_log_work_sends_the_log_and_answers_the_hubs_figures(paired: Account, double: Double) -> None:
-    double.answers["POST worklogs"] = lambda body: (  # type: ignore[assignment]
+    double.answers["POST worklogs"] = lambda body: (
         200,
         {"worklog": _log(worklog_id=body["worklog_id"]), "time": TIME},
     )
@@ -235,12 +237,17 @@ def test_the_hubs_refusals_keep_their_code(
         {"worklog": _log(seconds=30), "time": TIME},
         {"worklog": {**_log(), "note": "x"}, "time": TIME},
         {"worklog": "x", "time": TIME},
-        {"worklog": _log(), "time": {"original": None, "remaining": None}},
-        {"worklog": _log(), "time": {"original": None, "remaining": None, "spent": None}},
+        # the log sent, with a time that does not fit
+        {"time": {"original": None, "remaining": None}},
+        {"time": {"original": None, "remaining": None, "spent": None}},
+        {"time": "x"},
     ],
 )
 def test_an_answer_that_does_not_fit_is_refused(paired: Account, double: Double, answer: Json) -> None:
-    double.answers["POST worklogs"] = (200, answer)
+    def echo(body: Any) -> tuple[int, Json]:
+        return 200, {"worklog": _log(worklog_id=body["worklog_id"]), **answer}
+
+    double.answers["POST worklogs"] = (200, answer) if "worklog" in answer else echo
     with pytest.raises(PlatformError) as error:
         worklogs.log_work(paired, TASK, "1h")
     assert refusal(error) == ("hub_refused", "response_invalid")
