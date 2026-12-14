@@ -50,6 +50,7 @@ import { useAppEnv } from '../shell/context';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
 import { Involved } from './Involved';
+import { MergeObligation } from './Obligation';
 import { AgeLine, PersonChange, PersonLine } from './Person';
 
 /** The tone of a state word: what is fine is green, what needs a person red, what is not known yet neutral. */
@@ -384,6 +385,7 @@ export function PullRow({
               />
             </span>
           )}
+          <MergeObligation link={link} testId="pulls.obligation" />
           {display.kind === 'kept' && !display.current && display.failed === null && (
             <span data-testid="pulls.kept-updating" data-at={display.at}>
               {t('pulls.kept.updating')}

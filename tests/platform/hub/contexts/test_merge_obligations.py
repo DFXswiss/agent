@@ -195,7 +195,6 @@ def test_a_core_pull_request_merged_before_the_defect_was_seen_is_no_fix(checkpo
         ("stale", "clean", "review"),  # #947, #1137: reviews of an older head
         ("ok", "stale", "review"),
         ("ok", "model", "review"),  # #1087: Review 2 of another model than the rules name
-        ("ok", "waived", "review"),  # an older runner's word for a one-review opener: no Review 2 (ADR-1153)
         ("ok", "defects", "fix"),
     ],
 )
@@ -247,9 +246,11 @@ def test_a_merge_whose_facts_were_never_read_keeps_the_task_open(checkpoints: Ch
         assert task_row(checkpoints, task)["state"] == "idle"
     assert steps(checkpoints) == []
     assert reviews_kept(checkpoints) == [(TAG, 1, None, None)]  # kept once: the link waits for its facts
-    # one word unread, or `none` for one review only, is no read fact either
-    for facts in (("ok", "unread"), ("none", "clean")):
+    # one word unread (also a review ancestry the guard could not read), or `none` for one review only, is no read
+    # fact either: no obligation opens on it
+    for facts in (("ok", "unread"), ("unread", "missing"), ("none", "clean")):
         assert report(checkpoints, merged(session, *facts))[1]["items"][0]["task"]["waiting"] == "reviews"
+    assert steps(checkpoints) == []
     assert reviews_kept(checkpoints) == [(TAG, 1, None, None)]
     # the facts arrive, complete and clean: the task is booked
     status, body = report(checkpoints, merged(session))
@@ -384,6 +385,7 @@ def test_malformed_facts_are_refused(checkpoints: Checkpoints) -> None:
     _task, session = checkpoints.outbox.session()
     for body in (
         merged(session, review2="fine"),
+        merged(session, review2="waived"),  # no word for a waived Review 2: one_review_authors waives none
         {**merged(session), "reviews": {"review1": "ok"}},
         merged(session, instructed="not-a-uuid"),
         merged(session, pull={"repo": "no-slash", "number": 1}),
@@ -557,8 +559,8 @@ def test_the_hub_opens_an_obligation_of_a_core_pull_request_merged_without_revie
     assert [row[:2] for row in kinds(checkpoints)] == [("facts", "hub"), ("linked", None), ("facts", "device")]
     [entry] = listed(checkpoints, "obligation")
     assert entry["obligation"]["state"] == "review"
-    # Review 1 posted: Review 2 is still owed - `waived`, an older runner's word for a one-review opener, is none
-    status, body = report(checkpoints, merged(session, "ok", "waived", pull={"repo": REPO, "number": 7}))
+    # Review 1 posted: Review 2 is still owed, also for an opener of `one_review_authors`
+    status, body = report(checkpoints, merged(session, "ok", "missing", pull={"repo": REPO, "number": 7}))
     assert obligation(body)["state"] == "review"
     # Review 2 posted and clean: the device's facts decide, the obligation is met
     status, body = report(checkpoints, merged(session, "ok", "clean", pull={"repo": REPO, "number": 7}))

@@ -44,10 +44,24 @@ WRONG = a38_review.wrong_head_reason(OLD, HEAD)
         (None, [STALE], "stale"),
         (None, [WRONG], "stale"),
         (None, [], "missing"),
+        (None, [STALE, "review ancestry unavailable"], "unread"),  # what was not read is no missing review
     ],
 )
 def test_review_1_is_the_guards_choice_of_the_first_run(first: Any, reasons: list[str], expected: str) -> None:
     assert review_rule.review1_of(first, reasons) == expected
+
+
+@pytest.mark.parametrize("second", ["clear", review_rule.ANCESTRY_UNAVAILABLE])
+def test_an_unreadable_ancestry_refuses_as_unreadable_and_reports_unread(second: str) -> None:
+    """The guard could not read which heads a review covers: the merge is refused `review_unreadable`, never
+    `review1_missing` or `review2_missing`, and the device reports `unread`, on which the hub opens no obligation."""
+    unavailable = [review_rule.ANCESTRY_UNAVAILABLE]
+    reviews = review_rule.Reviews(review_rule.review1_of(None, unavailable), "clean")
+    if second == review_rule.ANCESTRY_UNAVAILABLE:
+        reviews = review_rule.Reviews("ok", review_rule.review2_of(second, None, FABLE))
+    assert review_rule.code(reviews) == "review_unreadable"
+    assert review_rule.refusal_text("review_unreadable").startswith("review_rule=review_unreadable: ")
+    assert "unread" in review_rule.report(reviews).values()
 
 
 @pytest.mark.parametrize(
@@ -63,7 +77,7 @@ def test_review_1_is_the_guards_choice_of_the_first_run(first: Any, reasons: lis
         ("clear", None, FABLE, "missing"),
         ("absent", None, FABLE, "missing"),
         (STALE, None, FABLE, "stale"),
-        ("review ancestry unavailable", None, FABLE, "missing"),
+        ("review ancestry unavailable", None, FABLE, "unread"),
     ],
 )
 def test_review_2_is_the_guards_newest_second_run_judged_strictly(

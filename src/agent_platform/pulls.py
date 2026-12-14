@@ -222,6 +222,29 @@ def _untold(value: object) -> dict[str, str] | None:
     return {"since": value["since"], "basis": value["basis"], "reason": value["reason"]}
 
 
+OBLIGATION_STATES = ("review", "fix", "met")
+OBLIGATION_WORDS = {"review": "Merged, review pending", "fix": "Merged, fix pending"}
+"""What a merge left open (ADR-1153), in the words of the web client's catalog (`pulls.obligation.*`); `met` has
+none."""
+
+
+def _obligation(value: object) -> dict[str, Any] | None:
+    """The hub's `obligation` of a link (ADR-1153, `pr_link_obligation`): its state, when it opened and the fix pull
+    request; None when the hub names none or it has not the contract's shape. The hub decides it (KONZEPT E-58)."""
+    if not isinstance(value, dict) or set(value) != {"state", "opened_at", "fix"}:
+        return None
+    if value["state"] not in OBLIGATION_STATES or not isinstance(value["opened_at"], str):
+        return None
+    fix = value["fix"]
+    return {"state": value["state"], "opened_at": value["opened_at"], "fix": fix if isinstance(fix, dict) else None}
+
+
+def obligation_line(value: dict[str, Any] | None) -> str | None:
+    """`Merged, review pending` or `Merged, fix pending` of the hub's obligation (ADR-1153); None without an open
+    one."""
+    return None if value is None else OBLIGATION_WORDS.get(value["state"])
+
+
 def _count(value: object, limit: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= limit
 
@@ -284,6 +307,7 @@ def open_row(
     task, origin, sealed = row.get("task_id"), _origin(row), row.get("sealed")
     outcome, outcome_at = row.get("outcome"), row.get("outcome_at")
     merge = row.get("auto_merge")
+    owed = _obligation(row.get("obligation"))
     if (
         (merge is not None and not valid_auto_merge(merge))
         or not isinstance(epoch, int)
@@ -319,6 +343,8 @@ def open_row(
         "adopted": None,
         "auto_merge": merge,
         "auto_merge_line": auto_merge_line(merge),
+        "obligation": owed,
+        "obligation_line": obligation_line(owed),
     }
     key = ring.get((WG, wg, epoch))
     if key is None:

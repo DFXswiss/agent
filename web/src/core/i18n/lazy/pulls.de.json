@@ -75,6 +75,8 @@
   "conflict.conflict": "Konflikt",
   "conflict.checking": "Wird geprüft",
   "conflict.clean": "Kein Konflikt",
+  "obligation.review": "Gemergt, Review ausstehend",
+  "obligation.fix": "Gemergt, Behebung ausstehend",
   "untold.head.conflict": "Konflikt dem Agenten nicht gemeldet: {reason}",
   "untold.head.read": "Zustand nicht gelesen: {reason}",
   "untold.head.linked": "Zustand nicht gelesen: {reason}",

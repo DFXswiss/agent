@@ -26,7 +26,8 @@ Only comments of the pull request's author count, as the guard counts them; no c
 - `review2`: `clean` (defects 0 and, where the base names a model, that model number on every pass lane), `defects`
   (any defect, also one that does not block the merge), `model` (a clean second run of another model), `stale`, else
   `missing`.
-- A fact that does not read is `unread` (fail closed); a transient GitHub failure is raised (`Transient`).
+- A fact that does not read is `unread` (fail closed), also the guard's `review ancestry unavailable`
+  (`ANCESTRY_UNAVAILABLE`) for either run; a transient GitHub failure is raised (`Transient`).
 
 **No waiver** (owner decision of 2026-12-14, ADR-1153): `one_review_authors` of the trusted `.github/pr-guard.json`
 waives no Review 2 for a merge. The account that opens the platform's own pull requests is listed there, so the waiver
@@ -52,6 +53,9 @@ NO_GUARD = 0
 OK, MISSING, STALE, UNREAD = "ok", "missing", "stale", "unread"
 CLEAN, DEFECTS, MODEL = "clean", "defects", "model"
 NONE = "none"
+ANCESTRY_UNAVAILABLE = "review ancestry unavailable"
+"""The guard's reason and status (`agent_cli.a38_review`) when it could not read which heads a review covers: the facts
+are `unread`, never `missing`."""
 """Both words of a merge into a base whose rule asks no A38 reviews (`agent_runner.contexts.obligations`)."""
 PASSING = frozenset({CLEAN})
 """The values of `review2` that let a merge pass."""
@@ -102,6 +106,8 @@ def review1_of(first: Mapping[str, Any] | None, reasons: list[str]) -> str:
 
     if first is not None:
         return OK
+    if ANCESTRY_UNAVAILABLE in reasons:
+        return UNREAD
     if any(is_stale_review_reason(reason) or is_wrong_head_reason(reason) for reason in reasons):
         return STALE
     return MISSING
@@ -124,6 +130,8 @@ def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None)
         return _counted(second, model)
     if status == "absent":
         return MISSING
+    if status == ANCESTRY_UNAVAILABLE:
+        return UNREAD
     if is_stale_review_reason(status):
         return STALE
     return DEFECTS if status == "blocking" else MISSING
@@ -189,7 +197,7 @@ def code(reviews: Reviews) -> str | None:
     if reviews.review2 in PASSING:
         return None
     found = {STALE: "review_head_mismatch", DEFECTS: "review2_defects", MODEL: "review2_model"}
-    # every other word - also `waived`, which no reader gives any more - is no Review 2 (module docstring, "No waiver")
+    # every other word is no Review 2 (module docstring, "No waiver")
     return found.get(reviews.review2, "review2_missing")
 
 

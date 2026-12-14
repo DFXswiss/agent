@@ -161,7 +161,7 @@ class ReviewFacts(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     review1: Literal["ok", "missing", "stale", "unread", "none"]
-    review2: Literal["clean", "defects", "missing", "stale", "waived", "model", "unread", "none"]
+    review2: Literal["clean", "defects", "missing", "stale", "model", "unread", "none"]
 
 
 class CorePull(BaseModel):

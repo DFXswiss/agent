@@ -36,6 +36,8 @@
 //   page `counts`, the hub's figures over every open link of the workgroup, kept with the list. A malformed one refuses
 //   the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
 //   answer's person enters the link.
+// - Every row of a list may carry `obligation` (ADR-1153, `pr_link_obligation`): what the merge of the link left open,
+//   as the hub decided it; a malformed one refuses the row.
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -55,7 +57,14 @@ import {
   setLinkAssignee,
   setListCounts,
 } from './state';
-import { parseUntold, type PullCounts, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
+import {
+  parseObligation,
+  parseUntold,
+  type PullCounts,
+  type PullOutcome,
+  type PullUntold,
+  type PullWatch,
+} from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -103,6 +112,8 @@ interface LinkRow {
   readonly assignee_id?: string | null;
   /** In a workgroup's list: older than 24 hours by the hub's clock (PR-AGE-RESPONSIBLE). */
   readonly stale?: boolean;
+  /** In a list: what the merge of the link left open (ADR-1153, `pr_link_obligation`), or null. */
+  readonly obligation?: unknown;
 }
 
 const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
@@ -155,7 +166,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     isUntoldField(value.untold) &&
     (value.watching_task_id === undefined || isUuid7(value.watching_task_id)) &&
     nullableUuid(value.assignee_id) &&
-    (value.stale === undefined || typeof value.stale === 'boolean')
+    (value.stale === undefined || typeof value.stale === 'boolean') &&
+    parseObligation(value.obligation) !== undefined
   );
 }
 
@@ -198,6 +210,7 @@ export async function openLink(
   const autoMerge = parseAutoMerge(row.auto_merge);
   const watch = watchOf(row.watch);
   const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
+  const obligation = parseObligation(row.obligation) ?? null;
   const base = {
     wg,
     epoch,
@@ -213,6 +226,7 @@ export async function openLink(
     ...(untold === null ? {} : { untold }),
     ...(typeof row.assignee_id === 'string' && { assigneeId: row.assignee_id }),
     ...(row.stale !== undefined && { stale: row.stale }),
+    ...(obligation === null ? {} : { obligation }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };

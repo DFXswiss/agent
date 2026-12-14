@@ -258,6 +258,13 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
   },
+  // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
+  MergeObligation: {
+    modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/home/PullLine.tsx'],
+    reason:
+      'a state word of one link, shown where the state of that link is shown: in its one row of the pull-request ' +
+      'lists and in the compact line of a situation-view entry, beside the state and conflict words it belongs to',
+  },
   PullLine: {
     modules: ['src/ui/screens/home/AttentionItem.tsx'],
     reason:

@@ -183,10 +183,12 @@ def listed(row: Json) -> Json:
     """A row of the list and of the single read: with `watch`, the merge state the platform keeps (ADR-608; null
     before a device reported one), `untold` once a test set it (ADR-608 amendment of 2026-12-12: past the bound, with
     the hub's reason; absent like from a hub before it), and `auto_merge` once a test or the route below set one
-    (ADR-695; absent like from a hub before it)."""
+    (ADR-695; absent like from a hub before it), and `obligation` once a test set it (ADR-1153: what the merge left
+    open; absent like from a hub before it)."""
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
     untold = {"untold": row["untold"]} if "untold" in row else {}
-    return {**public(row), "watch": row.get("watch"), **untold, **merge}
+    owed = {"obligation": row["obligation"]} if "obligation" in row else {}
+    return {**public(row), "watch": row.get("watch"), **untold, **merge, **owed}
 
 
 def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple[int, Json]:

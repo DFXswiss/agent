@@ -46,7 +46,7 @@ CREATE TABLE hub.merge_obligation_step (
   kind          text        NOT NULL CHECK (kind IN ('facts', 'linked', 'instructed', 'fixed', 'met')),
   source        text        NULL CHECK (source IN ('device', 'hub')),
   review1       text        NULL CHECK (review1 IN ('ok', 'missing', 'stale', 'unread')),
-  review2       text        NULL CHECK (review2 IN ('clean', 'defects', 'missing', 'stale', 'waived', 'model', 'unread')),
+  review2       text        NULL CHECK (review2 IN ('clean', 'defects', 'missing', 'stale', 'model', 'unread')),
   epoch         integer     NULL,
   tag           text        NULL,
   number        integer     NULL CHECK (number > 0),
@@ -70,7 +70,7 @@ CREATE TABLE hub.merge_review (
   seq      integer     NOT NULL CHECK (seq >= 1),
   at       timestamptz NOT NULL,
   review1  text        NULL CHECK (review1 IN ('ok', 'missing', 'stale', 'none')),
-  review2  text        NULL CHECK (review2 IN ('clean', 'defects', 'missing', 'stale', 'waived', 'model', 'none')),
+  review2  text        NULL CHECK (review2 IN ('clean', 'defects', 'missing', 'stale', 'model', 'none')),
   PRIMARY KEY (wg_id, epoch, tag, seq),
   CHECK ((review1 IS NULL) = (review2 IS NULL))
 );

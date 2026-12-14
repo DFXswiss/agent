@@ -45,8 +45,8 @@ with its `source`).
 those of the hub - and the steps:
 
 - `review` ("merged, review pending"): Review 1 or Review 2 of the merged head is missing, stale, unread (the hub's
-  facts of a review it could not parse) or of another model than the rules name (`waived`, the word of an older
-  runner for an opener of `one_review_authors` without Review 2, is missing too);
+  facts of a review it could not parse) or of another model than the rules name (an opener of `one_review_authors`
+  without Review 2 is missing too);
 - `fix` ("merged, fix pending"): both reviews are there and Review 2 found a defect - now or in any earlier facts -,
   and no fix pull request merged yet;
 - `met`: both reviews are there and, when Review 2 found a defect, a fix pull request merged (`fixed`).
@@ -95,13 +95,13 @@ Connection = psycopg.Connection[Any]
 
 UNREAD, NONE = "unread", "none"
 REVIEW1 = ("ok", "missing", "stale", UNREAD, NONE)
-REVIEW2 = ("clean", "defects", "missing", "stale", "waived", "model", UNREAD, NONE)
+REVIEW2 = ("clean", "defects", "missing", "stale", "model", UNREAD, NONE)
 """The words of the review facts (`agent_runner.github.review_rule`); `none` for a base without A38 reviews."""
 FACTS_PER_ANSWER = 10
 """How many merged links one answer asks the device to read the review facts of (`read_reviews`, module docstring,
 "Read"); the rest are asked in a later answer."""
 REVIEWED2 = ("clean", "defects")
-"""Review 2 is there (with or without a defect); `waived` (an older runner's word) is no Review 2 (ADR-1153)."""
+"""Review 2 is there (with or without a defect)."""
 PASSING2 = ("clean",)
 REVIEW, FIX, MET = "review", "fix", "met"
 OPEN_STATES = (REVIEW, FIX)

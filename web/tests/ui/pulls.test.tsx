@@ -946,6 +946,39 @@ describe('situation view line', () => {
     );
   }
 
+  it('shows what a merge left open in the catalog’s words, in the line and in the row (ADR-1153)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 3, pr_open: 0 }) as TaskRow]);
+    const refs = [1, 2, 3].map((number): PullRef => ({ repo: 'Org/App', number }));
+    const rows = await Promise.all(refs.map((ref) => sealedRow(t, { task: TASK, ref })));
+    const merged = { outcome: 'merged', outcome_at: ENDED_AT };
+    const owed = (state: string) => ({ state, opened_at: ENDED_AT, fix: null });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [
+        { ...rows[0]!, ...merged, obligation: owed('review') },
+        { ...rows[1]!, ...merged, obligation: owed('fix') },
+        { ...rows[2]!, ...merged, obligation: owed('met') },
+      ],
+      next_cursor: null,
+    }));
+    line(t, false, 'de');
+    await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(3));
+    const shown = screen.getAllByTestId('attention.pull.obligation');
+    expect(shown.map((node) => node.dataset.obligation)).toEqual(['review', 'fix']); // a met one shows nothing
+    expect(shown[0]).toHaveTextContent('Gemergt, Review ausstehend');
+    expect(shown[1]).toHaveTextContent('Gemergt, Behebung ausstehend');
+    cleanup();
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.obligation')).toHaveLength(2));
+    const words = screen.getAllByTestId('pulls.obligation.label');
+    expect(words.map((node) => [node.dataset.state, node.dataset.tone])).toEqual([
+      ['review', 'warn'],
+      ['fix', 'warn'],
+    ]);
+    expect(words[0]).toHaveTextContent('Merged, review pending');
+    expect(words[1]).toHaveTextContent('Merged, fix pending');
+  });
+
   it('names the linked pull requests of the entry and fixes a conflict from there', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK, pr_links: 3, pr_open: 3 }) as TaskRow]);

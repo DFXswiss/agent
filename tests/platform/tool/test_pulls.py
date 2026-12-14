@@ -544,6 +544,39 @@ def test_why_no_session_was_told_is_listed_as_the_hub_says(tool: Tool, hub: HubF
         assert found[5]["untold"] is None, wrong
 
 
+def test_what_a_merge_left_open_is_listed_as_the_hub_says(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1153: `obligation` of a link - "merged, review pending" or "merged, fix pending" - is listed as the hub sends
+    it with its line in the web client's words; a met one has no line, and a link without it (an older hub) or of
+    another shape lists none."""
+    _org, wg, _device, task = setup(tool, hub, account)
+    link = device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 6)  # an older hub's row: no `obligation` at all
+    at = "2026-12-14T14:00:00.000Z"
+    for state, line in (("review", "Merged, review pending"), ("fix", "Merged, fix pending"), ("met", None)):
+        link["obligation"] = {
+            "state": state,
+            "opened_at": at,
+            "fix": {"epoch": 1, "tag": "t"} if state == "met" else None,
+        }
+        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+        assert (found[5]["obligation"]["state"], found[5]["obligation_line"]) == (state, line)
+        assert (found[6]["obligation"], found[6]["obligation_line"]) == (None, None)
+    assert found[5]["obligation"]["fix"] == {"epoch": 1, "tag": "t"}
+    for wrong in (
+        None,
+        "x",
+        {"state": "waived", "opened_at": at, "fix": None},
+        {"state": "fix", "opened_at": 5, "fix": None},
+        {"state": "fix"},
+    ):
+        link["obligation"] = wrong
+        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+        assert (found[5]["obligation"], found[5]["obligation_line"]) == (None, None), wrong
+    link["obligation"] = {"state": "review", "opened_at": at, "fix": "x"}
+    shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["links"][0]
+    assert (shown["obligation"]["fix"], shown["obligation_line"]) == (None, "Merged, review pending")
+
+
 def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User) -> None:
     """PR-LIST-OPEN: `pr list` asks the hub for the open links alone (`state=open`) and `--task` reads only that task's
     titles; a hub before it refuses `state` without a pointer and answers every link, a refusal with a pointer fails

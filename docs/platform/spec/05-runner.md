@@ -4383,14 +4383,13 @@ on the default branch (default `develop`), the hub's `release_bases`, the defaul
 the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
 shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
 `check_app_id` (ADR-871, second addendum of 2026-12-11);
-the newest second-run review comment the guard counts on the head (`clean` only with defects 0 and, where the approval
-policy names `review2_model` for the base, that model; `missing` also for an opener in `one_review_authors` without a
-second run, since that list waives no Review 2 for a merge, ADR-1153); the checks of the head and of GitHub's merge
-commit as Ready reads them;
+the newest second-run review comment the guard counts on the head (`clean` only with defects 0, `waived` for an opener
+in `one_review_authors` without a second run); the checks of the head and of GitHub's merge commit as Ready reads them;
 `agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
 `clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
 merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
 list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time.
+Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names for the base (`review2_model`), and `missing` instead of `waived` for an opener in `one_review_authors` without a second run: that list waives no Review 2 for a merge.
 Only flags,
 state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
 04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch).
