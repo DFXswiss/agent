@@ -19,9 +19,9 @@
 // the start page offered (`StartViews`): its lists by situation and by person (links to their sub-pages, the
 // situations with the hub's numbers of their tiles and the open total behind one closed control), "Process analysis"
 // of the organization for a user who may write a workgroup and the start page's read-only note for one who may write
-// none. Its empty state then leads with "Create a task in <workgroup>" to "New task" of the workgroup
-// `newTaskTarget` names (the default one first, else the first one the user may write), and offers nothing to create
-// for a user who may write none.
+// none. Its empty state (`FirstTask`, shared with the full list) then leads with "Create a task in <workgroup>" to
+// "New task" of the workgroup `newTaskTarget` names (the default one first, else the first one the user may write),
+// and offers nothing to create for a user who may write none.
 import { useMemo } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -42,7 +42,7 @@ import { formatNumber } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { readableWorkgroups } from '../../../core/tasks/overview';
-import { newTaskTarget, writableWorkgroups } from '../../../core/tasks/send';
+import { writableWorkgroups } from '../../../core/tasks/send';
 import { STATUSES } from '../../../core/tasks/tickets';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
@@ -52,6 +52,7 @@ import { useI18n } from '../../i18n';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { useSummary } from '../home/hooks';
 import { TileHint, useAcross } from '../home/Overview';
+import { FirstTask, workgroupName } from './FirstTask';
 import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
@@ -113,11 +114,8 @@ export function TasksLandingScreen() {
   if (userId === null) return loading;
   const base = `/o/${encodeURIComponent(org)}/tasks`;
   const writable = writableWorkgroups(state, userId);
-  const wgName = (id: string) => directory.workgroups.get(id) ?? t('tasks.wg.unnamed');
-  // the composer of a first task: on the start page, or – while the start page of net free is on, which has none
-  // (ADR-1189) – behind "New task" of the workgroup the start page's composer preselected (`newTaskTarget`); a user
-  // who may write no workgroup gets no way there (the note of `StartViews` says why)
-  const create = netFree ? newTaskTarget(org, state, userId) : { wg: null, to: `/o/${encodeURIComponent(org)}` };
+  // a workgroup as the start page's composer named it (`workgroupName`)
+  const wgName = (id: string) => workgroupName(t, directory, state, id);
   if (FULL_LIST_KEYS.some((key) => params.has(key)))
     return <Navigate replace to={`${base}/all?${params.toString()}`} />;
   const figure = (id: string, label: string, value: number | undefined, query: string): Figure => ({
@@ -177,25 +175,9 @@ export function TasksLandingScreen() {
             state={null}
             showWorkgroup
             limit={OVERVIEW_LIMIT}
-            empty={
-              <div className="flex flex-col items-start gap-2 text-gray-700">
-                <p>{t('tasks.overview.empty')}</p>
-                {create !== null && (
-                  <>
-                    <p>{t(netFree ? 'tasks.overview.how.workgroup' : 'tasks.overview.how')}</p>
-                    <Link
-                      className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
-                      to={create.to}
-                      data-testid="tasks.overview.create"
-                    >
-                      {create.wg === null
-                        ? t('tasks.overview.create')
-                        : t('tasks.overview.create.workgroup', { wg: wgName(create.wg) })}
-                    </Link>
-                  </>
-                )}
-              </div>
-            }
+            // the composer of a first task: on the start page, or – while the start page of net free is on – behind
+            // "New task" of a workgroup; none for a user who may write no workgroup (the note of `StartViews` says why)
+            empty={<FirstTask org={org} state={state} userId={userId} directory={directory} />}
           />
         ) : (
           <SituationEntries

@@ -23,7 +23,7 @@
   "overview.empty": "Es gibt noch keine Tasks.",
   "overview.how": "So legst du einen Task an: Öffne „Start“, beschreibe, was der Agent tun soll, und klicke auf „Senden“. Jede Anfrage wird ein Task.",
   "overview.create": "Task auf der Startseite anlegen",
-  "overview.how.workgroup": "So legst du einen Task an: Öffne „Neuer Task“ auf der Seite einer Workgroup, beschreibe, was der Agent tun soll, und klicke auf „Senden“. Jede Anfrage wird ein Task.",
+  "overview.how.workgroup": "So legst du einen Task an: Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe, beschreibe, was der Agent tun soll, und klicke auf „Senden“. Jede Anfrage wird ein Task.",
   "overview.create.workgroup": "Task in {wg} anlegen",
   "overview.no-match": "Kein Task passt zu den Filtern.",
   "overview.archived": "{name} (archiviert)",
