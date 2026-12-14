@@ -1,0 +1,7 @@
+{
+  "summary": "A dedicated Mac of a workgroup's booking (ADR-1106): the scope workgroup in the result of mac.request and in workvm_status with target mac.",
+  "parts": [
+    "contracts/mcp/objects.json",
+    "contracts/ops/objects.json#/$defs/result_mac_request"
+  ]
+}

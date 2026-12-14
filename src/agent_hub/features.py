@@ -71,6 +71,12 @@ DIRECT_MESSAGES = "direct_messages"
 MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+MAC_BOOKING = "mac_booking"
+"""A dedicated Mac is booked by a workgroup for at least 24 hours and moved between its sessions (ADR-1106): the
+booking decisions of the registration of `mac.request` and `mac.release` (`agent_hub.macbooking.registration`), the
+device-state section `mac_bookings` and the routes of `agent_hub.macbooking`. While it is off a Mac is ordered per task
+or session as ADR-325 built it; bookings made while it was on keep their rows and charges."""
+
 REFERRAL = "referral"
 """Referral credit (ADR-1104, rule E-85): the settle records what a referred customer's VM charges earn for the
 referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
@@ -90,6 +96,7 @@ FEATURES = (
     TASK_HANDLING,
     DIRECT_MESSAGES,
     MILESTONES,
+    MAC_BOOKING,
     REFERRAL,
     AUTO_FIX_CONFLICTS,
 )

@@ -70,6 +70,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   AutoMergeBlock: 'src/ui/pulls/PullRow.tsx',
   // the responsible person of a pull-request link by hand (PR-AGE-RESPONSIBLE), in the details of its one row
   PersonChange: 'src/ui/pulls/PullRow.tsx',
+  // ADR-1106: the booking of a dedicated Mac by a workgroup (booked, given to an agent and ended by its writers)
+  MacBookingSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   TaskBoard: 'src/ui/screens/tasks/TaskTable.tsx',
   TaskBoardCard: 'src/ui/screens/tasks/TaskTable.tsx',
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there

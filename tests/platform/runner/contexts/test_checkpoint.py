@@ -23,7 +23,7 @@ from agent_runner.contexts.checkpoint import (
     exclude_rule,
     retry_delay,
 )
-from agent_runner.contexts.session_state import OBSERVERS
+from agent_runner.contexts.session_state import CHECKPOINT_STATES, OBSERVERS
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.guestlink.client import JournalRecord
@@ -695,13 +695,185 @@ def test_working_sessions_are_checkpointed_periodically(rig: Rig) -> None:
                 wg_id=WG,
                 at=ck.contexts.now() + timedelta(seconds=1),
             )
-            await store.taken(
-                conn, sid, due_at=ck.contexts.now(), sha256="0" * 64, workspace="full", at=ck.contexts.now()
-            )
+            await store.taken(conn, sid, due_seq=0, sha256="0" * 64, workspace="full", at=ck.contexts.now())
             cur = await conn.execute(
                 "SELECT due_at IS NOT NULL FROM runner.context_session WHERE session_id = %s", (sid,)
             )
             assert (await cur.fetchone()) == (True,)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("ended", sorted(CHECKPOINT_STATES))
+def test_a_turn_that_ends_during_a_periodic_export_gets_its_own_checkpoint(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, ended: str
+) -> None:
+    """Review 2 of #1144: the end of a turn marked while the periodic export of the same session runs kept the earlier
+    due time (`mark_due`), so the take cleared it with its own request and the turn's end reached the hub only with the
+    next checkpoint. Each mark is a request of its own (`due_seq`): the take leaves the later one due, and the next
+    round takes the conversation as it is at the turn's end."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await worker.round()  # first sight: counted from now
+        await idle_for(env, sid, 601)  # the periodic checkpoint is due
+        export = ck.guest.export_context
+        marked: list[str] = []
+
+        async def turn_ends_meanwhile(sid_: str, write: Any, **limits: Any) -> None:
+            await export(sid_, write, **limits)
+            if not marked:  # the turn ends after the guest streamed the periodic archive, before its take
+                marked.append(sid_)
+                ck.guest.archives[sid_] = archive(transcript=SECOND_TURN)  # the turn's end: what the next export sees
+                await observe(ck, sid_, state=ended, at=AT)
+
+        monkeypatch.setattr(ck.guest, "export_context", turn_ends_meanwhile)
+        assert await worker.round() == 1  # the periodic checkpoint
+        assert marked == [sid]
+        async with env.pool.connection() as conn:
+            assert await store.pending(conn, sid)  # the turn's end is still due
+        assert await worker.round() == 1  # and taken with its new content
+        assert sum("checkpoint_taken" in line for line in ck.lines) == 2
+        async with env.pool.connection() as conn:
+            assert not await store.pending(conn, sid)
+
+    run(rig, body)
+
+
+def exports(ck: CKit) -> int:
+    return sum(name == "export_context" for name, _ in ck.guest.calls)
+
+
+def test_a_request_marked_while_the_take_waits_is_coalesced_into_it(rig: Rig) -> None:
+    """Review 1 of #1172: `round` lists the requests before the session's lock and the export gate; a turn's end marked
+    in between got a later number than the one listed, the export held it, and still it stayed due - a second export of
+    the same state. The take reads the request again under the lock: it is coalesced, one export."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        listed = await due_now(ck, sid)
+        await observe(ck, sid, state="idle", at=AT)  # the turn ends while the take waits for the lock
+        assert await worker.take(listed) == "taken"
+        async with env.pool.connection() as conn:
+            assert not await store.pending(conn, sid)
+        assert await worker.round() == 0
+        assert exports(ck) == 1
+
+    run(rig, body)
+
+
+def test_a_request_taken_while_another_take_waited_is_not_exported_again(rig: Rig) -> None:
+    """`round` and `flush_vm` may list the same session: the take that comes second finds nothing due and ends
+    `settled` without an export."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        listed = await due_now(ck, sid)
+        assert await worker.flush_vm((await ck.pk.vm()).id) == ["taken"]
+        assert await worker.take(listed) == "settled"
+        assert exports(ck) == 1
+
+    run(rig, body)
+
+
+def test_an_upload_expired_during_an_identical_export_is_taken_as_a_new_object(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1172: the hub expired an upload (`_expired`: `mark_due` with `forget`) while the next export of the
+    same session ran and found its archive identical; that take wrote the old hash back, so every later export was
+    identical too and no new object ever reached the hub. A forgotten hash stays forgotten for the later request."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        [expired] = await objects(ck)
+        export = ck.guest.export_context
+
+        async def expires_meanwhile(sid_: str, write: Any, **limits: Any) -> None:
+            await export(sid_, write, **limits)
+            if exports(ck) == 2:  # the identical export of the next request: the hub expires the upload meanwhile
+                assert await worker._expired(expired, "not_found") == "expired"
+
+        monkeypatch.setattr(ck.guest, "export_context", expires_meanwhile)
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        async with env.pool.connection() as conn:
+            assert await store.pending(conn, sid)  # the expiry's request stays due ...
+        assert await worker.round() == 1
+        assert sum("checkpoint_taken" in line for line in ck.lines) == 2  # ... and is taken as a new object
+        assert len([obj for obj in await objects(ck) if obj.object_id != expired.object_id]) == 1
+
+    run(rig, body)
+
+
+def test_a_request_marked_during_an_identical_export_keeps_the_hash(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #1172: only a request that forgot the hash keeps it forgotten. A turn's end marked during an
+    identical export (no `forget`) stays due, and the take writes the hash, so the next round finds the unchanged
+    archive identical and uploads no new object."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        before = len(await objects(ck))
+        export = ck.guest.export_context
+
+        async def turn_ends_meanwhile(sid_: str, write: Any, **limits: Any) -> None:
+            await export(sid_, write, **limits)
+            if exports(ck) == 2:  # the identical export of the next request: the turn ends, the archive unchanged
+                await observe(ck, sid_, state="idle", at=AT)
+
+        monkeypatch.setattr(ck.guest, "export_context", turn_ends_meanwhile)
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        async with env.pool.connection() as conn:
+            assert await store.pending(conn, sid)  # the turn's end stays due ...
+        assert await worker.round() == 1
+        assert sum("checkpoint_identical" in line for line in ck.lines) == 2  # ... and its export is identical
+        assert sum("checkpoint_taken" in line for line in ck.lines) == 1
+        assert len(await objects(ck)) == before
+
+    run(rig, body)
+
+
+def test_a_drop_clears_only_the_request_it_read(rig: Rig) -> None:
+    """`drop_due` like `taken`: a request marked after the dropped one was read stays due; every mark - `mark_due`,
+    `mark_periodic`, `mark_vm_due` - is a new request."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        org = str(ck.pk.kit.guest.org_id)
+        vm_id = (await ck.pk.vm()).id
+        now = ck.contexts.now()
+        async with env.pool.connection() as conn:
+            assert await store.mark_periodic(conn, interval_s=600.0, at=now) == 0  # first sight
+            await conn.execute("UPDATE runner.context_session SET last_at = last_at - interval '601 seconds'")
+            assert await store.mark_periodic(conn, interval_s=600.0, at=now) == 1
+            [periodic] = await store.due(conn, now)
+            await store.mark_due(conn, session_id=sid, task_id=TASK, org_id=org, wg_id=WG, at=now)
+            [ended] = await store.due(conn, now)
+            assert (ended.due_at, ended.due_seq) == (periodic.due_at, periodic.due_seq + 1)  # the same time, later
+            await store.drop_due(conn, sid, due_seq=periodic.due_seq, at=now)
+            assert await store.pending(conn, sid)  # the later request stays
+            assert await store.mark_vm_due(conn, vm_id, now) == 1
+            [flushed] = await store.due_on_vm(conn, vm_id)
+            assert flushed.due_seq == ended.due_seq + 1
+            await store.drop_due(conn, sid, due_seq=ended.due_seq, at=now)
+            assert await store.pending(conn, sid)
+            await store.drop_due(conn, sid, due_seq=flushed.due_seq, at=now)
+            assert not await store.pending(conn, sid)
+            # a periodic request after that is a new one too: a take that read the one before (waiting for the
+            # session's lock while another took it) leaves it due
+            await conn.execute("UPDATE runner.context_session SET last_at = last_at - interval '601 seconds'")
+            assert await store.mark_periodic(conn, interval_s=600.0, at=now) == 1
+            [again] = await store.due(conn, now)
+            assert again.due_seq == flushed.due_seq + 1
+            await store.taken(conn, sid, due_seq=flushed.due_seq, sha256="0" * 64, workspace="git", at=now)
+            assert await store.pending(conn, sid)
+            await store.taken(conn, sid, due_seq=again.due_seq, sha256="0" * 64, workspace="git", at=now)
+            assert not await store.pending(conn, sid)
 
     run(rig, body)
 
@@ -876,7 +1048,7 @@ def test_a_turn_after_an_unsaved_one_is_checkpointed_at_once(rig: Rig, dropped: 
         async with env.pool.connection() as conn:
             if dropped:
                 [due] = await store.due(conn, ck.contexts.now())
-                await store.drop_due(conn, sid, due_at=due.due_at, at=ck.contexts.now())
+                await store.drop_due(conn, sid, due_seq=due.due_seq, at=ck.contexts.now())
             else:
                 await store.postpone(conn, sid, next_at=ck.contexts.now() + timedelta(hours=2))
         await idle_for(env, sid, 3600)

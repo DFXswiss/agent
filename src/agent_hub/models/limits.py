@@ -29,7 +29,10 @@ of it as `effect`):
   `429` of the session that deferred it count as well (`counted`), any other observation of a session that acted
   within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`): a record until its version changes (a
   new login), a token file until a reading of it taken after the block (`read`) - the hub knows no identity of a
-  file's content, and only a working content is read;
+  file's content, and only a working content is read. A `401`/`403` of a record written within `GRACE` before the
+  refusal or after it is nothing (`none`), as for an own subscription: it makes no limit and is no act of the session.
+  The guard compares the hub's write time: a request that still carried the former token later than `GRACE` after
+  the write blocks the record as before;
 - a **streak** of `STREAK` counted `429` within `STREAK_WINDOW` without a success in between marks the access
   `exhausted` until `at + PROBE`, unless it is marked already;
 - a counted `429` (`deferred` or `counted`) whose provider asks for a wait longer than `STREAK_WINDOW` (`retry_after`,
@@ -289,9 +292,12 @@ _ACTED = (
 )
 
 
-def _pool(connection: Connection, seen: Observed) -> tuple[str, datetime | None]:
+def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, datetime | None]:
     """A `401`, `403` or `429` of a subscription of the organization: the effect and the end of the limit it makes
-    (module docstring: the limit of the untrusted guest)."""
+    (module docstring: the limit of the untrusted guest). A refusal of a record written within `GRACE` before it or
+    after it makes nothing and is no act of the session."""
+    if seen.status != "429" and _renewed_since(connection, key, seen.at - GRACE):
+        return NONE, None
     acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
     if seen.status == "429":
         if acted is None:
@@ -322,19 +328,27 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
         if seen.status == "429":
             return COUNTED, None
         return (NONE if _renewed_since(connection, key, seen.at - GRACE) else BLOCKED), None
-    return _pool(connection, seen)
+    return _pool(connection, seen, key)
 
 
 _RENEWED = (
     "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' AND is_primary"
     " AND updated_at > %s"
 )
+_WRITTEN = "SELECT 1 FROM hub.credential WHERE id = %s AND updated_at > %s"
 
 
 def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
-    """The owner's own subscription record of the access `key` was written after `since`: the refused request may
-    still have carried the token its renewal revoked, so the refusal is no fact about the record of now."""
-    return connection.execute(_RENEWED, (key[len(OWN) :], since)).fetchone() is not None
+    """The subscription record of the access `key` was written after `since` (the owner's own record, or the record
+    of the organization the key names): the refused request may still have carried the token its renewal revoked, so
+    the refusal is no fact about the record of now. A token file has no record, and a removed record no write."""
+    if key.startswith(OWN):
+        query, value = _RENEWED, key[len(OWN) :]
+    elif RECORD_RE.fullmatch(key):
+        query, value = _WRITTEN, key
+    else:
+        return False
+    return connection.execute(query, (value, since)).fetchone() is not None
 
 
 _OBSERVED = (

@@ -42,6 +42,7 @@ ALL = frozenset(
         "task_handling",
         "direct_messages",
         "milestones",
+        "mac_booking",
         "referral",
         "auto_fix_conflicts",
     }
@@ -103,6 +104,7 @@ def test_the_features_the_hub_knows() -> None:
         "task_handling",
         "direct_messages",
         "milestones",
+        "mac_booking",
         "referral",
         "auto_fix_conflicts",
     )
@@ -152,9 +154,11 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: auto_fix_conflicts, cost_monitoring, device_retirement, direct_messages,"
-            " milestones, multi_agent, referral, repo_overview, task_handling, work_management, workspace_usage",
+            " mac_booking, milestones, multi_agent, referral, repo_overview, task_handling, work_management,"
+            " workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "mac_booking"), drop=True), "features misses keys: mac_booking"),
         (changed(("features", "referral"), drop=True), "features misses keys: referral"),
         (changed(("features", "auto_fix_conflicts"), drop=True), "features misses keys: auto_fix_conflicts"),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
@@ -259,6 +263,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_handling",
                 "direct_messages",
                 "milestones",
+                "mac_booking",
                 "referral",
                 "auto_fix_conflicts",
             }

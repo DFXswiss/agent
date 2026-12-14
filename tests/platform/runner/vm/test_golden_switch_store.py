@@ -39,7 +39,7 @@ class StoreHook:
                 await store.drop_due(
                     conn,
                     due.session_id,
-                    due_at=due.due_at,
+                    due_seq=due.due_seq,
                     at=NOW,
                     outcome="impossible",
                     reason="export_refused:not_found",

@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from tests.platform.contracts.harness import CONTRACTS, DRAFT, ID_BASE
+from tests.platform.contracts.harness import CONTRACTS, DRAFT, ID_BASE, NPM_HINT, REPO_ROOT
 
 SCRIPT = CONTRACTS / "tools" / "validate.mjs"
 
@@ -19,7 +20,7 @@ def run(root: Path | None = None) -> subprocess.CompletedProcess[str]:
     if node is None:
         pytest.fail("node is required for the contract harness (07-testing.md section 7 prerequisites)")
     if not (CONTRACTS / "node_modules" / "ajv").is_dir():
-        pytest.fail("run `npm ci` in contracts/ first (tools/wp/start.sh does it)")
+        pytest.fail(NPM_HINT)
     args = [node, str(SCRIPT)] + ([str(root)] if root else [])
     return subprocess.run(args, capture_output=True, text=True, check=False, timeout=120)
 
@@ -75,3 +76,13 @@ def test_load_contracts_is_strict_by_default(tmp_path: Path) -> None:
     result = subprocess.run([node, "--input-type=module", "-e", code], capture_output=True, text=True, check=False)
     assert result.returncode != 0
     assert "c.json: schema is invalid" in result.stderr
+
+
+def test_without_the_npm_packages_the_harness_names_the_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "CONTRACTS", tmp_path)
+    with pytest.raises(pytest.fail.Exception) as failed:
+        run()
+    assert str(failed.value) == NPM_HINT
+    runbook = REPO_ROOT / "docs" / "platform" / "runbooks" / "local-development-and-tests.md"
+    assert f"({runbook.relative_to(REPO_ROOT).as_posix()}, section 1)" in NPM_HINT
+    assert "\nnpm ci --prefix contracts " in runbook.read_text()

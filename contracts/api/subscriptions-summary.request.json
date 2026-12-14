@@ -30,6 +30,11 @@
     "ahead": {
       "type": "string",
       "pattern": "^[1-9][0-9]{0,7}$"
+    },
+    "variant": {
+      "description": "SUB-VARIANT: the one variant of the switch \"Fable\" the answer computes (`general` or `fable`); the other one is null. Without it the answer holds both.",
+      "type": "string",
+      "enum": ["general", "fable"]
     }
   },
   "additionalProperties": false
