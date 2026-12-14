@@ -3978,14 +3978,19 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-87](#e-87) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s.
+    `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
     Der Download des Runner-Pakets, die Chunks von Kontexten, Anhängen und Protokollen (bis 2 MiB und 28 B je Chunk) und der Outbox-Push (bis 4 MiB) übertragen grosse Körper.
     Keine Ausnahme ist erteilt; Grund und Vorschlag je Aufruf stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
   - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
 - Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
-    Der Pool des Hub-Prozesses wartet bis zu 30 s auf eine Verbindung (`agent_hub.db.pool`).
-    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf.
-    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu.
+    Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
+    Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
+    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`).
+    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s als p95 zu; [03-api.md Abschnitt 5](spec/03-api.md#5-browser-live-channel) setzt für ein Ereignis bis zum Browser p95 < 300 ms; [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) misst die Routen der Pull Requests als p95.
+    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_links_timing.py`, `test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
+    Ebenso `tests/platform/hub/attention/test_volume.py`, `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
+    Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`) und `tests/platform/hub/stream/test_latency.py` (300 ms als p95); die Liste mit Routen steht in ADR-1191 Abschnitt 9.
     Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm, keine Ansicht für den Betreiber, keinen Budget-Test in CI und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner

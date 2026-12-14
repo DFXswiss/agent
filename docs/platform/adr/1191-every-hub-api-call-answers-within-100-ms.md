@@ -25,11 +25,12 @@ The incident that led to it, as measured on 2026-12-14:
 
 What exists at the time of this decision and bears on the rule:
 
-- The pool of the hub process: `agent_hub.db.pool.open_pool` with its defaults of 10 connections and 30 s of waiting for one, opened by `agent_hub.app`.
+- The pool of the hub process, opened by `agent_hub.app` with `agent_hub.db.pool.open_pool`: 10 connections (the default `max_size` of `open_pool`) and 30 s of waiting for one (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, passed to `open_pool` as `timeout`, which is the pool's wait for a connection as well as the wait of its opening).
 - The hub's own time of an API answer in the header `Server-Timing: hub;dur=<ms>` (`agent_hub.http.headers`): it is taken when the response starts, before the body is sent.
 - The page budget (`CONTRIBUTING.md`, "Every page within 100 ms"; 06-web.md section 12.2a): a held page shows its content within 100 ms, and every request it waits for answers within 50 ms at the hub, checked by the volume gate for the pages of `HELD`.
 - A statement timeout of 10 s for the task queries with `query`, `tz` or `group` (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions), [ADR-906](906-work-management.md) §6).
-- No other statement timeout, no metric or alarm of the duration of a hub request, and no test that holds a route to a time budget outside the page budget.
+- Tests marked `timing` that hold single routes or the work behind them to time bounds, most of them longer than 100 ms or taken as a percentile; section 9 lists them.
+- No other statement timeout of a request, and no metric or alarm of the duration of a hub request.
 
 ## Decision
 
@@ -91,6 +92,9 @@ The calls known at the time of this decision:
 - `POST /v1/me/host/poll` (the laptop bridge, 03-api.md section 4.1).
   - Reason: a long poll held up to 20 s (`agent_hub.hostbridge.routes.HOLD`) until a request of the user waits.
   - Proposal: a hint over an open channel instead of the held answer, or the hold counted as waiting and the work around it within 100 ms.
+- `POST /v1/device/host/request` (the device's request of a host operation, 03-api.md section 6.1).
+  - Reason: after the admission the hub holds the request up to 20 s (`agent_hub.hostbridge.routes.HOLD`, a look at the stored state every 0.5 s) until the bridge answered, and answers `pending` after that, so the device asks again.
+  - Proposal: accept and return - the admission answers at once with `pending`, and the device asks for the outcome with calls that each answer within 100 ms, or the outcome reaches the device over its WebSocket.
 - `GET /downloads/runner/{name}` for the runner package.
   - Reason: the whole package in one answer.
   - Proposal: the start of the response within 100 ms, the transfer bounded by its size and the network.
@@ -127,13 +131,34 @@ This rule covers every call of the hub, also the calls no page waits for: the de
 
 ### 9. Texts that state otherwise today
 
-These texts state a bound or a timeout of the hub that does not fit the rule; each keeps its behaviour and names the rule until the owner decides or the repair is merged:
+These texts, settings and tests state a bound, a wait or a timeout of the hub that does not fit the rule; each keeps its behaviour and is open under the rule until the owner decides or the repair is merged.
+
+Texts:
 
 - [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions) and [ADR-906](906-work-management.md) §6: a statement of a task query may take 10 s, and a request may take a multiple of that.
-- [03-api.md section 12](../spec/03-api.md#12-limits-and-timeouts-defaults-configurable-only-where-marked): the long poll of the laptop bridge (20 s).
-- [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/loki/query`: the hub sends the query to the log store inside the request and answers with its result ([ADR-775](775-production-logs-through-the-hub.md)).
+- [03-api.md section 4.1](../spec/03-api.md#41-configuration-and-identity) `POST /v1/me/host/poll`: the long poll of the laptop bridge, held up to 20 s.
+- [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/host/request`: the device's request, held up to 20 s.
+- [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/loki/query`: the hub sends the query to the log store inside the request and answers with its result ([ADR-775](775-production-logs-through-the-hub.md)); the request to the log store may take 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`).
+- [03-api.md section 5](../spec/03-api.md#5-browser-live-channel), [01-requirements.md](../spec/01-requirements.md) and [09-milestones.md](../spec/09-milestones.md): an event reaches the browser's live channel within 300 ms at the 95th percentile.
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the routes of the pull requests of the core repositories answer within 100 ms at the 95th percentile, tested and alerted as a percentile.
 - [07-testing.md](../spec/07-testing.md) PERF-06: the hub's health may take 1 s at the 95th percentile.
-- The pool of the hub process: 30 s of waiting for a connection (`agent_hub.db.pool`).
+
+Settings of the hub without a text of the specification:
+
+- The pool of the hub process: a request waits up to 30 s for a connection (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, passed to `agent_hub.db.pool.open_pool`).
+- The read log: a repeated read waits up to 30 s until the first row of its key is stored (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`).
+- `GET /v1/health` waits up to 2 s for a connection (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
+
+Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule (all marked `timing`):
+
+- `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
+- `tests/platform/hub/contexts/test_pr_links_timing.py`: `GET /v1/workgroups/{wg}/pr-links` within 100 ms at the 95th percentile (`BUDGET_MS`), not for every request.
+- `tests/platform/hub/contexts/test_pr_who_timing.py` and `tests/platform/hub/contexts/test_pr_who.py`: `GET /v1/me/pr-involvement` within 100 ms at the 95th percentile and at the median (`BOUND_S`), not for every request.
+- `tests/platform/hub/attention/test_volume.py`: every page of `GET /v1/orgs/{org}/attention` within 5 s (`PAGE_SECONDS`).
+- `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
+- `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).
+- `tests/platform/hub/models/test_subscription_summary_rules.py`: the computation of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`) within 0.5 s, 2 s and 2.5 s.
+- `tests/platform/hub/stream/test_latency.py`: an event from the hub's receive to the browser's frame within 300 ms at the 95th percentile (`P95_LIMIT_SECONDS`).
 
 ## Consequences
 

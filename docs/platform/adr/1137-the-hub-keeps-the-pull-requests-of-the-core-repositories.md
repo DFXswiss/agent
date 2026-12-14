@@ -226,6 +226,7 @@ Privacy effect: for the core repositories only, the hub sees which task worked o
 - Right: member of the organization; the counts and lists are computed by the hub from columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`), so a read is one statement over at most a few thousand rows.
 - Indexes: `core_pull (repo_id, number)` unique; partial `core_pull (repo_id, class) WHERE state = 'open'`; `core_pull (head_sha)`; `core_pull_task (repo_id, number, at DESC)`; `core_pull_change (at, id)`.
 - A test seeds 50 repositories with 1,000 open pull requests and checks the p95 of 200 calls of each route below 100 ms in the hub's process; in production each route's duration is written to the histogram `agent_hub_pulls_read_seconds` (textfile of the hub's metrics) and alerted at p95 above 100 ms.
+  A bound at the 95th percentile contradicts rule [E-87](../KONZEPT.md#e-87), which holds every single request to 100 ms ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 2 and 9); the place is open in [part D](../KONZEPT.md#d-offen) until it is repaired.
 - The web page `/o/:org/repos` (ADR-1035 section 7), `agent-platform repo overview` and the orchestrator read these routes; they open nothing and compute nothing (E-58).
 - Live: after every write that changes an answer the hub sends the frame `pulls` (`{org_id}`) to the readers of the organization.
 

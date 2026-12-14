@@ -3348,6 +3348,7 @@ Gap detection: a frame with `scope_seq >
 cursor + 1` makes the client pull the gap with `GET /v1/scopes/{scope_id}/events`.
 Latency target hub
 receive → browser frame: p95 < 300 ms on LAN.
+This target is a percentile above 100 ms and is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9) until the owner decides.
 
 ## 6. Device API (signed by the device key)
 
@@ -3796,7 +3797,8 @@ receive → browser frame: p95 < 300 ms on LAN.
     The hub decides every use (`agent_hub.hostbridge.service.admit`, audit `host.use` `denied` with the code): another attempt of an operation that has a request (`rights_denied`), an operation not `accepted`/`executing`, an ended session or a closed task (`rights_denied`), a workgroup the task owner did not release the bridge to,
     or one outside the owner's private organization or with another writer (`rights_denied`, decision 13), a session on a device that is no own device of the task's organization (`rights_denied`, decision 5), a bridge that is not connected while `wait_seconds` is 0 (`host_offline`, naming when it was last seen), more than 4 open requests of the owner (`limit_exceeded`).
     An admitted request (audit `host.use` `started`) that the bridge does not take within 30 s, or within `wait_seconds` when the session asked to wait, ends `host_offline`; while it waits for a bridge that is not connected, the task owner gets the notification `host.waiting` (stage S4b, section 4.9: in the app and as a push notification, naming only the operation);
-    one it took and does not answer within 900 s ends `timeout`; it is never queued for later
+    one it took and does not answer within 900 s ends `timeout`; it is never queued for later.
+    The hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) is open under rule E-87 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides.
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
   - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);

@@ -755,10 +755,6 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
 - **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown; each visit prints a `PAGE-BUDGET …` line.
-- **Hub call budget** (required by rule [E-87](../KONZEPT.md#e-87), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7): a test in CI fails when a route of the hub exceeds its budget of 100 ms at the test volume.
-  It measures every route as ADR-1191 section 2 says, at the hub from the request received to the last byte of the answer handed to the transport, for every single request and not as a percentile, and it measures the database statements behind the routes against the same bound.
-  The test volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
-  The page budget above stays as it is and is the stricter bound for the requests of a held page.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
@@ -778,6 +774,12 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   `test.fail(true, 'KOR-35 gap: <reason>')`, so the gate stays green, the gap stays visible, and a fixed view fails
   as "expected to fail" until its entry is removed.
   The budgets are never relaxed.
+
+**Requirement of rule [E-87](../KONZEPT.md#e-87) that no test meets yet** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7; open in [part D](../KONZEPT.md#d-offen)).
+The rule requires a test in CI that fails when a route of the hub takes longer than 100 ms at a test volume like production's; this test does not exist, and none of the parts of the volume suite above is it.
+The required test measures every route as ADR-1191 section 2 says - at the hub, from the request received to the last byte of the answer handed to the transport, for every single request and not as a percentile - and the database statements behind the routes against the same bound.
+Its volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
+The page budget above stays as it is and is the stricter bound for the requests of a held page.
 
 ## 4. Contract tests
 
