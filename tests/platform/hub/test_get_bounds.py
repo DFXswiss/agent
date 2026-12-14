@@ -72,6 +72,13 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
     "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
+    # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
+    # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
+    # pull request with the checks of one head and its review comments
+    "/v1/orgs/{org}/pulls/summary": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    "/v1/orgs/{org}/pulls": "capped:1000",
+    "/v1/orgs/{org}/pulls/changes": "capped:1000",
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -109,6 +116,11 @@ BOUNDS: dict[str, str] = {
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
+    # ADR-1085: the public price list - one offer per size of the class sold (`vm_size.SOLD`, `maxItems` 5 of the
+    # contract) and one estimate for at most `AGENTS_MAX` agents (`agent_hub.offers.routes`)
+    "/v1/public/vm-offers": (
+        "structural: one offer per VM size of the class sold (closed list, at most 5) and one estimate"
+    ),
     "/v1/workgroups/{wg}/agent-profiles": (
         "structural: the built-in roles and the own profiles of one organization and workgroup, each created by an"
         " explicit change of a writer or an admin (administrative set)"
