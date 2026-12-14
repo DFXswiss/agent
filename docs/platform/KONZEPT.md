@@ -3547,7 +3547,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   8. **Die öffentliche Seite zeigt die 12 Angebote.**
      Die Seite agent.dfx.swiss zeigt die 12 Angebote und je Angebot, was man bekommt: CPU-Kerne, RAM und Festplatte.
      Ihre einzige Quelle ist der Katalog `contracts/vm/packages.json`, derselbe für Hub, Runner, CLI, Web und Seite; keine Stelle hält eine eigene Liste der Grössen.
-     Einen Preis zeigt die Seite nicht, solange keine Preisliste in Kraft ist.
+     Als wichtigsten Vorteil präsentiert die Seite die Parallelität: viele Agenten gleichzeitig, rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
+     Sie zeigt den Preis ab 0,065 USD pro Stunde und den Preis jedes der 12 Angebote, aus den einzigen Quellen `contracts/vm/packages.json` und der Preisliste `docs/platform/billing/price-list-2026-12-14.json`.
+     Wie fein abgerechnet wird, nennt sie so, wie es tatsächlich gebaut ist.
+     Damit wirbt die Seite mit einem Preis, obwohl die Abrechnung noch ausgeschaltet und keine Preisliste in Kraft ist; das Einschalten der Abrechnung bleibt ein eigener Entscheid des Auftraggebers.
+     Das ersetzt die frühere Fassung dieses Punkts, nach der die Seite keinen Preis zeigte.
 - **Wortlaut:** „geld verdienen wir mit der vermietung von LIM VM Kapazität“ – „der zentrale Hub Koordinator ist kostenlos“ –
   „wir könnnten ram und cpu fix koppeln“ –
   „ok, nehmen wir an das grösste packet das wir verkaufen ist 12 Kern, 24 GB RAM, aber wenn wir mehrere Kunden haben dann überbuchen wir leicht“ –
@@ -3558,6 +3562,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „das soll jetzt umgesetzt werden! agent hub soll nur noch diese 12 Möglichkeiten anbieten. ich bin mir nicht ganz sicher wie es heute gemacht wird, aber das sollten wir jetzt so umsetzen, fix nur noch diese 12 Möglichkeiten. auch alle LIM VM die Agent Hub vergibt.“ –
   „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“ –
   zur öffentlichen Seite: „bitte auch die agent.dfx.swiss page so ergänzen mit diesen 12 Angeboten und schreiben was man bekommt ans CPU, RAM und Speicher“ –
+  zum Satz „Das Verkaufsargument ist Parallelität, nicht der Preis.
+  Auf einem Laptop laufen eine Handvoll Agenten, auf der Plattform Dutzende gleichzeitig und rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
+  Wer so arbeiten will, hat lokal keine Alternative.“: „das hast du korrekt erkannt! wichtig: stell sicher dass agent.dfx.swiss auf der website exakt das als vorteil verkauft und präsentiert“ –
+  „das können wir im marketing nutzen! bereits ab 0.065 USD pro Stunde nutzbar, im sekundentakt abgerechnet“ –
   zu den Einzelheiten der Umsetzung: „eigenständig arbeiten und selber entscheiden“
 - **Bezug:** **Ändert** [E-79](#e-79) Punkt 1: Der Kunde wählt Kerne und RAM nicht mehr unabhängig voneinander, sondern nur die Anzahl Pakete; die Punkte 2 bis 4 von E-79 bleiben, und die grösste Grösse erfüllt Punkt 2.
   Zu E-79 Punkt 5 (Preis je Kern nach Chip-Generation): Der Paketpreis ist vorerst für jede Generation gleich; ein Preis je Generation bleibt offen.

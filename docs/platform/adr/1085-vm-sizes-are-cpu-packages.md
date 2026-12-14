@@ -8,7 +8,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 - Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.065 USD per package and hour is added but not put in force.
-  The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page, which shows the 12 offers with cores, RAM and disk and no price while no price list is in force.
+  The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page, which presents parallelism as the main advantage and shows the 12 offers with cores, RAM, disk and price (from 0.065 USD per hour), although billing is still off.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -20,6 +20,9 @@ The price is 0.065 USD per package and hour, calculated as the owner ordered: �
 Overbooking is explicitly not yet ordered.
 The disk, the same day: „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“ (D3).
 The public page, the same day: „bitte auch die agent.dfx.swiss page so ergänzen mit diesen 12 Angeboten und schreiben was man bekommt ans CPU, RAM und Speicher“ (D14).
+On the sentence „Das Verkaufsargument ist Parallelität, nicht der Preis.
+Auf einem Laptop laufen eine Handvoll Agenten, auf der Plattform Dutzende gleichzeitig und rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
+Wer so arbeiten will, hat lokal keine Alternative.“ the owner wrote: „das hast du korrekt erkannt! wichtig: stell sicher dass agent.dfx.swiss auf der website exakt das als vorteil verkauft und präsentiert“; and: „das können wir im marketing nutzen! bereits ab 0.065 USD pro Stunde nutzbar, im sekundentakt abgerechnet“ (D14).
 
 What was built before this decision:
 
@@ -161,8 +164,12 @@ Reason: a record must say what was handed out in the unit that is billed; histor
 `contracts/vm/packages.json` is the single source of the 12 packages: for each N its cores, `memory_mib` and `disk_gib` (D3).
 Hub, runner, CLI, web and the public page read it; no other place keeps its own list or table of the sizes.
 The public page agent.dfx.swiss shows the 12 offers and, for each, what one gets: CPU cores, RAM and disk.
-It shows no price while no price list is in force (D11); once the owner puts one in force, the price per package and hour comes from that price list, not from the catalogue.
-Reason: the owner's order to show the 12 offers on the page; one file keeps the page, the refusal sentence of D2 and what a device creates from ever differing.
+It presents parallelism as the main advantage: many agents at once, around the clock, steerable from the phone and visible to the team.
+It shows the price from 0.065 USD per hour and the price of each of the 12 offers, from the single sources `contracts/vm/packages.json` and the price list `docs/platform/billing/price-list-2026-12-14.json` (D11); no price is written into the page itself.
+It states the granularity of billing as it is really built.
+So the page advertises a price while billing is still off and no price list is in force; switching billing on stays a separate decision of the owner.
+This replaces the first version of this decision, under which the page showed no price.
+Reason: the owner's orders to show the 12 offers, to sell exactly parallelism as the advantage and to use the price from 0.065 USD per hour in marketing; one catalogue and one price list keep the page, the refusal sentence of D2, what a device creates and what is charged from ever differing.
 
 ## Running VMs
 
