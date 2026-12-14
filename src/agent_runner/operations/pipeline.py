@@ -929,6 +929,12 @@ class Pipeline:
 
     # -- registration --------------------------------------------------------------------------------------------
 
+    def _github_api_url(self) -> str | None:
+        """The GitHub API the runner's own client is configured for (`config.github_api_url`), whose host the review
+        facts of a `web.request` count as GitHub's (`review_once.github_hosts`); None for a context without one."""
+        found = getattr(getattr(self.env.context, "config", None), "github_api_url", None)
+        return found if isinstance(found, str) else None
+
     async def _prepare(
         self, op: Operation, deadline: float, error: dict[str, Any] | None, checked: dict[str, Any]
     ) -> Operation | None:
@@ -949,6 +955,7 @@ class Pipeline:
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
+                        github_api_url=self._github_api_url(),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

@@ -231,11 +231,13 @@ async def build(
     label_facts: bool = False,
     review_facts: bool = False,
     mac_facts: bool = False,
+    github_api_url: str | None = None,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
     (`github.review_once.hub_takes_facts`); `mac_facts`: the hub decides bookings of dedicated Macs
-    (`hub_books_macs`)."""
+    (`hub_books_macs`); `github_api_url`: the runner's configured GitHub API, whose host the review facts of a
+    `web.request` count as GitHub's (`review_once.github_hosts`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -302,7 +304,8 @@ async def build(
         facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
         if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
             body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
-        body.update(review_field(op.type, params, noted, workgroup_key=key, epoch=epoch) if review_facts else {})
+        reviews = review_field(op.type, params, noted, workgroup_key=key, epoch=epoch, github_api_url=github_api_url)
+        body.update(reviews if review_facts else {})
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
         body.update(mac_field(op.type, params) if mac_facts else {})
@@ -312,14 +315,24 @@ async def build(
 
 
 def review_field(
-    op_type: str, params: Mapping[str, Any], noted: Mapping[str, Any], *, workgroup_key: bytes, epoch: int
+    op_type: str,
+    params: Mapping[str, Any],
+    noted: Mapping[str, Any],
+    *,
+    workgroup_key: bytes,
+    epoch: int,
+    github_api_url: str | None = None,
 ) -> dict[str, Any]:
     """`review_once` of a type that can write a review comment (module docstring): the facts of the pre-check data, for
     a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type. A review comment
     names its pull request as `pull`: the epoch and tag of `crypto.pr_link_tag` of repository and number under the
     workgroup's current key, as a link of a pull request is named (`milestone_fields`), so the hub keeps one review of
     a kind per pull request and head without reading either (`agent_hub.operations.reviews.claim`)."""
-    found = review_once.web_facts(params).registration() if op_type == review_once.WEB else noted.get(review_once.DATA)
+    found = (
+        review_once.web_facts(params, github_api_url).registration()
+        if op_type == review_once.WEB
+        else noted.get(review_once.DATA)
+    )
     if op_type not in review_once.HUB_TYPES or not isinstance(found, Mapping):
         return {}
     pull = None

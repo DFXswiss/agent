@@ -29,9 +29,10 @@ the guard's own, of a review block the guard does not read (`checked`).
 - `web_facts(params)`: the facts of a `web.request` - a request whose decoded texts (`web_texts`: the body and its
   percent and form decodings, JSON at any depth with JSON inside strings and GraphQL variables, as `label_names`
   reads a label write, and the query string) carry the review marker in any case, or that do not decode to the end, or
-  that is a write to a GraphQL path whose texts name the word `mutation` and a comment (its strings may hide the marker
-  in GraphQL escapes; `graphql_write`), is a review whose other facts stay unknown, so the hub refuses it; nothing is
-  read.
+  that is a write to a GraphQL path of a GitHub API host (`api.github.com` or the host of the runner's configured
+  GitHub API; a URL without a host counts) whose texts name the word `mutation` and a comment (its strings may hide the
+  marker in GraphQL escapes; `graphql_write`), is a review whose other facts stay unknown, so the hub refuses it;
+  nothing is read.
 - `message(facts, repo, number)`: the sentence of the refusal `review_duplicate`, naming the existing comment (the hub
   answers only the code; `operations.pipeline` adds it).
 - `hub_takes_facts(desired)`: the hub takes `review_once` (`limits.api` 3); an older hub refuses the unknown field.
@@ -39,6 +40,7 @@ the guard's own, of a review block the guard does not read (`checked`).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Mapping
@@ -271,31 +273,52 @@ mutation that names a label. `mutation` is a word (the GraphQL keyword, not `per
 part of a name (`addComment`)."""
 
 
-def graphql_write(method: object, url: object) -> bool:
-    """A write (`label_names.WRITES`) to a path that names GraphQL in any reading of its percent escapes
-    (`label_names.readings`, `label_names.GRAPHQL`), as `label_names.adds_ci` tells a GraphQL request; a URL the
-    request would not take (`vaultuse.web.target`) is none."""
+GITHUB_API = "https://api.github.com"
+"""GitHub's API (the default of the setting `GITHUB_API_URL`, `config._URL_DEFAULTS`): its host is a GitHub API host
+whatever the runner is configured for (`github_hosts`)."""
+
+
+def github_hosts(api_url: object) -> frozenset[str]:
+    """The GitHub API hosts a review comment can be written through: `api.github.com` and the host of the GitHub API the
+    runner's own client is configured for (`config.github_api_url`, `client.settings_for`), lower case."""
+    hosts = {urlsplit(GITHUB_API).hostname}
+    if isinstance(api_url, str):
+        with contextlib.suppress(ValueError):  # a setting that does not parse names no further host
+            hosts.add(urlsplit(api_url).hostname)
+    return frozenset(host.lower() for host in hosts if host)
+
+
+def graphql_write(method: object, url: object, api_url: object = None) -> bool:
+    """A write (`label_names.WRITES`) to a GitHub API host (`github_hosts`) on a path that names GraphQL in any reading
+    of its percent escapes (`label_names.readings`, `label_names.GRAPHQL`), as `label_names.adds_ci` tells a GraphQL
+    request: only there can a comment mutation reach the A38 guard, so a mutation of another service (Linear's
+    `commentCreate`) is none. A write whose URL does not parse to a host (`vaultuse.web.target`) counts (fail
+    closed)."""
     from agent_runner.vaultuse.web import target  # noqa: PLC0415 - keeps this module free of the vault's imports
 
+    if str(method or "GET").upper() not in label_names.WRITES:
+        return False
     found = target(url)
-    if found is None or str(method or "GET").upper() not in label_names.WRITES:
+    if found is None:
+        return True  # no host to judge: fail closed
+    if found.host.lower() not in github_hosts(api_url):
         return False
     readings, escaped = label_names.readings(found.path.partition("?")[0])
     return escaped or any(label_names.GRAPHQL.search(reading) for reading in readings)
 
 
-def web_facts(params: Mapping[str, Any]) -> Facts:
+def web_facts(params: Mapping[str, Any], api_url: object = None) -> Facts:
     """The facts of a `web.request` (module docstring): a request whose decoded texts (`web_texts`) carry the review
-    marker in any case, or whose texts cannot be read to the end, or a write to a GraphQL path (`graphql_write`) whose
-    texts name the word `mutation` and a comment (`MUTATION`, `COMMENT_WORD`), is a review whose other facts are
-    unknown."""
+    marker in any case, or whose texts cannot be read to the end, or a GraphQL write to a GitHub API host
+    (`graphql_write`, `api_url` the runner's configured GitHub API) whose texts name the word `mutation` and a comment
+    (`MUTATION`, `COMMENT_WORD`), is a review whose other facts are unknown."""
     url = params.get("url")
     query = urlsplit(url).query if isinstance(url, str) else ""
     texts = web_texts(str(params.get("body", "")), query)
     if texts is None or any(MARKER.casefold() in text.casefold() for text in texts):
         return Facts(review=True)
     joined = " ".join(texts)
-    if graphql_write(params.get("method"), url) and MUTATION.search(joined) and COMMENT_WORD.search(joined):
+    if MUTATION.search(joined) and COMMENT_WORD.search(joined) and graphql_write(params.get("method"), url, api_url):
         return Facts(review=True)
     return NOT_A_REVIEW
 

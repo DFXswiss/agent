@@ -66,8 +66,9 @@ The registration names the pull request as the device names a link of one (`pull
 A second operation for a held row is refused with `review_duplicate` while the first one is pending, executing or succeeded; when the first one fails or expires its row is released, never deleted.
 A review comment whose machine block the guard's parser does not read, or that names no non-negative integer of defects, is refused in the runner's pre-check with `params_invalid` and the guard's reason, never with `review_duplicate`.
 A `web.request` is decoded as the label facts of ADR-983 decode a request - percent and form encodings, JSON at any depth with JSON inside strings and GraphQL variables, the query string -; one that carries the review marker in any of them, or that does not decode to the end, is a review whose other facts are unknown, so it is refused.
-So is a write (`POST`, `PUT`, `PATCH`) to a path that names GraphQL whose texts name the word `mutation` and a comment (`addComment`, `updateIssueComment`, ...), since its strings may write the marker in GraphQL escapes.
-Other requests that only mention a mutation and a comment - a chat message, a search, a GraphQL query - are no review.
+So is a write (`POST`, `PUT`, `PATCH`) to a path that names GraphQL on a GitHub API host whose texts name the word `mutation` and a comment (`addComment`, `updateIssueComment`, ...), since its strings may write the marker in GraphQL escapes.
+A GitHub API host is `api.github.com` or the host of the GitHub API the runner's own client is configured for (`GITHUB_API_URL`); a write whose URL names no host that can be read counts as well (fail closed).
+Other requests that only mention a mutation and a comment - a chat message, a search, a GraphQL query, a comment mutation of another service such as Linear's `commentCreate` - are no review, because only a comment on GitHub reaches the A38 guard.
 A comment whose post fails after the executor added `ci` takes the label back (`DELETE …/labels/ci`) and logs it.
 The platform has no operation that edits a comment.
 The runner names the existing comment in the message of the refusal; a guest without this change gets `params_invalid` with the same message.

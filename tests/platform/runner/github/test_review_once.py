@@ -301,6 +301,8 @@ INLINE = 'mutation { addComment(input: {subjectId: "I", body: "MARKER"}) { clien
 """An inline mutation whose body string is `MARKER` (replaced by the marker in GraphQL escapes)."""
 UPDATE = 'MUTATION { updateIssueComment(input: {id: "C", body: "x"}) { clientMutationId } }'
 ON_GRAPHQL = {"method": "POST", "url": "https://api.github.com/graphql"}
+LINEAR = 'mutation { commentCreate(input: {issueId: "I", body: "Looks good"}) { success } }'
+"""Linear's comment mutation: a comment of another service, never one the A38 guard reads."""
 
 
 def quoted(text: str, rounds: int) -> str:
@@ -309,7 +311,7 @@ def quoted(text: str, rounds: int) -> str:
     return text
 
 
-WEB_REVIEWS = [
+WEB_REVIEWS: list[dict[str, Any]] = [
     {"url": "https://api.github.com/repos/o/r/issues/1/comments", "body": review_body()},
     {"body": json.dumps({"body": review_body()}).replace("<", "\\u003c")},
     {"body": escaped_marker(json.dumps({"body": review_body()}))},  # the marker itself in `\u` escapes
@@ -327,8 +329,11 @@ WEB_REVIEWS = [
     {**ON_GRAPHQL, "body": json.dumps({"query": INLINE.replace("MARKER", "\\u{41}38-REVIEW:v1")})},
     {**ON_GRAPHQL, "body": json.dumps({"query": INLINE.replace('"MARKER"', '"""A38-REV\\"""IEW:v1"""')})},
     {**ON_GRAPHQL, "body": json.dumps({"query": UPDATE})},  # a comment mutation whose text cannot be judged
-    {"method": "put", "url": "https://ghe.example/api/%67raphql", "body": json.dumps({"query": UPDATE})},
+    {"method": "put", "url": "https://API.GitHub.com/%67raphql", "body": json.dumps({"query": UPDATE})},
     {"method": "POST", "url": "https://api.github.com/" + quoted("%", 12), "body": json.dumps({"query": UPDATE})},
+    # a write whose URL names no host to judge counts (fail closed)
+    {"method": "POST", "url": "http://api.github.com/graphql", "body": json.dumps({"query": UPDATE})},
+    {"method": "POST", "url": 7, "body": json.dumps({"query": UPDATE})},
 ]
 
 
@@ -372,13 +377,34 @@ NOT_GRAPHQL_COMMENTS = [
     {"method": "GET", "url": "https://api.github.com/graphql?query=" + quote(UPDATE, safe=""), "body": ""},
     {**ON_GRAPHQL, "body": json.dumps({"query": f"query {{ x(text: {json.dumps(SLACK)}) }}"})},
     {"url": "https://api.github.com/graphql", "body": json.dumps({"query": UPDATE})},  # no method: a GET
-    {"method": "POST", "url": "http://api.github.com/graphql", "body": json.dumps({"query": UPDATE})},  # no https
+    # the decision on the Linear case: a comment mutation reaches the A38 guard only through a GitHub API host
+    {"method": "POST", "url": "https://api.linear.app/graphql", "body": json.dumps({"query": LINEAR})},
+    {"method": "POST", "url": "https://ghe.example/api/graphql", "body": json.dumps({"query": UPDATE})},
 ]
 
 
 @pytest.mark.parametrize("params", NOT_GRAPHQL_COMMENTS, ids=[str(index) for index in range(len(NOT_GRAPHQL_COMMENTS))])
 def test_mutation_and_comment_outside_a_graphql_write_is_no_review(params: dict[str, Any]) -> None:
     assert review_once.web_facts(params) == review_once.NOT_A_REVIEW
+
+
+def test_only_a_github_api_host_counts_the_configured_one_too() -> None:
+    """`api.github.com` always, and the host of the GitHub API the runner is configured for (`GITHUB_API_URL`)."""
+    linear = {"method": "POST", "url": "https://api.linear.app/graphql", "body": json.dumps({"query": LINEAR})}
+    github = {**ON_GRAPHQL, "body": json.dumps({"query": GRAPHQL.replace("$b", '"hi"')})}
+    enterprise = {"method": "POST", "url": "https://GHE.example/api/graphql", "body": json.dumps({"query": UPDATE})}
+    configured = "https://ghe.example/api/v3"
+    assert review_once.web_facts(linear, configured) == review_once.NOT_A_REVIEW
+    assert review_once.web_facts(github) == review_once.Facts(review=True)
+    assert review_once.web_facts(github, configured) == review_once.Facts(review=True)
+    assert review_once.web_facts(enterprise, configured) == review_once.Facts(review=True)
+    assert review_once.web_facts(enterprise) == review_once.NOT_A_REVIEW
+    assert review_once.github_hosts(configured) == {"api.github.com", "ghe.example"}
+    assert review_once.github_hosts(None) == review_once.github_hosts("http://[::1") == {"api.github.com"}
+    field = register.review_field("web.request", enterprise, {}, workgroup_key=KEY, epoch=4, github_api_url=configured)
+    assert field["review_once"]["review"] is True
+    unconfigured = register.review_field("web.request", enterprise, {}, workgroup_key=KEY, epoch=4)
+    assert unconfigured["review_once"]["review"] is False
 
 
 def test_other_web_requests_are_no_review() -> None:
