@@ -26,6 +26,7 @@ from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
 from agent_hub.webhooks import deliveries, store
+from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.orgs.support import Actor
@@ -346,6 +347,17 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
     bad = reader.get("/v1/device/github-events", params={"after": "-1"}, extensions=NO_CONTRACT)
     assert bad.status_code == 400
+
+
+def test_polls_of_the_feed_with_a_moving_after_are_one_read(watch: Watch) -> None:
+    """ADR-063 section 3, addendum of 2026-12-14: `after` is the device's position in the feed, not a new read - its
+    polls are one row and a counted repeat per window, not a row per poll."""
+    create(admin(watch), watch=watch)
+    platform = watch.world.device("platform")
+    reader = watch.fleet.client(platform)
+    for after in ("0", "1", "2"):
+        assert reader.get("/v1/device/github-events", params={"after": after}).status_code == 200
+    assert feed_reads(watch.hub, platform.id, "read.device.github_events") == (1, [2])
 
 
 def test_the_feed_reads_one_delivery_per_hook_not_the_whole_history(watch: Watch) -> None:
