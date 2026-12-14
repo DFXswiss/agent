@@ -57,6 +57,11 @@ field says USD.
   Runtime charge = round_half_even(runtime_ms × hourly price / 3.6) micro-USD; under the package form the hourly price of a Lima VM is packages × `per_package_hour`, that of a dedicated Mac `mac_packages` × `per_package_hour`.
 - The list of the packages is `docs/platform/billing/price-list-2026-12-14.json`: 0.072 USD per package hour (one device plus a year of electricity over the package-hours of a year at 25 % utilisation, after the 10 % referral, ADR-1085 D11), a dedicated Mac at 12 packages (0.864 USD per hour), tokens and factors unchanged.
   It names no `valid_from`: no hub puts it in force, which stays a separate order.
+- Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.
+  The real cost is the charge against the credit above (an M6 Lima VM: packages × `per_package_hour`; a dedicated Mac: `mac_packages` × `per_package_hour`; an M5 Lima VM and every org device: 0).
+  The computed cost is the USD equivalent at the market prices (`hub.market_price`, ADR-477 section 7) that `agent_hub.consumption.outbox` records for every valid `runtime` item of every device, class and VM kind, charged or not.
+  An item that names no capacity still records one: the capacity of its former size, the largest for an unknown size, and for a workgroup VM 4 cores, 8 GiB and 20 GiB; a part it leaves out follows from its cores and the class of the device.
+  At the market prices of 2026-12-02 one M6 package hour computes to about 0.0311 USD (vCPU 0.0229 + 2 GiB RAM 0.0061 + 15 GiB disk 0.0021) against its price 0.072; one M5 package hour to about 0.0447 USD (vCPU 0.0229 + 6 GiB 0.0184 + 25 GiB disk 0.0034); a Mac hour to 0.65 USD against 0.864.
 - Version in force at time t: the row of `hub.price_list` with the greatest `valid_from` ≤ t (ties: highest version).
 - `price-list add` refuses a list without an entry for a model the hub's model catalog offers through DFX access
   (`access.platform.allowed`, `access.subscription.allowed`), so a DFX model is never priced by `default` by accident.

@@ -23,12 +23,13 @@ from uuid import UUID
 import pytest
 
 from agent_hub import cli as hub_cli
+from agent_hub import vm_size
 from agent_hub.consumption import cli, prices, read
 from agent_hub.consumption.outbox import capacity
 from agent_hub.consumption.routes import market_prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.outbox.bodies import RuntimeBody
-from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.billing.support import Bill, package_list
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.orgs.support import new_id
 
@@ -132,7 +133,8 @@ def test_rounding_once_over_the_summed_quantity(bill: Bill) -> None:
         assert bill.runtime(session, 1, cpus=1, memory_mib=512) == ("ok", None)
     equivalent = _consumption(bill, task)["total"]["equivalent"]
     vcpu = next(item for item in equivalent["resources"] if item["resource"] == "vcpu")
-    assert (vcpu["amount_micro_usd"], equivalent["unpriced"]) == (1, ["memory"])
+    # the disk follows from the cores (15 GiB per core of class M6) and has no price here either
+    assert (vcpu["amount_micro_usd"], equivalent["unpriced"]) == (1, ["disk", "memory"])
 
 
 def test_a_part_of_no_time_is_not_recorded(bill: Bill) -> None:
@@ -182,15 +184,66 @@ def test_macs_old_runners_and_org_devices(bill: Bill) -> None:
     task, session = bill.meter.session("platform")  # an org device: nothing is charged, the equivalent counts
     assert bill.runtime(session, 60_000, vm_id="mac-0a1b2c3d", vm_kind="mac", size="mac") == ("ok", None)
     assert bill.runtime(session, 60_000, vm_id="wvm-0a1b2c3d", vm_kind="work", size="large") == ("ok", None)
-    assert bill.runtime(session, 60_000) == ("ok", None)  # a workgroup VM without its capacity: only held
+    # a workgroup VM of an older runner without its capacity: the former device default of 4 cores, 8 GiB, 20 GiB
+    assert bill.runtime(session, 60_000) == ("ok", None)
     assert bill.charges() == []
     equivalent = _consumption(bill, task)["total"]["equivalent"]
     found = {item["resource"]: item for item in equivalent["resources"]}
     assert found["mac"]["unpriced_quantity"] == pytest.approx(60_000 / 3_600_000)
-    assert found["vcpu"]["quantity"] == pytest.approx(8 * 60_000 / 3_600_000)  # the size `large`
-    assert found["disk"]["quantity"] == pytest.approx(100 * 60_000 / (730 * 3_600_000))
+    assert found["vcpu"]["quantity"] == pytest.approx((8 + 4) * 60_000 / 3_600_000)  # the size `large`, the default
+    assert found["disk"]["quantity"] == pytest.approx((100 + 20) * 60_000 / (730 * 3_600_000))
     assert (equivalent["held_ms"], equivalent["total_micro_usd"]) == (180_000, 0)
     assert equivalent["unpriced"] == ["disk", "mac", "memory", "vcpu"]  # the test clock lies before every price
+
+
+PATHS: list[tuple[str, dict[str, Any]]] = [
+    # a workgroup VM, also of a subagent (a child session holds a share of it), a work VM (a session's, a task's, a
+    # test run's and a platform browser's are `work`), a CI VM and a whole Mac mini
+    ("session", {"vm_id": "vm-0000abcd"}),
+    ("work", {"vm_id": "wvm-0a1b2c3d"}),
+    ("ci", {"vm_id": "wvm-0a1b2c3e"}),
+    ("mac", {"vm_id": "mac-0a1b2c3d", "size": "mac"}),
+]
+
+
+@pytest.mark.parametrize(("device_kind", "vm_class"), [("platform", "M6"), ("platform", "M5"), ("org", "M6")])
+def test_every_path_records_its_consumption_with_its_usd_equivalent(
+    bill: Bill, device_kind: str, vm_class: str
+) -> None:
+    """Owner decision of 2026-12-14: whenever capacity is consumed, its consumption is recorded with its USD equivalent
+    at the market prices - on a platform device and on a device of an organization, of class M6 and M5, charged or not;
+    the real cost (a charge against the credit) is kept apart: only a platform device of class M6 is charged for a Lima
+    VM, a dedicated Mac on every platform device."""
+    now = bill.hub.clock()
+    for resource, usd in (("vcpu", "0.02290217"), ("memory", "0.003069707"), ("disk", "0.10"), ("mac", "0.65")):
+        _price(bill, resource, usd, now - timedelta(hours=2))
+    if device_kind == "platform":
+        bill.platform()
+    bill.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_class, bill.device.id)
+    bill.add_prices(package_list(), valid_from=now - timedelta(hours=2))
+    task, session = bill.meter.session("platform")
+    hour = {"from": format_time(now - timedelta(hours=1)), "to": format_time(now)}
+    for kind, fields in PATHS:
+        capacity_fields = {} if kind == "mac" else {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_class)}
+        body = {**hour, "vm_kind": kind, **fields, **capacity_fields}
+        assert bill.runtime(session, 3_600_000, size=fields.get("size"), extra=body, valid=False) == ("ok", None)
+    equivalent = _consumption(bill, task)["total"]["equivalent"]
+    assert equivalent["unpriced"] == []
+    found = {item["resource"]: item["amount_micro_usd"] for item in equivalent["resources"]}
+    # three Lima VMs of 4 cores for an hour, each with the RAM and disk per core of the class, and one Mac hour
+    memory_gib = vm_size.memory_mib(4, vm_class) // 1024
+    # micro-USD, rounded once per VM's counter row
+    assert found["vcpu"] == 3 * round(4 * 22_902.17)
+    assert found["memory"] == 3 * round(memory_gib * 3_069.707)
+    assert found["disk"] == 3 * round(vm_size.disk_gib(4, vm_class) * 100_000 / 730)
+    assert found["mac"] == 650_000
+    charged = [quantity.get("vm_kind") for _k, _amount, _v, quantity in bill.charges()]
+    if device_kind == "org":
+        assert charged == []
+    elif vm_class == "M5":
+        assert charged == ["mac"]
+    else:
+        assert charged == ["session", "work", "ci", "mac"]
 
 
 def test_capacity_of_an_item() -> None:
@@ -206,11 +259,16 @@ def test_capacity_of_an_item() -> None:
         }
         return RuntimeBody.model_validate(base | fields)
 
-    assert capacity(body()) == {}
-    assert capacity(body(cpus=2, memory_mib=4096)) == {"vcpu": 2, "memory": 4096}
+    # every VM has a capacity, so every consumption has its USD equivalent (owner decision of 2026-12-14): a workgroup
+    # VM of an older runner the former device default, an unknown former size the largest one
+    assert capacity(body()) == {"vcpu": 4, "memory": 8192, "disk": 20}
+    assert capacity(body(cpus=2, memory_mib=4096)) == {"vcpu": 2, "memory": 4096, "disk": 30}
     assert capacity(body(cpus=2, memory_mib=4096, disk_gib=20)) == {"vcpu": 2, "memory": 4096, "disk": 20}
     assert capacity(body(vm_kind="work", size="xlarge")) == {"vcpu": 16, "memory": 32768, "disk": 200}
-    assert capacity(body(vm_kind="work", size="tiny")) == {}
+    assert capacity(body(vm_kind="work", size="tiny")) == {"vcpu": 16, "memory": 32768, "disk": 200}
+    # a part the item leaves out follows from the cores and the class of the device
+    assert capacity(body(cpus=4)) == {"vcpu": 4, "memory": 8192, "disk": 60}
+    assert capacity(body(cpus=4), "M5") == {"vcpu": 4, "memory": 24576, "disk": 100}
     assert capacity(body(vm_kind="mac", size="mac", cpus=8, memory_mib=8192)) == {"mac": 1}
     # the capacity is left out or a number, never null (the contract has no null for it)
     for name in ("cpus", "memory_mib", "disk_gib"):

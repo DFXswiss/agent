@@ -10,8 +10,15 @@ device (an org device is own hardware: it has an equivalent all the same), what 
   the sessions on it, a task's work VM or Mac among the task's sessions; a session's own work VM, a test run's VM or a
   CI VM is borne by its session. So the parts add up to the VM's time and nothing counts twice.
 - `vcpu`, `memory`, `disk`: the share times the VM's capacity the item names (`cpus`, `memory_mib`, `disk_gib`; a
-  runner that does not name it yet: the capacity of the work VM size, none for a workgroup VM - then only `held`);
+  part it leaves out follows from the cores and the class of the pushing device, `agent_hub.vm_size.CLASSES`; an item
+  of an older runner without any capacity counts the capacity of its former work VM size - an unknown one the
+  largest - or, for a workgroup VM, the former device default `SESSION_CAPACITY`);
 - `mac`: the share of a dedicated Mac (`vm_kind` `mac`), priced per hour.
+
+Not charged never means not computed (owner decision of 2026-12-14): every valid item of every device - a platform
+device or a device of an organization, class M6 or M5, charged or not (`agent_hub.billing.outbox`) - records its
+consumption here with its USD equivalent at the market prices; the charge against the credit is the separate real
+cost.
 
 Each quantity goes to the price in force over the interval (`agent_hub.consumption.prices.in_force`; an interval that
 a new price starts inside is split by length), so consumption keeps the price of its time. Waiting for a VM is no item
@@ -25,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
+from typing import cast
 
 from agent_hub import vm_size
 from agent_hub.consumption import prices
@@ -43,17 +51,33 @@ UPSERT = (
 )
 
 
-def capacity(body: RuntimeBody) -> dict[str, int]:
-    """Per priced resource the amount the VM reserved (module docstring)."""
+SESSION_CAPACITY = (vm_size.DEFAULT_SESSION_CPUS, 8192, 20)
+"""Cores, MiB and disk GiB of a workgroup VM before the VM packages (the device defaults `VM_CPUS`, `VM_MEMORY_MIB` and
+`VM_DISK_GIB`), for an item of an older runner that names no capacity."""
+
+
+def capacity(body: RuntimeBody, vm_class: str = vm_size.SOLD) -> dict[str, int]:
+    """Per priced resource the amount the VM reserved (module docstring): never nothing for a VM - every consumption
+    has its USD equivalent, also on a device that is never charged (owner decision of 2026-12-14)."""
     if body.vm_kind == "mac":
         return {"mac": 1}
-    if body.cpus is not None and body.memory_mib is not None:
-        found = {"vcpu": body.cpus, "memory": body.memory_mib}
-        return found | ({} if body.disk_gib is None else {"disk": body.disk_gib})
-    size = SIZE_CAPACITY.get(body.size or "")
-    if size is None or body.vm_kind == "session":
-        return {}
-    return {"vcpu": size[0], "memory": size[1], "disk": size[2]}
+    if body.cpus is not None:
+        # a part the item leaves out follows from the cores and the class of the pushing device
+        memory = vm_size.memory_mib(body.cpus, vm_class) if body.memory_mib is None else body.memory_mib
+        disk = vm_size.disk_gib(body.cpus, vm_class) if body.disk_gib is None else body.disk_gib
+        return {"vcpu": body.cpus, "memory": memory, "disk": disk}
+    if body.vm_kind == "session":
+        cpus, memory, disk = SESSION_CAPACITY
+    else:
+        # an unknown former size counts as the largest one, as the price lists of the size form charged it
+        cpus, memory, disk = SIZE_CAPACITY.get(body.size or "", max(SIZE_CAPACITY.values()))
+    return {"vcpu": cpus, "memory": memory, "disk": disk}
+
+
+def device_class(item: ItemContext) -> str:
+    """The class of the pushing device (`hub.device.vm_class`; its row exists: the signature gate admitted it)."""
+    query = "SELECT vm_class FROM hub.device WHERE id = %s"
+    return str(cast(tuple[str], item.connection.execute(query, (item.device,)).fetchone())[0])
 
 
 def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
@@ -62,7 +86,7 @@ def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
     part of `[from, to)` its price was in force."""
     start, end = parse_time(body.from_), parse_time(body.to)
     rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
-    for resource, amount in capacity(body).items():
+    for resource, amount in capacity(body, device_class(item)).items():
         periods = prices.in_force(item.connection, resource, start, end)
         # one share per period, also for a part shorter than a millisecond (a price starts at any microsecond)
         for (price_id, share), (_id, begin, until) in zip(
