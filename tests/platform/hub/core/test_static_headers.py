@@ -15,7 +15,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.auth.keys import KeyContext, ResolvedKey
 from agent_hub.config import HubConfig, load_config
-from agent_hub.http.headers import CSP
+from agent_hub.http.headers import CSP, server_timing
 from agent_hub.http.routing import HubRouter
 from agent_hub.static_routes import SPA_ROUTES, asset_path
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
@@ -110,6 +110,36 @@ def test_route_headers_cannot_weaken_the_policy(web: HubHarness) -> None:
 def test_api_responses_are_not_stored(web: HubHarness) -> None:
     assert web.anon.get("/v1/config").headers["cache-control"] == "no-store"
     assert web.anon.get("/v1/nothing").headers["cache-control"] == "no-store"
+
+
+SERVER_TIMING_RE = re.compile(r"^hub;dur=[0-9]+\.[0-9]$")
+
+
+@router.get("/v1/test/own-timing", auth="anon", right="anon")
+async def own_timing() -> JSONResponse:
+    return JSONResponse({}, headers={"Server-Timing": "db;dur=1"})
+
+
+def test_api_responses_name_the_hub_time_once(web: HubHarness) -> None:
+    """06-web.md section 12.2a: every API answer, also an error, names the hub's own time once (`Server-Timing`, a
+    route's own value replaced); the web build and the SPA page do not."""
+    answers = [
+        web.anon.get("/v1/config"),
+        web.anon.get("/v1/nothing"),
+        web.anon.get("/v1/test/loose-csp"),
+        web.anon.get("/v1/test/own-timing"),
+    ]
+    for response in answers:
+        values = response.headers.get_list("server-timing")
+        assert len(values) == 1, values
+        assert SERVER_TIMING_RE.fullmatch(values[0]), values
+    for response in (web.anon.get("/assets/app-1a2b.js"), web.anon.get("/")):
+        assert "server-timing" not in response.headers
+
+
+def test_server_timing_value() -> None:
+    assert server_timing(0.01234) == (b"server-timing", b"hub;dur=12.3")
+    assert server_timing(-1.0) == (b"server-timing", b"hub;dur=0.0")
 
 
 def test_failure_below_the_pipeline_is_unavailable_with_headers(
