@@ -10,10 +10,11 @@ feature `auto_fix_conflicts`).
   (`store.REHAND_AFTER_S`) after which the device hands a handed, not taken order again, and `hold_s` (`store.HOLD_S`)
   the longest it holds a person's prompt back behind it. The hub sends the content-free hint `fix_order_now` when it
   makes or re-opens an order.
-- `POST /v1/device/fix-orders/{id}` (`device:wg`): the outcome of an order of the device's sessions (`outcome`):
-  `handed` (with `session_id`), `taken` (counts as told for ADR-608), `lost` (ordered again for the next session, which
-  the hub wakes, `wake.wake`), `refused` (with the guest's `code`: the order ends `lost/undelivered`, told once);
-  answers `{state}`. An order of another device's session, or one that is not open, is `404 not_found` / unchanged.
+- `POST /v1/device/fix-orders/{id}` (`device:wg`): `{outcome, session_id, code}`, the outcome of an order of the
+  device's sessions with the order's session every time: `handed`, `taken` (counts as told for ADR-608), `lost`
+  (ordered again for the next session, which the hub wakes, `wake.wake`), `refused` (only it with the guest's `code`,
+  e.g. `guest_unsupported`: the order ends `lost/undelivered`, told once); answers `{state}`. An order of another
+  device's session is `404 not_found`; an order that is not open, or a repeated outcome, changes nothing.
 """
 
 from __future__ import annotations
@@ -112,17 +113,16 @@ def outcome(
     if order.state not in store.OPEN or (body.outcome == "handed" and order.state == store.HANDED):
         unchanged()  # a repeated outcome, or one of an order that is not open: nothing changes, nothing is audited
         return {"state": order.state}, []
-    session = None if body.session_id is None else UUID(body.session_id)
+    session = UUID(body.session_id)  # the order's session, with every outcome (ADR-1088 section 13)
     if body.outcome == "handed":
         order = store.set_row(connection, order, state=store.HANDED, session_id=session, handed_at=now)
         decision.audit(order, store.HANDED)
     elif body.outcome == "taken":
-        taker = session or order.session_id or newest[0]
         order = store.set_row(
-            connection, order, state=store.TAKEN, session_id=taker, taken_at=now, handed_at=order.handed_at or now
+            connection, order, state=store.TAKEN, session_id=session, taken_at=now, handed_at=order.handed_at or now
         )
         decision.audit(order, store.TAKEN)
-        _told(connection, order, taker, now)
+        _told(connection, order, session, now)
     elif body.outcome == "lost":
         order = store.set_row(connection, order, state=store.ORDERED, session_id=None, handed_at=None)
         decision.audit(order, store.LOST)

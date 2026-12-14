@@ -93,9 +93,13 @@ def fetch(checkpoints: Checkpoints, device: Any = None) -> list[dict[str, Any]]:
 
 
 def answer(checkpoints: Checkpoints, order: str, outcome: str, device: Any = None, **extra: Any) -> tuple[int, Any]:
+    """The device's outcome as part B sends it (section 13): `session_id` always, `code` null but with `refused`."""
     checkpoints.outbox.hub.clock.advance(1)
     path = f"/v1/device/fix-orders/{order}"
-    return cast(tuple[int, Any], error(checkpoints.client(device).post(path, json={"outcome": outcome, **extra})))
+    contract = extra.pop("contract", True)  # False: a body outside the contract, to see the hub refuse it
+    body = {"outcome": outcome, "session_id": str(uuid7()), "code": None, **extra}
+    sent = checkpoints.client(device).post(path, json=body, extensions={"contract": contract})
+    return cast(tuple[int, Any], error(sent))
 
 
 def turn_ended(checkpoints: Checkpoints, session: str) -> None:
@@ -378,9 +382,17 @@ def test_the_outcomes_move_the_order(checkpoints: Checkpoints, pulls: PullsDoubl
     [order] = fetch(checkpoints)
     assert answer(checkpoints, order["id"], "handed", device=checkpoints.scene.other_device)[0] == 404
     assert answer(checkpoints, str(uuid7()), "handed")[0] == 404
+    # the body of section 13: the session every time, a code only and always with `refused`
+    for outcome, wrong in (
+        ("handed", {"session_id": None}),
+        ("handed", {"session_id": session, "code": "guest_unsupported"}),
+        ("refused", {"session_id": session}),
+    ):
+        status, _body = answer(checkpoints, order["id"], outcome, contract=False, **wrong)
+        assert status == 400, wrong
     assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
     assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
-    assert answer(checkpoints, order["id"], "lost") == (200, {"state": "ordered"})  # a working session: no wake
+    assert answer(checkpoints, order["id"], "lost", session_id=session) == (200, {"state": "ordered"})  # no wake
     assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
     assert answer(checkpoints, order["id"], "taken") == (200, {"state": "lost"})
     assert [event for event, _ in events(checkpoints)] == ["ordered", "handed", "lost", "lost", "notified"]

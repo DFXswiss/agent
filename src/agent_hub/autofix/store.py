@@ -21,7 +21,7 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     any order, with the install link as its step (`blocked.step`);
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
-  - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `agent_core.fix_instruction`)
+  - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
     unless one of the same pull request, head and base exists that no clean read cleared (`pr_fix_once`, also against a
     concurrent decision), one of the same head is open, or - for the same head - the newest taken one was ordered less
     than `SAME_HEAD_S` ago, its turn has not ended or the task waits for a person's answer (decision 4). An order not
@@ -35,7 +35,6 @@ Everything is audited `pr.auto_fix {pull_id, event, order_id, reason, code}` on 
 
 from __future__ import annotations
 
-import importlib
 import logging
 import threading
 from collections import Counter
@@ -55,6 +54,7 @@ from agent_hub.notifications import work as notices
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 
+from . import instruction
 from . import pulls as port
 
 Connection = psycopg.Connection[Any]
@@ -368,22 +368,17 @@ def hint(decision: Decision, task_id: UUID) -> None:
 
 
 def _text(pull: port.Pull) -> Any:
-    """The builder of the order's instruction text (section 5): v2 with its reason line, from the central state. The
-    text's single source is `agent_core.fix_instruction` (ADR-1088 section 9, part B), read by name when an order is
-    made."""
-    fix_instruction = importlib.import_module("agent_core.fix_instruction")
+    """The builder of the order's instruction text (section 5): v2 with its reason line (`instruction.ordered`, the
+    hub's copy of the text, ADR-1088 section 9), from the central state."""
 
     def build(order_id: UUID) -> str:
-        return cast(
-            str,
-            fix_instruction.ordered(
-                pull.repo,
-                pull.number,
-                base_ref=pull.base_ref,
-                base_sha=pull.base_sha,
-                head_sha=pull.head_sha,
-                order_id=str(order_id),
-            ),
+        return instruction.ordered(
+            pull.repo,
+            pull.number,
+            base_ref=pull.base_ref,
+            base_sha=pull.base_sha,
+            head_sha=pull.head_sha,
+            order_id=str(order_id),
         )
 
     return build

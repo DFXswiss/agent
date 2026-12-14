@@ -273,7 +273,8 @@ A blocked conflict is still told by ADR-608 to the watching task's session, as b
 
 ### 9. The instruction text v2
 
-`agent_core.fix_instruction.INSTRUCTION` holds the text, version 2; the hub, `agent_platform.pulls` and the runner's tests import it, and `web/src/core/pulls/instruction.ts` is its twin, kept equal by a test.
+The text, version 2, lives three times, because no package may import another's (`test_import_boundaries`) and `agent_core` takes nothing new (`test_legacy_untouched`): the hub's `src/agent_hub/autofix/instruction.py` (the order's text), `src/agent_runner/github/fix_instruction.py` (the agent tool's `pr fix-conflicts` through `agent_platform.pulls`) and `web/src/core/pulls/instruction.ts`.
+`tests/platform/test_fix_instruction_twins.py` keeps them one text: the two Python modules are byte-equal below their docstrings, and the web's lines, version, shown characters and reason line are the same text.
 `pr fix-conflicts` and the web's "Fix conflicts" send v2 without the last line; the hub's order carries the last line.
 
 ```text
@@ -377,7 +378,7 @@ The main session of the task decided the points the draft left open; the section
 
 No code of this decision merges before the interface it calls is merged.
 
-1. Pull request #1088 carries now, behind `auto_fix_conflicts` and independent of the central state: the guest's `first`, the deliverer's lock and `runner.platform_prompt.priority`, `agent_core.fix_instruction` (v2), the device routes and the delivery of section 6, the setting, wake and report machinery with their tables, the notification kind, the chat event, the agent tool and the web.
+1. Pull request #1088 carries now, behind `auto_fix_conflicts` and independent of the central state: the guest's `first`, the deliverer's lock and `runner.platform_prompt.priority`, the instruction v2 (section 9), the device routes and the delivery of section 6, the setting, wake and report machinery with their tables, the notification kind, the chat event, the agent tool and the web.
    Its decider (`agent_hub.autofix.detect`) and the link and overview reads read the central state only through the port `agent_hub.autofix.pulls` (`PullState`, I-5) and are tested against its double (`tests/platform/hub/autofix/pulls_double.py`).
    Their wiring (`pulls.bind` of the central state's store at the hub's start, the subscription of I-4, the `-- requires:` of `hub.pull`) is a second pull request.
    While nothing is bound, auto-fix acts on nothing and the hub logs that once (I-7).
@@ -392,7 +393,8 @@ Each part names, in its pull request, the mutations below and the test that fail
 
 ### Part A: hub decider (detection from the central state)
 
-- Files: `src/agent_hub/autofix/detect.py` (new), `src/agent_hub/autofix/store.py` (orders, `decide`, `responsible`, `states`), the hub migration, `tests/platform/hub/autofix/pulls_double.py` (new, the double of I-5).
+- Files: `src/agent_hub/autofix/pulls.py` (new, the port of I-5), `src/agent_hub/autofix/detect.py` (new), `src/agent_hub/autofix/store.py` (orders, `decide`, `responsible`, `states`), the hub migration, `tests/platform/hub/autofix/pulls_double.py` (new, the double of I-5).
+- The hub's copy of the text v2 (section 9): `src/agent_hub/autofix/instruction.py` (new) and its twin test `tests/platform/test_fix_instruction_twins.py` (new).
 - Removes from the first version: `contexts/watch.py`'s call of `decide`, `again_s` and `pending_reads`, the `recheck` route and `pr.recheck`, the hint `pr_watch_now` in `webhooks/routes.py` with `pr_link_watch_hint`, the read-only assignment (`READ_ONLY_SQL`), `conflict_key`, `head_key`, `sealed_step`, `Facts` and `models.FactsModel`, `RecheckRequest`.
 - Tests:
   - detection: a consistent conflict orders; `unknown` never orders and never clears; a conflict whose `base_sha` is not the branch tip, or whose repository is not `live`, does nothing;
@@ -403,7 +405,7 @@ Each part names, in its pull request, the mutations below and the test that fail
 
 ### Part B: device (delivery only)
 
-- Files: `src/agent_runner/github/autofix.py` (reduced to `deliver`, `outcome`, `chat`, `prompt_id`), `src/agent_core/fix_instruction.py` (moved from `agent_runner/github/fix_instruction.py`), `src/agent_runner/github/watch.py` (only `auto_fix.open`), `src/agent_runner/prompts/deliver.py`, `src/agent_guest/delivery.py`, the runner migration.
+- Files: `src/agent_runner/github/autofix.py` (reduced to `deliver`, `outcome`, `chat`, `prompt_id`), `src/agent_runner/github/fix_instruction.py` (v2, stays in place: section 9), `src/agent_runner/github/watch.py` (only `auto_fix.open`), `src/agent_runner/prompts/deliver.py`, `src/agent_guest/delivery.py`, the runner migration.
 - Removes from the first version: `facts`, `unwritable`, `step_of`, `keys_of`, `Keys`, `Plan`, `plan_of`, `carry_out`'s re-read of the conflict key, `crypto.prnotice.fix_head_key` and the step seal, the 04-crypto labels `pr-fix-head` and `pr-fix-step`, the cause `conflict_fix` of `credentials.acting` (no device acts for an owner to read).
 - Tests:
   - priority 1 ahead of a person's waiting prompt in an idle and in a working session, behind the prompt being typed;
@@ -414,7 +416,7 @@ Each part names, in its pull request, the mutations below and the test that fail
 
 ### Part C: hub delivery, wake and report
 
-- Files: `src/agent_hub/autofix/delivery.py` (new: the device routes and the hint), `src/agent_hub/autofix/wake.py` (new), `src/agent_hub/autofix/blocked.py` (new: the fork check of I-6, the operation outcome of section 8, the step).
+- Files: `src/agent_hub/autofix/delivery.py` (new: the device routes, the hint `fix_order_now` and its contract `contracts/ws/device/fix_order_now.json`), `src/agent_hub/autofix/wake.py` (new), `src/agent_hub/autofix/setting.py` (new), `src/agent_hub/autofix/blocked.py` (new: the fork check of I-6, the operation outcome of section 8, the step).
 - Files it changes besides: `src/agent_hub/autofix/notification_kinds.py`, `src/agent_hub/autofix/jobs.py`, `src/agent_hub/sessions/prompts.py` (the reason), `src/agent_hub/audit/actions.py` and `detail_schemas.py`, `contracts/`, `docs/platform/spec/03-api.md`.
 - Tests:
   - delivery: the device gets only its sessions' orders; outcomes move the states; `lost` re-orders for the next session; the sweep orders after a lost signal;

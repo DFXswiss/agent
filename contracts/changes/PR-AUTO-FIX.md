@@ -18,7 +18,8 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 
 ## Device: `POST /v1/device/fix-orders/{id}`
 - `device:wg`; takes `{outcome, session_id, code}` with `outcome` `handed`, `taken`, `lost` or `refused` and answers `{state}`.
-- `handed` names the session; `taken` counts as told for ADR-608; `lost` orders it again for the next session; `refused` carries the guest's `code` and ends the order `lost` with reason `undelivered`.
+- `session_id` is the order's session with every outcome; `code` is the guest's refusal code (e.g. `guest_unsupported`) with `refused` and null with every other outcome; another body is `400`.
+- `taken` counts as told for ADR-608; `lost` orders it again for the next session; `refused` ends the order `lost` with reason `undelivered`.
 - An order of another device's session is `404 not_found`; an outcome of an order that is not open changes nothing and answers its state.
 
 ## Device: `GET /v1/device/pr-watch`
