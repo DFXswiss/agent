@@ -19,7 +19,7 @@ import pytest
 
 from agent_hub.boards import rank, ranks
 from agent_hub.errors import HubError
-from tests.platform.hub.boards.support import capture, move, rank_of, refusal, second_wg
+from tests.platform.hub.boards.support import capture, move, rank_many, rank_of, refusal, second_wg
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
@@ -64,18 +64,20 @@ def _last(desk: Desk) -> int | None:
 
 def test_creates_of_another_organization_change_no_rank(desk: Desk) -> None:
     """The reviewer's reproduction: the organization creates a task, five tasks are inserted for another
-    organization, the organization creates a second task - its heads are the times of its own inserts."""
+    organization - one of them with a head ahead of the clock -, the organization creates a second task: its heads are
+    the times of its own inserts."""
     first = _timed(desk, lambda: capture(desk))
     own = _last(desk)
     other = new_id()
     with desk.hub.pool.connection() as connection, connection.transaction():
-        for _ in range(5):
+        for _ in range(4):
             connection.execute(
                 "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
                 " SELECT %s, %s, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
                 " WHERE id = %s",
                 (new_id(), other, first[0]),
             )
+        connection.execute(INSERT, (new_id(), other, rank.head(FUTURE), first[0]))
     assert _last(desk) == own  # the other organization's inserts left this organization's source alone
     second = _timed(desk, lambda: capture(desk))
     for timed in (first, second):
@@ -115,6 +117,21 @@ def test_a_move_tells_nothing_of_a_task_of_another_workgroup(desk: Desk) -> None
     assert rank_of(desk, hidden) != expected
 
 
+def test_a_move_of_many_tells_nothing_of_a_task_of_another_workgroup(desk: Desk) -> None:
+    """The same through `POST /v1/tasks/rank`: the gap is the one between the tasks the mover reads."""
+    hidden_wg = second_wg(desk)
+    mover = capture(desk)
+    anchor = capture(desk)
+    hidden = capture(desk, actor=desk.scene.admin, wg=hidden_wg)
+    low = rank_of(desk, anchor)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", low + "5", hidden)  # right after the anchor, unseen
+    answer = rank_many(desk, [mover], after=anchor)
+    assert answer.status_code == 200, answer.text
+    top = rank.ceiling(low) or ""
+    (expected,) = ranks.with_salt([rank.between(low, top)], low, top, [UUID(mover)])
+    assert rank_of(desk, mover) == expected == answer.json()["ranks"][0]["rank"]
+
+
 def test_a_move_whose_rank_an_unseen_task_holds_takes_the_one_below(desk: Desk) -> None:
     """The rank the anchor gives is held by a task of another workgroup (three digits of two IDs alike, set here by a
     statement): the move narrows its gap below it and is answered 200, its task right after the anchor."""
@@ -149,6 +166,9 @@ def test_a_salt_never_breaks_the_order_nor_makes_a_head() -> None:
     assert not rank.insert_form(found)
     assert "00000001" < found < "1"
     assert found.endswith(ranks.salt(head))
+    # a salted rank equal to the next one does not fit either: the midpoint moves down
+    (equal,) = ranks.with_salt(["b"], "a", "b" + ranks.salt(late), [late])
+    assert "a" < equal < "b" + ranks.salt(late)
     # no salted rank fits within the longest rank: the midpoint stays as it is
     assert ranks.with_salt(["x" * 39], "x" * 38 + "w", "z", [early]) == ["x" * 39]
 

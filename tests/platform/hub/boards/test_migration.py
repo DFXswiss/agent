@@ -25,8 +25,8 @@ AT = datetime(2026, 12, 13, 10, 0, tzinfo=UTC)
 FIRST_ORG, SECOND_ORG, WG, OWNER = uuid7(), uuid7(), uuid7(), uuid7()
 
 
-def _task(writer: psycopg.Connection[Any], org: object, seconds: int) -> object:
-    found = uuid7()
+def _task(writer: psycopg.Connection[Any], org: object, seconds: int, found: object = None) -> object:
+    found = found or uuid7()
     at = AT + timedelta(seconds=seconds)
     writer.execute(
         "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
@@ -51,21 +51,24 @@ def test_the_migration_ranks_the_existing_tasks_by_creation(hub_db: HubDatabase,
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         late = _task(writer, FIRST_ORG, 30)
         early = _task(writer, FIRST_ORG, 0)
-        middle = _task(writer, FIRST_ORG, 10)
-        twin = _task(writer, FIRST_ORG, 10)  # created in the same microsecond as `middle`
+        # two tasks created in the same microsecond, and between them (by ID) one of another organization
+        first, between, second = sorted((uuid7(), uuid7(), uuid7()), key=str)
+        _task(writer, FIRST_ORG, 10, first)
+        _task(writer, SECOND_ORG, 10, between)
+        _task(writer, FIRST_ORG, 10, second)
         alone = _task(writer, SECOND_ORG, 20)
         history = writer.execute("SELECT count(*) FROM hub.row_history").fetchone()
     assert run_migrate(hub_db.migrate_env(), directory=_directory(tmp_path, "own", OWN))[1] == 0
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         ranked = dict(writer.execute("SELECT id, rank FROM hub.task").fetchall())
-        first, second = sorted((middle, twin), key=str)
         assert [ranked[task] for task in (early, first, second, late)] == [
             rank.head(_micros(0)),
             rank.head(_micros(10)),
-            rank.head(_micros(10) + 1),  # one above the previous head of its organization
+            rank.head(_micros(10) + 1),  # one above the previous head of its own organization, whatever stands between
             rank.head(_micros(30)),
         ]
-        assert ranked[alone] == rank.head(_micros(20))  # another organization: its own source
+        # another organization: its own source
+        assert [ranked[between], ranked[alone]] == [rank.head(_micros(10)), rank.head(_micros(20))]
         assert writer.execute("SELECT org_id, rank_last FROM hub.task_counter ORDER BY rank_last").fetchall() == [
             (SECOND_ORG, _micros(20)),
             (FIRST_ORG, _micros(30)),
