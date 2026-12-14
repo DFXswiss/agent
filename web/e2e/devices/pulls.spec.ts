@@ -82,6 +82,10 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
   await openNav(page, 'pulls');
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   await expect(page.getByTestId('pulls.empty')).toBeVisible();
+  // "Link a pull request" is one control that opens the form in a dialog (calm pages WP-6)
+  await expect(page.getByTestId('pulls.link')).toHaveCount(0);
+  await page.getByTestId('pulls.link.open').click();
+  await expect(page.getByTestId('pulls.link.sheet')).toBeVisible();
   // an address that is none
   await page.getByTestId('pulls.link.input').fill('not an address');
   await page.getByTestId('pulls.link.task').selectOption(task);
@@ -90,6 +94,8 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
   await page.getByTestId('pulls.link.input').fill(`https://github.com/${REF.repo}/pull/${REF.number}`);
   await page.getByTestId('pulls.link.submit').click();
   await expect(page.getByTestId('pulls.link.created')).toBeVisible();
+  await page.getByTestId('pulls.link.close').click();
+  await expect(page.getByTestId('pulls.link.sheet')).toHaveCount(0);
   const row = page.getByTestId('pulls.item');
   await expect(row).toHaveAttribute('data-pull', `${REF.repo}#${REF.number}`);
   // the hub holds no repository or number in clear
@@ -105,7 +111,10 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
   await expect(row.getByTestId('pulls.state')).toHaveText('Open');
   await expect(row.getByTestId('pulls.title')).toHaveText('Add the release notes');
   await expect(row.getByTestId('pulls.github')).toHaveAttribute('href', `https://github.com/${REF.repo}/pull/12`);
+  await expect(row.getByTestId('pulls.github')).toHaveText(`${REF.repo}#${REF.number}`);
   await expect(row.getByTestId('pulls.task')).toHaveText('Task: Write the release notes');
+  // the landing page's summary counts the one open pull request with its conflict
+  await expect(page.getByTestId('pulls.summary.figure.open')).toContainText('1');
   expect(await layoutProblems(page)).toEqual([]);
   await row.getByTestId('pulls.fix').click();
   await expect(row.getByTestId('pulls.fix.sent')).toBeVisible();
@@ -173,11 +182,14 @@ test('a device without a usable GitHub account asks for the connection in the ro
   await panel.getByTestId('pulls.link.input').fill(`https://github.com/${REF.repo}/pull/${REF.number}`);
   await panel.getByTestId('pulls.link.submit').click();
   await expect(panel.getByTestId('pulls.link.exists.task')).toHaveText('Check the open pull request');
-  // "Check again" reads once more; a person's link can be removed
+  // "Check again" (in the row's menu) reads once more; a person's link can be removed (apart in the same menu)
+  await row.getByTestId('pulls.actions.more').click();
   await row.getByTestId('pulls.recheck').click();
   await answerStatus(user.device, { step: 'done', pulls: [pullState({ head_repo: 'someone/example-repo' })] });
   await expect(row.getByTestId('pulls.fork')).toBeVisible();
   await expect(row.getByTestId('pulls.fix')).toHaveCount(0);
+  await row.getByTestId('pulls.actions.more').click();
+  await expect(row.getByTestId('pulls.unlink')).toHaveAttribute('data-destructive', 'true');
   await row.getByTestId('pulls.unlink').click();
   await expect(panel.getByTestId('pulls.empty')).toBeVisible();
 });
@@ -198,10 +210,11 @@ test('the view lists the readable workgroups, offers the form only where the use
   await expect(levels.first()).toHaveAttribute('aria-current', 'page');
   await page.locator(`[data-testid="pulls.level"][data-wg="${research}"]`).click();
   await expect(page.getByTestId('pulls.screen')).toHaveAttribute('data-wg', research);
-  await expect(page.getByTestId('pulls.link.input')).toBeVisible();
+  await expect(page.getByTestId('pulls.link.open')).toBeVisible();
   await page.locator(`[data-testid="pulls.level"][data-wg="${watch}"]`).click();
   await expect(page.getByTestId('pulls.screen')).toHaveAttribute('data-wg', watch);
   await expect(page.getByTestId('pulls.empty')).toBeVisible();
+  await expect(page.getByTestId('pulls.link.open')).toHaveCount(0);
   await expect(page.getByTestId('pulls.link.input')).toHaveCount(0);
   // in-app navigation: a page load would drop the coverage of the page before
   await navigateInApp(page, `/o/${user.org}/w/${'0'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/pulls`);

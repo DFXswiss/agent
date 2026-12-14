@@ -95,6 +95,14 @@ def test_a_device_names_the_kind_of_the_feature_while_it_is_on(world: World, fle
     assert "filter.profile" not in pull.ORG_KINDS | pull.WG_KINDS
 
 
+def test_a_device_never_pulls_milestone_events() -> None:
+    """The web and the hub read `milestone.profile` and `milestone.item`; they are not delivered to devices
+    (ADR-1049), although both are kinds of the workgroup scope."""
+    milestone_kinds = ["milestone.profile", "milestone.item"]
+    assert not set(milestone_kinds) & (pull.ORG_KINDS | pull.WG_KINDS)
+    assert pull.allowed_kinds("wg", [*milestone_kinds, "session.output"]) == ["session.output"]
+
+
 def test_pull_everything_the_device_reads(world: World, fleet: Fleet) -> None:
     scene = org_device_scene(world)
     fill(scene)

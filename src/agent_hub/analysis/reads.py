@@ -18,8 +18,11 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   `before`, so paging does not aggregate the period again).
 - **Audit**: the rows of the workgroup (`wg_id` = the workgroup, in its organization) newest first by `seq`, filtered
   by period, action (the action or a dotted group, as `agent_hub.audit.query`), task and session; the cursor of
-  `agent_hub.audit.query`. Rows as the hash covers them. `group_by=action`: the counts per action and result of the
-  filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`).
+  `agent_hub.audit.query`. Rows as the hash covers them, except that a row's `detail` keeps at most `MAX_DETAIL_KEYS`
+  entries (the most a session sees, ADR-097 section 3): first those of `FIRST_DETAIL_KEYS` (what the row is about),
+  then the key the value of `reason` names when the detail has it (the fact a waiting `pr.auto_merge` row waits for,
+  ADR-695 section 10 point 6), then the others by key order. `group_by=action`: the counts per action and result of
+  the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`).
 - **Operations**: the operation rows of every task of the workgroup newest first (`created_at DESC, id DESC`),
   filtered by period, type and state; `group_by=type`: the counts per type, state and error code instead.
 - **Metrics**: the series of `agent_hub.monitoring.read.series` for a session, workgroup VM or work VM of the workgroup
@@ -50,6 +53,9 @@ LIST_DEFAULT = 50
 LIST_MAX = 200
 MAX_DAYS = 92
 MAX_POINTS = 1000
+MAX_DETAIL_KEYS = 16
+FIRST_DETAIL_KEYS = ("event", "reason", "code", "attempt", "state")
+"""The detail keys that say what an audit row is about, kept before the others (module docstring)."""
 BY = ("task", "session")
 ENTITY_KINDS = ("session", "vm", "workvm")
 FAILED_STATES = ("failed", "denied", "rejected", "expired")
@@ -213,6 +219,15 @@ def usage(
     }
 
 
+def detail_entries(detail: Mapping[str, Any]) -> dict[str, Any]:
+    """At most `MAX_DETAIL_KEYS` entries of an audit row's detail: `FIRST_DETAIL_KEYS`, then the key `reason` names,
+    then the others by key order (module docstring)."""
+    named = detail.get("reason")
+    first = [key for key in dict.fromkeys((*FIRST_DETAIL_KEYS, named)) if isinstance(key, str) and key in detail]
+    rest = sorted(key for key in detail if key not in first)
+    return {key: detail[key] for key in (first + rest)[:MAX_DETAIL_KEYS]}
+
+
 def audit(
     connection: Connection,
     view: DeviceView,
@@ -247,6 +262,8 @@ def audit(
         (*params, limit + 1),
     ).fetchall()
     rows = [audit_query.row(record) for record in found[:limit]]
+    for row in rows:
+        row["detail"] = detail_entries(row["detail"])
     return {"rows": rows, "next_before": audit_query.encode_before(rows[-1]["seq"]) if len(found) > limit else None}
 
 

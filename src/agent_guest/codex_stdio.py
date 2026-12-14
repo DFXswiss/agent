@@ -113,6 +113,14 @@ class ThreadConfig:
     12 e)."""
     workspace: str
     developer_instructions: str | None = None
+    resume_thread_id: str | None = None
+    """The thread to continue (``thread/resume``, ADR-1027 requirement of the owner's decision of 2026-12-14): the
+    thread ID of the session's own conversation - a resume in this sandbox or a restored checkpoint, whose rollout the
+    guest put back below the program's state directory (``contexts.restore``); None starts a new thread
+    (``thread/start``). The answer must name this very thread, else the start fails ``protocol_error``."""
+    resume_path: str | None = None
+    """The rollout file of ``resume_thread_id`` in this sandbox (``thread/resume`` ``path``), None to let the program
+    find it by the thread ID."""
 
 
 @dataclass(frozen=True)
@@ -229,7 +237,9 @@ class CodexStdioSession:
             failure = self._notify("initialized", deadline)
             if failure is not None:
                 return self._open_failed(failure)
-            request_id = self._request("thread/start", self._thread_params(), deadline)
+            resume = self.config.resume_thread_id
+            method, params = ("thread/start", self._thread_params()) if resume is None else self._resume_params(resume)
+            request_id = self._request(method, params, deadline)
             if isinstance(request_id, ProtocolFailure):
                 return self._open_failed(request_id)
             response = self._await_response(request_id, deadline)
@@ -237,7 +247,8 @@ class CodexStdioSession:
                 return self._open_failed(response)
             thread = response.get("thread")
             thread_id = thread.get("id") if isinstance(thread, dict) else None
-            if not self._protocol_id(thread_id):
+            if not self._protocol_id(thread_id) or (resume is not None and thread_id != resume):
+                # a resume continues exactly its own thread, never another one the program answers with
                 return self._open_failed(ProtocolFailure(FailureCode.PROTOCOL_ERROR))
             result = OpenResult(thread_id=thread_id)
             with self._state_lock:
@@ -689,6 +700,15 @@ class CodexStdioSession:
             params["developerInstructions"] = self.config.developer_instructions
         return params
 
+    def _resume_params(self, thread_id: str) -> tuple[str, dict[str, Any]]:
+        """``thread/resume`` of the session's own thread with the same fixed selections as a new thread (provider,
+        approvals, sandbox, model, instructions): a resumed thread runs under the guest's settings, never under those
+        its rollout recorded."""
+        params = {"threadId": thread_id, **self._thread_params()}
+        if self.config.resume_path is not None:
+            params["path"] = self.config.resume_path
+        return "thread/resume", params
+
     def _configuration_failure(self) -> ProtocolFailure | None:
         workspace = self.config.workspace
         safe_workspace = (
@@ -722,6 +742,17 @@ class CodexStdioSession:
                     not isinstance(self.config.developer_instructions, str)
                     or not self.config.developer_instructions.strip()
                     or "\x00" in self.config.developer_instructions
+                )
+            )
+            or (self.config.resume_thread_id is not None and not self._protocol_id(self.config.resume_thread_id))
+            or (
+                self.config.resume_path is not None
+                and (
+                    self.config.resume_thread_id is None
+                    or not isinstance(self.config.resume_path, str)
+                    or not os.path.isabs(self.config.resume_path)
+                    or "\x00" in self.config.resume_path
+                    or os.path.normpath(self.config.resume_path) != self.config.resume_path
                 )
             )
         ):

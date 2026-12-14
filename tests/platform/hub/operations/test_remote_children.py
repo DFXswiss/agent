@@ -21,6 +21,7 @@ import pytest
 from agent_hub.capacity import room as capacity_room
 from agent_hub.config import ConfigError, load_config
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.operations import placement, remote
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.stream.publish import MemoryPublisher
@@ -192,6 +193,69 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     # a repeated registration answers the same
     assert ops.register(body).json() == {**answer, "replayed": True}
     assert task in {row[0] for row in ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", child)}
+
+
+def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on_that_model(
+    ops: Ops, moving: None
+) -> None:
+    """ADR-1032 section 6, the rule of the task's model (ADR-641, amendment 2026-12-12) for the subagent setting: a
+    child that takes the setting is placed on another device only when that device announced `model.access_order`;
+    a device that did not is not eligible, so the child stays with its parent."""
+    task, parent = ops.session()
+    [(owner,)] = ops.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
+    ops.desk.execute(
+        "INSERT INTO hub.user_settings (user_id, updated_at, subagent_model_id) VALUES (%s, %s, %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET subagent_model_id = EXCLUDED.subagent_model_id",
+        owner,
+        ops.hub.clock(),
+        "claude-sonnet-5-5",
+    )
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], ops.device.id)
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _operation, kept = ops.decide(parent, SUBAGENT)
+    assert kept["state"] == "accepted"
+    assert "child_elsewhere" not in kept
+    assert _device_of(ops, kept["child_session_id"]) == ops.device.id
+    # once the other device announced the feature, the next child goes there
+    other = ops.scene.other_device.id
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], other)
+    _operation, moved = ops.decide(parent, SUBAGENT)
+    assert moved.get("child_elsewhere") is True
+    assert _device_of(ops, moved["child_session_id"]) == other
+    assert ops.desk.rows("SELECT subagent_setting_model FROM hub.session WHERE id = %s", moved["child_session_id"]) == [
+        ("claude-sonnet-5-5",)
+    ]
+
+
+def test_a_failed_remote_child_on_the_subagent_settings_model_is_listed_with_that_failure(
+    ops: Ops, moving: None
+) -> None:
+    """ADR-1032 section 3: a child on another device that failed at its start because no model access serves the
+    model it took from its owner's setting for subagents is listed to the parent's device with `setting_failure`
+    (the model and the reason), so that device fails the request with the sentence that names the setting. Every
+    other failed child is listed as before."""
+    _task, parent, _operation, child = _remote_child(ops)
+
+    def listed(setting: str | None, state: str, reason: str | None) -> dict[str, Any]:
+        ops.desk.execute(
+            "UPDATE hub.session SET subagent_setting_model = %s, state = %s, state_reason = %s WHERE id = %s",
+            setting,
+            state,
+            reason,
+            child,
+        )
+        [entry] = _state(ops, ops.device)["remote_children"]
+        return dict(entry)
+
+    plain = {"session_id": child, "parent_session_id": parent, "state": "failed"}
+    model = "claude-sonnet-5-5"
+    for reason in sorted(remote.SETTING_REASONS):
+        assert listed(model, "failed", reason) == {**plain, "setting_failure": {"model_id": model, "reason": reason}}
+    # another reason, a child that took no setting, a child that has not failed
+    assert listed(model, "failed", "agent_start_failed") == plain
+    assert listed(None, "failed", "model_access_unavailable") == plain
+    assert listed(model, "requested", None) == {**plain, "state": "requested"}
 
 
 def test_a_child_on_another_device_runs_on_its_parents_model_unless_its_task_has_one(ops: Ops, moving: None) -> None:
