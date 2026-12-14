@@ -44,9 +44,9 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
   Pull request #1027 replaces it; section 10 lists what
   was carried over.
 - On 2026-12-12 the owner decided the seven points of the next section.
-  They are rule
-  [E-81](../KONZEPT.md#e-81) of part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
-  wording, [part D](../KONZEPT.md#teil-d--pflege) rule 4).
+  They are rule [E-81](../KONZEPT.md#e-81) of
+  [part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers), which amends
+  [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its wording, [part D](../KONZEPT.md#teil-d--pflege) rule 4).
 
 ## Decision
 

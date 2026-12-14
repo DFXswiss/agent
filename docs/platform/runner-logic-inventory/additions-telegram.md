@@ -217,7 +217,7 @@ Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, whe
 - risk: medium
 
 ### TG-15  The device decides which vote answers a question of the orchestrator, closes its poll and keeps its texts
-- where: `src/agent_runner/telegram/questions.py` `answer_of`, `_chosen`, `close_owed`, `CLOSE_ATTEMPTS`; `src/agent_runner/telegram/store.py` `claim_answer`, `to_close`, `QUESTION_RETAIN_S`, `prune_questions` (ADR-993)
+- where: `src/agent_runner/telegram/questions.py` `answer_of`, `_option_answer`, `close_owed`, `CLOSE_ATTEMPTS`; `src/agent_runner/telegram/store.py` `claim_answer`, `to_close`, `QUESTION_RETAIN_S`, `prune_questions` (ADR-993)
 - names: `agent_runner.telegram.questions:CLOSE_ATTEMPTS`, `agent_runner.telegram.store:QUESTION_RETAIN_S`
 - kind: retry-policy, threshold, admit
 - decides: that a vote or a press counts only from a linked account in its own chat and only as the first answer of the question in any chat it went to, that a later one or one on a question not known here gets the "closed" text, that the poll or buttons of an answered question are closed with at most eight failed attempts (a `400` counts as closed),

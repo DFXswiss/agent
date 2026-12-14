@@ -307,6 +307,7 @@ CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "claude.login": _login,
     "credential.check": _check,
     "mailbox.check": _check,
+    "model.check": _check,  # ADR-1027: on the central executor only (`agent_platform.modelcreds`)
     "github.pull_status": valid_response,
     "vnc.open": _vnc,
     "mac.restore": _mac_restore,

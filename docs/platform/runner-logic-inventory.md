@@ -5015,6 +5015,12 @@ covers that.
   - Items: none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py
 - Module: `src/agent_runner/crypto/central_credential.py`
   - Items: none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models`
+- Module: `src/agent_runner/crypto/centralsecrets/__init__.py`
+  - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/centralsecrets/secretformat.py`
+  - Items: none - byte copy of the hub's central secret format, used by the vector section only (format, crypto)
+- Module: `src/agent_runner/crypto/centralsecrets/vectors.py`
+  - Items: none - test vectors only (copy of the hub's central secret vector section, crypto)
 - Module: `src/agent_runner/crypto/context.py`
   - Items: none - format, contract bounds
 - Module: `src/agent_runner/crypto/contexts/__init__.py`
@@ -5089,6 +5095,10 @@ covers that.
   - Items: none - sealed notice format
 - Module: `src/agent_runner/crypto/recovery.py`
   - Items: none - code and proof format
+- Module: `src/agent_runner/crypto/relaygrant/__init__.py`
+  - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/relaygrant/vectors.py`
+  - Items: none - test vectors only (the session grant the runner seals, crypto)
 - Module: `src/agent_runner/crypto/repos.py`
   - Items: none - sealed format of the repository overview (ADR-1035)
 - Module: `src/agent_runner/crypto/request.py`
@@ -5103,6 +5113,10 @@ covers that.
   - Items: none - copy of the hub's text rule of a message body (crypto, format)
 - Module: `src/agent_runner/crypto/vault.py`
   - Items: none - copy of the hub's vault item record format (crypto, format)
+- Module: `src/agent_runner/crypto/vaultitems/__init__.py`
+  - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/vaultitems/vectors.py`
+  - Items: none - test vectors only (copy of the hub's vault vector generator, crypto)
 - Module: `src/agent_runner/crypto/vectors.py`
   - Items: none - test vectors only
 - Module: `src/agent_runner/crypto/wrap.py`
@@ -5546,6 +5560,8 @@ covers that.
   - Items: MQ-23, MQ-30, MQ-40
 - Module: `src/agent_runner/model/reconcile.py`
   - Items: MQ-34, MQ-38
+- Module: `src/agent_runner/operations/failures.py`
+  - Items: none - the closed list of operation error codes and the two exceptions of the pipeline, moved unchanged from `extensions.py` (format)
 - Module: `src/agent_runner/relay/program_families.py`
   - Items: none - registry entries of the central model relay (ADR-1027 section 7) and how the executor opens their records, used by the central executor only
 - Module: `src/agent_runner/model/relay.py`
@@ -6157,6 +6173,8 @@ covers that.
   - Items: VM-57
 - Module: `src/agent_runner/vaultuse/__init__.py`
   - Items: none - package docstring only
+- Module: `src/agent_runner/vaultuse/address.py`
+  - Items: none - the public-address rule, moved unchanged from `web.py` (bound)
 - Module: `src/agent_runner/vaultuse/executors.py`
   - Items: none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport)
 - Module: `src/agent_runner/vaultuse/item.py`

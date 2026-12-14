@@ -2,9 +2,10 @@
 
 `Scene.build` creates, on the running hub, a public org whose founder `admin` is its admin, a member `writer` with
 write access and a member `reader` with read access to the workgroup `wg`, an org device `device` assigned to `wg`,
-a second org device `other_device` (assigned to `wg` as well) and a `stranger` (a registered user of another org).
-`task`/`session` rows (the tasks area's tables) let device-authored session events pass E7, and a `task` row lets a
-task-bound event (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`) name its task.
+a second org device `other_device` (assigned to `wg` as well, always with the larger ID) and a `stranger` (a
+registered user of another org). `task`/`session` rows (the tasks area's tables) let device-authored session events
+pass E7, and a `task` row lets a task-bound event (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`,
+`task.agent_name`) name its task.
 """
 
 from __future__ import annotations
@@ -41,7 +42,10 @@ class Scene:
     def build(cls, world: World) -> Scene:
         draft = world.public_org()
         admin = draft.founder
-        writer, reader, device, other_device = world.user(), world.user(), world.device(), world.device()
+        writer, reader = world.user(), world.user()
+        # `device` has the smaller ID: of two devices with the same load score the hub places on the smaller ID
+        # (ADR-819 section 4), and two UUIDv7 made in the same millisecond have a random order
+        device, other_device = sorted((world.device(), world.device()), key=lambda actor: actor.id)
         world.join(draft, writer)
         world.join(draft, reader)
         wg = new_id()

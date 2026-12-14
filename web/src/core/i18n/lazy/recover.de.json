@@ -1,6 +1,5 @@
 {
   "title": "Konto wiederherstellen",
-  "login-link": "Passkeys verloren? Konto wiederherstellen",
   "explain": "Geben Sie Ihren Wiederherstellungscode ein. Danach erstellen Sie einen neuen Passkey und erhalten einen neuen Wiederherstellungscode, der den alten ersetzt.",
   "code.label": "Wiederherstellungscode",
   "code.submit": "Weiter",
