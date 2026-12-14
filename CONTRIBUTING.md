@@ -33,6 +33,7 @@ The review does not change files.
   No task order, ADR, runbook or review grants an exception; only the owner changes the rule.
   What contradicts it today (KONZEPT part D) is being removed and is no permission: never set it up on a device and never extend it.
   All private keys and the whole key management lie centrally (those that open content at the central executor; the hub application stays blind), never on a runner device; the key a device signs in with is none of them as long as it only shows that it is a device of the platform, opens nothing and can be re-issued at any time without loss ([A25](docs/platform/KONZEPT.md#a-25)).
+  Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
 - **A customer orders CPU cores and RAM, nothing else** ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
@@ -198,6 +199,7 @@ The review does not change files.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
   only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).
+  It merges the same way, without a setting or a mode, a pull request whose every changed file falls in a class of the trusted `.github/auto-merge.json` (Markdown-only or tests-only, ADR-695 addendum of 2026-12-14).
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   An agent never merges and never switches auto-merge on; it may switch it off.
 - **A test or a review you started yourself runs to the end.**

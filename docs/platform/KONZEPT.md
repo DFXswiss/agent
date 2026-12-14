@@ -2399,6 +2399,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gebaut sind P0 (Regel, Prüfung `hardware_only`, Runbooks) und P1 im Hub: das
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 <a id="e-63"></a>
 
@@ -2633,6 +2634,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     `test.run` oder CI-Checks an ein anderes Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md)
     §8) lädt noch eine versiegelte Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace`
     hoch.
+- **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
 
 <a id="e-68"></a>
 
@@ -3582,6 +3584,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
   mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
+<a id="e-83"></a>
+
+### E-83 – Der Hub kennt jederzeit den aktuellen Zustand jedes Pull Requests der Core-Repositories
+
+- **Datum:** 2026-12-14
+- **Regel:** Jedes Repository, das `docs/a38.md` unter „Core repositories“ führt, überwacht der Hub selbst, fortlaufend und ohne Handgriff.
+  Jede Änderung eines Pull Requests dieser Repositories (eröffnet, geschlossen, gemergt, neuer Commit, neuer Kommentar, CI, Review, alles) steht sofort in der Datenbank des Hubs, immer im aktuellsten Zustand.
+  Fragen wie „wie viele offene Pull Requests“ oder „welche haben einen Merge-Konflikt“ beantwortet der Hub innerhalb von 100 Millisekunden aus seiner Datenbank.
+  Alles läuft zentral auf dem Hub; kein Runner, kein zentraler Ausführungsdienst und kein anderes Gerät liest GitHub dafür.
+- **Wortlaut:** „Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
+  Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
+  Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
+  Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+  In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
+  Nicht ein veralteter Zustand, immer der aktuellste Zustand.
+  Und wenn ich frage, wie viele offene Pull Requests haben wir?
+  Haben die Pull Requests Merge Conflicts?
+  Ja oder nein?
+  Dann müssen alle diese Informationen innerhalb 100 Millisekunden von Agent Hub kommen.
+  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“
+  (Entscheid des Auftraggebers vom 2026-12-14, über den Agenten erteilt.)
+- **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
+  Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.
+  Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7 für die Core-Repositories; für jedes andere Repository bleibt alles versiegelt ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
+  Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
+- **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -3748,7 +3778,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   vorgelegt. (1) „Agent Hub“ heisst die zentrale Seite der Plattform: die Hub-Anwendung und der zentrale
   Ausführungsdienst von [E-62](#e-62).
   Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
-  die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet. (2) Ein Gerät
+  die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet.
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)). (2) Ein Gerät
   braucht einen Schlüssel, um sich beim Hub anzumelden.
   Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
   dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
