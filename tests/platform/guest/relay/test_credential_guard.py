@@ -133,3 +133,6 @@ def test_the_first_program_keeps_its_provisioning(
     assert (reply.status, reply.json()) == (200, {})
     assert recorded == [SESSION_ID]
     assert sessions.session_program(context, SESSION_ID).name == relay.CLAUDE_CODE
+    # memory only, the same proof as for the second program's direct form above
+    written = [path for path in tmp_path.rglob("*") if path.is_file() and "sk-not-real" in path.read_text(errors="replace")]
+    assert written == []

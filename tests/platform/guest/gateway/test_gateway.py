@@ -33,13 +33,19 @@ from tests.platform.guest.gateway.conftest import (
     HOLD_COST,
     KINDS,
     OPUS,
+    PROGRAM_ACCOUNT,
+    PROGRAM_KINDS,
+    PROGRAM_MODEL,
+    PROGRAM_ROUTE,
     SECRETS,
     Api,
+    ResponsesUpstream,
     Started,
     all_journal_text,
     credential_body,
     journal_bodies,
     messages,
+    responses_body,
     sse_events,
     text_step,
 )
@@ -66,10 +72,45 @@ def wait_for_usage(context: ControlContext, count: int) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------------------------- the three kinds
 
 
-@pytest.mark.parametrize("kind", sorted(KINDS))
+def second_programs_request(
+    kind: str, request: pytest.FixtureRequest, provision: Provision, api: Api, context: ControlContext
+) -> str:
+    """The same request of the second program on its route, in the direct form (owner decision of 2026-12-14): the
+    provider gets exactly the injected credential, the program reads no credential, one usage record is journaled.
+    Returns everything the journal and the provider's side recorded, for the scan of the secrets."""
+    request.getfixturevalue("second_program")
+    upstream: ResponsesUpstream = request.getfixturevalue("responses_upstream")(kind)
+    provision(kind, upstream.url)
+    answer = api.request("POST", PROGRAM_ROUTE, responses_body())
+    assert answer.status == 200, answer.body
+    assert answer.body == upstream.answer
+    assert upstream.ok, upstream.seen
+    [usage] = wait_for_usage(context, 1)
+    assert (usage["model"], usage["input_tokens"], usage["output_tokens"]) == (PROGRAM_MODEL, 10, 5)
+    assert usage["context_window_tokens"] == 400_000
+    read = answer.body + json.dumps(dict(answer.headers)).encode()  # everything the program reads
+    for secret in (*SECRETS, PROGRAM_ACCOUNT):
+        assert secret.encode() not in read
+    return json.dumps([(path, body.decode()) for path, _lines, body in upstream.seen])
+
+
+@pytest.mark.parametrize("kind", [*sorted(KINDS), *sorted(PROGRAM_KINDS)])
 def test_streaming_request_per_access_kind(
-    kind: str, start_double: StartDouble, provision: Provision, api: Api, context: ControlContext
+    kind: str,
+    start_double: StartDouble,
+    provision: Provision,
+    api: Api,
+    context: ControlContext,
+    request: pytest.FixtureRequest,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
+    if kind in PROGRAM_KINDS:
+        recorded = second_programs_request(kind, request, provision, api, context)
+        captured = capfd.readouterr()
+        text = all_journal_text(context) + recorded + captured.out + captured.err
+        for secret in (*SECRETS, PROGRAM_ACCOUNT):
+            assert secret not in text
+        return
     started = start_double(kind, text_step("Hello there.", usage={"cache_creation_input_tokens": 4}))
     provision(kind, started.url, models={KINDS[kind][4]: 200_000})
     answer = api.request("POST", MESSAGES, messages(KINDS[kind][4]))
@@ -102,7 +143,8 @@ def test_streaming_request_per_access_kind(
         assert "provider" not in usage
         assert "cost_usd" not in usage
     assert "provider_outside_allowlist" not in usage
-    journal_text = all_journal_text(context) + json.dumps(started.client.journal())
+    captured = capfd.readouterr()
+    journal_text = all_journal_text(context) + json.dumps(started.client.journal()) + captured.out + captured.err
     for secret in SECRETS:
         assert secret not in journal_text
 

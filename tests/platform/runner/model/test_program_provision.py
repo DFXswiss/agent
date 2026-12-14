@@ -256,6 +256,11 @@ def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind:
     assert found.credential["auth_value"] == "Bearer " + TOKEN
     assert found.credential["models_allowed"] == program().models()
     assert schemas().errors(SCHEMA, found.credential) == []
+    # as for the first program (`test_access.test_an_order_without_daemon_context_or_strategy`): never in a repr
+    assert "credential=<redacted>" in repr(found)
+    for shown in (repr(found), repr(env.opened)):
+        assert TOKEN not in shown
+        assert ACCOUNT not in shown
 
 
 @pytest.mark.parametrize(

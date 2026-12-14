@@ -148,6 +148,11 @@ def test_the_login_answers_the_address_and_code_and_stores_the_owners_record(
     text = "".join(flow.context.log.lines)
     for secret in (TOKEN, REFRESH, CODE, URL):
         assert secret not in text
+    # the request's responses (the operation's result the person reads) carry neither token, as `claude.login`'s
+    # (`login/conftest.Run.secrets_absent`)
+    answered = json.dumps(flow.answers)
+    for secret in (TOKEN, REFRESH, ACCESS, ACCOUNT):
+        assert secret not in answered
 
 
 @pytest.mark.parametrize(

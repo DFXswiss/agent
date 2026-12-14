@@ -473,10 +473,14 @@ hub's side, PR-A/B (`contracts/changes/second-program-direct-access.md`)."""
 
 
 def with_family_kinds(monkeypatch: Any) -> None:
-    """Admit `FAMILY_KINDS` for one test, in both places that close the list: the crypto copy's `KINDS` (the
-    runner's header check) and the contract's `credential_kind`, which the hub double validates every record against.
+    """Admit `FAMILY_KINDS` for one test, in the places that close the list: the crypto copy's `KINDS` (the runner's
+    header check, and the kinds `cache.refresh_owner` reads) and the contract's `credential_kind`, which the hub double
+    validates every record against.
     Everything else stays real - the runner's cache, store and seal; this is the list PR-A/B extends."""
+    from agent_runner.credentials import cache  # noqa: PLC0415
+
     monkeypatch.setattr(credential_format, "KINDS", credential_format.KINDS | frozenset(FAMILY_KINDS))
+    monkeypatch.setattr(cache, "KINDS", tuple(sorted(credential_format.KINDS)))  # `refresh_owner` reads them too
     found = SCHEMAS.load("common.json")["$defs"]["credential_kind"]
     monkeypatch.setitem(found, "enum", [*found["enum"], *FAMILY_KINDS])
 
