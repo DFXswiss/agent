@@ -3670,7 +3670,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Das ersetzt die früheren Fassungen dieses Punkts.
   9. **10 % Referral im Preis.**
      Die Plattform zahlt 10 % Referral; der Paketpreis rechnet es ein, indem er durch 0,9 geteilt wird (Punkt 7).
-     Wie das Referral gezahlt wird, regelt die Regel von Pull Request #1104.
+     Wie das Referral gezahlt wird, regelt [E-85](#e-85) (Pull Request #1104).
   10. **Ein ganzer Mac Mini kostet so viel wie eine VM mit 12 Paketen.**
       Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)), ein ganzer Mac Mini, kostet je Stunde genau so viel wie eine VM mit 12 Paketen: 12 × 0,072 = 0,864 USD.
       Der Preis wird aus dem Paketpreis abgeleitet (Schlüssel `mac_packages: 12` der Preisliste), nie als zweite Zahl geführt.
@@ -3738,7 +3738,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /api/public/vm-offers` mit den 12 Angeboten, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
   Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), das Verhältnis der Klasse M5 (Entscheid des Auftraggebers; bis dahin der Zwischenwert von Punkt 11),
-  die Beschränkung der Geräte der Klasse M5 auf den Workspace des Betreibers (Punkt 11, eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zur Regel von Pull Request #1104; was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  die Beschränkung der Geräte der Klasse M5 auf den Workspace des Betreibers (Punkt 11, eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-85"></a>
 

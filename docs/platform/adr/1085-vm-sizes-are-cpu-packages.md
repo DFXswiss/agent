@@ -159,7 +159,7 @@ Origin of 0.072 USD, the owner's rule: the purchase of one device plus its elect
 - Check: 26'280 × 0.072 × 0.9 = USD 1'702.94.
 
 This replaces the earlier 0.065 USD (the same calculation without the referral).
-How the referral is paid is not part of this decision: it is the rule of pull request #1104.
+How the referral is paid is not part of this decision: it is rule E-85 ([ADR-1104](1104-referral-credit.md), pull request #1104).
 How a whole Mac mini is booked (for 24 hours) is the rule of pull request #1106; this decision sets only its price.
 
 Reason: the owner's orders quoted in the context, and for the Mac „ein macMini kostet gleich viel wie das 12 Kern CPU VM“; deriving the Mac price from the package price keeps the two from ever drifting apart when the package price changes.
