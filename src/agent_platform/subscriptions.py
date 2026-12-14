@@ -13,9 +13,9 @@ measure only). The token is created on the device and never printed here.
   `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
   `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
-  `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit, cause
-  `provider_refused`, blocker `manual`: `login_needed` since the block); a refused token without a need (an older hub)
-  is `login_needed` since the refusal;
+  `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed` since
+  the block, cause `provider_refused`, blocker `manual`, unless its device stored a need); a refused token without a
+  need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
   `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading

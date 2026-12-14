@@ -1,7 +1,7 @@
 # SUB-REFUSED – contract changes
 
 ADR-027 section 3, additive.
-A subscription the provider refuses (a `blocked` limit of the hub, made by a `401`/`403` of a session on it, ADR-818 section 6) is usable again only after its owner logs it in again.
+A subscription the provider refuses (a `blocked` limit of the hub, made by a `401`/`403` of a session on it, ADR-818 section 6) is not usable while the block holds: the block of a record ends with a new version of the record, which a new login stores.
 The hub names that need itself, once for every client (owner rule 2026-12-10: no client infers a state).
 
 - `api/objects.json` `subscription_need`: `cause` may be `provider_refused`, with `blocker` `manual` and `since` the time of the first block that holds.

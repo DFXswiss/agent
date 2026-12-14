@@ -696,7 +696,7 @@
                 ]
               },
               "held": {
-                "description": "the subscriptions of the line that do not recover without further use, per reason (`blocked`: the provider refused it, a new login is needed; `unknown_release`: not usable without any known end): `count` their number, `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows (absent from an older hub); they count at `from`, as on the page, and are left out of every later point; absent from an older hub",
+                "description": "the subscriptions of the line that do not recover without further use, per reason (`blocked`: the provider refused it, a new login is needed; `unknown_release`: not usable without any known end): `count` their number, `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows; they count at `from`, as on the page, and are left out of every later point; an older hub sends no `held`, or items without `subscriptions`",
                 "type": "array",
                 "items": {
                   "type": "object",

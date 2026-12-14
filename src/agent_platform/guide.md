@@ -2165,9 +2165,10 @@ connect`) serves your user's own sessions.
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
-A subscription the provider refuses (cause `provider_refused`) is `login_needed` since the block.
-A subscription whose quota the provider refuses to show is `login_needed` as well (cause `unreadable`, `since` that
-reading), unless the measuring device names a more specific need or the provider refuses the subscription
+An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
+measuring device stored a need of its own.
+An own subscription whose quota the provider refuses to show is `login_needed` as well (cause `unreadable`, `since`
+that reading), unless the measuring device stored a need of its own or the provider refuses the subscription
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.

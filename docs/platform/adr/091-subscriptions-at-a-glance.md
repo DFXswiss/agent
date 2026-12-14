@@ -445,8 +445,8 @@ subscriptions of the operator, records measured by the central executor, and end
      without an action (since 2026-12-12), as the hub gives them (§3e); `subscriptions summary` names the milestones of
      each category and, as `not_recovering` and at the end of its line, those subscriptions per reason.
      Both name each of those subscriptions by its name; from a hub that sends no keys in `held` they name none.
-     One of them also carries the command that logs it in again exactly when its entry of `subscriptions list` has
-     that command as `next`.
+     In `not_recovering` and in `held` one of them also carries the command that logs it in again as `next`, exactly
+     when its entry of `subscriptions list` has that command as `next`; the line never holds a command.
      Those names and that command are the tool's own: the page's sentence below the chart gives the count per reason, a
      written exception of `docs/platform/agent-parity.md` (`subscriptions-summary`, `subscriptions-preview`), because the
      page names the subscriptions in lists of their own – on the landing page in the open at most three of those that
@@ -480,8 +480,9 @@ subscriptions of the operator, records measured by the central executor, and end
      The page renders it and computes nothing (the client computation is removed); the tool prints
      it: `agent-platform subscriptions summary [--fable] [--sort]` with every figure and one line per category as the
      page shows it, `subscriptions list` the same lines, `subscriptions history` the hub's course and preview.
-     The tool's own addition to that line are only the names of the subscriptions that do not recover and their login
-     command (§3d); every figure stays the page's.
+     The tool's own additions are the names of the subscriptions that do not recover, in that line, in `not_recovering`
+     and in `held` of `subscriptions history --preview`, and their login command as `next` in `not_recovering` and in
+     that `held` (§3d); every figure stays the page's.
      The
      guide tells agents to use `subscriptions summary` for every "how much is left" question and never to compute it.
    - **What only the owner can see comes with the query** (§1: the hub never sees names or bodies): the IDs of the
