@@ -44,10 +44,11 @@ registration runs in one transaction:
      `task_orchestrator` (only the creation of a hosted orchestrator gives the one, to its task, ADR-320 section 3,
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
-   - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected`
-     (`label_forbidden`) when its registration names no `label_ci` (fail closed: the hub never sees the parameters)
-     or when its facts say the labels would add `ci` while the target does not carry it and no defect-free Review 1
-     names the pull request's current head - before anything is forwarded to a device;
+   - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
+     `params_invalid` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
+     code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
+     target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
+     forwarded to a device;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -530,15 +531,13 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden`,
-    None when both pass."""
+    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden` or
+    `params_invalid` (`labels.refusal`), None when both pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    if labels.refused(request.type, request.label_ci):
-        return labels.CODE
-    return None
+    return labels.refusal(request.type, request.label_ci)
 
 
 def _refusal(
