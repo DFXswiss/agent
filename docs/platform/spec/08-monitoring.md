@@ -417,20 +417,22 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   The route is the template the router matched, never the concrete path or a query string; a request no route serves is `(unmatched)`, a method no route has `OTHER`.
 - **Statement.**
   Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool` installs the cursor class `TimedCursor`), from the call until the results are transferred.
-  Not timed are server-side cursors and `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects outside the pool, and the listening connection of the live bus.
+  Timed as well is every command psycopg sends on a pooled connection itself (its class `TimedConnection`): `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK`, named by the keyword alone.
+  The `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that statement's time.
+  Not timed are the fetches of a server-side cursor and the data of a `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects outside the pool, and the listening connection of the live bus.
   A statement belongs to the request whose clock runs in its context; once the request's line is written, it is named `(open)` or `(late)`.
   Other statements belong to their owner where the work leaves a request's context:
   - the periodic job (`job <name>`);
   - the worker thread of a signal area (`signal <area>`);
   - a thread of the live bus (`thread live_bus.listen`, `thread live_bus.send`);
-  - the pool's own settings and resets (`thread pool`);
+  - the pool's own settings, and the rollback and reset of a returned connection (`thread pool`);
   - a task of the process (`task lifespan`, `task read_log`, `task live.leases`).
 
   `(unattributed)` is a statement none of these claims; the running hub has none.
   Its shape is its SQL text with every quoted string and number replaced by `?` (a composed query keeps its SQL and identifiers, its literals become `?`), named by a 12-digit hash.
 - **Log.**
   One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
-  `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<route or job>" ms= statement=<hash> sql="<first 80 characters of the shape>"`.
+  `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<owner>" ms= statement=<hash> sql="<first 80 characters of the shape, or the command's keyword>"`.
   `status` is `101` for an accepted WebSocket, `403` for one closed before, and `499` when the client left before an answer.
 - **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start; `_max` is the longest since the file was last written, kept through a failed write.
   The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.

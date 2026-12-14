@@ -241,11 +241,13 @@ The figures are those of the one hub process (§1) since its start.
   - a periodic job (`job monitoring.rollup`);
   - the worker thread of a signal area (`signal scheduler`, `signal notifications`, `signal device`, `signal modes`, `signal invites`, `signal push`);
   - a thread of the live bus (`thread live_bus.listen`, `thread live_bus.send`);
-  - the pool itself (`thread pool`): the settings of a new connection and the reset after every borrower, which the pool runs in its own threads once the connection is back;
+  - the pool itself (`thread pool`): the settings of a new connection, and the `ROLLBACK` of a connection returned inside a transaction and the reset after every borrower, which the pool runs in its own threads once the connection is back;
   - a task of the process (`task lifespan` for the start and the shutdown, `task read_log` for the read-log writer, `task live.leases` for the watch leases of the live service);
   - `(unattributed)`: a statement none of these claims; the running hub has none (a test pins it), so a statement there names a new way work left its owner.
-- Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool`).
-- Not timed: server-side cursors and `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects as the owner outside the pool, and the listening connection of the live bus.
+- Timed on every pooled connection (`agent_hub.db.pool.open_pool`): every `execute` and `executemany` of a client-side cursor, and every command psycopg sends on the connection itself.
+- Those commands are `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK`, of a `transaction()` block, of `commit()` and `rollback()` and at the end of a `with connection` block; their `statement` is the keyword alone, never a savepoint name.
+- A `COMMIT` waits for the WAL flush and runs the deferred constraints, so a slow commit shows as a statement `COMMIT` of its owner and in its `db_ms`.
+- Not timed: the fetches of a server-side cursor and the data of a `COPY` (the reads and writes of `agent-hub export` and `restore`, whose `BEGIN` and `COMMIT` are timed), `migrate`, which connects as the owner outside the pool, and the listening connection of the live bus.
 - A command of the command line that opens a pool (`export`, `restore`, `audit verify` and others) times its statements in its own process: its figures end with it, and a statement over 100 ms writes its WARNING line there (without a log configuration of the command, Python prints it on standard error).
 - `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
 - No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
@@ -263,7 +265,7 @@ The figures are those of the one hub process (§1) since its start.
 - From the log: `grep 'hub.statement '`; each line names its owner, its duration, its hash and the start of its text.
 - From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.
 - The statements that cost a route most: `topk(10, sum by (statement) (rate(agent_hub_statement_seconds_total{owner="GET /v1/tasks/{task}"}[1h])))`.
-- `db_ms` of a request line against its `ms` tells a slow statement from time outside the database (a lock in the process, a held request, the event loop).
+- `db_ms` of a request line against its `ms` tells time in the database - its statements and its `BEGIN`, `COMMIT` and `ROLLBACK` - from time outside it (a lock in the process, waiting for a pooled connection, a held request, the event loop).
 
 **Cost.**
 One request line is about 120 bytes, and a statement over 100 ms adds one line of about 200 bytes.
