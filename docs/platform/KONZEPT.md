@@ -3610,7 +3610,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
   Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
   Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
-  Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+  Wenn sich an einem […] Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
   In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
   Nicht ein veralteter Zustand, immer der aktuellste Zustand.
   Und wenn ich frage, wie viele offene Pull Requests haben wir?

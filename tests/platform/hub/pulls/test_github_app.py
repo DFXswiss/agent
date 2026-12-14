@@ -833,8 +833,8 @@ def test_the_total_deadline_ends_a_slow_answer(app: GitHubApp, github: GitHub, m
     monkeypatch.setattr(github_app, "TIMEOUT_SECONDS", 0.05)
 
     async def slow(_: httpx.Request) -> httpx.Response:
-        await asyncio.sleep(5)
-        return ok(rate())  # pragma: no cover - the deadline ends it first
+        # the answer would come after five seconds; the deadline ends the wait first
+        return await asyncio.sleep(5, result=ok(rate()))
 
     github.token()
     github.queue("/graphql", slow)
