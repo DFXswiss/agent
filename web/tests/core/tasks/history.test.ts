@@ -97,6 +97,42 @@ const NONE = { type: 'none' };
 const UNRECORDED = { type: 'unrecorded' };
 const code = (value: string) => ({ type: 'code', value });
 
+describe('the own statuses of work management in the audit rows', () => {
+  const REVIEW = '0190f000-0000-7000-8000-0000000000f1';
+  const SHIPPED = '0190f000-0000-7000-8000-0000000000f2';
+  const ARCHIVED = '0190f000-0000-7000-8000-0000000000f3';
+
+  it('carries the status ID with the category, and a move inside one category is a change, never a reopen', () => {
+    const rows = [
+      // a status ID before any status is known: nothing to compare with, no entry
+      audit(1, 'task.fields', { status_id: ARCHIVED }),
+      audit(2, 'task.create', { captured: true }),
+      audit(3, 'task.fields', { status: 'inProgress', status_id: REVIEW }),
+      audit(4, 'task.fields', { status: 'completed', status_id: SHIPPED }),
+      // the hub records the status ID alone for a move between two own statuses of one category
+      audit(5, 'task.fields', { status_id: ARCHIVED }),
+      audit(6, 'task.fields', { status: 'todo', status_id: null }),
+    ];
+    expect(brief(historyEntries([...rows].reverse(), [], people)).filter(([field]) => field !== 'captured')).toEqual([
+      ['status', NONE, code('todo')],
+      ['status', code('todo'), { type: 'code', value: 'inProgress', statusId: REVIEW }],
+      [
+        'status',
+        { type: 'code', value: 'inProgress', statusId: REVIEW },
+        { type: 'code', value: 'completed', statusId: SHIPPED },
+      ],
+      // from one completed status to another: no reopen
+      [
+        'status',
+        { type: 'code', value: 'completed', statusId: SHIPPED },
+        { type: 'code', value: 'completed', statusId: ARCHIVED },
+      ],
+      ['status', { type: 'code', value: 'completed', statusId: ARCHIVED }, code('todo')],
+      ['reopened', NONE, NONE],
+    ]);
+  });
+});
+
 describe('the audit rows', () => {
   it('reads creation, hub fields with their previous values, reopen, close and links (newest first in)', () => {
     const rows = [

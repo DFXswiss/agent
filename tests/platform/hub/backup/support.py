@@ -247,7 +247,8 @@ class Estate:
         repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
-        milestone = new_id()
+        milestone, mac_booking = new_id(), new_id()
+        mac_end = now + timedelta(hours=24)
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -547,6 +548,19 @@ class Estate:
                 "INSERT INTO hub.milestone_operation (operation_id, milestone_id, link_id, created, state, at)"
                 " VALUES (%s, %s, %s, true, 'open', %s)",
                 (operation, milestone, new_id(), now),
+            ),
+            # a dedicated Mac the workgroup booked by a session's request, active for its minimum, held by the task's
+            # session through a member's assignment (ADR-1106, migration 20261214091252_mac_booking)
+            (
+                "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, operation_id, state, minimum_hours,"
+                " created_at, started_at, minimum_until, ends_at, minimum_charged)"
+                " VALUES (%s, %s, %s, %s, %s, 'active', 24, %s, %s, %s, %s, true)",
+                (mac_booking, org, wg, device.id, operation, now, now, mac_end, mac_end),
+            ),
+            (
+                "INSERT INTO hub.mac_booking_holder (id, booking_id, seq, session_id, task_id, assigned_by,"
+                " assigned_at) VALUES (%s, %s, 1, %s, %s, %s, %s)",
+                (new_id(), mac_booking, self.session, self.task, writer.id, now),
             ),
             (
                 # a CI check the device handed away that ended, kept with its outcome (ADR-631 section 8, E-66)

@@ -18,8 +18,19 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { useOrgView } from '../tasks/hooks';
 import { useOverview } from './hooks';
 import { BlockedNote, Branches, CiLabel, repoPath, Status } from './parts';
+import { useStoredLabel } from '../../work/TaskName';
+import '../../../core/i18n/lazy/work';
 
 type Item = RepoPull & { readonly org: string };
+
+/** The task of a pull request by its number - while work management is on, by its key where it has one (ADR-906
+ *  section 2; WM-06). */
+export function RepoTaskName({ task, number }: { readonly task: string; readonly number: number | null }) {
+  const { t } = useI18n();
+  const label = useStoredLabel(task);
+  if (label?.kind === 'key') return <>{t('work.key.label', { key: label.text })}</>;
+  return <>{number === null ? t('repos.pull.task.unnumbered') : t('repos.pull.task', { number: String(number) })}</>;
+}
 
 function PullLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
@@ -51,9 +62,7 @@ function PullLine({ item }: RowProps<Item>) {
             data-testid="repos.pull.task"
             data-living={String(task.living)}
           >
-            {task.number === null
-              ? t('repos.pull.task.unnumbered')
-              : t('repos.pull.task', { number: String(task.number) })}
+            <RepoTaskName task={task.id} number={task.number} />
             {!task.living && ` ${t('repos.pull.task.ended')}`}
           </Link>
         )}

@@ -43,6 +43,7 @@ import { WindowedList } from '../../lists/WindowedList';
 import { NoName, personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
+import { keyedWords, useLabeler } from '../../work/TaskName';
 
 /** Rows shown at first, added per move, rendered at most. */
 export const WINDOW = 100;
@@ -308,6 +309,7 @@ export function StartsScreen() {
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
   useTitles(rows);
   const info = useRowInfo(rows);
+  const labelOf = useLabeler(org);
   const onPin = useCallback(
     (id: string, pinned: boolean) => {
       setPinning({ task: id, code: null });
@@ -338,7 +340,8 @@ export function StartsScreen() {
           main === null
             ? null
             : title?.status === 'verified'
-              ? title.text
+              ? // work management on: the task's key before its title (ADR-906 section 2; WM-06)
+                keyedWords(labelOf(main.task), title.text, title.text)
               : number === null
                 ? t('starts.task.unnamed')
                 : t('starts.task.untitled', { number: String(number) }),
@@ -349,7 +352,7 @@ export function StartsScreen() {
         onPin,
       };
     });
-  }, [starts, tree, info, org, t, directory, pinning.task, onPin]);
+  }, [starts, tree, info, org, t, directory, pinning.task, onPin, labelOf]);
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4" data-testid="starts.screen">
       <h1 className="text-xl font-semibold">{t('starts.title')}</h1>

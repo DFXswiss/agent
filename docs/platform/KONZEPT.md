@@ -2559,9 +2559,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   bleibt, wie sie ist; sie löscht die sechs Archive mit ihren Zeilen überall, wo sie läuft.
   DEV und STG haben sie ausgeführt und ihre Archivzeilen von vorher verloren.
   `20261214151831_restore_archives` legt die sechs Archive wieder an, wo sie fehlen, und ändert nichts, wo sie bestehen.
-  Die Produktion führt den vollen Abbau nie aus (Entscheid des Auftraggebers, R2): Das Release, das #1133 in die
-  Produktion bringt, läuft nur mit dem Pflichtschritt des Betreibers ([Runbook hub-storage](runbooks/hub-storage.md)
-  §8); ohne ihn liefe der volle Abbau, und rund 49 GB Archivzeilen gingen verloren.
+  Die Produktion führt den vollen Abbau nie aus (Entscheid des Auftraggebers, R2): `agent-hub migrate` trägt den Abbau
+  als angewendet ein, ohne ihn auszuführen, wo auch die Wiederherstellung geladen ist (#1224); das Release braucht
+  keinen Schritt von Hand ([Runbook hub-storage](runbooks/hub-storage.md) §8).
+  Ein Release aus einem Stand mit #1133, aber ohne #1224 liefe den vollen Abbau, und rund 49 GB Archivzeilen gingen
+  verloren.
   Die engere Bereinigung folgt in einem eigenen Pull Request
   ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
 

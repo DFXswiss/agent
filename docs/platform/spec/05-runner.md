@@ -4797,6 +4797,7 @@ Pipeline for every `request_operation`:
     `section_unknown`, `section_repeated`, `section_too_long`);
     where the repository's `CONTRIBUTING.md` requires them (its `Title:` and `Required sections:` lines, ADR-702 amendment of 2026-12-14, `pull_text`) a title the operation sets needs the prefix `<8 hex> - ` (`title_prefix`, pointer `/params/title`)
     and a text it sets both sections with text, or `Production impact: none — docs only` for a Markdown-only pull request (`section_missing`, `docs_only_impact`),
+    and, where its `Lines of` lines name them (ADR-702 second amendment of 2026-12-14, `text_rules.lines_of`), each line of a shown section once as `- <name>: <answer>` with an answer and a `none` with its reason (`section_line_missing`, `section_line_repeated`, `section_line_empty`, `section_line_none_reason`),
     Markdown-only read from `GET /repos/{r}/compare/{base}...{head}` (new) or `GET /repos/{r}/pulls/{n}/files` (existing; 500 or more changed files are not Markdown-only);
     a release pull request of the release automation is exempt; the same check runs in `github.merge` (`rights_denied`), in auto-merge (`criteria` false, attempt `refused`) and in the central watch (`text` of the report).
     Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error`

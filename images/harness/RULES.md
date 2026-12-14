@@ -317,6 +317,10 @@ Operation types and parameter examples:
   starts with the first eight characters of the session ID and ` - `, and both sections are required - a pull request
   that changes only Markdown files shows `Production impact: none — docs only` instead; `github.merge` and auto-merge
   refuse a pull request whose title or text breaks that rule, also after an edit on GitHub.
+  Where its CONTRIBUTING.md also names the lines of the sections (its lines `Lines of`, the lines of the repository's
+  pull request template), each section answers every one of them as a list item `- <name>: <answer>`, once, with an
+  answer after the colon (no placeholder, no HTML comment); an answer `none` gives its reason in at least three more
+  words.
   A text that breaks them is refused with `params_invalid` and a
   message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again.
   Put the
