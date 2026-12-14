@@ -684,12 +684,12 @@ def environment(config: Config) -> dict[str, str]:
         url = getattr(config, name.lower())
         if url != default_url:
             out[PREFIX + name] = url
-    if config.login_argv != DEFAULT_LOGIN_ARGV:
-        out[PREFIX + "LOGIN_ARGV"] = json.dumps(list(config.login_argv))
-    if config.subscription_login_argv != DEFAULT_SUBSCRIPTION_LOGIN_ARGV:
-        out[PREFIX + "SUBSCRIPTION_LOGIN_ARGV"] = json.dumps(list(config.subscription_login_argv))
-    if config.openai_login_argv != DEFAULT_OPENAI_LOGIN_ARGV:
-        out[PREFIX + "OPENAI_LOGIN_ARGV"] = json.dumps(list(config.openai_login_argv))
+    argvs = {
+        "LOGIN_ARGV": (config.login_argv, DEFAULT_LOGIN_ARGV),
+        "SUBSCRIPTION_LOGIN_ARGV": (config.subscription_login_argv, DEFAULT_SUBSCRIPTION_LOGIN_ARGV),
+        "OPENAI_LOGIN_ARGV": (config.openai_login_argv, DEFAULT_OPENAI_LOGIN_ARGV),
+    }
+    out.update({PREFIX + name: json.dumps(list(argv)) for name, (argv, default) in argvs.items() if argv != default})
     if config.claude_oauth_client_id != DEFAULT_CLAUDE_OAUTH_CLIENT_ID:
         out[PREFIX + "CLAUDE_OAUTH_CLIENT_ID"] = config.claude_oauth_client_id
     if config.login_automation_set:

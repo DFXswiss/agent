@@ -22,6 +22,7 @@ import pytest
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import program_login
 from agent_runner.login.relay import LoginOptions
+from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 URL = "https://auth.provider.example/codex/device"
@@ -159,9 +160,7 @@ def test_the_login_answers_the_address_and_code_and_stores_the_owners_record(
         ({"prompt": False, "tokens": tokens()}, "login_cli_failed"),
     ],
 )
-def test_a_failed_login_stores_nothing(
-    tmp_path: Path, stored: list[Any], options: dict[str, Any], code: str
-) -> None:
+def test_a_failed_login_stores_nothing(tmp_path: Path, stored: list[Any], options: dict[str, Any], code: str) -> None:
     flow = Flow(tmp_path, program(tmp_path, **options))
     run(flow)
     assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
@@ -206,12 +205,15 @@ def test_the_prompt_is_read_below_its_labels() -> None:
 
 def test_the_record_body_of_a_stored_login() -> None:
     now = 1_000.0
-    assert program_login.login_body({"tokens": tokens()}, now)["expires_at"] == "2100-01-01T00:00:00.000Z"
+    found = program_login.login_body({"tokens": tokens()}, now)
+    assert found is not None
+    assert found["expires_at"] == "2100-01-01T00:00:00.000Z"
     plain = program_login.login_body({"tokens": tokens(access_token="opaque-token")}, now)
     assert plain is not None
-    assert plain["expires_at"] == program_login.time_text(now + program_login.PROGRAM_REFRESH_AGE)
+    assert plain["expires_at"] == time_text(now + program_login.PROGRAM_REFRESH_AGE)
     expired = program_login.login_body({"tokens": tokens(access_token=jwt({"exp": 10}))}, now)
-    assert expired is not None and expired["expires_at"] == plain["expires_at"]
+    assert expired is not None
+    assert expired["expires_at"] == plain["expires_at"]
     assert program_login.login_body([], now) is None
     assert program_login.login_body({"tokens": tokens(account_id="bad account")}, now) is None
     assert program_login.claims("a.!!!.c") == {}

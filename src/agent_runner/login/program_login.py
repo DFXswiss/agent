@@ -47,7 +47,7 @@ from typing import Any
 from agent_runner.credentials.cache import CredentialUnavailable, put
 from agent_runner.identity import ensure_private_dir
 from agent_runner.login.pty import PtyProcess, SpawnFailed
-from agent_runner.login.relay import LoginFailed, login_env, options, resolve
+from agent_runner.login.relay import URL_POLL, LoginFailed, login_env, options, resolve
 from agent_runner.model.provision import ACCOUNT_FIELD, CREDENTIAL_KINDS, OPENAI
 from agent_runner.requests.service import RESPOND_DELAYS, Flow
 from agent_runner.sessions.records import time_text
@@ -66,7 +66,6 @@ PROGRAM_REFRESH_AGE = 8 * 86400
 """The age at which the pinned program renews its own login (`TOKEN_REFRESH_INTERVAL`, 8 days): the expiry assumed for
 an access token without `exp`."""
 AUTH_FILE = "auth.json"
-POLL = 0.1
 
 
 class Failed(Exception):
@@ -174,7 +173,7 @@ class ProgramLogin:
             remaining = deadline - process.loop.time()
             if remaining <= 0:
                 raise LoginFailed("timeout")
-            await process.wait_change(min(remaining, POLL))
+            await process.wait_change(min(remaining, URL_POLL))  # the first program's login looks as often
 
     async def finish(self, seconds: float, now: float) -> dict[str, Any]:
         """Wait for the person's confirmation (the program's end); the record body (module docstring, step 2)."""

@@ -21,6 +21,7 @@ import pytest
 
 from agent_runner.config import DEFAULT_OPENAI_OAUTH_CLIENT_ID, DEFAULT_OPENAI_TOKEN_URL
 from agent_runner.credentials import cache
+from agent_runner.login.program_login import PROGRAM_REFRESH_AGE
 from agent_runner.quota import program_renewal, renewal
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubTransportError
@@ -166,7 +167,8 @@ def test_a_login_that_is_not_due_or_not_renewable_is_left_alone(
     records = Records(monkeypatch, {OWNER: body})
     seen: list[httpx.Request] = []
     asyncio.run(renewer([], seen).tick(desired(OWNER), NOW))
-    assert seen == [] and records.writes == []
+    assert seen == []
+    assert records.writes == []
 
 
 def test_a_missing_record_is_no_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -174,7 +176,8 @@ def test_a_missing_record_is_no_failure(monkeypatch: pytest.MonkeyPatch) -> None
     seen: list[httpx.Request] = []
     found = renewer([], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
-    assert seen == [] and found.retry_at == {}
+    assert seen == []
+    assert found.retry_at == {}
 
 
 def test_a_dead_login_is_marked_for_a_new_login(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,7 +187,8 @@ def test_a_dead_login_is_marked_for_a_new_login(monkeypatch: pytest.MonkeyPatch)
     asyncio.run(found.tick(desired(OWNER), NOW))
     [(_owner, body, request_id)] = records.writes
     assert request_id is None
-    assert "token" not in body and "refresh_token" not in body
+    assert "token" not in body
+    assert "refresh_token" not in body
     assert body["relogin"] == "renewal_refused"
     assert body["account_id"] == "acct-1"
 
@@ -232,7 +236,8 @@ def test_a_failed_write_keeps_the_rotated_token_and_writes_it_before_asking_agai
     seen: list[httpx.Request] = []
     found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
-    assert records.writes == [] and OWNER in found.unwritten
+    assert records.writes == []
+    assert OWNER in found.unwritten
     records.fail = None
     asyncio.run(found.tick(desired(OWNER), NOW + renewal.RETRY_S))
     assert len(seen) == 1
@@ -247,7 +252,7 @@ def test_the_renewed_body_of_an_answer() -> None:
     assert found is not None
     assert found["refresh_token"] == "old-refresh"  # an answer without a new one keeps the old one
     assert "relogin" not in found
-    assert found["expires_at"] == time_text(NOW + program_renewal.PROGRAM_REFRESH_AGE)
+    assert found["expires_at"] == time_text(NOW + PROGRAM_REFRESH_AGE)
     assert program_renewal.renewed(body, {"access_token": 5}, NOW) is None
 
 

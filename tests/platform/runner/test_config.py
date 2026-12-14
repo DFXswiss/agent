@@ -113,8 +113,15 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 71
+    assert len(NAMES) == len(set(NAMES)) == 75
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
+    # the direct path of the second agent program (owner decision of 2026-12-14)
+    assert {
+        "MODEL_UPSTREAM_OPENAI",
+        "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION",
+        "OPENAI_LOGIN_ARGV",
+        "OPENAI_TOKEN_URL",
+    } <= set(NAMES)
     assert {"DFX_KEY_MAX_KEYS", "DFX_KEY_MAX_USD_PER_DAY"} <= set(NAMES)  # the issuer's own bounds (ADR-081 section 7)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)

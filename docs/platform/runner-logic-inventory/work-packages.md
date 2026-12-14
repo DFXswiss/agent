@@ -229,11 +229,11 @@ The 487 items with the verdict `moves` or `removed` (the ten area files and the 
 - acceptance: no device opens a mailbox, debug or Pages record; rate limits count per sign-in across devices; a deployment's smoke test and retry follow the sent fields and an operation without them is refused with `decision_missing operation.pages`; a test per sent field proves that the device refuses with `decision_missing <field>` when the field is absent and applies no default of its own; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-31.json` and its `ceiling` is lowered by the same count
 
 ### WP-32  Key, wrap and setting remnants that leave the device with the strip
-- items: CR-50, CR-52, CR-57, CR-59, SE-61, MI-11, MI-39, AM-01
+- items: CR-50, CR-52, CR-57, CR-59, SE-61, MI-11, MI-39, AM-01, AM-02
 - files: `src/agent_runner/catchup/plan.py`, `src/agent_runner/catchup/reconcile.py`, `src/agent_runner/crypto/log/batch.py`, `src/agent_runner/crypto/log/catchup.py`, `src/agent_runner/crypto/log/rotation.py`, `src/agent_runner/crypto/log/wraps.py`, `src/agent_runner/install/hosttools.py`, `src/agent_runner/orgs/keys.py`, `src/agent_runner/platformkey/reconcile.py`, `src/agent_runner/platformkey/sync.py`, `src/agent_hub/device/keys.py`, `src/agent_hub/device/wraps.py`
 - hub decides: nothing new is decided on a device: which scope keys exist, who is entitled to which key and which wraps are created is the hub's recipient rule and the central executor's work (ADR-538 P5-P7); the credential settings, provider endpoints, login programs and the platform model key are settings of the central executor, and the unused copies of the hub's append checks and the downloaded login program are deleted
 - depends on: WP-16, WP-02, WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61)
-- acceptance: `hardware_only` passes on every runner device; every credential variable of MI-11 and AM-01 is refused with `config_invalid`; no device plans or creates a wrap; the dead code of CR-59 is removed with its tests; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-32.json` and its `ceiling` is lowered by the same count
+- acceptance: `hardware_only` passes on every runner device; every credential variable of MI-11, AM-01 and AM-02 is refused with `config_invalid`; no device plans or creates a wrap; the dead code of CR-59 is removed with its tests; the allow-list entries of these items are removed from `tests/platform/runner_decisions/WP-32.json` and its `ceiling` is lowered by the same count
 
 ### WP-33  Organization skill sets: the source, the pin and the read are decided centrally
 - items: AD-02, AD-03, AD-04

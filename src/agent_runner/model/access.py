@@ -409,6 +409,7 @@ async def remember(
     label: str,
     key: str | None,
     bound: tuple[str | None, str | None] = (None, None),
+    *,
     program: str | None = None,
 ) -> None:
     """Keep the label and the access key of the access the session was provisioned with (`runner.session.model_label`,

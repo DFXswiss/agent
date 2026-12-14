@@ -1,5 +1,5 @@
 {
-  "ceiling": 29,
+  "ceiling": 33,
   "names": {
     "agent_runner.catchup.plan": {
       "RETRY_AFTER_S": "SE-61"
@@ -27,7 +27,11 @@
     "LOGIN_SANDBOX": "MI-10",
     "MAC_MDM_COMMAND": "VM-50",
     "MODEL_UPSTREAM_ANTHROPIC": "AM-01",
+    "MODEL_UPSTREAM_OPENAI": "AM-02",
+    "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION": "AM-02",
     "MODEL_UPSTREAM_OPENROUTER": "AM-01",
+    "OPENAI_LOGIN_ARGV": "AM-02",
+    "OPENAI_TOKEN_URL": "AM-02",
     "OPENROUTER_KEY_FILE": "AM-01",
     "OPENROUTER_MANAGEMENT_KEY_FILE": "CR-27",
     "OPERATOR_GITHUB_ORG": "GA-26",

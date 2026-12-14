@@ -15,7 +15,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.config import DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM, DEFAULT_OPENAI_UPSTREAM
-from agent_runner.model import access, ordered, orders, provision
+from agent_runner.model import access, ordered, orders, provision, selection
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions.desired import Desired, Program
 
@@ -64,7 +64,7 @@ def test_the_families_of_the_programs() -> None:
     assert provision.family_of_kind("openai_subscription") == (provision.OPENAI, "subscription")
     assert provision.family_of_kind("anthropic_api_key") == (provision.CLAUDE, "api_key")
     assert provision.family_of_kind("github") is None
-    assert provision.ACCESS_KINDS == frozenset({"api_key", "subscription"})
+    assert frozenset({"api_key", "subscription"}) == provision.ACCESS_KINDS
 
 
 def test_the_api_key_body_of_the_family_matches_the_contract() -> None:
@@ -119,7 +119,8 @@ def test_a_withdrawn_body_of_the_family_names_its_wire_and_no_secret(kind: str) 
     assert schemas().errors(SCHEMA, body) == []
     assert body["wire"] == "openai-responses"  # the guest takes it: the key leaves the gateway at once
     assert body["models_allowed"] == []
-    assert KEY not in str(body) and TOKEN not in str(body)
+    assert KEY not in str(body)
+    assert TOKEN not in str(body)
     assert "withdrawn" in body["auth_value"]
 
 
@@ -188,7 +189,8 @@ def test_the_settings_of_the_direct_path(tmp_path: Path) -> None:
 
 def test_the_anthropic_access_kinds_stay_the_first_programs() -> None:
     claude = provision.CLAUDE
-    assert access.anthropic("api_key", claude) and access.anthropic("subscription", claude)
+    assert access.anthropic("api_key", claude)
+    assert access.anthropic("subscription", claude)
     assert access.anthropic("operator", claude)
     assert not access.anthropic("platform", claude)
     # the second program's kinds have the same names but are not Anthropic's; an unknown family fails closed
@@ -248,7 +250,8 @@ def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind:
     assert env.asked == [credential]  # the record of the program's family, never the first program's
     assert env.outside == [desired().session_id]  # not Anthropic's models: the check of production logs runs
     assert found.stamp == access.Stamp(access=kind, owner_id=OWNER, version=7)
-    assert found.label == kind and found.key is None
+    assert found.label == kind
+    assert found.key is None
     assert found.credential["wire"] == "openai-responses"
     assert found.credential["auth_value"] == "Bearer " + TOKEN
     assert found.credential["models_allowed"] == program().models()
@@ -261,9 +264,7 @@ def test_a_renewal_makes_no_check_of_production_logs(provide: Any) -> None:
     assert env.outside == []
 
 
-@pytest.mark.parametrize(
-    ("opened", "reason"), [(access.MISSING, orders.ABSENT), (access.UNUSABLE, orders.UNREADABLE)]
-)
+@pytest.mark.parametrize(("opened", "reason"), [(access.MISSING, orders.ABSENT), (access.UNUSABLE, orders.UNREADABLE)])
 def test_a_record_that_does_not_open_refuses_the_order(provide: Any, opened: str, reason: str) -> None:
     with pytest.raises(ordered.Refused) as refused:
         provide(Env(opened), desired(), order("subscription"))
@@ -307,8 +308,8 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 
     remembered: list[tuple[Any, ...]] = []
 
-    async def remember(_env: Any, *args: Any) -> None:
-        remembered.append(args)
+    async def remember(_env: Any, *args: Any, program: str | None = None) -> None:
+        remembered.append((*args, program))
 
     async def unbind(_context: Any, _session_id: str) -> None:
         return None
@@ -317,14 +318,14 @@ def test_a_provisioning_keeps_the_program_of_the_session(
     monkeypatch.setattr(operator, "unbind", unbind)
     env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None)
     found = access.Resolved(
-        choice=ordered.selection.Choice(access="api_key", model_id="m"),
+        choice=selection.Choice(access="api_key", model_id="m"),
         credential={},
         stamp=access.Stamp(access="api_key", owner_id=OWNER, version=1),
         label="api_key",
     )
     asyncio.run(ordered._resolved(env, desired(program, with_program=False), order("api_key"), found))
-    [(_sid, label, key, _bound, stored)] = remembered
-    assert (label, key, stored) == ("api_key", None, kept)
+    [args] = remembered
+    assert (args[0], args[1], args[2], args[-1]) == (desired().session_id, "api_key", None, kept)
 
 
 # --- `model.gateways`: renewal and withdrawal of a running session of the program ----------------------------------
@@ -346,7 +347,8 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     async def row(_conn: Any, owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
         state["asked"].append(kind)
-        return state["rows"].get(kind)
+        found: tuple[int, dict[str, Any]] | None = state["rows"].get(kind)
+        return found
 
     async def opened(_env: Any, owner: str, kind: str) -> access.Opened | str:
         return access.Opened(TOKEN, state["rows"][kind][0], ACCOUNT)
@@ -369,10 +371,12 @@ def test_a_running_session_of_the_program_is_renewed_from_its_familys_record(cac
     cached["rows"]["openai_subscription"] = (4, {})
     found = asyncio.run(gateways.owner_target(env, session, desired()))  # type: ignore[arg-type]
     assert cached["asked"] == ["openai_subscription"]
-    assert not isinstance(found, str) and found is not None
+    assert not isinstance(found, str)
+    assert found is not None
     stamp, body = found
     assert stamp == access.Stamp(access="subscription", owner_id=OWNER, version=4)
-    assert body is not None and body["wire"] == "openai-responses"
+    assert body is not None
+    assert body["wire"] == "openai-responses"
     assert body["extra_headers"] == [{"name": "chatgpt-account-id", "value": ACCOUNT}]
     assert body["upstream_base_url"] == DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM
     # a deleted record of the family takes the access away (None: withdrawn), the first program's record is not read

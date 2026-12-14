@@ -87,7 +87,7 @@ def test_the_second_program_takes_its_direct_form(
     assert (reply.status, reply.json()) == (200, {})
     assert recorded == [SESSION_ID]
     assert handoff(context).waiting() == [SESSION_ID]
-    secret = DIRECT["auth_value"].split(" ", 1)[1]
+    secret = "sk-not-real-0123456789"  # the key of `DIRECT`
     written = [path for path in tmp_path.rglob("*") if path.is_file() and secret in path.read_text(errors="replace")]
     assert written == []  # memory only: no file of the session holds the key
 

@@ -75,7 +75,7 @@ SECRET_FIELDS = {
     "openai_subscription": "token",
 }
 OPENAI_WIRE = "openai-responses"
-"""The wire the body of a family-`openai` provisioning names (`agent_guest.wires`, the guest's `/model/openai` route)."""
+"""The wire a family-`openai` provisioning names (`agent_guest.wires`, the guest's `/model/openai` route)."""
 ACCOUNT_HEADER = "chatgpt-account-id"
 ACCOUNT_FIELD = "account_id"
 """The account of an `openai_subscription` login (its ID token's `chatgpt_account_id`, `codex-rs/login/src/server.rs`
@@ -256,7 +256,12 @@ def _injection(kind: str, family: str, secret: str, account: str | None) -> dict
     if family != OPENAI:
         raise ValueError(family)
     extra = [] if kind == "api_key" else [{"name": ACCOUNT_HEADER, "value": account or WITHDRAWN}]
-    return {"auth_header": "authorization", "auth_value": f"Bearer {secret}", "extra_headers": extra, "wire": OPENAI_WIRE}
+    return {
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {secret}",
+        "extra_headers": extra,
+        "wire": OPENAI_WIRE,
+    }
 
 
 def withdrawn_credential(*, kind: str, upstream: str, family: str = CLAUDE) -> dict[str, Any]:

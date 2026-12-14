@@ -511,6 +511,7 @@ covers that.
 | WV-33 | medium | moves | policy-check, threshold | `src/agent_runner/workvm/browser.py` `redact_url` (109), `picture` (202), `Browsers._action_event` (538) | which URL parameters are redacted (`code`, `state`), that typed text of a password field is masked, and when the picture is left out. | WP-04 |
 | WV-42 | medium | moves | policy-check, local-state, threshold | `src/agent_runner/workvm/sync.py` `plan_push` (402), `merge_from_vm` (663), `_scan_pack` (578); `manager.py` `WorkVms._exec` (3806), `WorkVms._push_within` (3841), `WorkVms._sync` (4119), `UNCLAIMED_SECONDS` (213) | which files are deleted in the VM, which workspace files are dropped or kept when files come back, that the VM wins a collision, that protected names and `.git` never come back, and that a repeated command within 120 s runs on the earlier mirror. | WP-19 |
 | AM-01 | medium | removed | local-state, choose | `src/agent_runner/config.py` `load` (settings `OPENROUTER_KEY_FILE`, `MODEL_UPSTREAM_ANTHROPIC`, `MODEL_UPSTREAM_OPENROUTER`, `ANTHROPIC_USAGE_URL`, `LOGIN_ARGV`, `SUBSCRIPTION_LOGIN_ARGV`, `CLAUDE_TOKEN_URL`, `CLAUDE_OAUTH_CLIENT_ID`) | which provider endpoints the device calls, which login programs it runs and which key file of the platform's model access it reads, each from a setting of its own with a default in the code. | WP-32 |
+| AM-02 | medium | removed | local-state, choose | `src/agent_runner/config.py` `load` (settings `MODEL_UPSTREAM_OPENAI`, `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`, `OPENAI_LOGIN_ARGV`, `OPENAI_TOKEN_URL`) | the provider endpoints, the login program and the token endpoint of the second agent program's direct path (owner decision of 2026-12-14), each from a setting of its own with a default in the code, like AM-01. | WP-32 |
 | CR-07 | medium | removed | local-state, fallback | `src/agent_runner/credentials/cache.py` `fetch` (257), `purge` (190), `_before_purge` (170), `opened` (312), `_store` (161) | that a 404 deletes the cached record and triggers the before-purge listeners (revoking a minted token at GitHub), that an older version is refused, and that a missing record is fetched on demand. | WP-24 |
 | CR-50 | medium | removed | choose, local-state | `src/agent_runner/orgs/keys.py` `store_scope_key` (38), `drop_former_above` (86), `within_bound` (113), `newest_held` (127), `drop_platform_creds` (75) | a former agent's key is kept only up to the newest epoch from another source and never used for sealing; another source's key replaces it; keys of a decertified wrapper are dropped. | WP-32 |
 | CR-52 | medium | removed | choose, elect, retry-policy, local-state, threshold | `src/agent_runner/platformkey/sync.py` `plan` (283), `usable` (122), `upload` (328), `memory_for` (96), `step` (351) | the newest usable epoch; for which missing devices it wraps the platform key; which users' `CK` it seals for that epoch; 200 wraps per run; refused requests are halved until isolated; a failing step is skipped. | WP-32 |
@@ -916,6 +917,7 @@ covers that.
 | `src/agent_guest/relay.py` | none - fixed rules of ADR-1027 and E-62 (program to family, no plaintext provider key, relay only); chooses nothing |
 | `src/agent_guest/relay_gateway.py` | none - checks a request against its wire and hands it to the relay upstream |
 | `src/agent_guest/relay_grant.py` | none - opens the session grant with the boot key (a cryptographic format) |
+| `src/agent_guest/responses_usage.py` | none - reads the usage of a Responses answer for the journal; decides nothing |
 | `src/agent_guest/routing.py` | GU-14 |
 | `src/agent_guest/sandbox/__init__.py` | none - empty file |
 | `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement |
@@ -986,7 +988,7 @@ covers that.
 | `src/agent_runner/ci/setup.py` | MQ-17 |
 | `src/agent_runner/ci/tasks.py` | MQ-15, MQ-16 |
 | `src/agent_runner/cli.py` | MI-10 |
-| `src/agent_runner/config.py` | AM-01, CR-27, CR-28, CR-29, CT-37, EB-02, GA-15, GA-26, MI-01, MI-02, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-09, MI-10, MI-11, MI-12, MI-13, MI-14, MQ-24, VM-50 |
+| `src/agent_runner/config.py` | AM-01, AM-02, CR-27, CR-28, CR-29, CT-37, EB-02, GA-15, GA-26, MI-01, MI-02, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-09, MI-10, MI-11, MI-12, MI-13, MI-14, MQ-24, VM-50 |
 | `src/agent_runner/contexts/__init__.py` | none - empty file |
 | `src/agent_runner/contexts/archive.py` | CT-07, CT-20 |
 | `src/agent_runner/contexts/cache.py` | none - file I/O only |
@@ -1213,6 +1215,7 @@ covers that.
 | `src/agent_runner/login/mailcode.py` | CR-24 |
 | `src/agent_runner/login/pages.py` | CR-25 |
 | `src/agent_runner/login/profile.py` | CR-26 |
+| `src/agent_runner/login/program_login.py` | CR-21 |
 | `src/agent_runner/login/pty.py` | none - PTY process mechanics |
 | `src/agent_runner/login/relay.py` | CR-21 |
 | `src/agent_runner/login/requests.py` | CR-14, CR-15, CR-16, CR-17, CR-18, CR-19 |
@@ -1415,6 +1418,7 @@ covers that.
 | `src/agent_runner/quota/openrouter.py` | MQ-47 |
 | `src/agent_runner/quota/operator.py` | MQ-48 |
 | `src/agent_runner/quota/parsers.py` | none - parsing only |
+| `src/agent_runner/quota/program_renewal.py` | MQ-51 |
 | `src/agent_runner/quota/reader.py` | MQ-47 |
 | `src/agent_runner/quota/renewal.py` | MQ-51 |
 | `src/agent_runner/quota/subscription.py` | MQ-28, MQ-47, MQ-49 |

@@ -8,11 +8,12 @@ operator's pool is recorded as `subscription`) **of the first agent program**: t
 kinds of the same names (owner decision of 2026-12-14), so the program each session was provisioned for is part of
 the rule (`runner.session.agent_program`, `reads.task_outside`, which covers the asking session's own row as well; a
 session whose program is not recorded yet counts as outside - fail closed). The platform access (OpenRouter) or an
-access not yet known is refused with `rights_denied`. The lines may reach every session of the task (an instruction to a subagent, a subagent's
-answer), so the read is refused the same way (`TASK_NOT_ANTHROPIC`) while any session of the task that has not ended
-runs outside Anthropic, on an access not yet known or is resuming (`loki.reads.task_outside`). While a query executes
-and after it succeeded the task's sessions never start on, resume on or move to such an access either
-(`loki.reads.task_read`; the hub orders none, and the runner's check refuses one, `model.ordered.outside`).
+access not yet known is refused with `rights_denied`. The lines may reach every session of the task (an instruction
+to a subagent, a subagent's answer), so the read is refused the same way (`TASK_NOT_ANTHROPIC`) while any session of
+the task that has not ended runs outside Anthropic, on an access not yet known or is resuming
+(`loki.reads.task_outside`). While a query executes and after it succeeded the task's sessions never start on, resume
+on or move to such an access either (`loki.reads.task_read`; the hub orders none, and the runner's check refuses
+one, `model.ordered.outside`).
 
 The hub checks the same rule again over its own record of the task's sessions before it queries (`agent_hub.loki.
 service`); the runner holds no login of the log store - the hub runs the query (ADR-538, ADR-775 section 1).

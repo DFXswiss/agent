@@ -459,6 +459,14 @@ async def owner_target(
     known = provisions(env.context).stamps.get(session.id)
     if known is not None and known.version == found[0]:
         return known, None
+    return await _opened_target(env, session, wanted, family)
+
+
+async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, family: str) -> Target:
+    """`owner_target` once the record must be opened: the stamp and the body of the new version, `KEEP` when it does
+    not open on this device right now."""
+    kind, owner = session.model_access, session.owner_id or ""
+    credential_kind = provision.credential_kind(family, str(kind))
     if family != provision.CLAUDE:
         opened = await access.owner_opened(env, owner, credential_kind)
         if isinstance(opened, str):
@@ -573,10 +581,7 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
 async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     kind = str(session.model_access)
     family = provision.CLAUDE if kind == "platform" else await family_of_session(env, session)
-    if kind == "platform":
-        upstream = env.upstream_openrouter
-    else:
-        upstream = access.upstream_of(env.context, family, kind)
+    upstream = env.upstream_openrouter if kind == "platform" else access.upstream_of(env.context, family, kind)
     await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
     provisions(env.context).stamps.pop(session.id, None)
     if await _paused(env, session):

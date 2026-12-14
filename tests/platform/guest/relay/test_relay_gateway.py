@@ -49,6 +49,20 @@ def post(port: int, target: str, body: object, headers: dict[str, str] | None = 
         connection.close()
 
 
+def post_full(
+    port: int, target: str, body: object, headers: dict[str, str]
+) -> tuple[int, list[tuple[str, str]], bytes]:
+    """`post` with the answer's headers as the program reads them."""
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        sent = {"Content-Type": "application/json", **headers}
+        connection.request("POST", target, body=json.dumps(body).encode(), headers=sent)
+        response = connection.getresponse()
+        return response.status, response.getheaders(), response.read()
+    finally:
+        connection.close()
+
+
 def error(raw: bytes) -> dict[str, Any]:
     found: dict[str, Any] = json.loads(raw)["error"]
     return found
@@ -80,6 +94,8 @@ class Relayed:
 
     def __init__(self) -> None:
         self.seen: list[tuple[str, dict[str, str], bytes]] = []
+        self.raw: list[list[tuple[str, str]]] = []
+        """Every header line of each request, also a name sent twice."""
         self.answer = b'data: {"type":"response.completed"}\n\n'
         owner = self
 
@@ -87,6 +103,7 @@ class Relayed:
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 owner.seen.append((self.path, {name.lower(): value for name, value in self.headers.items()}, body))
+                owner.raw.append([(name.lower(), value) for name, value in self.headers.items()])
                 answer = owner.answer
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -379,7 +396,8 @@ def test_the_direct_form_injects_the_owners_secret_on_the_programs_route(
     assert headers["accept-encoding"] == "identity"
     assert body == json.dumps(RESPONSES).encode()
     if access == "subscription":
-        assert headers["chatgpt-account-id"] == ACCOUNT  # the login's account, never the program's
+        # the login's account, never the program's: exactly one such header line reaches the provider
+        assert [value for name, value in relayed.raw[-1] if name == "chatgpt-account-id"] == [ACCOUNT]
 
 
 def test_the_secret_never_reaches_the_program(
@@ -390,9 +408,11 @@ def test_the_secret_never_reaches_the_program(
     for access, secret in (("api_key", PROGRAM_KEY), ("subscription", ACCESS_TOKEN)):
         gateway(monkeypatch, direct(relayed.port, access))
         for body in (RESPONSES, {**RESPONSES, "model": "gpt-other"}):
-            status, raw = post(api_port, OPENAI, body, SENT)
+            status, headers, raw = post_full(api_port, OPENAI, body, SENT)
             assert status in (200, 400)
-            assert secret.encode() not in raw and ACCOUNT.encode() not in raw
+            seen = raw + json.dumps(headers).encode()  # the status line aside, everything the program reads
+            assert secret.encode() not in seen
+            assert ACCOUNT.encode() not in seen
     gone = Relayed()
     port = gone.port
     gone.close()
@@ -434,7 +454,8 @@ def test_the_direct_form_journals_the_usage_of_each_request(
     )
     gateway(monkeypatch, direct(relayed.port, "subscription"))
     status, raw = post(api_port, OPENAI, RESPONSES, SENT)
-    assert status == 200 and raw == relayed.answer  # unchanged for the program
+    assert status == 200
+    assert raw == relayed.answer
     [(sid, body)] = usage_records(context)
     assert sid == SESSION_ID
     assert {name: body[name] for name in ("model", "input_tokens", "cache_read_tokens", "output_tokens")} == {
@@ -446,7 +467,8 @@ def test_the_direct_form_journals_the_usage_of_each_request(
     assert (body["thinking_tokens"], body["cache_write_tokens"], body["status"]) == (7, 0, 200)
     assert (body["context_window_tokens"], body["response_bytes"]) == (400000, len(relayed.answer))
     assert body["request_bytes"] == len(json.dumps(RESPONSES).encode())
-    assert ACCESS_TOKEN not in json.dumps(body) and ACCOUNT not in json.dumps(body)
+    assert ACCESS_TOKEN not in json.dumps(body)
+    assert ACCOUNT not in json.dumps(body)
 
 
 def test_the_relay_form_journals_no_usage_the_relay_reports(
@@ -477,7 +499,8 @@ def test_the_meter_of_a_responses_answer() -> None:
     plain = ResponsesMeter(streaming=False, status=200)
     plain.feed(json.dumps({"usage": {"input_tokens": 5, "output_tokens": True}}).encode())
     plain.finish()
-    assert plain.tokens()["input_tokens"] == 5 and plain.tokens()["output_tokens"] == 0
+    assert plain.tokens()["input_tokens"] == 5
+    assert plain.tokens()["output_tokens"] == 0
     refused = ResponsesMeter(streaming=False, status=403)
     refused.feed(json.dumps({"error": {"message": "This model is not available for your plan."}}).encode())
     refused.finish()
@@ -485,7 +508,9 @@ def test_the_meter_of_a_responses_answer() -> None:
     big = ResponsesMeter(streaming=False, status=200)
     big.feed(b"x" * (MAX_ANSWER_BYTES + 1))
     big.finish()
-    assert big.unread and big.usage is None and big.size == MAX_ANSWER_BYTES + 1
+    assert big.unread
+    assert big.usage is None
+    assert big.size == MAX_ANSWER_BYTES + 1
     nothing = ResponsesMeter(streaming=True, status=200)
     nothing.finish()
     assert nothing.tokens()["input_tokens"] == 0

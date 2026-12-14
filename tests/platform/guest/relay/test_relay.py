@@ -36,7 +36,7 @@ def test_programs_map_to_their_families_and_only_the_third_is_relay_only() -> No
     assert relay.program_of("codex-app-server").relay_only is False  # owner decision of 2026-12-14
     assert relay.program_of("codex-app-server").wire == "openai-responses"
     assert relay.program_of("antigravity-cli").relay_only
-    assert relay.RELAY_FAMILIES == {"google"}
+    assert {"google"} == relay.RELAY_FAMILIES
     assert relay.DIRECT_WIRES == {"claude": None, "openai": "openai-responses"}
 
 
