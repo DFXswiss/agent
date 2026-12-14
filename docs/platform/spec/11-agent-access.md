@@ -945,6 +945,9 @@ Without the options the output is unchanged.
 No command holds the whole chat of a long task (HOT-29): `task show` reads only the newest chat events from the end
 of the chat (`--limit`, default 200) and names `next_before`, which `--before` takes for the older ones; `task wait`
 reads the chat page by page for the pull requests and its answer, the newest output, from the end.
+The answer of `task wait` is the newest output of a main session, never a subagent's.
+A task that waits after a turn is waited for until its main session's final message of that turn (an output whose `stop_reason` does not hand the turn on to a tool) reached the hub, at most 300 seconds.
+When that message did not arrive in time, `timed_out` is true.
 The hub bounds a
 page of events in bytes as well as in count (03-api.md section 4.4); against an older hub, which bounds it by count
 only, the tool asks for a page that is too large for its signed client again with half the count.
