@@ -6,12 +6,17 @@ device); requests the hub may not accept are refused."""
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.boards import rank
 from agent_hub.notifications import pings, signals
 from agent_hub.stream import publish
 from agent_hub.stream.publish import MemoryPublisher
@@ -310,6 +315,56 @@ def test_the_owner_and_the_person_watch_a_requested_task(ops: Ops, bound: None) 
     moved = person.browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"})
     assert moved.status_code == 200, moved.text
     assert _work(owner) == [("task.status", {"by": person.id, "fields": ["status"]})]
+
+
+def _registration_takes_no_lock_of_the_ranks(ops: Ops) -> None:
+    """ADR-906 section 3 (WM-05): the registration that captures a task takes no lock of the ranks (the trigger
+    `task_rank_assign` ranks the task from a sequence): it goes through while a move holds `RANK_LOCK`; and an insert of
+    the previous hub code after its audit row beside a waiting registration deadlocks nothing."""
+    _asking, session = ops.session()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (906005, ops.desk.org))
+        assert _ask(ops, session, ops.scene.admin.id)[2]["state"] == "accepted"
+    body, _task = _body(ops, session, ops.scene.admin.id)
+    out: dict[str, Any] = {}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL statement_timeout = '5s'")
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        thread = threading.Thread(target=lambda: out.setdefault("answer", ops.register(body)))
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'"):
+            assert time.monotonic() < deadline, "the registration never waited for the audit lock"
+            time.sleep(0.02)
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
+            " WHERE id = %s",
+            (new_id(), _asking),
+        )
+    thread.join(30)
+    assert out["answer"].status_code == 200, out["answer"].text
+
+
+def test_a_registration_takes_no_lock_of_the_ranks(ops: Ops, bound: None) -> None:
+    _registration_takes_no_lock_of_the_ranks(ops)
+
+
+@switched_off
+def test_switched_off_a_registration_takes_no_lock_of_the_ranks(ops: Ops, bound: None) -> None:
+    _registration_takes_no_lock_of_the_ranks(ops)
+
+
+def test_a_registration_with_no_rank_left_is_a_conflict(
+    ops: Ops, bound: None, owner: psycopg.Connection[Any]
+) -> None:
+    """The sequence of new ranks has none left: the registration is `409 conflict` (`rank`) and captures no task."""
+    _asking, session = ops.session()
+    owner.execute("SELECT setval('hub.task_rank_seq', %s, false)", (rank.INSERTS,))
+    body, task = _body(ops, session, ops.scene.admin.id)
+    answer = ops.register(body)
+    assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "rank"}})
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
 
 
 @switched_off

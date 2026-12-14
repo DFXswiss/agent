@@ -35,6 +35,7 @@
       ],
       "wip_max": 1,
       "count": 2,
+      "wip_count": 3,
       "over_limit": true,
       "cards": []
     }

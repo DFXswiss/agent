@@ -1,26 +1,29 @@
 """The board the hub computes (ADR-906 section 3; work package WM-05): its columns with their cards, counts and WIP
 marks, its swimlanes, and the full list of one column and of the lanes.
 
-Every figure is the hub's, over the tasks of the board's topic in the workgroups the caller reads (invariant 2 of
-ADR-906 section 12: no count, card or lane tells of a task the caller cannot read), under the same filters for every
-figure of one answer:
+Every figure but one is the hub's over the tasks of the board's topic in the workgroups the caller reads (invariant 2
+of ADR-906 section 12: no card, lane or count tells of a task the caller cannot read), under the same filters for every
+figure of one answer. The one exception is the WIP count of a column (`wip_count`, `over_limit`), which invariant 2
+names: the hub's over all tasks of the column, the same for every reader.
 
 - **The status a task stands in** is the one the stored configuration gives it (`hub.board_status_key`, the twin of
   `agent_hub.workflows.store.final_status`): a task whose status goes and that waits for the job `workflows.moves`
   stands where its move takes it. A task stands in the column whose map shows its status; a task whose status no live
   column shows is not on the board.
-- **A column** answers its status keys, its WIP limit, `count` - the hub's number of its cards - and `over_limit`, true
-  when `count` is above the limit: a mark, never a refusal (a status change applies whatever a board's limit says).
-  The count is over the tasks the caller reads, so a limit is judged for each reader by what that reader sees
-  (invariant 2; the exception of a bound that invariant names for a WIP limit is not needed). `cards` are the first
-  `CARDS` cards of the column by rank, each a task row, with the per-reader parts beside them (`readers`).
+- **A column** answers its status keys, its WIP limit, `count` - the hub's number of its cards for this reader under
+  the request's filters -, `wip_count` - the hub's number of all tasks of the topic in the column, in every workgroup
+  and without the request's filters (`_wip`) - and `over_limit`, true when `wip_count` is above the limit: a mark,
+  never a refusal (a status change applies whatever a board's limit says), the same for every reader. `wip_count`
+  tells a number and never a card, key, title or field of a task the reader cannot read. `cards` are the first `CARDS`
+  cards of the column by rank, each a task row, with the per-reader parts beside them (`readers`).
 - **Swimlanes** (the board's `swimlane`): `assignee` (a user ID), `epic` (the task's epic, derived from its parents
   when it is asked - an epic the caller reads, since a tree lives in one workgroup), `urgency` (a code), or `none`. A
   card without a value is in the lane `none`. The lanes are ordered by their number of cards, largest first, then by
   key, the lane `none` last; the view answers the first `LANES` and the number of all (`lanes_total`), the lanes route
   every lane page by page. `lane` filters the view and a column to one lane.
 - **The query** (`query`, `tz`: the hub part of a query of ADR-906 section 6, as the task list takes it) filters every
-  figure; an order of the query is refused (`400 request_invalid` at `/query/order`): a board is ordered by rank.
+  figure but the WIP count; an order of the query is refused (`400 request_invalid` at `/query/order`): a board is
+  ordered by rank.
 
 A statement that takes longer than the query core allows is stopped (`agent_hub.tasks.query.bounded`).
 """
@@ -80,8 +83,9 @@ def _invalid(pointer: str) -> HubError:
 
 
 def check_lane(swimlane: str, lane: str | None) -> str | None:
-    """`lane` of a request for a board of `swimlane`: `none` or a value of the swimlane's kind (`400 request_invalid`
-    at `/lane` otherwise, and for a board without lanes)."""
+    """`lane` of a request for a board of `swimlane`: `none` or a value of the swimlane's kind - an urgency code, or an
+    ID in its canonical form of 36 lower-case characters (`400 request_invalid` at `/lane` otherwise, an ID in upper
+    case too, and for a board without lanes)."""
     if lane is None:
         return None
     if swimlane == store.NO_LANE:
@@ -93,11 +97,11 @@ def check_lane(swimlane: str, lane: str | None) -> str | None:
             raise _invalid("/lane")
         return lane
     try:
-        if len(lane) != 36:
-            raise ValueError("no ID")
-        return str(UUID(lane))
+        if str(UUID(lane)) != lane:
+            raise ValueError("no ID in its canonical form")
     except ValueError:
         raise _invalid("/lane") from None
+    return lane
 
 
 def _keys(board: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -131,6 +135,20 @@ def _cards(board: dict[str, Any], readable: Sequence[UUID], asked: Asked) -> tup
         f" WHERE {' AND '.join(clauses)}"
     )
     return sql, params
+
+
+def _wip(connection: Connection, board: dict[str, Any]) -> dict[str, int]:
+    """The WIP count of each live column (column ID -> number): the hub's over all tasks of the board's topic in the
+    column, in every workgroup and without the request's filters - the same for every reader of the board, the
+    exception of a bound that ADR-906 section 12, invariant 2 names for it. It tells a number, never a task."""
+    columns, keys = _keys(board)
+    found = connection.execute(
+        "SELECT k.column_id, count(*) FROM hub.task t JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
+        " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status) WHERE t.topic_id = %s"
+        " GROUP BY k.column_id",
+        (columns, keys, board["topic_id"]),
+    ).fetchall()
+    return {str(column): int(count) for column, count in found}
 
 
 def _rows(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
@@ -174,6 +192,7 @@ def view(
             connection.execute(f"SELECT category, count(*) FROM ({cards}) c GROUP BY category", params).fetchall()
         )
         lanes, total = _lanes(connection, board, cards, params, after=None, limit=LANES)
+        wip = _wip(connection, board)
     ids = [task for _column, task in first]
     tasks, readers = _rows(connection, user, ids)
     by_id = {task["task_id"]: task for task in tasks}
@@ -184,15 +203,16 @@ def view(
     for column in board["columns"]:
         if column["archived_at"] is not None:
             continue
-        count = counts.get(column["column_id"], 0)
+        load = wip.get(column["column_id"], 0)
         limit = column["wip_max"]
         columns.append(
             {
                 "column_id": column["column_id"],
                 "statuses": column["statuses"],
                 "wip_max": limit,
-                "count": count,
-                "over_limit": limit is not None and count > limit,
+                "count": counts.get(column["column_id"], 0),
+                "wip_count": load,
+                "over_limit": limit is not None and load > limit,
                 "cards": per_column.get(column["column_id"], []),
             }
         )

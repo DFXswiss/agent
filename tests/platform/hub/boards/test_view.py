@@ -96,20 +96,35 @@ def test_a_card_stands_where_its_status_goes(desk: Desk) -> None:
     assert [entry["count"] for entry in columns] == [0, 0, 1]
 
 
-def test_no_figure_tells_of_a_task_the_caller_cannot_read(desk: Desk) -> None:
+def test_the_wip_count_is_the_hub_s_and_no_card_of_an_unreadable_task_appears(desk: Desk) -> None:
+    """ADR-906 section 3 and section 12, invariant 2: the WIP count and mark of a column are the hub's over all tasks of
+    the column, the same for every reader and under every filter - a number, the exception invariant 2 names; every
+    other figure, every card and every lane is the reader's, and nothing of an unreadable task appears."""
     topic_id = topic(desk)
     (mine,) = in_topic(desk, topic_id, 1)
     hidden_wg = second_wg(desk)
     hidden = capture(desk, actor=desk.scene.admin, wg=hidden_wg)
-    assert fields(desk, hidden, {"topic_id": topic_id}, actor=desk.scene.admin).status_code == 200
+    assert fields(desk, hidden, {"topic_id": topic_id, "urgency": "high"}, actor=desk.scene.admin).status_code == 200
     first = new_id()
-    board, _found = board_of(desk, topic_id, column(first, "todo", "inProgress", "completed", wip_max=1))
+    board, _found = board_of(
+        desk, topic_id, column(first, "todo", "inProgress", "completed", wip_max=1), swimlane="urgency"
+    )
     seen = ok(get(desk, f"/boards/{board}/view"))
-    assert (seen["columns"][0]["count"], seen["columns"][0]["over_limit"], seen["summary"]["total"]) == (1, False, 1)
-    assert _ids(seen["columns"][0]["cards"]) == [mine]
     admin = ok(get(desk, f"/boards/{board}/view", actor=desk.scene.admin))
-    assert (admin["columns"][0]["count"], admin["columns"][0]["over_limit"]) == (2, True)
-    assert ok(get(desk, f"/boards/{board}/columns/{first}/cards"))["total"] == 1
+    for answer in (seen, admin):
+        assert (answer["columns"][0]["wip_count"], answer["columns"][0]["over_limit"]) == (2, True)
+    # the reader's figures, cards and lanes name only what the reader reads
+    assert (seen["columns"][0]["count"], seen["summary"]["total"]) == (1, 1)
+    assert _ids(seen["columns"][0]["cards"]) == [mine]
+    assert seen["lanes"] == [{"key": "normal", "count": 1}]
+    assert hidden not in json.dumps(seen)
+    assert (admin["columns"][0]["count"], admin["summary"]["total"]) == (2, 2)
+    cards = ok(get(desk, f"/boards/{board}/columns/{first}/cards"))
+    assert (cards["total"], _ids(cards["tasks"])) == (1, [mine])
+    assert ok(get(desk, f"/boards/{board}/lanes"))["lanes"] == [{"key": "normal", "count": 1}]
+    # the WIP count takes no filter: a lane or a query changes the reader's figures, not the mark
+    one = ok(get(desk, f"/boards/{board}/view", lane="high"))
+    assert (one["columns"][0]["count"], one["columns"][0]["wip_count"], one["columns"][0]["over_limit"]) == (0, 2, True)
 
 
 @pytest.mark.parametrize("swimlane", ["assignee", "urgency", "epic"])
@@ -157,6 +172,8 @@ def test_a_board_without_lanes_answers_none(desk: Desk) -> None:
         # an ID in another form than the canonical one of 36 characters
         ("assignee", "0193002d00007000800000000000004a"),
         ("epic", "0193002d00007000800000000000004b"),
+        # an ID in upper case is not the canonical form either
+        ("assignee", "0193002D-0000-7000-8000-00000000004A"),
     ],
 )
 def test_a_lane_out_of_form_is_refused(desk: Desk, swimlane: str, lane: str) -> None:

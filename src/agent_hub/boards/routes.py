@@ -26,6 +26,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from agent_hub.boards import ranks, store, view
+from agent_hub.crypto.ids import is_uuid7
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
 from agent_hub.features import WORK_MANAGEMENT
@@ -84,6 +85,14 @@ def _body_id(text: str, pointer: str) -> UUID:
     except ValueError:
         found = None
     if found is None:
+        raise HubError("request_invalid", detail={"pointers": [pointer]})
+    return found
+
+
+def _new_id(text: str, pointer: str) -> UUID:
+    """A client-chosen ID: a UUIDv7 in canonical form (`400 request_invalid` with the pointer otherwise)."""
+    found = _body_id(text, pointer)
+    if not is_uuid7(str(found)):
         raise HubError("request_invalid", detail={"pointers": [pointer]})
     return found
 
@@ -165,7 +174,7 @@ async def put_board(
 ) -> dict[str, Any]:
     columns = [
         store.ColumnSpec(
-            _body_id(column.column_id, f"/columns/{index}/column_id"),
+            _new_id(column.column_id, f"/columns/{index}/column_id"),
             tuple(column.statuses),
             column.wip_max,
             column.archived,

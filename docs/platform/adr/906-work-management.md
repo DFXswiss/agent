@@ -653,10 +653,19 @@ the contract changes `contracts/changes/WM-05.md`).
   It is unique per organization (the
   deferrable constraint `task_rank_unique`).
   The migration ranked the existing tasks of each organization by creation;
-  the trigger `task_rank_assign` ranks every new task after the last of its organization, for every writer and whatever
-  the switch says (invariants 6 and 10).
-  A move takes the midpoint of the gap it goes into; the ends of the order take
-  the next head (`after`, `before`), so appending never grows a rank.
+  the trigger `task_rank_assign` gives every new task, for every writer and whatever the switch says (invariants 6 and
+  10), the next value of one sequence of the hub (`hub.task_rank_seq`, `hub.rank_insert`): above every rank before
+  it, never taken twice, and without a lock.
+  A move takes the midpoint of the gap it goes into, never a rank of a new task's form and never one beyond the rank the
+  next new task takes, so a new task still stands after every task before it.
+  Once the sequence has no rank left (five tiers of 36^7 values) a create is `409 conflict` (`rank`), never a failure.
+  Why a sequence and no lock: the first build ranked a new task after the last of its organization under the
+  organization's lock, which every create then held from before its events to its commit - creates of one
+  organization waited for each other and for every move, and the previous hub code, which takes the audit lock
+  before its insert, deadlocked with a create of this release.
+  The sequence orders new tasks by the time of their
+  insert as well, with nothing to wait for; it tells a member how many tasks the platform created between two of
+  their organization's tasks, a figure of the platform and no task, which is accepted here.
 - **Moves.**
   One task: the write-only `rank {before_task_id | after_task_id}` of `PUT /v1/tasks/{task}/fields`, alone
   or with `status_id`/`status` - the drop on a board is one request.
@@ -682,12 +691,12 @@ the contract changes `contracts/changes/WM-05.md`).
   The organization's advisory lock of its ranks (`RANK_LOCK`) is place 2b of the one lock
   order `agent_hub.workitems.store.LOCK_ORDER`: after the tree and keys locks, before the base's order and the audit
   lock.
-  The fields route takes it for a request that names `rank`, the route of many before its rows, the create of a
-  task (`lock_create`) and the registration of a `person.request` before their audit lock, the trigger for every
-  insert.
-  A write of other fields takes it not.
-  The tests force each race deterministically
-  (`tests/platform/hub/boards/test_concurrency.py`).
+  Only a move takes it: the fields route for a request that names `rank`, the route of many before its rows.
+  No insert takes it, so a create and a person request wait for no move, and a write of other fields takes it not.
+  A deadlock of a move is `409 conflict` (`rank`), of a request that also names a field of the hierarchy or the keys
+  `409 conflict` (`hierarchy`).
+  The tests force each race deterministically (`tests/platform/hub/boards/test_concurrency.py`,
+  `test_lock_order.py`).
 - **Boards.**
   `hub.board` (topic, mode, swimlane, position, version), `hub.board_column` (position, `wip_max`) and
   `hub.board_column_status` (a default status by its category, any other by its ID; a status in at most one live
@@ -699,16 +708,18 @@ the contract changes `contracts/changes/WM-05.md`).
   would); bounds 10 live and 50 stored boards per topic, 10 live and 50 stored columns per board, a WIP limit 1-9999.
   Rights by D-906-2's recommendation: admins configure, members read.
 - **The board the hub computes** (`GET …/boards/{board}/view`, `…/columns/{column}/cards`, `…/lanes`): over the tasks
-  of the topic in the workgroups the caller reads, each live column with its count, its WIP mark (`over_limit`, never a
-  refusal) and its first ten cards by rank, the summary by category, and the lanes of the swimlane (assignee, epic -
-  derived from the parents, as `epic_id` -, urgency) by their count.
-  The count of a column is over the tasks the caller
-  reads, so the exception of a bound that invariant 2 names for a WIP limit is not needed.
+  of the topic in the workgroups the caller reads, each live column with its count and its first ten cards by rank, the
+  summary by category, and the lanes of the swimlane (assignee, epic - derived from the parents, as `epic_id` -,
+  urgency) by their count; all of these are the reader's.
+  The WIP count of a column (`wip_count`) and its mark (`over_limit`, never a refusal) are the hub's over all tasks of
+  the topic in the column, in every workgroup and without the request's filters, the same for every reader: the
+  exception of a bound that invariant 2 names, a number and never a card, key, title or field of an unreadable task.
   The hub part of a query
-  (`query`, `tz`) filters every figure; a board is ordered by rank, so a query's order is refused.
+  (`query`, `tz`) filters every figure but the WIP count; a board is ordered by rank, so a query's order is refused.
 - **A status that goes** (the extension of section 1's path for boards): the archive of a status and the change of a
   topic's workflow end, in the same transaction, every row of a board's map naming a status that goes and map the
-  status that takes over to the same column where the board shows it nowhere (`board.remap`).
+  status that takes over to the same column where the board shows it nowhere (`board.remap`); each changed board
+  gets its next `version`.
   A card stands in the
   column of the status the stored configuration gives its task (`hub.board_status_key`, the twin of `final_status`),
   also while the task waits for the job `workflows.moves`.

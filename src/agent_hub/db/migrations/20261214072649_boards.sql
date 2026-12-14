@@ -10,14 +10,17 @@
 -- organization, compared byte by byte (collation "C"), at most 40 characters and never ending in `0`, so a rank
 -- between any two always exists. The migration ranks the existing tasks of each organization by creation (`created_at`,
 -- then `id`) with ranks of eight characters spaced evenly (`hub.rank_head`), so every list that orders by rank starts
--- in the order of creation. From then on the trigger `task_rank_assign` ranks every new task after the last of its
--- organization, whoever inserts it - this release, the previous hub code during a rollout and after a rollback - and
--- whatever the feature switch says (ADR-906 section 12, invariants 6 and 10). It takes the organization's advisory lock
--- of its ranks (`agent_hub.boards.store.RANK_LOCK`, place 2b of the one lock order
--- `agent_hub.workitems.store.LOCK_ORDER`) before it reads the last rank, so two inserts of one organization are ranked
--- one after the other; the paths of this release hold it already. The uniqueness is the constraint
--- `task_rank_unique`, deferrable and checked at the end of every statement, so the one statement that spreads the
--- ranks of neighbours (`agent_hub.boards.store`) passes through no state the constraint refuses.
+-- in the order of creation. From then on the trigger `task_rank_assign` ranks every new task, whoever inserts it - this
+-- release, the previous hub code during a rollout and after a rollback - and whatever the feature switch says (ADR-906
+-- section 12, invariants 6 and 10), with the next value of the sequence `hub.task_rank_seq` (`hub.rank_insert`): above
+-- every rank before it, never taken twice, and without a lock, so an insert waits for no other writer. A move takes the
+-- organization's advisory lock of its ranks (`agent_hub.boards.ranks.RANK_LOCK`), never a rank of a new task's form and
+-- never one beyond the next new rank (`agent_hub.boards.rank`). The uniqueness is the constraint `task_rank_unique`,
+-- deferrable and checked at the end of every statement, so a move that spreads the ranks of neighbours
+-- (`agent_hub.boards.ranks`) defers it to its commit.
+--
+-- Cost: the ADD COLUMN takes the ACCESS EXCLUSIVE lock of `hub.task` for the rest of this migration's transaction, the
+-- UPDATE rewrites every task row once (about 9 s for 100 000 tasks), SET NOT NULL and the unique constraint scan it.
 --
 -- `board` is a configured board of a topic: its mode (`scrum` or `kanban`), its swimlane (`none`, `assignee`, `epic`,
 -- `urgency`), its place among the boards of the topic and its version. `board_column` is a column of a board with its
@@ -53,43 +56,35 @@ $$;
 REVOKE ALL ON FUNCTION hub.rank_head(bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hub.rank_head(bigint) TO {writer};
 
-CREATE FUNCTION hub.rank_after(last text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
-DECLARE
-  digits constant text := '0123456789abcdefghijklmnopqrstuvwxyz';
-  head text;
-  n bigint := 0;
-  prefix text := '';
-  digit int := 0;
+CREATE FUNCTION hub.rank_insert(n bigint) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN
-  -- the rank after `last` (`agent_hub.boards.rank.after`): the next head of `STEP` (1296) when it has seven digits,
-  -- else the midpoint between `last` and the end of all ranks
-  IF last IS NULL THEN
-    RETURN hub.rank_head(1296);
+  -- the rank of a new task from the value `n` of `hub.task_rank_seq` (`agent_hub.boards.rank.inserted`): the head of
+  -- `n`, behind `zzzzzzzz` once per 36^7 values it passes; five such tiers, then no rank is left
+  IF n < 0 OR n >= 5 * 78364164096 THEN
+    RAISE EXCEPTION 'no rank left for a new task' USING ERRCODE = 'check_violation', CONSTRAINT = 'task_rank_exhausted';
   END IF;
-  head := rpad(substr(last, 1, 7), 7, '0');
-  FOR i IN 1..7 LOOP
-    n := n * 36 + strpos(digits, substr(head, i, 1)) - 1;
-  END LOOP;
-  n := (n / 1296 + 1) * 1296;
-  IF n < 78364164096 THEN
-    RETURN hub.rank_head(n);
-  END IF;
-  FOR i IN 1..length(last) LOOP
-    digit := strpos(digits, substr(last, i, 1)) - 1;
-    EXIT WHEN digit < 35;
-    prefix := prefix || 'z';
-    digit := 0;
-  END LOOP;
-  RETURN prefix || substr(digits, (digit + 36) / 2 + 1, 1);
+  RETURN repeat('zzzzzzzz', (n / 78364164096)::int) || hub.rank_head(n % 78364164096);
 END
 $$;
-REVOKE ALL ON FUNCTION hub.rank_after(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION hub.rank_after(text) TO {writer};
+REVOKE ALL ON FUNCTION hub.rank_insert(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub.rank_insert(bigint) TO {writer};
+
+-- the values of new ranks, one per insert of a task of any organization (`agent_hub.boards.rank.INSERT_STEP` apart);
+-- a value is taken without a lock and never twice, so an insert waits for nothing
+CREATE SEQUENCE hub.task_rank_seq AS bigint INCREMENT BY 36 MINVALUE 1 NO CYCLE;
+REVOKE ALL ON SEQUENCE hub.task_rank_seq FROM PUBLIC;
+GRANT USAGE, SELECT ON SEQUENCE hub.task_rank_seq TO {writer};
 
 ALTER TABLE hub.task ADD COLUMN rank text COLLATE "C" NULL;
 UPDATE hub.task t SET rank = hub.rank_head(ranked.n * 1296)
 FROM (SELECT id, row_number() OVER (PARTITION BY org_id ORDER BY created_at, id) AS n FROM hub.task) ranked
 WHERE ranked.id = t.id;
+-- the first new rank lies above every rank the migration gave (the largest organization's last head)
+SELECT setval(
+  'hub.task_rank_seq',
+  (SELECT COALESCE(max(n), 0) * 1296 + 1296 FROM (SELECT count(*) AS n FROM hub.task GROUP BY org_id) counted),
+  false
+);
 ALTER TABLE hub.task ALTER COLUMN rank SET NOT NULL;
 ALTER TABLE hub.task ADD CONSTRAINT task_rank_form CHECK (rank ~ '^[0-9a-z]{{0,39}}[1-9a-z]$');
 ALTER TABLE hub.task ADD CONSTRAINT task_rank_unique UNIQUE (org_id, rank) DEFERRABLE INITIALLY IMMEDIATE;
@@ -99,10 +94,9 @@ CREATE INDEX task_wg_rank ON hub.task (wg_id, rank);
 CREATE FUNCTION hub.task_rank_assign() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.rank IS NULL THEN
-    -- the organization's lock of its ranks (`agent_hub.boards.store.RANK_LOCK`): two inserts, or an insert and a move,
-    -- of one organization read the last rank one after the other and never take the same one
-    PERFORM pg_advisory_xact_lock(906005, hashtext(NEW.org_id::text));
-    NEW.rank := hub.rank_after((SELECT max(t.rank) FROM hub.task t WHERE t.org_id = NEW.org_id));
+    -- the next value of the sequence: no lock, no read of other tasks; a move never takes a rank of this form and
+    -- never goes beyond the next one (`agent_hub.boards.rank`), so the new task stands after every task before it
+    NEW.rank := hub.rank_insert(nextval('hub.task_rank_seq'));
   END IF;
   RETURN NEW;
 END

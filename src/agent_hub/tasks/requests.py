@@ -31,7 +31,7 @@ import psycopg
 
 from agent_hub.attention import store as attention_store
 from agent_hub.auth.fields import Strict, Uuid7
-from agent_hub.boards.ranks import lock_ranks
+from agent_hub.boards import ranks
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.handling.settings import TODO
@@ -67,11 +67,9 @@ def refusal(connection: Connection, request: PersonRequest | None, task: TaskRow
     return None
 
 
-def check_meta(request: PersonRequest, wg_id: UUID, *, connection: Connection, org: UUID) -> None:
+def check_meta(request: PersonRequest, wg_id: UUID) -> None:
     """The sealed `task.meta` names the new task in the workgroup's scope and no session (`400 request_invalid` with
-    the pointer otherwise); the registration stores it with its `operation.params`, before any lock of a task. Then the
-    organization's lock of its ranks is taken (`RANK_LOCK`, place 2b of `agent_hub.workitems.store.LOCK_ORDER`), before
-    the registration's audit lock: the trigger `task_rank_assign` ranks the captured task under it (`create`)."""
+    the pointer otherwise); the registration stores it with its `operation.params`, before any lock of a task."""
     header = request.meta_event.get("header")
     expected = {"kind": "task.meta", "task": request.task_id, "scope": "wg", "scope_id": str(wg_id), "session": ""}
     if not isinstance(header, dict):
@@ -79,7 +77,6 @@ def check_meta(request: PersonRequest, wg_id: UUID, *, connection: Connection, o
     for name, value in expected.items():
         if header.get(name) != value:
             raise HubError("request_invalid", detail={"pointers": [f"{POINTER}/meta_event/header/{name}"]})
-    lock_ranks(connection, org)
 
 
 def create(
@@ -99,29 +96,30 @@ def create(
     task_id = UUID(request.task_id)
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone() is not None:
         raise HubError("id_conflict")
-    # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert; the trigger
-    # `task_rank_assign` finds `RANK_LOCK` held, which the registration took before its audit lock (place 2b of
-    # `agent_hub.workitems.store.LOCK_ORDER`, `agent_hub.operations.register.register`)
-    connection.execute(
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
-        " urgency, assignee_id, request_operation_id, handling)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            task_id,
-            task.org_id,
-            task.wg_id,
-            owner,
-            IDLE,
-            now,
-            now,
-            now,
-            fields.TODO,
-            request.urgency or "normal",
-            UUID(request.assignee_id),
-            operation,
-            TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
-        ),
-    )
+    # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert, so it
+    # needs none of `agent_hub.workitems.store.LOCK_ORDER` before its audit row; the trigger `task_rank_assign` takes
+    # the next value of the sequence `hub.task_rank_seq` and no lock (`agent_hub.boards.ranks`)
+    with ranks.inserting():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
+            " urgency, assignee_id, request_operation_id, handling)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                task_id,
+                task.org_id,
+                task.wg_id,
+                owner,
+                IDLE,
+                now,
+                now,
+                now,
+                fields.TODO,
+                request.urgency or "normal",
+                UUID(request.assignee_id),
+                operation,
+                TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
+            ),
+        )
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
         (task_id, IDLE, now, owner),

@@ -84,7 +84,7 @@ def test_a_spread_takes_no_plan_that_keeps_one_moved_task_s_rank(monkeypatch: py
     window = [(UUID(new_id()), text) for text in ("r1", "", "", "r2")]
     answers = {4: ["a", "x", "c2", "b"], 5: ["a", "x", "y", "b", "z"]}
     monkeypatch.setattr(ranks, "fill", lambda low, high, count: answers[count])
-    found = ranks._spread_window(window, "", None, start=1, current=["c1", "c2"])
+    found = ranks._spread_window(window, "", "z", start=1, current=["c1", "c2"])
     assert found is not None
     assert found.ranks == ["x", "y"]
 

@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -93,13 +94,40 @@ def test_two_moves_into_one_gap_take_two_ranks(desk: Desk) -> None:
     assert len(set(values)) == 4
 
 
-def test_a_create_beside_a_move_to_the_end_takes_another_rank(desk: Desk) -> None:
-    first = capture(desk)
-    last = capture(desk)
-    after = rank.after(rank_of(desk, last))
-    found = _race(desk, _hold_and_move(desk, first, after), lambda: capture(desk))
-    assert rank_of(desk, found) > after
-    assert order(desk, [first, last, found]) == [last, first, found]
+def test_a_create_waits_for_no_move_and_stands_after_it(desk: Desk) -> None:
+    """A move to the end holds `RANK_LOCK` and has not committed; a create of the same organization neither waits for
+    it nor takes its rank, and its task stands after the moved one."""
+    first, last = capture(desk), capture(desk)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        ranks.lock_ranks(connection, desk.org)  # type: ignore[arg-type]
+        low, high = ranks.gap(connection, desk.org, rank_of(desk, last), True, [UUID(first)])  # type: ignore[arg-type]
+        moved = ranks.fill(low, high, 1)[0]
+        connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (moved, first))
+        started = time.monotonic()
+        created = capture(desk)
+        assert time.monotonic() - started < 5
+        assert _waiters(desk) == 0
+    assert rank_of(desk, first) == moved
+    assert order(desk, [first, last, created]) == [last, first, created]
+
+
+def test_a_move_to_the_end_stays_below_a_create_not_committed(desk: Desk) -> None:
+    """A create that took its rank and has not committed is invisible to a move: the move to the end stays below the
+    next new rank and takes no rank of a new task's form, so both commit."""
+    first, last = capture(desk), capture(desk)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
+            " WHERE id = %s",
+            (new_id(), last),
+        )
+        assert move(desk, first, after=last).status_code == 200
+    moved = rank_of(desk, first)
+    assert not rank.insert_form(moved)
+    found = desk.rows("SELECT rank FROM hub.task WHERE org_id = %s", desk.org)
+    assert len({row[0] for row in found}) == len(found) == 3
+    assert rank_of(desk, last) < moved
 
 
 def test_two_inserts_of_the_previous_code_take_two_ranks(desk: Desk) -> None:
@@ -117,7 +145,8 @@ def test_two_inserts_of_the_previous_code_take_two_ranks(desk: Desk) -> None:
         with desk.hub.pool.connection() as connection, connection.transaction():
             insert(connection)
 
-    # the second insert waits for the first one's row of the task counter (`task_number`) and then for its rank lock
+    # the second insert waits for the first one's row of the task counter (`task_number`), never for a rank lock: each
+    # takes its own value of the sequence
     assert _race(desk, insert, other, event="") is None
     found = desk.rows("SELECT rank FROM hub.task WHERE org_id = %s", desk.org)
     assert len({row[0] for row in found}) == len(found) == 3

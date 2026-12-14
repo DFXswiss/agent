@@ -8762,11 +8762,17 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "the hub's number of the column's cards the caller reads under the request's filters"
+          "description": "the hub's number of the column's cards the caller reads under the request's filters (per reader)"
+        },
+        "wip_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "the hub's number of all tasks of the board's topic in the column, in every workgroup and without the request's filters: the same for every reader, the exception of a bound of ADR-906 section 12, invariant 2 (a number, never a task)"
         },
         "over_limit": {
           "type": "boolean",
-          "description": "count is above wip_max: a mark, never a refusal"
+          "description": "wip_count is above wip_max: a mark, never a refusal; the same for every reader"
         },
         "cards": {
           "type": "array",
@@ -8782,6 +8788,7 @@
         "statuses",
         "wip_max",
         "count",
+        "wip_count",
         "over_limit",
         "cards"
       ],

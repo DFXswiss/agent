@@ -376,10 +376,17 @@ def put_fields(
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
+    from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
+
     now = context.clock()
     effects = Effects()
     switches = context.config.features
-    with trees.concurrent(), context.pool.connection() as connection, connection.transaction():
+    # a deadlock of a request that moves the task in the rank and touches neither hierarchy nor keys is `409 conflict`
+    # with the reason of the rank (`agent_hub.boards.ranks.concurrent`), every other one with that of the hierarchy
+    named = set(changes)
+    rank_only = trees.RANK_FIELD in named and not named & (trees.HIERARCHY_FIELDS | trees.KEY_FIELDS)
+    guard = ranks.concurrent() if rank_only else trees.concurrent()
+    with guard, context.pool.connection() as connection, connection.transaction():
         # the right first, without a lock (the answers of `task_for_write`: `404` unknown, `403` without the right), so
         # a caller who may not write the task takes no lock of its workgroup or organization; then steps 1 and 2 of
         # `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock - only a request that names

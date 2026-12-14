@@ -28,8 +28,9 @@ recommendation). Nothing is deleted: a board and a column are archived, a status
   (`put_topic_workflow`), the same transaction ends every row of a board's map that names the status and, where the
   status that takes over its tasks stands in no column of that board, maps it to the column of the status that went
   (`remap`). So the cards of a status that goes stay in their column, unless the status that takes over shows them in
-  another one already; a board never names a status that no longer takes tasks. Each changed board gets an audit row
-  `board.remap` under the admin of the change.
+  another one already; a board never names a status that no longer takes tasks. Each changed board gets its next
+  `version` (a `PUT` with the version before is `409 version_conflict`) and an audit row `board.remap` under the admin
+  of the change.
 - **Archive** (`archive_board`): an archived board keeps its columns and map and shows nothing new; a topic whose last
   live board is archived has the computed default board again. Taking the archive back needs room among the topic's
   live boards.
@@ -628,6 +629,11 @@ def remap(
             _add(connection, (board, org), column, target, now)
             counts[1] += 1
     for board, (ended, added) in changed.items():
+        # the stored configuration changed: a `PUT` that still names the version before is `409 version_conflict`
+        connection.execute(
+            "UPDATE hub.board SET version = version + 1, updated_by = %s, updated_at = %s WHERE id = %s",
+            (user, now, board),
+        )
         _audit(connection, user, "board.remap", board, org=org, now=now, cause=cause, ended=ended, added=added)
 
 

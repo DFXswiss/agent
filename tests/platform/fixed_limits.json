@@ -2714,6 +2714,7 @@
    "/$defs/board_summary/properties/total/maximum": "integer",
    "/$defs/board_view_column/properties/cards/maxItems": "page",
    "/$defs/board_view_column/properties/count/maximum": "integer",
+   "/$defs/board_view_column/properties/wip_count/maximum": "integer",
    "/$defs/board_view_column/properties/statuses/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {

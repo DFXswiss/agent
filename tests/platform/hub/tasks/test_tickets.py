@@ -515,9 +515,7 @@ def test_the_checks_of_a_task_a_session_captures_for_a_person(desk: Desk) -> Non
         assert requests.refusal(connection, request(scene.reader.id), row, asker) is None
         assert requests.refusal(connection, request(outsider.id), row, asker) == "params_invalid"
         with pytest.raises(HubError) as malformed:
-            requests.check_meta(
-                request(scene.reader.id, meta={"header": "x"}), UUID(desk.wg), connection=connection, org=row.org_id
-            )
+            requests.check_meta(request(scene.reader.id, meta={"header": "x"}), UUID(desk.wg))
         assert malformed.value.detail == {"pointers": ["/person_request/meta_event/header"]}
         with pytest.raises(HubError) as known:
             requests.create(

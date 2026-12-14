@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of the rank of a task (ADR-906 section 3; work package WM-05): the answers of agent_hub.boards.rank - head (seven base-36 digits and i), after (the rank after the last one, null: none), before (the rank before the first one), between (the midpoint of a gap; high null: the end of all ranks) and spread (count ranks spread evenly over a gap). The hub's SQL twin of the trigger task_rank_assign (hub.rank_head, hub.rank_after) answers head and after alike (tests/platform/hub/boards/test_rank.py). Hand-maintained data, generated once from the module.",
+  "description": "Shared vectors of the rank of a task (ADR-906 section 3; work package WM-05): the answers of agent_hub.boards.rank - head (seven base-36 digits and i), insert (the rank of a new task from a value of the sequence hub.task_rank_seq: the head, behind one tier of zzzzzzzz per 36^7 values), before (the rank before the first one), between (the midpoint of a gap; high null: the end of all ranks) and spread (count ranks spread evenly over a gap). The hub's SQL twins of the trigger task_rank_assign (hub.rank_head, hub.rank_insert) answer head and insert alike (tests/platform/hub/boards/test_rank.py). Hand-maintained data, generated once from the module.",
   "head": [
     {
       "number": 0,
@@ -30,42 +30,38 @@
       "rank": "zzzzzzzi"
     }
   ],
-  "after": [
+  "insert": [
     {
-      "last": null,
+      "number": 0,
+      "rank": "0000000i"
+    },
+    {
+      "number": 1,
+      "rank": "0000001i"
+    },
+    {
+      "number": 36,
+      "rank": "0000010i"
+    },
+    {
+      "number": 1296,
       "rank": "0000100i"
     },
     {
-      "last": "0000100i",
-      "rank": "0000200i"
+      "number": 78364164095,
+      "rank": "zzzzzzzi"
     },
     {
-      "last": "0000101i",
-      "rank": "0000200i"
+      "number": 78364164096,
+      "rank": "zzzzzzzz0000000i"
     },
     {
-      "last": "1",
-      "rank": "1000100i"
+      "number": 156728328229,
+      "rank": "zzzzzzzzzzzzzzzz0000011i"
     },
     {
-      "last": "zz",
-      "rank": "zz00100i"
-    },
-    {
-      "last": "0000000i",
-      "rank": "0000100i"
-    },
-    {
-      "last": "zzzzzzzi",
-      "rank": "zzzzzzzr"
-    },
-    {
-      "last": "zzzzzzzzzz",
-      "rank": "zzzzzzzzzzi"
-    },
-    {
-      "last": "i",
-      "rank": "i000100i"
+      "number": 391820820479,
+      "rank": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzi"
     }
   ],
   "before": [

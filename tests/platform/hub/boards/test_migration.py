@@ -1,7 +1,8 @@
 """MIG-01 for migration 20261214072649_boards (ADR-906 section 3; work package WM-05): it applies on the previous
 schema with data - tasks of two organizations, created at different times, in topics and without one. Every existing
 task gets a rank of eight characters, in the order of its creation within its organization, the migration writes no
-history row, and the trigger ranks every task inserted after it - also by the previous code, which names no rank."""
+history row, and the trigger ranks every task inserted after it from the sequence - also by the previous code, which
+names no rank. An empty database starts the sequence at the first head."""
 
 from __future__ import annotations
 
@@ -58,11 +59,25 @@ def test_the_migration_ranks_the_existing_tasks_by_creation(hub_db: HubDatabase,
         assert [ranked[task] for task in (early, middle, late)] == [rank.head(rank.STEP * n) for n in (1, 2, 3)]
         assert ranked[alone] == rank.head(rank.STEP)
         assert writer.execute("SELECT count(*) FROM hub.row_history").fetchone() == history
-        # the previous code inserts without a rank: the trigger ranks the task after the last of its organization
+        # the previous code inserts without a rank: the trigger gives it the next value of the sequence, which starts
+        # above the largest organization's last head - every organization's new task stands after its last one
         added = _task(writer, FIRST_ORG, 40)
         assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (added,)).fetchone() == (
             rank.head(4 * rank.STEP),
         )
+        other = _task(writer, SECOND_ORG, 50)
+        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (other,)).fetchone() == (
+            rank.inserted(4 * rank.STEP + rank.INSERT_STEP),
+        )
         assert writer.execute("SELECT count(*) FROM hub.board").fetchone() == (0,)
     # the migrations after it apply as well
     assert run_migrate(hub_db.migrate_env())[1] == 0
+
+
+def test_an_empty_database_starts_at_the_first_head(hub_db: HubDatabase) -> None:
+    assert run_migrate(hub_db.migrate_env())[1] == 0
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        first = _task(writer, FIRST_ORG, 0)
+        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (first,)).fetchone() == (
+            rank.head(rank.STEP),
+        )

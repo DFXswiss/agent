@@ -728,15 +728,21 @@ The migration ranks every existing task of an organization by `created_at`, then
 with the heads `0000100i`, `0000200i`, ...
 (`hub.rank_head(n)`: seven base-36 digits and `i`); the column is added NULL,
 filled, then set NOT NULL.
-The functions `hub.rank_head(bigint)`, `hub.rank_after(text)` (the rank after an
-organization's last, the twin of `agent_hub.boards.rank.after`) and `hub.board_status_key(topic, status, category)`
-(the status a task stands in by the stored configuration, the twin of `agent_hub.workflows.store.final_status`, written
-as a board's map writes it) are EXECUTE for the writer.
+The functions `hub.rank_head(bigint)`, `hub.rank_insert(bigint)` (the rank of a new task from a value of the
+sequence, the twin of `agent_hub.boards.rank.inserted`; from five tiers of 36^7 values on it refuses with the constraint
+name `task_rank_exhausted`) and `hub.board_status_key(topic, status, category)` (the status a task stands in by the
+stored configuration, the twin of `agent_hub.workflows.store.final_status`, written as a board's map writes it) are
+EXECUTE for the writer.
+The sequence `hub.task_rank_seq` (bigint, INCREMENT BY 36, NO CYCLE; USAGE and SELECT for the writer) starts above every
+rank the migration gave (`setval` to the largest organization's number of tasks times 1296, plus 1296).
 
-The trigger `task_rank_assign` (BEFORE INSERT) ranks every task inserted without a rank after the last of its
-organization, under the organization's advisory lock of its ranks (`agent_hub.boards.ranks.RANK_LOCK`, place 2b of
-`agent_hub.workitems.store.LOCK_ORDER`), whoever inserts it and whatever the feature switch says; the paths of this
-release hold that lock already.
+The trigger `task_rank_assign` (BEFORE INSERT) gives every task inserted without a rank `hub.rank_insert` of the next
+value of the sequence, whoever inserts it and whatever the feature switch says; it takes no lock and reads no other
+task.
+A move never takes a rank of that form and stays below the next one (`agent_hub.boards.rank`).
+The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction, the
+UPDATE rewrites every task row once (about 9 s for 100 000 tasks), SET NOT NULL and the unique constraint read them
+again.
 The history triggers `board_history`, `board_column_history`,
 `board_column_status_history` and `task_history_rank` (watching `rank` of `task`, created after the migration filled
 the column, so the migration writes no history row) keep every overwritten value (§2.10).

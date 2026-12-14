@@ -60,8 +60,8 @@ live session `stopping` (the device gets `session.control {action:"stop"}`), a s
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -665,12 +665,17 @@ def create_task(
     return outcome
 
 
-def _concurrent(topic_id: UUID | None) -> AbstractContextManager[None]:
+@contextmanager
+def _concurrent(topic_id: UUID | None) -> Iterator[None]:
     """The answer of a create with a topic that a concurrent writer of the hierarchy or the keys made impossible
-    (`agent_hub.workitems.store.concurrent`); a task without a topic takes no lock and needs none."""
+    (`agent_hub.workitems.store.concurrent`); a task without a topic takes no lock and needs none. The rank of every
+    new task comes from a sequence without a lock; once it has no rank left, the create is `409 conflict` (`rank`,
+    `agent_hub.boards.ranks.inserting`)."""
+    from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
-    return trees.concurrent() if topic_id is not None else nullcontext()
+    with ranks.inserting(), trees.concurrent() if topic_id is not None else nullcontext():
+        yield
 
 
 def _lock_and_check_fields(connection: Connection, org_id: UUID, fields_given: Ticket) -> None:

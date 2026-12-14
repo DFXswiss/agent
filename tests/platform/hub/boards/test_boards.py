@@ -356,6 +356,19 @@ def test_a_status_that_goes_hands_its_column_to_the_status_that_takes_over(desk:
     assert [entry["statuses"] for entry in found["columns"]] == [["todo", "completed"], [check]]
     assert found["unmapped"] == ["inProgress"]
     assert audited(desk, "board.remap")[0][3] == {"cause": "status_archived", "ended": 1, "added": 1}
+    # the remap is a change of the stored board: its version moved on, and a PUT with the version before is refused
+    assert found["version"] == 2
+    stale = put_board(desk, board, [column(first, "todo", "completed"), column(second, review)], version=1)
+    assert refusal(stale) == (409, "version_conflict", {"expected": 2})
+    assert ok(get(desk, f"/boards/{board}"))["board"]["columns"][1]["statuses"] == [check]
+
+
+def test_a_column_id_must_be_a_uuid7(desk: Desk) -> None:
+    topic_id = topic(desk)
+    for value in ("0193002d-0000-4000-8000-000000000042", "0193002D-0000-7000-8000-000000000042", "nope"):
+        answer = put_board(desk, new_id(), [column(value, "todo")], topic_id=topic_id, checked=False)
+        assert refusal(answer) == (400, "request_invalid", {"pointers": ["/columns/0/column_id"]})
+    assert desk.rows("SELECT count(*) FROM hub.board") == [(0,)]
 
 
 def test_a_topic_given_another_workflow_maps_its_boards(desk: Desk) -> None:
