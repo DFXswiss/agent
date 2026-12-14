@@ -168,10 +168,9 @@ def prepare_pool() -> concurrent.futures.ThreadPoolExecutor:
 
     The default pool (`asyncio.to_thread`, at most `min(32, CPUs + 4)` threads) also runs the long blocking calls of
     the runner - `limactl start` waits up to 600 s per attempt, `stop`, `clone`, `delete` and `list` minutes under load.
-    On 2026-12-14 the platform device held 15 work VMs in `starting` for up to 12 minutes with 22 free slots: while
-    those calls held every thread of the default pool, every `limactl shell` - the readiness probe of a booting VM, the
-    transfer and the polls of a CI check, every job of a session - waited for a thread to prepare its start. Here a
-    process start never waits behind such a call."""
+    While such calls could hold every thread of the default pool, every `limactl shell` - the readiness probe of a
+    booting VM, the transfer and the polls of a CI check, every job of a session - would wait for a thread to prepare
+    its start. Here a process start never waits behind such a call."""
     global _prepare_pool  # noqa: PLW0603 - one pool per process, made on first use
     with _prepare_lock:
         if _prepare_pool is None:

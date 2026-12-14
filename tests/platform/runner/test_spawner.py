@@ -137,10 +137,10 @@ def test_start_prepares_off_the_event_loop(monkeypatch: pytest.MonkeyPatch, no_f
 
 
 def test_start_never_waits_for_a_blocked_default_pool(no_fork: list[str]) -> None:
-    """2026-12-14: long `limactl` calls held every thread of the event loop's default pool, and every `limactl shell`
-    (readiness probes, CI transfers and polls, session jobs) waited for one of them to prepare its start. Here the only
-    thread of the default pool is held until the start is done; the start is prepared in its own pool. Red before: the
-    preparation waited for the held thread and the start ran into its bound."""
+    """Long `limactl` calls could hold every thread of the event loop's default pool, and every `limactl shell`
+    (readiness probes, CI transfers and polls, session jobs) would wait for one of them to prepare its start. Here the
+    only thread of the default pool is held until the start is done; the start is prepared in its own pool. Red before:
+    the preparation waited for the held thread and the start ran into its bound."""
 
     async def scenario() -> int:
         asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))

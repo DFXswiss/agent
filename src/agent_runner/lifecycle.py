@@ -226,7 +226,7 @@ def _once(action: Callable[[], None]) -> Callable[[], None]:
 class ExitWatchdog:
     """Make sure the daemon process ends once it decided to (HOT-59): `seconds` after `arm(code)` a daemon thread stops
     the store (`before`, best effort) and ends the process with `code`, whatever still runs - a task that ignores its
-    cancellation, a thread of `asyncio.to_thread` in a long `limactl` call, a pool that waits. On 2026-12-01 the daemon
+    cancellation, a thread of `lima.blocking` in a long `limactl` call, a pool that waits. On 2026-12-01 the daemon
     closed its pool after the restart limit but its process lived on (`PoolClosed`), so the service manager never
     restarted it. A process that ends in time never sees it fire (it is a daemon thread); `cancel()` ends the watch.
 

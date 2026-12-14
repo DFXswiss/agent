@@ -88,11 +88,10 @@ def phases(world: World) -> list[str]:
 
 
 def test_a_start_is_not_held_by_blocking_calls_in_the_default_pool(world: World) -> None:
-    """2026-12-14: the platform device held 15 work VMs in `starting` for up to 12 minutes with 22 free slots; long
-    `limactl` starts, stops and clones held every thread of the default pool, and the clone and start of the next VM
-    waited behind them. Here the only thread of the default pool is held for the whole start; the `limactl` calls run
-    in their own pool (`lima.blocking`). Red before: the clone waited for the held thread and the start ran into its
-    bound."""
+    """Long `limactl` starts, stops and clones could hold every thread of the default pool, and the clone and start of
+    the next VM would wait behind them. Here the only thread of the default pool is held for the whole start; the
+    `limactl` calls run in their own pool (`lima.blocking`). Red before: the clone waited for the held thread and the
+    start ran into its bound."""
     world.settings = dataclasses.replace(world.settings, pool_size=0)
 
     async def body(vms: WorkVms) -> list[Any]:

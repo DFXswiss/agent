@@ -1,6 +1,6 @@
-"""The `limactl` calls of the runner never wait for a thread of the event loop's default pool (2026-12-14: long starts,
-stops and clones held every thread of it on the platform device, and the next start, its readiness probe and every
-VM shell waited behind them). Each test holds the only thread of the default pool for the whole step."""
+"""The `limactl` calls of the runner never wait for a thread of the event loop's default pool (long starts, stops and
+clones could hold every thread of it, and the next start, its readiness probe and every VM shell would wait behind
+them). Each test holds the only thread of the default pool for the whole step."""
 
 from __future__ import annotations
 
@@ -136,6 +136,52 @@ def test_the_daemon_ends_its_loop_only_after_the_calls_still_running(fails: bool
 
     assert asyncio.run(scenario()) == ("raised" if fails else 3)
     assert order == ["call-ended", "served"]
+
+
+CALL_SITES = (
+    "workvm/manager.py",
+    "workvm/service.py",
+    "metrics/workvm.py",
+    "metrics/sampler.py",
+    "vm/pool.py",
+    "vm/lifecycle.py",
+)
+"""The modules that call `limactl` from the daemon's event loop."""
+
+
+def test_no_limactl_call_goes_to_the_default_pool() -> None:
+    """Every `limactl` call of these modules goes through `lima.blocking` (or `VmEnv.blocking`, whose default it is):
+    a call site put back on `asyncio.to_thread` would share the default pool again (Review 2 of #1203)."""
+    root = Path(lima.__file__).resolve().parents[1]
+    found = [
+        f"{name}:{number}"
+        for name in CALL_SITES
+        for number, line in enumerate((root / name).read_text(encoding="utf-8").splitlines(), 1)
+        if "to_thread(" in line and "lima" in line
+    ]
+    assert found == []
+
+
+def test_drain_also_waits_for_a_call_submitted_one_step_later() -> None:
+    """A task woken by the end of one call may submit its next call one loop step later: the drain still waits for
+    it (Review 2 of #1203)."""
+    order: list[str] = []
+
+    async def chain() -> None:
+        await lima.blocking(order.append, "first")
+        for _step in range(3):  # its cleanup takes a few loop steps before the next call
+            await asyncio.sleep(0)
+        await lima.blocking(order.append, "second")
+
+    async def scenario() -> None:
+        follow = asyncio.ensure_future(chain())
+        await asyncio.sleep(0)
+        await lima.drain()
+        order.append("drained")
+        await follow
+
+    asyncio.run(scenario())
+    assert order == ["first", "second", "drained"]
 
 
 def test_workgroup_vms_call_limactl_in_its_own_pool() -> None:
