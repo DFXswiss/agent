@@ -251,6 +251,30 @@ def _row(table: str) -> dict[str, Any]:
             "source": "title",
             "at": NOW,
         },
+        # what a merge left open and every change of it (ADR-1153, migration 20261214132141_merge_obligation)
+        "merge_obligation": {
+            "id": new(),
+            "org_id": new(),
+            "wg_id": new(),
+            "task_id": new(),
+            "epoch": 1,
+            "tag": "t",
+            "repo_id": None,
+            "number": None,
+            "opened_at": NOW,
+        },
+        "merge_obligation_step": {
+            "obligation_id": new(),
+            "seq": 1,
+            "at": NOW,
+            "kind": "facts",
+            "source": "device",
+            "review1": "ok",
+            "review2": "missing",
+            "epoch": None,
+            "tag": None,
+            "number": None,
+        },
     }
     return rows[table]
 

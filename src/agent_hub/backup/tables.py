@@ -53,8 +53,9 @@ CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object WHERE org_
 ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object WHERE org_id = %(org)s)"
 GITHUB_APP_ROWS = "identity_id IN (SELECT id FROM hub.credential WHERE owner_id = %(org)s)"
 MILESTONE_ROWS = "milestone_id IN (SELECT id FROM hub.milestone WHERE org_id = %(org)s)"
-OBLIGATION_ROWS = "obligation_id IN (SELECT id FROM hub.merge_obligation WHERE org_id = %(org)s)"
 """The recorded states of the org's milestones (ADR-1049 section 4), selected by their milestone."""
+OBLIGATION_ROWS = "obligation_id IN (SELECT id FROM hub.merge_obligation WHERE org_id = %(org)s)"
+"""The steps of the org's merge obligations (ADR-1153), selected by their obligation."""
 OWNED_DEVICE_ROWS = "device_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s)"
 """The devices the org owns: a VM start queue names the tasks a device waits for, of every org on a platform device,
 so only the owner's export carries it (and only the entries of its own tasks, `QUEUE_ENTRIES`)."""
@@ -70,6 +71,7 @@ OWN_ORG_ROWS = frozenset(
         GITHUB_APP_ROWS,
         OWNED_DEVICE_ROWS,
         MILESTONE_ROWS,
+        OBLIGATION_ROWS,
     }
 )
 """Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,

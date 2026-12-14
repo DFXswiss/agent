@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-14, decision of the owner).
 Extends [ADR-094](094-reviews-and-merge-criteria.md) (the checks of `github.merge`), [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the conditions of auto-merge) and the system's completion of a task (HOT-53, `agent_hub.tasks.completion`); it weakens no rule of them.
+Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (the hub's state of the core pull requests).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -48,6 +49,11 @@ Why they passed:
 4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
    The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reads, for a merged one, the review facts at its merged head with the same rule and reports two words (`review1`, `review2`), never a comment.
    The hub decides: a merged link whose facts are not complete and clean opens an obligation, whoever merged; a merge the platform allowed has complete and clean facts and opens none.
+   The hub also uses its own state of the pull requests of the core repositories ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): `core_pull`, `core_pull_change`, `core_pull_task`) instead of a second record of them.
+   Every minute the job `pulls.merge_obligations` reads each merge into a base with A38 reviews that the hub recorded, never a release pull request, and opens an obligation for the responsible task where the hub's facts decide alone: no Review 1 comment at all, or a Review 2 of the merged head with a defect.
+   The trusted waiver of Review 2, the model of Review 2 and a later Markdown-only change are known only to the device's facts, which decide the state once a device reports them.
+   A device's report names a merged pull request of a core repository in the clear (`pull`, only for the repositories the hub's answer names in `core_repos`), so the link joins the obligation of that pull request and one merge has one obligation.
+   For such an obligation, the fix pull request is a later core pull request of the same task into the same base that merged.
    Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, a later pull request of the same task merged.
    The obligation and every change of it are append-only rows (E-66); nothing is removed.
 5. **The instruction.**
@@ -65,6 +71,7 @@ Why they passed:
 - A merge refused by the rule names the missing review and the fix; the session posts the review for the head and asks again.
 - A person who merges on GitHub without the reviews does not lose them: the task stays open and is instructed.
 - The approval gate's own judgment stays as it is; a person who merges on GitHub reads this rule in CONTRIBUTING.md ("A merge never waives Review 2 or any fix").
-- An obligation is only noticed for pull requests a task opened through the platform; a pull request of a core repository without a task has nobody to instruct.
-  Once the hub keeps every pull request of the core repositories (ADR-1137), the same facts can open an obligation there.
+- An obligation is noticed for pull requests a task opened through the platform and, through the hub's own state of ADR-1137, for every core pull request with a responsible task; a pull request without a task has nobody to instruct.
+  The hub's state of the core pull requests is written by the reader of ADR-1137, so until that reader runs, the device's reports alone open obligations.
+- An obligation the hub opened from its own state reaches the task's session once a device reports the task's link of that pull request; until then it is recorded, shown on the link once joined and blocks the completion.
 - A task whose main session is not on the reporting device, or not running and not resumable, gets the instruction once a session of it runs there; the obligation is shown and blocks the completion meanwhile.

@@ -29,8 +29,10 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    pull request of the task in the work (`task_state`, `waiting`): `completed` and `closed` end the reports of the
    task, `open` repeats them next round (the agent may stop working) at no cost of GitHub; a pull request the hub
    never finds is `unknown` and not reported again. A hub that cannot be reached or refuses is retried next round.
-   A merged item carries the review facts (`reviews`) and the obligation whose instruction reached the session
-   (`instructed`); the hub's answer names the link's obligation, which the device keeps (`obligations.remember`);
+   A merged item carries the review facts (`reviews`), for a core repository the hub's answer named its pull request
+   in the clear (`pull`), and the obligation whose instruction reached the session (`instructed`); the hub's answer
+   names the link's obligation and the core repositories, which the device keeps (`obligations.remember`,
+   `obligations.remember_core`);
 4. **instruction**: the instruction of every obligation the hub orders goes to the task's main session
    (`obligations.instruct`).
 """
@@ -271,7 +273,7 @@ async def _items(env: ContextEnv, pulls: Sequence[Pull]) -> list[tuple[Pull, dic
                 "at": utc_time(pull.outcome_at),
             }
             if pull.outcome == "merged":  # the review facts and the instruction handed (ADR-1153)
-                body.update(obligations.item_fields(env, pull.operation_id))
+                body.update(obligations.item_fields(env, pull.operation_id, pull.repo, pull.number))
             items.append((pull, body))
     return items
 
@@ -289,6 +291,7 @@ async def _store_answer(
     found = answer.get("items") if isinstance(answer, dict) else None
     if not isinstance(found, list) or len(found) != len(sent):
         raise ValueError("answer")
+    obligations.remember_core(env, answer)  # the core repositories whose merged pull requests it names (ADR-1153)
     matched: dict[str, tuple[int, str]] = {}
     tasks: dict[str, tuple[str, str | None]] = {}
     for (pull, body), item in zip(sent, found, strict=True):

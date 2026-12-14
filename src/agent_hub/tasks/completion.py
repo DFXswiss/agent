@@ -67,13 +67,15 @@ audited `task.close {by: "agent", reason: "agent_done", operation}`.
 not complete and clean opens an obligation, whoever merged it, and a later pull request of the task that merged is the
 fix it waits for. A task with an open obligation is not booked by the rule above (step 2 holds, then `obligation`) nor
 by its agent's report (`agent_done`). An item may name the obligation whose instruction the device handed to the task's
-session (`instructed`).
+session (`instructed`). A merged item of a core repository (ADR-1137) names its pull request in the clear (`pull
+{repo, number}`), so the link and the obligation the hub opened from its own state of that pull request are one.
 
-The answer is `{items: [{epoch, tag, found, task?, obligation?}]}` in the order asked; `task` (only for `found`) is
-`{task_id, state}` with `state` `completed` (booked by this request), `closed` (already closed) or `open` with `waiting`
-(the rule's step that did not hold: `pulls_open`, `obligation`, `agent` or `reopened`); `obligation` (only for a link
-that has one) is `{id, state, instruct}` (`obligations.answer`). The device asks again for a task that stays open: the
-evaluation repeats at no cost of GitHub.
+The answer is `{items: [{epoch, tag, found, task?, obligation?}], core_repos?}` in the order asked; `task` (only for
+`found`) is `{task_id, state}` with `state` `completed` (booked by this request), `closed` (already closed) or `open`
+with `waiting` (the rule's step that did not hold: `pulls_open`, `obligation`, `agent` or `reopened`); `obligation`
+(only for a link that has one) is `{id, state, instruct}` (`obligations.answer`); `core_repos` (only when there are
+some) lists the core repositories of the organizations of the found items whose pull requests the device names with
+`pull`. The device asks again for a task that stays open: the evaluation repeats at no cost of GitHub.
 """
 
 from __future__ import annotations
@@ -146,6 +148,9 @@ class Item:
     """The review facts at the merged head (`merged` only; module docstring, "Obligations")."""
     instructed: UUID | None = None
     """The obligation whose instruction the device handed to the task's session."""
+    pull: tuple[str, int] | None = None
+    """A pull request of a core repository in the clear (`owner/name`, number; `merged` only; module docstring,
+    "Obligations")."""
 
 
 @dataclass(frozen=True)
@@ -440,17 +445,21 @@ def report(
             if found is not None:
                 answer["obligation"] = found
         answers.append(answer)
-    return {"items": answers}
+    core = obligations.core_repos(connection, {scope[0] for scope in scopes if scope is not None})
+    return {"items": answers, **({"core_repos": core} if core else {})}
 
 
 def _oblige(connection: Connection, item: Item, scope: tuple[UUID, UUID, UUID], now: datetime) -> bool:
     """The obligation of the item's link (module docstring, "Obligations"; its task is locked): the review facts of a
     merged link (`obligations.observe`) and the instruction the device handed (`obligations.instructed`); True when the
-    link's obligation opened."""
+    link's obligation opened. A core pull request the item names (`pull`) is the one of the hub's list (`hub.core_repo`
+    of the task's organization); another repository is ignored."""
     link = obligations.Link(*scope, item.epoch, item.tag)
     before = obligations.find(connection, scope[1], item.epoch, item.tag)
     if item.outcome == "merged":
-        obligations.observe(connection, link, item.reviews, now)
+        repo_id = None if item.pull is None else obligations.core_repo(connection, scope[0], item.pull[0])
+        pull = None if repo_id is None or item.pull is None else (repo_id, item.pull[1])
+        obligations.observe(connection, link, item.reviews, now, pull)
     if item.instructed is not None:
         obligations.instructed(connection, link, item.instructed, now)
     return before is None and obligations.find(connection, scope[1], item.epoch, item.tag) is not None

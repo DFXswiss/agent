@@ -201,6 +201,7 @@ The review does not change files.
   `github.merge` and auto-merge refuse every other head with `rights_denied` and `review_rule=<code>`: `review1_missing`, `review2_missing`, `review_head_mismatch`, `review2_defects`, `review2_model` or `review_unreadable`.
   The release pull requests of the release automation keep their own rules.
   A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
+  It learns of the merge from the device's report of the task's pull request and, for a core repository, from its own state of the pull requests ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the pull-request list shows the link as "merged, review pending" or "merged, fix pending".

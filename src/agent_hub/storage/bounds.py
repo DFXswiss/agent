@@ -305,8 +305,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "merge_obligation": (
             "record",
-            "at most one per merged pull-request link of a task whose reviews were not complete and clean, kept by"
-            " decision (E-66, ADR-1153), append-only",
+            "at most one per merged pull request of a task (its link or core pull request) whose reviews were not"
+            " complete and clean, kept by decision (E-66, ADR-1153), append-only",
         ),
         "merge_obligation_step": (
             "record",

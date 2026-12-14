@@ -15,6 +15,12 @@ A merge never waives Review 2 or its fixes. The hub decides whether a merge of a
   keeper's way of handing a notice (`keeper.notify`: a suspended session is resumed, a person's waiting prompt goes
   first), with a stable prompt ID per obligation (`prompt_id`), and names the obligation `instructed` in its next
   report. A session that cannot take it now gets it in a later round.
+- **Core pull requests** (`remember_core`, `item_fields`): the hub keeps the pull requests of the core repositories
+  itself (ADR-1137) and opens an obligation from its own state of them too. Its answer names the core repositories
+  (`core_repos`); with the facts of a merged pull request of one of them the device names the pull request in the
+  clear (`pull`, as the involvement of ADR-1137 section 6 does), so the hub attaches the link to that obligation and
+  one merge has one obligation. Facts are read only after the hub answered a report of this daemon, so the device knows
+  the list before it reports facts; the pull request of any other repository never leaves the device.
 
 What the device keeps is the hub's newest answer per pull request, in memory (`kept`): after a restart the facts are
 read once more and the hub answers again.
@@ -61,10 +67,14 @@ class Owed:
 
 @dataclass
 class Kept:
-    """What this daemon keeps per pull request (by its operation ID): `owed` from the hub's answers, `facts` read."""
+    """What this daemon keeps per pull request (by its operation ID): `owed` from the hub's answers, `facts` read;
+    and the core repositories the hub named in its newest answer (`core`, None before the first answer)."""
 
     owed: dict[str, Owed] = field(default_factory=dict)
     facts: dict[str, dict[str, str]] = field(default_factory=dict)
+    core: frozenset[str] | None = None
+    read: set[str] = field(default_factory=set)
+    """The pull requests whose facts this daemon read at least once."""
 
 
 ATTRIBUTE = "merge_obligations"
@@ -80,15 +90,28 @@ def kept(env: Any) -> Kept:
 
 
 def wanted(env: Any, operation_id: str) -> bool:
-    """Whether the facts of a merged pull request are read this round (module docstring, "Facts")."""
+    """Whether the facts of a merged pull request are read this round (module docstring, "Facts"): only once the hub
+    answered a report of this daemon and so named its core repositories ("Core pull requests")."""
+    if kept(env).core is None:
+        return False
+    if operation_id not in kept(env).read:
+        return True  # the hub's answers so far knew no facts of it
     owed = kept(env).owed.get(operation_id)
     return owed is None or not owed.answered or owed.state in OPEN
+
+
+def remember_core(env: Any, answer: Any) -> None:
+    """The core repositories the hub's answer names (module docstring, "Core pull requests"); none named is none."""
+    found = answer.get("core_repos") if isinstance(answer, dict) else None
+    names = found if isinstance(found, list) else []
+    kept(env).core = frozenset(str(name).lower() for name in names if isinstance(name, str))
 
 
 async def read(env: Any, operation_id: str, client: GitHubClient, repo: str, number: int) -> None:
     """Read the facts of a merged pull request (`facts_of`) and keep them with its head and base for the report."""
     facts, head, base = await facts_of(client, repo, number)
     found = kept(env)
+    found.read.add(operation_id)
     owed = found.owed.setdefault(operation_id, Owed())
     owed.head, owed.base = head, base
     if facts is None:
@@ -128,13 +151,16 @@ def remember(env: Any, operation_id: str, answer: Any) -> None:
     )
 
 
-def item_fields(env: Any, operation_id: str) -> dict[str, Any]:
-    """What a report item carries of the obligation of its pull request: the facts read this round (`reviews`) and the
-    obligation whose instruction reached the session (`instructed`)."""
+def item_fields(env: Any, operation_id: str, repo: str, number: int) -> dict[str, Any]:
+    """What a report item carries of the obligation of its pull request: the facts read this round (`reviews`), for a
+    core repository the pull request in the clear (`pull`, "Core pull requests") and the obligation whose instruction
+    reached the session (`instructed`)."""
     found: dict[str, Any] = {}
     facts = kept(env).facts.get(operation_id)
     if facts is not None:
         found["reviews"] = facts
+        if repo.lower() in (kept(env).core or ()):
+            found["pull"] = {"repo": repo, "number": number}
     owed = kept(env).owed.get(operation_id)
     if owed is not None and owed.instructed and owed.id is not None:
         found["instructed"] = owed.id

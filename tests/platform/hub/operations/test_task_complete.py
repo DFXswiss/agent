@@ -52,9 +52,7 @@ def _link(ops: Ops, session: str) -> None:
     assert response.status_code == 200, response.text
 
 
-def _outcome(
-    ops: Ops, session: str, outcome: str = "merged", reviews: dict[str, str] | None = None
-) -> dict[str, Any]:
+def _outcome(ops: Ops, session: str, outcome: str = "merged", reviews: dict[str, str] | None = None) -> dict[str, Any]:
     ops.hub.clock.advance(1)
     at = format_time(ops.hub.clock())
     found: dict[str, Any] = {"session_id": session, "epoch": 1, "tag": TAG, "outcome": outcome, "at": at}

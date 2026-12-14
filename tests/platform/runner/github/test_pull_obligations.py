@@ -62,6 +62,22 @@ class ObligedHub(Hub):
         return answer
 
 
+class CoreHub(ObligedHub):
+    """`ObligedHub` whose answers name the core repositories `core` (ADR-1137)."""
+
+    def __init__(self, core: list[str]) -> None:
+        super().__init__()
+        self.core = core
+
+    async def request(self, method: str, target: str, body: Any = None) -> dict[str, object]:
+        return {**await super().request(method, target, body), "core_repos": self.core}
+
+
+def known(env: Any) -> None:
+    """The hub answered an earlier report of this daemon and named no core repository."""
+    obligations.remember_core(env, {"items": []})
+
+
 def post(github: Any, title: str) -> None:
     head = str(repo(github).refs["refs/heads/feature"])
     github.double.world.add_comment(repo(github), 1, example(title, head), "octo-user")
@@ -94,6 +110,7 @@ def test_a_merge_without_reviews_is_reported_instructed_once_and_read_until_met(
         await session_state(r, sid, "idle")
         op_id = await opened(r, sid)
         env = contexts(r, hub, tmp_path)
+        known(env)
         assert await outcomes.round(env) == 1
         assert hub.sent[-1]["items"][0]["reviews"] == {"review1": "missing", "review2": "missing"}
         assert "instructed" not in hub.sent[-1]["items"][0]
@@ -140,6 +157,7 @@ def test_a_base_without_the_rule_reports_no_facts_and_is_not_read_again(
         await session_state(r, sid, "idle")
         op_id = await opened(r, sid)
         env = contexts(r, hub, tmp_path)
+        known(env)
         assert await outcomes.round(env) == 1
         assert "reviews" not in hub.sent[-1]["items"][0]
         assert not obligations.wanted(env, op_id)  # the hub answered: nothing owed
@@ -164,6 +182,7 @@ def test_a_policy_that_does_not_load_reports_unread_facts(
         await session_state(r, sid, "idle")
         await opened(r, sid)
         env = contexts(r, hub, tmp_path)
+        known(env)
         assert await outcomes.round(env) == 1
         assert hub.sent[-1]["items"][0]["reviews"] == {"review1": "unread", "review2": "unread"}
 
@@ -184,6 +203,7 @@ def test_facts_that_do_not_read_keep_what_was_read(
         await session_state(r, sid, "idle")
         await opened(r, sid)
         env = contexts(r, hub, tmp_path)
+        known(env)
         assert await outcomes.round(env) == 1
         github.double.world.repos.clear()  # GitHub answers nothing now
         lines: list[str] = []
@@ -191,6 +211,36 @@ def test_facts_that_do_not_read_keep_what_was_read(
         assert await outcomes.round(env) == 1
         assert hub.sent[-1]["items"][0]["reviews"] == {"review1": "missing", "review2": "missing"}
         assert any(line.startswith("pr_reviews_unread ") for line in lines)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("core", [["octo-org/hello"], ["octo-org/elsewhere"]])
+def test_a_core_pull_request_is_named_only_after_the_hub_named_its_repository(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, core: list[str]
+) -> None:
+    """The facts are read only once the hub answered a report of this daemon, so the device knows the core
+    repositories first; a merged pull request of one of them is named in the clear (`pull`), of any other never."""
+    named = core == ["octo-org/hello"]
+    policy(tmp_path, monkeypatch)
+    github = start_github(world=world())
+    merge(github)
+    hub = CoreHub(core)
+    handed(monkeypatch, [])
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        assert not obligations.wanted(env, op_id)  # the core repositories are not known yet
+        assert await outcomes.round(env) == 1
+        assert "reviews" not in hub.sent[-1]["items"][0]
+        assert obligations.kept(env).core == frozenset(core)
+        assert await outcomes.round(env) == 1
+        sent = hub.sent[-1]["items"][0]
+        assert sent["reviews"] == {"review1": "missing", "review2": "missing"}
+        assert sent.get("pull") == ({"repo": "octo-org/hello", "number": 1} if named else None)
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -204,12 +254,16 @@ def test_the_kept_answer_hands_nothing_without_an_order_a_deliverer_or_a_session
     obligations.remember(env, "op", {"obligation": {"id": OBLIGATION, "state": "fix", "instruct": True}})
     owed = obligations.kept(env).owed["op"]
     assert (owed.instruct, owed.instructed) == (False, True)
-    assert obligations.item_fields(env, "op") == {"instructed": OBLIGATION}
+    assert obligations.item_fields(env, "op", "o/r", 1) == {"instructed": OBLIGATION}
     obligations.remember(env, "op", {"obligation": {"id": OBLIGATION, "state": "fix", "instruct": False}})
-    assert obligations.item_fields(env, "op") == {}
+    assert obligations.item_fields(env, "op", "o/r", 1) == {}
     obligations.remember(env, "op", {"found": True})
     assert obligations.kept(env).owed["op"].answered
     assert not obligations.wanted(env, "op")
+    obligations.remember_core(env, {"items": []})
+    assert obligations.wanted(env, "op")  # its facts were never read: the hub's answer knew none
+    obligations.kept(env).read.add("op")
+    assert not obligations.wanted(env, "op")  # read and nothing owed
     assert obligations.kept(env) is obligations.kept(env)
 
 

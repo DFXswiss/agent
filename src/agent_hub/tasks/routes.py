@@ -164,6 +164,14 @@ class ReviewFacts(BaseModel):
     review2: Literal["clean", "defects", "missing", "stale", "waived", "model", "unread"]
 
 
+class CorePull(BaseModel):
+    """A merged pull request of a core repository in the clear (ADR-1153 with ADR-1137 section 6)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
+    number: int = Field(ge=1, le=2**31 - 1)
+
+
 class Outcome(BaseModel):
     """One pull request of `POST /v1/device/pr-outcomes` (HOT-53, `agent_hub.tasks.completion`)."""
 
@@ -175,6 +183,7 @@ class Outcome(BaseModel):
     at: str
     reviews: ReviewFacts | None = None
     instructed: Uuid7 | None = None
+    pull: CorePull | None = None
 
 
 class OutcomesRequest(BaseModel):
@@ -731,6 +740,7 @@ async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: Outc
             _outcome_time(item.at, index),
             None if item.reviews is None else obligations.Facts(item.reviews.review1, item.reviews.review2),
             None if item.instructed is None else body_id(item.instructed, f"/items/{index}/instructed"),
+            None if item.pull is None else (item.pull.repo, item.pull.number),
         )
         for index, item in enumerate(body.items)
     ]

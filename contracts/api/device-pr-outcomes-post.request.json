@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-outcomes-post.request.json",
   "title": "POST /v1/device/pr-outcomes request",
-  "description": "Body of POST /v1/device/pr-outcomes (03-api.md section 6.1, HOT-53): what became of pull requests the device's sessions opened, each named by the opaque tag of its link (repository and number never leave the device); outcome merged or closed with GitHub's time, or open again.",
+  "description": "Body of POST /v1/device/pr-outcomes (03-api.md section 6.1, HOT-53): what became of pull requests the device's sessions opened, each named by the opaque tag of its link (repository and number never leave the device, except a merged pull request of a core repository, ADR-1153); outcome merged or closed with GitHub's time, or open again.",
   "type": "object",
   "properties": {
     "items": {
@@ -67,6 +67,26 @@
           "instructed": {
             "description": "ADR-1153: the obligation of this link whose instruction the device handed to the task's session",
             "$ref": "../common.json#/$defs/uuid"
+          },
+          "pull": {
+            "description": "ADR-1153 with ADR-1137 section 6: a merged pull request of a core repository the hub named in core_repos of an earlier answer, in the clear; never for another repository",
+            "type": "object",
+            "properties": {
+              "repo": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            },
+            "required": [
+              "repo",
+              "number"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

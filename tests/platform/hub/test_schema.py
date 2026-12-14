@@ -1478,6 +1478,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("task_id", U),
         ("epoch", INT),
         ("tag", T),
+        ("repo_id", U),
+        ("number", INT),
         ("opened_at", TS),
     ],
     "merge_obligation_step": [
@@ -1485,10 +1487,12 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("seq", INT),
         ("at", TS),
         ("kind", T),
+        ("source", T),
         ("review1", T),
         ("review2", T),
-        ("fix_epoch", INT),
-        ("fix_tag", T),
+        ("epoch", INT),
+        ("tag", T),
+        ("number", INT),
     ],
     "milestone_transition": [
         ("milestone_id", U),
@@ -2397,6 +2401,9 @@ PLAINTEXT_ALLOWED = {
     ("core_review", "result"),  # closed list no_defect/defects/invalid
     ("core_pull_change", "repo_id"),
     ("core_pull_task", "repo_id"),
+    # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
+    # `core_repo` and never a name
+    ("merge_obligation", "repo_id"),
 }
 
 

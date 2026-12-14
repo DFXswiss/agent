@@ -3,19 +3,32 @@
 
 The owner's words: "stelle sicher dass dieser fehler nicht nochmals passiert!" `github.merge` and auto-merge refuse a
 head whose A38 reviews are not complete and clean (`agent_runner.github.review_rule`). A merge outside the platform -
-on GitHub, by a person - passes no such check, so the hub notices every merge of a task's pull request: the device that
-reports what became of it (`POST /v1/device/pr-outcomes`, `agent_hub.tasks.completion`) reports with `merged` the review
-facts at the merged head (`reviews`: `review1` and `review2`, the words of `review_rule`). Whoever merged does not
-matter: the facts decide.
+on GitHub, by a person - passes no such check, so the hub notices every merge of a task's pull request from two
+sources. Whoever merged does not matter: the facts decide.
 
-**Opened** (`observe`): a merged link of a task (`hub.pr_link` with a session) whose facts are not complete and clean -
-`review1` other than `ok`, or `review2` other than `clean` or `waived` - opens an obligation (`hub.merge_obligation`;
+- **The device** (source `device`): the device that reports what became of a task's pull request (`POST
+  /v1/device/pr-outcomes`, `agent_hub.tasks.completion`) reports with `merged` the review facts at the merged head
+  (`reviews`: `review1` and `review2`, the words of `review_rule`, read with the A38 guard's own parser, the trusted
+  `one_review_authors` and the model of Review 2 the approval policy names). For a pull request of a core repository
+  (ADR-1137, `hub.core_repo`; the hub names their list in its answer, `core_repos`) it also names the pull request in
+  the clear (`pull`), as the involvement of ADR-1137 section 6 does.
+- **The hub** (source `hub`, `observe_core`, the job `pulls.merge_obligations`): the hub's own state of the pull
+  requests of the core repositories (ADR-1137: `hub.core_pull` with its review state, `hub.core_pull_change` `merged`,
+  the responsible task of `hub.core_pull_task`). The hub knows neither the trusted waiver nor the model nor which files
+  changed after a review, so it opens an obligation only on facts no such rule can lift (`decisive`): no Review 1
+  comment at all, or a Review 2 of the merged head that found a defect. It does so only for a merge into a base the
+  approval policy asks A38 reviews for (`REVIEWED_BASES`), never for a release pull request.
+
+**Opened** (`observe`, `observe_core`): a merged pull request of a task whose facts are not complete and clean -
+`review1` other than `ok`, or `review2` other than `clean` or `waived` - opens one obligation (`hub.merge_obligation`;
 the append-only rows with their times are its record). A merge whose reviews were complete and clean opens none; a
-merged link
-reported without facts (an older device) opens none either. Facts that differ from the newest ones are appended
-(`hub.merge_obligation_step` `facts`).
+merged link reported without facts (an older device) opens none either. One merge has one obligation: it names the
+link of the device's report and the core pull request when known, and a device's report of a core pull request whose
+obligation the hub opened attaches its link to it (step `linked`). Facts that differ from the newest ones of their
+source are appended (`hub.merge_obligation_step` `facts` with its `source`).
 
-**State** (`state_of`), from the newest facts and the steps:
+**State** (`state_of`), from the newest facts - those of the device when there are any, as they read every rule; else
+those of the hub - and the steps:
 
 - `review` ("merged, review pending"): Review 1 or Review 2 of the merged head is missing, stale, unread or of another
   model than the rules name;
@@ -23,9 +36,10 @@ reported without facts (an older device) opens none either. Facts that differ fr
   and no fix pull request merged yet;
 - `met`: both reviews are there and, when Review 2 found a defect, a fix pull request merged (`fixed`).
 
-A fix pull request is a later pull request of the same task (a link with a session created after the obligation
-opened) whose outcome is `merged`; the task's pull requests target the base branch (CONTRIBUTING.md). The obligation
-closes (`met`) only in that state; it is never removed.
+A fix pull request is a later pull request of the same task that merged after the obligation opened: a link of the
+task, or a core pull request of the same repository into the same base whose task links name the task; the task's
+pull requests target the base branch (CONTRIBUTING.md). The obligation closes (`met`) only in that state; it is never
+removed.
 
 **The task** (`open_for`): a task with an obligation that is not `met` is not done - the system does not book it as
 completed (`completion.complete_if_done`, waiting `obligation`), and its own `task.complete` does not close it
@@ -35,18 +49,19 @@ completed (`completion.complete_if_done`, waiting `obligation`), and its own `ta
 `instruct` while no `instructed` step exists; the device then hands the task's session the platform's instruction to
 run the missing reviews at the merged head, post them on the merged pull request and fix every defect in a follow-up
 pull request into the base branch (`agent_runner.contexts.obligations`), and names the obligation as `instructed` in its
-next report (`instructed`).
+next report (`instructed`). An obligation the hub opened reaches the task this way once a device reports the task's
+link of that pull request.
 
 **Visible** (`views`): the pull-request list of a workgroup (`GET /v1/workgroups/{wg}/pr-links`) shows each link's
-obligation - its state, when it opened and the fix pull request's link - and `?state=obligation` lists the links whose
+obligation - its state, when it opened and the fix pull request - and `?state=obligation` lists the links whose
 obligation is open.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -54,6 +69,8 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.sessions.taskstate import lock_task
 
 Connection = psycopg.Connection[Any]
 
@@ -65,6 +82,18 @@ REVIEWED2 = ("clean", "waived", "defects")
 PASSING2 = ("clean", "waived")
 REVIEW, FIX, MET = "review", "fix", "met"
 OPEN_STATES = (REVIEW, FIX)
+DEVICE, HUB = "device", "hub"
+"""The sources of the facts (module docstring)."""
+REVIEWED_BASES = ("develop",)
+"""The bases the shipped approval policy asks A38 reviews for (`agent_runner/github/approval-policy.json` `bases` with
+`reviews: a38`; the hub may not import the runner, a test keeps both equal)."""
+LOOKBACK = timedelta(days=1)
+"""How far back the job looks for a merge the hub recorded (`hub.core_pull_change` `merged`)."""
+LOCK_KEY = 1153_0001
+"""The advisory lock of the job (`pg_advisory_xact_lock`): one hub process sweeps at a time."""
+
+Pull = tuple[UUID, int]
+"""A core pull request: `(repo_id, number)` of `hub.core_pull`."""
 
 
 @dataclass(frozen=True)
@@ -81,6 +110,15 @@ class Facts:
     @property
     def reviewed(self) -> bool:
         return self.review1 == "ok" and self.review2 in REVIEWED2
+
+    @property
+    def decisive(self) -> bool:
+        """The hub's facts open an obligation (module docstring, "The hub"): no Review 1 at all, or a Review 2 of the
+        merged head with a defect."""
+        return self.review1 == "missing" or self.review2 == "defects"
+
+
+UNKNOWN = Facts("unread", "unread")
 
 
 @dataclass(frozen=True)
@@ -99,14 +137,25 @@ class Obligation:
     """One obligation with the steps that decide its state (`state_of`)."""
 
     id: UUID
-    link: Link
+    org_id: UUID
+    wg_id: UUID
+    task_id: UUID
+    link: tuple[int, str] | None
+    pull: Pull | None
     opened_at: datetime
-    facts: Facts
+    device: Facts | None
+    hub: Facts | None
     defect_seen: bool
-    fix: tuple[int, str] | None
+    fix: tuple[int, str] | int | None
+    """The fix pull request: a link `(epoch, tag)` or the number of a core pull request of the same repository."""
     instructed: bool
     met: bool
     seq: int
+
+    @property
+    def facts(self) -> Facts:
+        """The newest facts that decide (module docstring, "State")."""
+        return self.device or self.hub or UNKNOWN
 
     @property
     def state(self) -> str:
@@ -124,15 +173,18 @@ def state_of(facts: Facts, *, defect_seen: bool, fixed: bool, met: bool) -> str:
     return MET
 
 
-_OBLIGATION = (
-    "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.epoch, o.tag, o.opened_at FROM hub.merge_obligation o"
-    " WHERE {where} ORDER BY o.opened_at, o.id"
+_COLUMNS = "o.id, o.org_id, o.wg_id, o.task_id, o.epoch, o.tag, o.repo_id, o.number, o.opened_at"
+_OBLIGATION = f"SELECT {_COLUMNS} FROM hub.merge_obligation o WHERE {{where}} ORDER BY o.opened_at, o.id"
+_LINKED = (
+    "EXISTS (SELECT 1 FROM hub.merge_obligation_step s WHERE s.obligation_id = o.id AND s.kind = 'linked'"
+    " AND s.epoch = {epoch} AND s.tag = {tag})"
 )
+_BY_LINK = "o.wg_id = %s AND ((o.epoch = %s AND o.tag = %s) OR " + _LINKED.format(epoch="%s", tag="%s") + ")"
 
 
 def _steps(connection: Connection, obligation: UUID) -> list[tuple[Any, ...]]:
     return connection.execute(
-        "SELECT seq, kind, review1, review2, fix_epoch, fix_tag FROM hub.merge_obligation_step"
+        "SELECT seq, kind, source, review1, review2, epoch, tag, number FROM hub.merge_obligation_step"
         " WHERE obligation_id = %s ORDER BY seq",
         (obligation,),
     ).fetchall()
@@ -140,26 +192,41 @@ def _steps(connection: Connection, obligation: UUID) -> list[tuple[Any, ...]]:
 
 def _built(connection: Connection, row: Sequence[Any]) -> Obligation:
     steps = _steps(connection, row[0])
-    facts = [Facts(str(step[2]), str(step[3])) for step in steps if step[1] == "facts"]
-    fix = next(((int(step[4]), str(step[5])) for step in steps if step[1] == "fixed"), None)
+    facts = [(str(step[2]), Facts(str(step[3]), str(step[4]))) for step in steps if step[1] == "facts"]
+    device = [found for source, found in facts if source == DEVICE]
+    hub = [found for source, found in facts if source == HUB]
+    fixed = next((step for step in steps if step[1] == "fixed"), None)
+    fix: tuple[int, str] | int | None = None
+    if fixed is not None:
+        fix = int(fixed[7]) if fixed[6] is None else (int(fixed[5]), str(fixed[6]))
+    linked = next(((int(step[5]), str(step[6])) for step in steps if step[1] == "linked"), None)
     return Obligation(
         id=cast(UUID, row[0]),
-        link=Link(row[1], row[2], row[3], int(row[4]), str(row[5])),
-        opened_at=row[6],
-        facts=facts[-1],
-        defect_seen=any(found.review2 == "defects" for found in facts),
+        org_id=row[1],
+        wg_id=row[2],
+        task_id=row[3],
+        link=(int(row[4]), str(row[5])) if row[5] is not None else linked,
+        pull=(row[6], int(row[7])) if row[6] is not None else None,
+        opened_at=row[8],
+        device=device[-1] if device else None,
+        hub=hub[-1] if hub else None,
+        defect_seen=any(found.review2 == "defects" for _source, found in facts),
         fix=fix,
         instructed=any(step[1] == "instructed" for step in steps),
         met=any(step[1] == "met" for step in steps),
-        seq=int(steps[-1][0]),
+        seq=int(steps[-1][0]) if steps else 0,
     )
 
 
 def find(connection: Connection, wg_id: UUID, epoch: int, tag: str) -> Obligation | None:
-    """The obligation of a link, None without one."""
-    row = connection.execute(
-        _OBLIGATION.format(where="o.wg_id = %s AND o.epoch = %s AND o.tag = %s"), (wg_id, epoch, tag)
-    ).fetchone()
+    """The obligation of a link (its own or attached, `linked`), None without one."""
+    row = connection.execute(_OBLIGATION.format(where=_BY_LINK), (wg_id, epoch, tag, epoch, tag)).fetchone()
+    return None if row is None else _built(connection, row)
+
+
+def find_pull(connection: Connection, pull: Pull) -> Obligation | None:
+    """The obligation of a core pull request, None without one."""
+    row = connection.execute(_OBLIGATION.format(where="o.repo_id = %s AND o.number = %s"), pull).fetchone()
     return None if row is None else _built(connection, row)
 
 
@@ -174,50 +241,175 @@ def open_for(connection: Connection, task_id: UUID) -> bool:
     return any(found.state in OPEN_STATES for found in of_task(connection, task_id))
 
 
-def _step(connection: Connection, obligation: Obligation | UUID, seq: int, now: datetime, kind: str, **values: Any) -> None:
-    ident = obligation.id if isinstance(obligation, Obligation) else obligation
+def _step(connection: Connection, obligation: Obligation, now: datetime, kind: str, **values: Any) -> Obligation:
     connection.execute(
-        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, review1, review2, fix_epoch, fix_tag)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, source, review1, review2, epoch, tag,"
+        " number) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
-            ident,
-            seq,
+            obligation.id,
+            obligation.seq + 1,
             now,
             kind,
+            values.get("source"),
             values.get("review1"),
             values.get("review2"),
-            values.get("fix_epoch"),
-            values.get("fix_tag"),
+            values.get("epoch"),
+            values.get("tag"),
+            values.get("number"),
         ),
     )
+    return _reread(connection, obligation)
 
 
-def observe(connection: Connection, link: Link, facts: Facts | None, now: datetime) -> Obligation | None:
-    """The review facts a report carried with `merged` for a task's link (module docstring, "Opened"): the obligation
-    it opened or that the link has, None when it has none. Its task is locked."""
+def _reread(connection: Connection, obligation: Obligation) -> Obligation:
+    row = connection.execute(_OBLIGATION.format(where="o.id = %s"), (obligation.id,)).fetchone()
+    return _built(connection, cast(Sequence[Any], row))
+
+
+def _facts(connection: Connection, obligation: Obligation, source: str, facts: Facts, now: datetime) -> Obligation:
+    """Append the facts of a source when they differ from its newest ones (module docstring, "Opened")."""
+    newest = obligation.device if source == DEVICE else obligation.hub
+    if obligation.met or facts == newest:
+        return obligation
+    return _step(connection, obligation, now, "facts", source=source, review1=facts.review1, review2=facts.review2)
+
+
+def _open(
+    connection: Connection,
+    owner: tuple[UUID, UUID, UUID],
+    link: tuple[int, str] | None,
+    pull: Pull | None,
+    now: datetime,
+) -> Obligation | None:
+    """A new obligation of `(org, workgroup, task)` for a link and/or a core pull request; None when another request
+    opened one for either key meanwhile (the caller reads it again)."""
+    ident = UUID(uuid7(int(now.timestamp() * 1000)))
+    found = connection.execute(
+        "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, epoch, tag, repo_id, number, opened_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id",
+        (
+            ident,
+            *owner,
+            None if link is None else link[0],
+            None if link is None else link[1],
+            None if pull is None else pull[0],
+            None if pull is None else pull[1],
+            now,
+        ),
+    ).fetchone()
+    if found is None:
+        return None
+    return _reread(connection, Obligation(ident, *owner, None, None, now, None, None, False, None, False, False, 0))
+
+
+def observe(
+    connection: Connection, link: Link, facts: Facts | None, now: datetime, pull: Pull | None = None
+) -> Obligation | None:
+    """The review facts a device's report carried with `merged` for a task's link (module docstring, "Opened"), with
+    the core pull request it named (`pull`, None for another repository): the obligation it opened or that the link
+    has, None when it has none. Its task is locked."""
     found = find(connection, link.wg_id, link.epoch, link.tag)
+    if found is None and pull is not None:
+        owned = find_pull(connection, pull)
+        if owned is not None and owned.link is None and owned.task_id == link.task_id:
+            found = _step(connection, owned, now, "linked", epoch=link.epoch, tag=link.tag)
+        elif owned is not None:
+            pull = None  # the core pull request's obligation belongs to another link or task
     if found is None:
         if facts is None or facts.clean:
             return None
-        ident = UUID(uuid7(int(now.timestamp() * 1000)))
-        connection.execute(
-            "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, epoch, tag, opened_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
-            (ident, link.org_id, link.wg_id, link.task_id, link.epoch, link.tag, now),
+        owner = (link.org_id, link.wg_id, link.task_id)
+        found = _open(connection, owner, (link.epoch, link.tag), pull, now) or find(
+            connection, link.wg_id, link.epoch, link.tag
         )
-        _step(connection, ident, 1, now, "facts", review1=facts.review1, review2=facts.review2)
-        return find(connection, link.wg_id, link.epoch, link.tag)
-    if found.met or facts is None or facts == found.facts:
-        return found
-    _step(connection, found, found.seq + 1, now, "facts", review1=facts.review1, review2=facts.review2)
-    return find(connection, link.wg_id, link.epoch, link.tag)
+        if found is None:
+            return None
+    return found if facts is None else _facts(connection, found, DEVICE, facts, now)
+
+
+def core_facts(row: Sequence[Any]) -> Facts:
+    """The hub's facts of a core pull request from its review state (ADR-1137 section 5): `(review1_count,
+    review1_result, review1_on_head, review2_count, review2_result, review2_on_head)` of `hub.core_pull`, at its
+    current head - for a merged pull request the merged head."""
+    count1, result1, on_head1, count2, result2, on_head2 = row
+    review1 = "missing" if count1 == 0 else "unread" if result1 in (None, "invalid") else "ok" if on_head1 else "stale"
+    if count2 == 0:
+        review2 = "missing"
+    elif result2 in (None, "invalid"):
+        review2 = "unread"
+    elif not on_head2:
+        review2 = "stale"
+    else:
+        review2 = "defects" if result2 == "defects" else "clean"
+    return Facts(review1, review2)
+
+
+_CORE_PULL = (
+    "SELECT p.state, p.base, p.release, p.merged_at, p.review1_count, p.review1_result, p.review1_on_head,"
+    " p.review2_count, p.review2_result, p.review2_on_head FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+)
+_RESPONSIBLE = (
+    "SELECT t.org_id, t.wg_id, t.id FROM hub.core_pull_task l JOIN hub.task t ON t.id = l.task_id"
+    " WHERE l.repo_id = %s AND l.number = %s"
+    " ORDER BY (l.role IS NOT DISTINCT FROM 'created') DESC, l.at DESC, l.id DESC LIMIT 1"
+)
+"""The responsible task of a core pull request (ADR-1137 section 6): the newest link of role `created`, else the
+newest link."""
+
+
+def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
+    """The hub's facts of a merged core pull request (module docstring, "The hub"): the obligation it opened or that
+    the pull request has, None when it has none. Locks the task."""
+    row = connection.execute(_CORE_PULL, pull).fetchone()
+    if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES:
+        return None
+    facts = core_facts(row[4:])
+    found = find_pull(connection, pull)
+    if found is None:
+        if not facts.decisive:
+            return None
+        owner = connection.execute(_RESPONSIBLE, pull).fetchone()
+        if owner is None:
+            return None  # a pull request without a task has nobody to instruct (ADR-1153, Consequences)
+        lock_task(connection, owner[2])
+        found = _open(connection, (owner[0], owner[1], owner[2]), None, pull, now) or find_pull(connection, pull)
+        if found is None:
+            return None
+    else:
+        lock_task(connection, found.task_id)
+        found = _reread(connection, found)
+    return _facts(connection, found, HUB, facts, now)
 
 
 _FIX = (
     "SELECT epoch, tag FROM hub.pr_link WHERE task_id = %s AND session_id IS NOT NULL AND outcome = 'merged'"
     " AND created_at > %s AND NOT (wg_id = %s AND epoch = %s AND tag = %s) ORDER BY outcome_at, epoch, tag LIMIT 1"
 )
-"""The fix pull request of an obligation: a later pull request of the same task that merged (module docstring)."""
+"""A fix pull request of an obligation: a later link of the same task that merged (module docstring)."""
+_CORE_FIX = (
+    "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull o ON o.repo_id = p.repo_id AND o.number = %s"
+    " WHERE p.repo_id = %s AND p.number <> o.number AND p.state = 'merged' AND p.base = o.base AND p.merged_at > %s"
+    " AND EXISTS (SELECT 1 FROM hub.core_pull_task l WHERE l.repo_id = p.repo_id AND l.number = p.number"
+    " AND l.task_id = %s) ORDER BY p.merged_at, p.number LIMIT 1"
+)
+"""A fix pull request of an obligation of a core pull request: a later core pull request of the same repository into
+the same base whose task links name the task (module docstring)."""
+
+
+def _fix_of(connection: Connection, obligation: Obligation) -> dict[str, Any] | None:
+    link = obligation.link
+    found = connection.execute(
+        _FIX,
+        (obligation.task_id, obligation.opened_at, obligation.wg_id, *(link if link is not None else (0, ""))),
+    ).fetchone()
+    if found is not None:
+        return {"epoch": int(found[0]), "tag": str(found[1])}
+    if obligation.pull is not None:
+        repo_id, number = obligation.pull
+        core = connection.execute(_CORE_FIX, (number, repo_id, obligation.opened_at, obligation.task_id)).fetchone()
+        if core is not None:
+            return {"number": int(core[0])}
+    return None
 
 
 def settle(connection: Connection, task_id: UUID, now: datetime) -> list[Obligation]:
@@ -231,16 +423,11 @@ def settle(connection: Connection, task_id: UUID, now: datetime) -> list[Obligat
             found.append(current)
             continue
         if current.state == FIX:
-            link = current.link
-            fix = connection.execute(
-                _FIX, (task_id, current.opened_at, link.wg_id, link.epoch, link.tag)
-            ).fetchone()
+            fix = _fix_of(connection, current)
             if fix is not None:
-                _step(connection, current, current.seq + 1, now, "fixed", fix_epoch=int(fix[0]), fix_tag=str(fix[1]))
-                current = cast(Obligation, find(connection, link.wg_id, link.epoch, link.tag))
+                current = _step(connection, current, now, "fixed", **fix)
         if current.state == MET:
-            _step(connection, current, current.seq + 1, now, "met")
-            current = cast(Obligation, find(connection, current.link.wg_id, current.link.epoch, current.link.tag))
+            current = _step(connection, current, now, "met")
         found.append(current)
     return found
 
@@ -251,7 +438,7 @@ def instructed(connection: Connection, link: Link, obligation_id: UUID, now: dat
     found = find(connection, link.wg_id, link.epoch, link.tag)
     if found is None or found.id != obligation_id or found.instructed:
         return False
-    _step(connection, found, found.seq + 1, now, "instructed")
+    _step(connection, found, now, "instructed")
     return True
 
 
@@ -265,35 +452,106 @@ def answer(obligation: Obligation | None) -> dict[str, Any] | None:
 
 
 def view(obligation: Obligation) -> dict[str, Any]:
-    """The obligation of a link as the pull-request list shows it (module docstring, "Visible")."""
+    """The obligation of a link as the pull-request list shows it (module docstring, "Visible"): the fix pull request
+    as a link `{epoch, tag}` or a core pull request `{number}` of the same repository."""
     fix = obligation.fix
-    return {
-        "state": obligation.state,
-        "opened_at": format_time(obligation.opened_at),
-        "fix": None if fix is None else {"epoch": fix[0], "tag": fix[1]},
-    }
+    shown: dict[str, Any] | None = None
+    if isinstance(fix, tuple):
+        shown = {"epoch": fix[0], "tag": fix[1]}
+    elif fix is not None:
+        shown = {"number": fix}
+    return {"state": obligation.state, "opened_at": format_time(obligation.opened_at), "fix": shown}
 
 
 def views(connection: Connection, wg_id: UUID, keys: Iterable[tuple[int, str]]) -> Mapping[tuple[int, str], Any]:
-    """`view` of every listed link of the workgroup that has an obligation; None for the others."""
+    """`view` of every listed link of the workgroup that has an obligation (its own or attached); None for the
+    others."""
     wanted = sorted(set(keys))
     found: dict[tuple[int, str], Any] = dict.fromkeys(wanted)
     if not wanted:
         return found
+    pairs = "(SELECT * FROM unnest(%s::int[], %s::text[]))"
+    epochs, tags = [epoch for epoch, _tag in wanted], [tag for _epoch, tag in wanted]
     rows = connection.execute(
         _OBLIGATION.format(
-            where="o.wg_id = %s AND (o.epoch, o.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
+            where=f"o.wg_id = %s AND ((o.epoch, o.tag) IN {pairs} OR EXISTS (SELECT 1 FROM hub.merge_obligation_step s"
+            f" WHERE s.obligation_id = o.id AND s.kind = 'linked' AND (s.epoch, s.tag) IN {pairs}))"
         ),
-        (wg_id, [epoch for epoch, _tag in wanted], [tag for _epoch, tag in wanted]),
+        (wg_id, epochs, tags, epochs, tags),
     ).fetchall()
     for row in rows:
-        found[(int(row[4]), str(row[5]))] = view(_built(connection, row))
+        built = _built(connection, row)
+        if built.link is not None and built.link in found:
+            found[built.link] = view(built)
     return found
 
 
 OPEN_FILTER = (
-    " AND EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.wg_id = pr_link.wg_id AND o.epoch = pr_link.epoch"
-    " AND o.tag = pr_link.tag AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step s WHERE s.obligation_id = o.id"
-    " AND s.kind = 'met'))"
+    " AND EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.wg_id = pr_link.wg_id AND ((o.epoch = pr_link.epoch"
+    " AND o.tag = pr_link.tag) OR "
+    + _LINKED.format(epoch="pr_link.epoch", tag="pr_link.tag")
+    + ") AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step s WHERE s.obligation_id = o.id AND s.kind = 'met'))"
 )
 """The links whose obligation is open (`GET .../pr-links?state=obligation`)."""
+
+
+def core_repo(connection: Connection, org_id: UUID, full_name: str) -> UUID | None:
+    """The listed core repository of an organization a device's report names (`pull`), None for another one."""
+    found = connection.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL",
+        (org_id, full_name.lower()),
+    ).fetchone()
+    return None if found is None else cast(UUID, found[0])
+
+
+def core_repos(connection: Connection, orgs: Collection[UUID]) -> list[str]:
+    """The listed core repositories of the organizations of a report (`core_repos` of its answer): the device names
+    a merged pull request of one of them in the clear (module docstring, "The device")."""
+    if not orgs:
+        return []
+    rows = connection.execute(
+        "SELECT DISTINCT full_name FROM hub.core_repo WHERE org_id = ANY(%s) AND unlisted_at IS NULL"
+        " AND full_name IS NOT NULL ORDER BY full_name",
+        (sorted(orgs),),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+_DUE = (
+    "SELECT DISTINCT c.repo_id, c.number FROM hub.core_pull_change c WHERE c.kind = 'merged' AND c.at >= %s"
+    " UNION SELECT o.repo_id, o.number FROM hub.merge_obligation o WHERE o.repo_id IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step s WHERE s.obligation_id = o.id AND s.kind = 'met')"
+)
+"""The core pull requests the job looks at: every merge the hub recorded within `LOOKBACK` and every one whose
+obligation is open."""
+
+
+def due(connection: Connection, now: datetime) -> list[Pull]:
+    """The core pull requests a pass of the job looks at (`_DUE`)."""
+    rows = connection.execute(_DUE, (now - LOOKBACK,)).fetchall()
+    return sorted((cast(UUID, row[0]), int(row[1])) for row in rows)
+
+
+def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
+    """The hub's facts of one core pull request (`observe_core`) and what the obligations of its task now meet
+    (`settle`), under the job's advisory lock; its obligation after it, None without one."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+    found = observe_core(connection, pull, now)
+    if found is None:
+        return None
+    settle(connection, found.task_id, now)
+    return find_pull(connection, pull)
+
+
+def sweep_job(context: Any) -> int:
+    """One pass of the job `pulls.merge_obligations` (`agent_hub.pulls.jobs`; module docstring, "The hub"): each due
+    core pull request in a transaction of its own, so a pass holds one task's lock at a time; the number of open
+    obligations of the core pull requests it looked at."""
+    with transaction(context.pool) as connection:
+        pulls = due(connection, context.clock())
+    still = 0
+    for pull in pulls:
+        with transaction(context.pool) as connection:
+            found = sweep_pull(connection, pull, context.clock())
+        still += found is not None and found.state in OPEN_STATES
+    return still

@@ -244,7 +244,7 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
-        repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
+        repo_watch, repo_item, core_repo, merge_obligation = new_id(), new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         milestone = new_id()
@@ -437,6 +437,18 @@ class Estate:
                 "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
                 " VALUES (%s, %s, %s, 7, %s, 'title', %s)",
                 (new_id(), org, core_repo, self.task, now),
+            ),
+            (
+                # the core pull request merged without Review 1: the task's merge obligation and its first step
+                # (ADR-1153)
+                "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, repo_id, number, opened_at)"
+                " VALUES (%s, %s, %s, %s, %s, 7, %s)",
+                (merge_obligation, org, wg, self.task, core_repo, now),
+            ),
+            (
+                "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, source, review1, review2)"
+                " VALUES (%s, 1, %s, 'facts', 'hub', 'missing', 'missing')",
+                (merge_obligation, now),
             ),
             (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)

@@ -7043,7 +7043,7 @@
       "additionalProperties": false
     },
     "pr_link_obligation": {
-      "description": "ADR-1153: what a merge of the link's pull request left open - review (merged, review pending: Review 1 or Review 2 of the merged head is missing), fix (merged, fix pending: Review 2 found a defect and no fix pull request of the task merged yet) or met - with the time the hub opened it and the link of the fix pull request; null for a link without one (its reviews were complete and clean at the merge, or it did not merge)",
+      "description": "ADR-1153: what a merge of the link's pull request left open - review (merged, review pending: Review 1 or Review 2 of the merged head is missing), fix (merged, fix pending: Review 2 found a defect and no fix pull request of the task merged yet) or met - with the time the hub opened it and the link or core pull request of the fix pull request; null for a link without one (its reviews were complete and clean at the merge, or it did not merge)",
       "anyOf": [
         {
           "type": "object",
@@ -7074,6 +7074,20 @@
                   "required": [
                     "epoch",
                     "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "description": "ADR-1153 with ADR-1137: the fix pull request as a core pull request of the same repository, by its number",
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "number"
                   ],
                   "additionalProperties": false
                 },
