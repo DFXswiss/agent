@@ -567,7 +567,6 @@ def test_a_block_of_a_record_ends_at_a_reading_that_shows_its_version_works(keys
     assert _mine(keys, record)["state"]["usable"] is True
     assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
     assert _log(keys, session)[-1][1] == "reading"
-    assert _placed(keys, device)[1] == Order("subscription", SHARED, record)
 
 
 def test_a_block_of_an_older_version_is_not_ended_by_a_reading(keys: Keys) -> None:
@@ -587,49 +586,48 @@ def test_a_block_of_an_older_version_is_not_ended_by_a_reading(keys: Keys) -> No
 
 
 def test_a_block_of_a_record_ends_at_an_answered_request_after_it(keys: Keys) -> None:
-    """An answered request (a `usage` item with output tokens and the time of its request) of a session the hub ordered
-    onto the record, made after the block and after the record's current version was written, ends the block
-    (`ended_by` `success`) and the hub decides again with the trigger `observation`. A request made before the block,
-    an item without the time of its request, and an item that names a record the hub never ordered onto the session
-    end nothing."""
+    """An answered request (a `usage` item with output tokens and the time of its request) of a session whose order in
+    effect at that time named the record, made after the block and after the record's current version was written,
+    ends the block (`ended_by` `success`) and the hub decides again with the trigger `observation`. A request made
+    before the block, an item without the time of its request, an item of a session the hub never ordered onto the
+    record, and a request made after the hub moved the session off the record end nothing."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
     record = _further(keys, writer, 20, fetched=_now(keys))
-    session, _order = _placed(keys, device)
+    refused, _order = _placed(keys, device)
+    session, order = _placed(keys, device)
+    assert order == Order("subscription", SHARED, record)
     stranger = _session(keys, device)
-    _wait(keys, 120)
-    early = _now(keys)
-    assert _observe(keys, session, "401", device=device) == ("ok", None)
+    blocked = _wait(keys, 120)
+    # the refusal reaches the hub a second after it was observed: the hub moves both sessions off the record then
+    assert _observe(keys, refused, "401", device=device, at=format_time(blocked)) == ("ok", None)
+    moved = _now(keys)
     assert _current(keys, session)[1:4] == (None, None, None)
+    second = timedelta(milliseconds=500)
     _wait(keys, 5)
-    _answered(keys, session, device, early, record)  # a late report of a request made before the block
+    _answered(keys, session, device, blocked - second, record)  # a late report of a request made before the block
     _answered(keys, session, device, None, record)  # an older runner: the time of the request is unknown
-    _answered(keys, stranger, device, _now(keys), record)  # never ordered onto the record
+    _answered(keys, stranger, device, blocked + second, record)  # never ordered onto the record
+    _answered(keys, session, device, moved + second, record)  # made after the hub moved it off the record
     _answered(keys, session, device, _now(keys))  # names no record: the session runs on none now
     assert _held(keys, record) == [("blocked", None, None)]
-    # a request of the session on the record after the block: the record works
-    answered = _wait(keys, 5)
-    _answered(keys, session, device, answered, record)
-    assert _held(keys, record) == [("blocked", None, answered)]
+    # a request of the session on the record after the block, before its move: the record works
+    _answered(keys, session, device, blocked + second, record)
+    assert _held(keys, record) == [("blocked", None, blocked + second)]
     assert _ended_by(keys, record) == ["success"]
     assert _state(keys, record) is None
     assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
     assert _log(keys, session)[-1][1] == "observation"
-    # the request's time is the device's, never later than the hub's
-    _wait(keys, 600)
-    seq = _current(keys, session)[0]
-    assert _observe(keys, session, "401", seq=seq, device=device) == ("ok", None)
-    _answered(keys, session, device, _now(keys) + timedelta(hours=1), record)
-    end = _held(keys, record)[-1][2]
-    assert end is not None
-    assert end <= _now(keys)
+    # no probation follows an end by a success: every session is placed on the record again
+    assert _current(keys, refused)[1:4] == ("subscription", SHARED, record)
 
 
 def test_a_session_still_on_the_record_answers_in_the_push_of_the_block(keys: Keys) -> None:
     """An older runner names no record in its `usage` item: the access the session runs on counts. In one push the
     refusal of one session blocks the record and an answered request of another session still on it ends the block
-    (the decision for the sessions on it runs after the push)."""
+    (the decision for the sessions on it runs after the push). The request's time is the device's, never later than
+    the hub's."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _settings(keys, "subscription")
@@ -641,11 +639,10 @@ def test_a_session_still_on_the_record_answers_in_the_push_of_the_block(keys: Ke
     seq = outbox.position(device)
     at = _wait(keys, 120)
     observed = {"session_id": refused, "seq": 1, "status": "401", "at": format_time(at)}
-    answered = at + timedelta(milliseconds=200)
-    used = {**usage_body(other, output_tokens=7), "at": format_time(answered)}
+    used = {**usage_body(other, output_tokens=7), "at": format_time(at + timedelta(hours=1))}
     pushed = outbox.statuses(item(seq + 1, "access_observation", observed), item(seq + 2, "usage", used), device=device)
     assert pushed == [(seq + 1, "ok", None), (seq + 2, "ok", None)]
-    assert _held(keys, record) == [("blocked", None, answered)]
+    assert _held(keys, record) == [("blocked", None, _now(keys))]
     assert _ended_by(keys, record) == ["success"]
     assert _current(keys, other)[1:4] == ("subscription", SHARED, record)
 
@@ -663,31 +660,32 @@ def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys
     assert limits.CONFIRMED_WITHIN.total_seconds() == 24 * 3600
 
     def refused() -> datetime:
-        """A `401` of the session on the record, 600 s after its last act."""
+        """A `401` of the session on the record, 600 s after its last act, reaching the hub a second later; the time
+        it was observed."""
         seq = _current(keys, session)[0]
         assert _current(keys, session)[3] == record
-        _wait(keys, 600)
-        assert _observe(keys, session, "401", seq=seq, device=device) == ("ok", None)
+        at = _wait(keys, 600)
+        assert _observe(keys, session, "401", seq=seq, device=device, at=format_time(at)) == ("ok", None)
         assert _held(keys, record)[-1] == ("blocked", None, None)
-        return _now(keys)
+        return at
 
     refused()
     ended = _wait(keys, 60)
     _record_reading(keys, record, ended)
     assert _ended_by(keys, record) == ["reading"]
     # the same version refused again within 24 hours: the block holds against readings
-    refused()
+    confirmed = refused()
     _record_reading(keys, record, _wait(keys, 60))
     assert _held(keys, record)[-1] == ("blocked", None, None)
     assert _state(keys, record) is not None
     assert _current(keys, session)[1:4] == (None, None, None)
-    # an answered request ends it
-    answered = _wait(keys, 5)
+    # an answered request made before the hub moved the session off the record ends it
+    answered = confirmed + timedelta(milliseconds=500)
     _answered(keys, session, device, answered, record)
     assert _held(keys, record)[-1] == ("blocked", None, answered)
     assert _ended_by(keys, record) == ["reading", "success"]
     # 24 hours after the reading's end a block is no longer confirmed by it, and an end by a success confirms nothing
-    _wait(keys, (ended + limits.CONFIRMED_WITHIN - _now(keys)).total_seconds() - 601)
+    _wait(keys, (ended + limits.CONFIRMED_WITHIN - _now(keys)).total_seconds() - 600)
     blocked = refused()
     assert blocked - ended == limits.CONFIRMED_WITHIN
     _record_reading(keys, record, _wait(keys, 1))
@@ -699,6 +697,57 @@ def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys
     _record_reading(keys, record, _wait(keys, 1))
     assert _ended_by(keys, record) == ["reading", "success", "reading", "reading"]
     assert _state(keys, record) is None
+
+
+def test_a_record_on_probation_takes_one_session_at_a_time(keys: Keys) -> None:
+    """Review 1 of #1206: a reading that ends a block decides again for every session it may serve, so several could
+    be placed on a record whose model requests the provider refuses, each refused in turn. After a reading ended its
+    block the record is on probation: one session at a time is placed on it, a further one finds it deferred until
+    600 s after the newest placement, and an answered request on it ends the probation (kept as a row `success`), after
+    which every session is placed on it again."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    sessions = [_placed(keys, device)[0] for _ in range(3)]
+    at = _wait(keys, 120)
+    assert _observe(keys, sessions[0], "401", device=device, at=format_time(at)) == ("ok", None)
+    assert [_current(keys, session)[1:4] for session in sessions] == [(None, None, None)] * 3
+    with keys.hub.pool.connection() as connection:
+        assert limits.probation(connection, [record, "operator:max-01"], _now(keys)) == {}
+    ended = _wait(keys, 30)
+    _record_reading(keys, record, ended)
+    with keys.hub.pool.connection() as connection:
+        assert limits.probation(connection, [record], _now(keys)) == {record: ended}
+    # one session tries the record; the others wait until 600 s after its placement
+    [tried] = [session for session in sessions if _current(keys, session)[4] is None]
+    assert _current(keys, tried)[1:4] == ("subscription", SHARED, record)
+    placed = _current(keys, tried)[7]
+    others = [session for session in sessions if session != tried]
+    for session in others:
+        assert _current(keys, session)[3] == record
+        assert _current(keys, session)[4]["until"] == format_time(placed + limits.PROBATION_SPACING)
+        assert _candidates(keys, session)[record]["reason"] == "deferred"
+    # the session on probation made no request within those 600 s: a second one may try it, the third waits for that
+    _wait(keys, 601)
+    second = others[0]
+    assert _decide(keys, second, _now(keys)) == Order("subscription", SHARED, record)
+    third = _decide(keys, others[1], _now(keys))
+    assert third is not None
+    assert (third.key, third.wait_until) == (record, _now(keys) + limits.PROBATION_SPACING)
+    # an answered request on the record after the reading's end ends the probation: the third is placed at once
+    answered = _wait(keys, 5)
+    _answered(keys, tried, device, answered, record)
+    assert keys.rows(
+        "SELECT session_id::text, effect, at FROM hub.access_observation WHERE access_key = %s AND status = 'success'",
+        record,
+    ) == [(tried, "success", answered)]
+    with keys.hub.pool.connection() as connection:
+        assert limits.probation(connection, [record], _now(keys)) == {}
+    assert _current(keys, others[1])[1:5] == ("subscription", SHARED, record, None)
+    # a further answer keeps no row: the probation has ended
+    _answered(keys, tried, device, _wait(keys, 5), record)
+    assert len(keys.rows("SELECT 1 FROM hub.access_observation WHERE status = 'success'")) == 1
 
 
 def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> None:

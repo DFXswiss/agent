@@ -46,8 +46,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   are charged per request by the billing area instead. An item with output tokens is an answered request: it ends
   the open streak of `429` answers of the access the session runs on (`agent_hub.models.limits.success`), and, when
   it names the time of its request (`at`), the block of the record that served it - its `subscription_id`, else the
-  access the session runs on - made before that time of the record's current version (`limits.worked`); the hub then
-  decides again as after a reading that ended a limit, with the trigger `observation`.
+  access the session runs on, while the session's order in effect at that time named it - made before that time of
+  the record's current version, and the record's probation (`limits.worked`); the hub then decides again as after a
+  reading that ended a limit, with the trigger `observation`.
 
 **Deciding again** (`access_observation`, `access_refused`, `quota`, `operator_quota`). The handler keeps the fact and
 its limit in the push and finds the sessions concerned (`limits.sessions_on`), but it does not decide in the push: a
@@ -302,8 +303,9 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
 def usage_item(item: ItemContext, body: UsageBody) -> None:
     """The extensions of `usage` of this area (module docstring): the weight of an org device's session on its key,
     the success that ends an open streak of the session's access, and - for an item that names the time of its
-    request - the success that ends the block of a record that works again; the hub then decides again for the
-    sessions on that record and for those without an access it may serve, as after a reading that ended a limit."""
+    request - the success that ends the block or the probation of a record that works again; the hub then decides
+    again for the sessions on that record and for those without an access it may serve, as after a reading that
+    ended a limit."""
     key_cost(item, body)
     if body.delta.output_tokens <= 0:
         return
