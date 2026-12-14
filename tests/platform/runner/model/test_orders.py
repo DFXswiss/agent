@@ -1501,10 +1501,7 @@ def test_a_refusal_names_the_record_version_the_gateway_held(
         hub(on_record(2), api=orders.WAIT_API)  # a hub before it would refuse the field
         usage_at(found, sid, 401, T0 + 270.0)
         await found.consume()
-        sent = [
-            (item["status"], item.get("record_version"))
-            for item in await found.kit.of_kind("access_observation")
-        ]
+        sent = [(item["status"], item.get("record_version")) for item in await found.kit.of_kind("access_observation")]
         assert sent == [("401", 1), ("403", 2), ("402", 2), ("429", None), ("401", None), ("401", None)]
         # a token file has no record version: nothing is kept, and its refusal names none
         hub(on_file("a", 3))
@@ -1540,15 +1537,12 @@ def test_the_version_a_gateway_held_follows_its_provisionings() -> None:
         orders.provisioned(context, "s1", nothing, 40.0)
         assert orders.version_at(context, "s1", 41.0) is None
     assert orders.version_at(context, "s2", 41.0) is None
-    body = {"session_id": "s1", "seq": 1, "at": "2026-12-14T12:00:00.000Z"}
-    assert orders.observation("s1", 1, {"status": 401}, body["at"], version=3) == {
-        **body,
-        "status": "401",
-        "record_version": 3,
-    }
-    assert orders.observation("s1", 1, {"status": 429}, body["at"], version=3) == {**body, "status": "429"}
+    at = "2026-12-14T12:00:00.000Z"
+    body = {"session_id": "s1", "seq": 1, "at": at}
+    assert orders.observation("s1", 1, {"status": 401}, at, version=3) == {**body, "status": "401", "record_version": 3}
+    assert orders.observation("s1", 1, {"status": 429}, at, version=3) == {**body, "status": "429"}
     refused = {"status": 400, "refusal": "model_not_in_plan", "model": OPUS}
-    assert "record_version" not in (orders.observation("s1", 1, refused, body["at"], version=3) or {})
+    assert "record_version" not in (orders.observation("s1", 1, refused, at, version=3) or {})
 
 
 # --- a child session ---

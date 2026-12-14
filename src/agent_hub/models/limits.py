@@ -477,7 +477,7 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
         "record_version": seen.record_version,
     }
     connection.execute(_OBSERVED, values)
-    made =[effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
+    made = [effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
     for kind in made:
         _limit(connection, seen, kind, until, now)
     if effect not in (DEFERRED, COUNTED):
