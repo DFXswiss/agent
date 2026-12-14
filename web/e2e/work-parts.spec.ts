@@ -24,7 +24,9 @@ import { axeViolations, layoutProblems } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { openMoreFilters, closeMoreFilters } from './helpers/tasks.ts';
 import { PageUser } from './helpers/user.ts';
-import { seedWork, type WorkSeed } from './helpers/work.ts';
+import { uuid7 } from '../src/core/encoding/ids';
+import { boardEvent, team } from './helpers/whiteboard.ts';
+import { BUG_DESCRIPTION, captureTask, seedWork, type WorkSeed } from './helpers/work.ts';
 
 const SHOTS = process.env.DESIGN_ACCEPTANCE ?? '';
 
@@ -112,16 +114,27 @@ test('the task list names each task by its key and shows the ticket parts of the
   await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}?tab=details`);
   await expect(page.getByTestId('task.title')).toHaveText('PAY-5 Login fails on Safari');
   await picture(page, info, '02a-task-page-heading-with-key', page.getByTestId('task.title'));
-  const link = page.getByTestId('task.fields.description').getByTestId('work.keyref');
-  await expect(link).toHaveText('PAY-2');
-  await expect(page.getByTestId('task.fields.description')).toHaveText(
-    'Started after PAY-2 was deployed; see the review.',
-  );
-  await picture(page, info, '02b-task-page-key-link-in-description', page.getByTestId('task.fields.description'));
+  const description = page.getByTestId('task.fields.description');
+  // the keys of the text are links - not the one inside the address
+  await expect(description.getByTestId('work.keyref')).toHaveText(['PAY-2', 'PAY-999']);
+  await expect(description).toHaveText(BUG_DESCRIPTION('PAY'));
+  await picture(page, info, '02b-task-page-key-link-in-description', description);
+  // a key that names no task: said beside it, inside the sentence (one period), and the link keeps the focus - also
+  // while it resolves - so "Try again" is one more Enter
+  const missing = description.getByTestId('work.keyref').nth(1);
+  await missing.focus();
+  await page.keyboard.press('Enter');
+  await expect(description.getByTestId('work.keyref.state')).toHaveText('(PAY-999 names no task you can read)');
+  await expect(missing).toBeFocused();
+  await expect(description).toContainText('PAY-999(PAY-999 names no task you can read). Log:');
+  const link = description.getByTestId('work.keyref').first();
   await link.click();
   await expect(page).toHaveURL(new RegExp(`/t/${seed.story}`));
   await expect(page.getByTestId('task.title')).toHaveText('PAY-2 Checkout page');
   expect(await axeViolations(page)).toEqual([]);
+  // its history names the move into the own status by that status's name, not by its category
+  await navigateInApp(page, `/o/${seed.org}/t/${seed.story}?tab=history`);
+  await expect(page.getByTestId('task.history')).toContainText('→ In review');
 });
 
 test('with the switch off the existing pages are exactly as before and nothing of the parts is read', async ({
@@ -165,9 +178,7 @@ test('with the switch off the existing pages are exactly as before and nothing o
   // the task page: the title alone, a key in the description stays plain text
   await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}?tab=details`);
   await expect(page.getByTestId('task.title')).toHaveText('Login fails on Safari');
-  await expect(page.getByTestId('task.fields.description')).toHaveText(
-    'Started after PAY-2 was deployed; see the review.',
-  );
+  await expect(page.getByTestId('task.fields.description')).toHaveText(BUG_DESCRIPTION('PAY'));
   await expect(page.getByTestId('work.keyref')).toHaveCount(0);
   expect(await axeViolations(page)).toEqual([]);
   // nothing of the parts was read: no own types, no key, no per-reader object
@@ -311,4 +322,61 @@ test('a row moves between the status groups and waits for the hub, which may ref
     await expect(control('inProgress', seed.open, 'tasks.move.handle')).toBeFocused();
   }
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+test('a member reads a notification by the key of its task, and a key she may not read says what an unknown one says', async ({
+  page,
+  baseURL,
+  newContext,
+}) => {
+  // Ada's organization with Bob, a member of its default workgroup; a task in "Private", a workgroup Bob is not in
+  const { org, ada, bob } = await team(page, newContext, baseURL!);
+  const seed = await seedWork(ada.user, org);
+  const hiddenWg = await ada.user.createWorkgroup(org, 'Private');
+  const hidden = await captureTask(ada.user, org, hiddenWg, { title: 'Secret plan' }, { topic_id: seed.topic });
+  const answer = (await ada.user.request('GET', `/v1/tasks/${hidden}`)) as { task: { key: { number: number } } };
+  const hiddenKey = `PAY-${answer.task.key.number}`;
+  // Ada writes on the bug's whiteboard and notifies its readers
+  const log = await ada.user.log(org);
+  const text = `See PAY-2, ${hiddenKey} and PAY-999.`;
+  const event = await boardEvent(ada.user, log, { org, wg: seed.wg, task: seed.bug }, 'whiteboard.entry', uuid7(), {
+    level: 'task',
+    text,
+  });
+  await ada.user.request('POST', '/v1/events', { events: [{ event, notify: true }] });
+
+  // Bob's notification names the task by its key - the page pulls the names itself (a cold start on this page)
+  await navigateInApp(bob.page, '/notifications');
+  const notified = bob.page.locator('[data-testid="notifications.item"][data-kind="whiteboard.entry"]');
+  await expect(notified.getByTestId('notifications.text')).toHaveText(
+    'New whiteboard entry in task “PAY-5 Login fails on Safari”',
+  );
+  expect(await axeViolations(bob.page)).toEqual([]);
+
+  // on the whiteboard every key of the topic is a link; the one of the task Bob may not read answers as one of no task
+  await navigateInApp(bob.page, `/o/${org}/t/${seed.bug}?tab=whiteboard`);
+  const entry = bob.page.getByTestId('whiteboard.item').filter({ hasText: 'See PAY-2' });
+  const links = entry.getByTestId('work.keyref');
+  // the board's list shows an entry's text only near the viewport (`Near`, its own list, outside the parts)
+  await entry.scrollIntoViewIfNeeded();
+  await expect(links).toHaveText(['PAY-2', hiddenKey, 'PAY-999']);
+  const said = async (key: string): Promise<string> => {
+    const link = entry.locator(`[data-testid="work.keyref"][data-key="${key}"]`);
+    const state = link.locator('xpath=following-sibling::*[@data-testid="work.keyref.state"][1]');
+    // the board renders its entries anew once more while the page still loads (its own list): pressed again then
+    await expect(async () => {
+      await link.focus();
+      await bob.page.keyboard.press('Enter');
+      await expect(state).toHaveAttribute('data-state', 'not_found', { timeout: 3000 });
+    }).toPass({ timeout: 20_000 });
+    await expect(link).toBeFocused();
+    return ((await state.textContent()) ?? '').replace(key, 'KEY');
+  };
+  const forHidden = await said(hiddenKey);
+  const forUnknown = await said('PAY-999');
+  expect(forHidden).toBe('(KEY names no task you can read)');
+  expect(forHidden).toBe(forUnknown);
+  // nothing of the task leaks: not its title, and no page of it opened
+  await expect(bob.page.getByText('Secret plan')).toHaveCount(0);
+  await expect(bob.page).toHaveURL(new RegExp(`/t/${seed.bug}\\?tab=whiteboard$`));
 });

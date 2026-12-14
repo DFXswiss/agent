@@ -63,6 +63,13 @@ export function putFields(user: PageUser, task: string, fields: Record<string, u
   return user.request('PUT', `/v1/tasks/${task}/fields`, fields);
 }
 
+/**
+ * The bug's description: the story's key (a link), a key of the topic that names no task (a link that says so) and the
+ * story's key inside an address (no link).
+ */
+export const BUG_DESCRIPTION = (prefix: string): string =>
+  `Started after ${prefix}-2 was deployed; see the review. Not ${prefix}-999. Log: https://logs.example/?id=${prefix}-2`;
+
 /** What `seedWork` created. */
 export interface WorkSeed {
   readonly org: string;
@@ -149,7 +156,7 @@ export async function seedWork(user: PageUser, org: string): Promise<WorkSeed> {
     user,
     org,
     wg,
-    { title: 'Login fails on Safari', description: `Started after ${prefix}-2 was deployed; see the review.` },
+    { title: 'Login fails on Safari', description: BUG_DESCRIPTION(prefix) },
     { ...inTopic, urgency: 'urgent' },
   );
   await putFields(user, bug, { issue_type: 'bug' });
