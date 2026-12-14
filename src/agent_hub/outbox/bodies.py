@@ -1167,8 +1167,9 @@ class CiJob(Strict):
     basis: Literal["pull_request", "commit_pull_request", "repository_task"] | None
     reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
     result: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None
-    size: Literal["standard", "large", "xlarge"] | None
-    """The size name of a row of an older runner (history); a runner of the VM packages sends null and `cpus`."""
+    size: Literal["standard", "large", "xlarge"] | None = None
+    """The size name of a row of an older runner (history); a runner of the VM packages leaves it out (or sends null)
+    and sends `cpus`."""
     duration_ms: Count | None
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
     job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None

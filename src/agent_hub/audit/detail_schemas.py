@@ -330,7 +330,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
             "cpus": [{"type": "integer", "minimum": 1, "maximum": 12}],
         },
-        "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
+        "required": ["stage", "event", "basis", "reason", "result", "duration_ms", "workvm_id"],
     },
     "cloudflare.pages": {
         "properties": {
