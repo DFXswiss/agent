@@ -154,11 +154,16 @@ def test_a_build_without_its_cores_is_refused_vm_size_invalid(
 
 
 @pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
-def test_the_former_build_size_of_a_device_file_is_read_as_cores_with_a_warning(name: str, cpus: int) -> None:
-    """D4: a device keeps running on its old configuration until the operator writes `build_cpus`."""
+def test_the_former_build_size_of_a_device_file_is_kept_for_the_runner_with_a_warning(name: str, cpus: int) -> None:
+    """D4: a device keeps running on its old configuration until the operator writes `build_cpus`. Review 1 of #1085:
+    the name goes to the runner, which reads it by its device's class (xlarge 16 on M5); `build_cpus` is the class
+    sold's reading, the key of the controller's capacity cache only."""
     config = parse(_repository(builds=RULES, build_size=name))
-    assert config.repositories[0].build_cpus == cpus
-    assert config.warnings == (f"/repositories/0/build_size {name} read as build_cpus {cpus}; write build_cpus",)
+    assert (config.repositories[0].build_cpus, config.repositories[0].build_size) == (cpus, name)
+    assert config.warnings == (
+        f"/repositories/0/build_size {name} is read by the device's class of the runner; write build_cpus",
+    )
+    assert parse(_repository(builds=RULES, build_cpus=8)).repositories[0].build_size is None
 
 
 def test_a_rule_on_production_is_refused_with_its_code() -> None:

@@ -17,11 +17,17 @@ change of a pull request's state, head, draft, CI or class is a row of `hub.core
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
-  workflow name the reader wrote stays. Then the CI rollup (`agent_hub.pulls.derive`) of every pull request and listed
-  branch with that head is computed again. A suite is named by its app and a new one is stored with workflow `''`, so
-  the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest suite wins; suites do
-  not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
-- `push` to a listed branch: the branch's head SHA and its CI; every open pull request into it whose merge state was
+  workflow name the reader wrote stays; a new run (a re-run has a new ID) takes the workflow of its check suite's row
+  (`check_run.check_suite.id`) where the hub holds it, so it replaces the earlier run of its name in that workflow, else
+  it is stored with workflow `''`. The rollup counts only the newest run of a name (`derive.counted_results`), so an
+  earlier run whose row a re-run could not take counts no more. Then the CI rollup (`agent_hub.pulls.derive`) of every
+  pull request and listed branch with that head is computed again. A suite is named by its app and a new one is stored
+  with workflow `''`, so the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest
+  suite wins; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of
+  ADR-1137, kept on purpose).
+- `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
+  `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
+  case); every open pull request into it whose merge state was
   current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base).
 
 The derived fields (`class`, `counted`, `merge_ready`, `release`, `on_head` of the reviews) are computed again with
@@ -45,8 +51,11 @@ the reader has not read that list yet (NULL), the hand-off never decides the wai
 - `push` to any branch: every open pull request with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
-`workflow_run` and `ping` hand nothing over. A database error of the hand-off rolls back the hand-off only (a savepoint)
-and is logged: the delivery is stored all the same, and the reconciliation corrects the state within 60 seconds.
+`workflow_run` and `ping` hand nothing over. Any error of the hand-off - of the database or of the code - rolls back the
+hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome `handoff_failed` by event, the
+textfile's `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`): the delivery is stored
+all the same, and the reconciliation corrects the state within 60 seconds. A text field that PostgreSQL cannot store (a
+lone surrogate or NUL) and a time without a UTC value count as missing.
 """
 
 from __future__ import annotations
@@ -57,7 +66,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeGuard
 from uuid import UUID
 
 import psycopg
@@ -66,6 +75,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.pulls import derive
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
+from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -165,7 +175,7 @@ class Repo:
 
 @dataclass(frozen=True)
 class Check:
-    """One check run, check suite or commit status of a payload."""
+    """One check run, check suite or commit status of a payload; `suite_id` the check suite of a run."""
 
     kind: str
     head_sha: str
@@ -176,6 +186,7 @@ class Check:
     started_at: datetime | None
     completed_at: datetime | None
     updated_at: datetime | None
+    suite_id: int | None = None
 
 
 # --- the payload's fields ----------------------------------------------------------------------------------------
@@ -189,8 +200,21 @@ def _int(value: object, top: int) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= top else None
 
 
+def _storable(value: object) -> TypeGuard[str]:
+    """A text PostgreSQL stores: valid UTF-8 (no lone surrogate, which JSON allows) and no NUL character."""
+    if not isinstance(value, str) or "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _text(value: object, top: int) -> str | None:
-    return value if isinstance(value, str) and 1 <= len(value.encode("utf-8")) <= top else None
+    if not isinstance(value, str) or not _storable(value):
+        return None
+    return value if 1 <= len(value.encode("utf-8")) <= top else None
 
 
 def _word(value: object) -> str | None:
@@ -211,9 +235,10 @@ def _time(value: object) -> datetime | None:
         return None
     try:
         found = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        # a time at the edge of the range (0001-01-01T00:00:00+05:00) has no UTC value: OverflowError
+        return found.astimezone(UTC) if found.tzinfo is not None else None
+    except (ValueError, OverflowError):
         return None
-    return found.astimezone(UTC) if found.tzinfo is not None else None
 
 
 def _login(value: object) -> str | None:
@@ -232,10 +257,10 @@ def pull_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     title = pull.get("title")
     labels = pull.get("labels")
     found: dict[str, Any] = {
-        "title": title[:TITLE_MAX] if isinstance(title, str) else None,
+        "title": title[:TITLE_MAX] if _storable(title) else None,
         "author": _login(pull.get("user")),
         "draft": pull.get("draft") if isinstance(pull.get("draft"), bool) else None,
-        "labels": [str(item["name"]) for item in labels if isinstance(_obj(item).get("name"), str)]
+        "labels": [str(_obj(item)["name"]) for item in labels if _storable(_obj(item).get("name"))]
         if isinstance(labels, list)
         else None,
         "state": pull.get("state") if pull.get("state") in ("open", "closed") else None,
@@ -283,7 +308,8 @@ def check_of(event: str, payload: Mapping[str, Any]) -> Check | None:
     conclusion = _word(item.get("conclusion")) if status == "completed" else None
     if event == "check_run":
         started, completed = _time(item.get("started_at")), _time(item.get("completed_at"))
-        return Check(event, sha, name, status, conclusion, github_id, started, completed, completed or started)
+        suite = _int(_obj(item.get("check_suite")).get("id"), GITHUB_ID_MAX)
+        return Check(event, sha, name, status, conclusion, github_id, started, completed, completed or started, suite)
     return Check(event, sha, name, status, conclusion, github_id, None, None, _time(item.get("updated_at")))
 
 
@@ -322,12 +348,14 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
 
 
 def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
-    """The CI rollup of a head from its rows of `hub.core_check`."""
+    """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
+    (`derive.counted_results`)."""
     rows = connection.execute(
-        "SELECT conclusion FROM hub.core_check WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
+        "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
+        " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
         (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
     ).fetchall()
-    return derive.rollup(row[0] for row in rows)
+    return derive.rollup(derive.counted_results(derive.CheckRow(*row) for row in rows))
 
 
 def _state_change(old: str | None, new: str) -> str | None:
@@ -457,6 +485,20 @@ def _known_head(connection: Any, repo: Repo, head_sha: str) -> bool:
     return bool(row[0])
 
 
+def _suite_workflow(connection: Any, repo: Repo, check: Check) -> str:
+    """The workflow a new row of `check` is stored with: for a run, the workflow of its check suite's row where the
+    hub holds that suite (`check_run.check_suite.id`, a name the reader wrote), so a re-run takes the row of the earlier
+    run of its name in that workflow; else `''`."""
+    if check.kind != "check_run" or check.suite_id is None:
+        return ""
+    row = connection.execute(
+        "SELECT workflow FROM hub.core_check WHERE repo_id = %s AND head_sha = %s AND kind = 'check_suite'"
+        " AND github_id = %s ORDER BY id LIMIT 1",
+        (repo.id, check.head_sha, check.suite_id),
+    ).fetchone()
+    return "" if row is None else str(row[0])
+
+
 def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
     """Write `check` into `hub.core_check` (module docstring); False when it was older than the stored one."""
     if check.kind != "status":
@@ -474,10 +516,11 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
                 (check.status, check.conclusion, check.started_at, check.completed_at, check.updated_at, now, held[0]),
             )
             return True
+    workflow = _suite_workflow(connection, repo, check)
     row = connection.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
         " github_id, started_at, completed_at, updated_at, read_at)"
-        " VALUES (%s, %s, %s, %s, %s, '', %s, %s, %s, %s, %s, %s, %s, %s)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
         " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
         " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at"
@@ -489,6 +532,7 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             repo.id,
             check.head_sha,
             check.kind,
+            workflow,
             check.name,
             check.status,
             check.conclusion,
@@ -601,14 +645,18 @@ def _push(hand: Hand) -> list[Read]:
     if not isinstance(ref, str) or not ref.startswith("refs/heads/") or _text(ref[11:], BRANCH_MAX) is None:
         return []
     branch, after = ref[11:], _sha(hand.payload.get("after"))
+    before = _sha(hand.payload.get("before"))
     reads: list[Read] = []
     if branch in repo.branches:
         if after is not None:
+            # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
+            # of an older push never sets the head back; any other case is left to the queued read of the branch
             ci, counts = head_ci(connection, repo.id, after)
             connection.execute(
                 "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s"
-                " AND name = %s AND unlisted_at IS NULL AND head_sha IS DISTINCT FROM %s",
-                (after, ci, Jsonb(counts), hand.now, repo.id, branch, after),
+                " AND name = %s AND unlisted_at IS NULL AND head_sha IS DISTINCT FROM %s"
+                " AND (head_sha IS NULL OR head_sha = %s)",
+                (after, ci, Jsonb(counts), hand.now, repo.id, branch, after, before),
             )
         reads.append(Read(Key.branch_of(repo.id, branch), "push"))
         for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
@@ -652,15 +700,26 @@ def hand_off(connection: Any, event: str, payload: Mapping[str, Any], seq: int, 
 
 
 def hand_off_safely(connection: Any, event: str, payload: Mapping[str, Any], seq: int, now: datetime) -> list[Read]:
-    """`hand_off` in a savepoint: a database error rolls back the hand-off only and is logged (module docstring)."""
+    """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring)."""
     try:
         with connection.transaction():
             return hand_off(connection, event, payload, seq, now)
-    except psycopg.Error as exc:
+    except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
         )
+        _count_failure(connection, event, now)
         return []
+
+
+def _count_failure(connection: Any, event: str, now: datetime) -> None:
+    """Count a failed hand-off for the monitoring textfile (`webhooks.store.HANDOFF_FAILED`), in a savepoint of its own:
+    a count that fails is logged and never fails the delivery."""
+    try:
+        with connection.transaction():
+            store.count(connection, store.HANDOFF_FAILED, event, now)
+    except psycopg.Error as exc:
+        LOG.warning("pulls.handoff event=%s not counted (%s)", event, type(exc).__name__)
 
 
 class CheckThrottle:

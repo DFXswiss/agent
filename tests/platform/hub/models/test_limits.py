@@ -16,9 +16,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
 from agent_hub.models import access, limits, quotas
 from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.models.limits import Limit
+from agent_hub.outbox import bodies
 from agent_hub.scheduler import settings
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -401,8 +403,9 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     on_file, order = _placed(keys, device)
     assert order == Order("subscription", FILE, "operator:max-01")
     _wait(keys, 60)
-    # a token file has no record whose write the hub knows: a refusal blocks it, however recently it was read
-    assert _observe(keys, on_file, "401") == ("ok", None)
+    # a token file has no record whose write the hub knows: a refusal blocks it, however recently it was read - also
+    # one that names a record version, which no file has (ADR-818 section 6, amendment 2026-12-14: unchanged)
+    assert _observe(keys, on_file, "401", record_version=1) == ("ok", None)
     assert _effects(keys, on_file) == ["blocked"]
     assert _held(keys, "operator:max-01") == [("blocked", None, None)]
     assert _current(keys, on_file)[:4] == (2, "subscription", FILE, "operator:max-02")
@@ -481,15 +484,155 @@ def test_a_refusal_right_after_a_renewal_does_not_block_a_record_of_the_organiza
         ("3",)
     ]
     assert _current(keys, session)[:4] == (2, "subscription", SHARED, other)
-    # a removed record has no write: a refusal of it blocks it as before
+    # a removed record has no write and no version: a refusal of it blocks it as before, also one that names a version
     third, order = _placed(keys, keys.issuer)
     assert order == Order("subscription", SHARED, other)
     _wait(keys, 90)
     keys.execute("DELETE FROM hub.credential WHERE id = %s", other)
     _wait(keys, 30)
-    assert _observe(keys, third, "403", device=keys.issuer) == ("ok", None)
+    assert _observe(keys, third, "403", device=keys.issuer, record_version=1) == ("ok", None)
     assert _effects(keys, third) == ["blocked"]
     assert keys.rows("SELECT kind, identity FROM hub.access_limit WHERE access_key = %s", other) == [("blocked", None)]
+
+
+def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:
+    """ADR-818 section 6, amendment 2026-12-14: a renewal of a record of the organization revokes the former token at
+    once, and requests that still carry it are refused - measured on production from 91 s before the hub's write of
+    the renewed record to 138 s after it, on the renewing device and on others. The observation names the record
+    version the session's gateway held (`record_version`), and the hub judges by it, not by a time window: an older
+    version than the record's current one is the refusal of a token a later write replaced - nothing, no limit, no
+    act, the session keeps its order; the current version blocks nothing within `REACH` (180 s) of the record's write
+    and blocks that version only later, and the write of the renewal ends the block; a version the hub does not hold
+    yet blocks nothing."""
+    writer = keys.bill.scene.writer.id
+    record, other = _further(keys, writer, 20), _further(keys, writer, 25)
+
+    def renew(version: int) -> None:
+        keys.execute(
+            "UPDATE hub.credential SET version = %s, updated_at = %s WHERE id = %s", version, _now(keys), record
+        )
+
+    def named(session: str) -> list[tuple[Any, ...]]:
+        return keys.rows(
+            "SELECT status, record_version, effect FROM hub.access_observation WHERE session_id = %s"
+            " ORDER BY received_at, at, id",
+            session,
+        )
+
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    elsewhere, order = _placed(keys, keys.issuer)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 120)
+    renew(2)
+    written = _now(keys)
+    # (1) 0 to 28 s after the write, on the renewing device and on another one: the token of version 1
+    _wait(keys, 20)
+    assert _observe(keys, session, "401", record_version=1) == ("ok", None)
+    assert _observe(keys, elsewhere, "403", device=keys.issuer, record_version=1) == ("ok", None)
+    # a request sent with the former token just before the gateway got version 2 and journaled after it names version
+    # 2 (the guest's clock against the host's): within `REACH` of the write it blocks nothing either (Review 1 of #1213)
+    assert _observe(keys, elsewhere, "401", device=keys.issuer, record_version=2) == ("ok", None)
+    # (2) 138 s after the write on another device, which the time guard of an older runner does not cover - also when
+    # the late device's request names the new version
+    _wait(keys, (written + timedelta(seconds=137) - _now(keys)).total_seconds())
+    assert _observe(keys, elsewhere, "401", device=keys.issuer, record_version=1) == ("ok", None)
+    assert _now(keys) - written == timedelta(seconds=138)
+    assert _observe(keys, session, "403", record_version=2) == ("ok", None)
+    # a version the hub does not hold yet (the renewing device holds the new token before the hub's write)
+    assert _observe(keys, session, "401", record_version=3) == ("ok", None)
+    # later than `REACH` after the write, an older version and a version the hub does not hold yet still block nothing:
+    # they are judged by the version, not by the time
+    _wait(keys, (written + timedelta(seconds=190) - _now(keys)).total_seconds())
+    assert _observe(keys, session, "401", record_version=1) == ("ok", None)
+    assert _observe(keys, session, "401", record_version=3) == ("ok", None)
+    assert named(session) == [
+        ("401", 1, "none"),
+        ("403", 2, "none"),
+        ("401", 3, "none"),
+        ("401", 1, "none"),
+        ("401", 3, "none"),
+    ]
+    assert named(elsewhere) == [("403", 1, "none"), ("401", 2, "none"), ("401", 1, "none")]
+    assert (_held(keys, record), _state(keys, record)) == ([], None)
+    kept = (1, "subscription", SHARED, record)
+    assert (_current(keys, session)[:4], _current(keys, elsewhere)[:4]) == (kept, kept)
+    # nothing of it was an act of the session: its `429` defers the record as before
+    assert _observe(keys, session, "429") == ("ok", None)
+    assert _effects(keys, session)[-1] == "deferred"
+    deferred = _now(keys) + timedelta(seconds=300)
+    # (3) a refusal of the current version before the hub's write of the renewal: it blocks version 2 only, and the
+    # write of version 3 seconds later ends the block by itself. The session meanwhile got another order.
+    _wait(keys, 600)
+    assert _observe(keys, elsewhere, "401", device=keys.issuer, record_version=2) == ("ok", None)
+    assert _effects(keys, elsewhere)[-1] == "blocked"
+    assert _held(keys, record) == [("deferred", deferred, None), ("blocked", None, None)]
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE kind = 'blocked' AND access_key = %s", record) == [
+        ("2",)
+    ]
+    assert _state(keys, record) is not None
+    assert _current(keys, elsewhere)[:4] == (2, "subscription", SHARED, other)
+    _wait(keys, 5)
+    renew(3)
+    assert _state(keys, record) is None
+    # (5) the current version, no write near it: blocks, with the version it names
+    _wait(keys, 61)
+    assert _observe(keys, elsewhere, "403", seq=2, device=keys.issuer, record_version=1) == ("ok", None)
+    assert _effects(keys, elsewhere)[-1] == "limited"  # one act of the session within 600 s
+    _wait(keys, 600)
+    assert _observe(keys, elsewhere, "403", seq=2, device=keys.issuer, record_version=1) == ("ok", None)
+    assert _effects(keys, elsewhere)[-1] == "blocked"
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE kind = 'blocked' AND access_key = %s", other) == [
+        ("1",)
+    ]
+
+
+def test_a_refusal_of_the_current_version_blocks_after_reach_only(keys: Keys) -> None:
+    """The boundary of `REACH` (180 s): a refusal of the current version just inside it after the record's write
+    blocks nothing, one just after it blocks that version."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 120)
+    keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", _now(keys), record)
+    written = _now(keys)
+    # `_observe` takes one second: the refusal 179 s after the write
+    _wait(keys, (written + timedelta(seconds=178) - _now(keys)).total_seconds())
+    assert _observe(keys, session, "401", record_version=2) == ("ok", None)
+    assert (_now(keys) - written, _effects(keys, session)) == (timedelta(seconds=179), ["none"])
+    _wait(keys, 1)
+    assert _observe(keys, session, "401", record_version=2) == ("ok", None)
+    assert (_now(keys) - written, _effects(keys, session)) == (timedelta(seconds=181), ["none", "blocked"])
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("2",)]
+
+
+def test_a_renewal_committed_while_a_refusal_is_judged_never_gets_the_block(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1213: the outbox handler reads at READ COMMITTED without a lock of the record, so a renewal can
+    commit after the hub judged a refusal of version 1 and before it writes the block. The block carries the version
+    the refusal names (1), which the committed version 2 ends at once - never the version at the time of the write of
+    the block (2), which would block the renewed record (the original defect). The renewal commits right after the
+    last read of the judgment, the time guard (a renewal committed before it makes the refusal nothing)."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 600)
+    guard = limits._renewed_since
+
+    def renewed_meanwhile(connection: Any, key: str, since: datetime) -> bool:
+        found = guard(connection, key, since)
+        if key == record:
+            keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", _now(keys), record)
+        return found
+
+    monkeypatch.setattr(limits, "_renewed_since", renewed_meanwhile)
+    assert _observe(keys, session, "401", record_version=1) == ("ok", None)
+    assert _effects(keys, session) == ["blocked"]
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("1",)]
+    assert _state(keys, record) is None
 
 
 def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: Keys) -> None:
@@ -728,10 +871,24 @@ def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.
         {**body, "status": "429", "retry_after": -1},
         {**body, "status": "429", "retry_after": "37"},
         {**body, "status": "429", "retry_after": True},
+        # the record version goes only with a refusal, within the record's column (ADR-818 section 6, 2026-12-14):
+        # an absurd version is refused, never a database error
+        {**body, "status": "429", "record_version": 1},
+        {**body, "status": "model_not_in_plan", "model": FABLE, "record_version": 1},
+        {**body, "status": "401", "record_version": 0},
+        {**body, "status": "401", "record_version": 2**31},
+        {**body, "status": "401", "record_version": None},
+        {**body, "status": "401", "record_version": "1"},
+        {**body, "status": "401", "record_version": True},
     ):
         assert keys.raw_status("access_observation", wrong, keys.device) == ("rejected", "request_invalid"), wrong
     assert keys.rows("SELECT count(*) FROM hub.access_observation") == [(0,)]
-    assert [row["item_kind"] for row in keys.bill.meter.outbox.rejected_audit()] == ["access_observation"] * 17
+    assert [row["item_kind"] for row in keys.bill.meter.outbox.rejected_audit()] == ["access_observation"] * 24
+    # the body itself bounds the version, before the record's column would
+    for version in (0, 2**31):
+        with pytest.raises(HubError):
+            bodies.parse("access_observation", {**body, "status": "401", "record_version": version})
+    assert bodies.parse("access_observation", {**body, "status": "401", "record_version": 2**31 - 1}) is not None
     # the device's time never counts later than the hub's
     ahead = {**body, "status": "429", "at": format_time(_now(keys) + timedelta(days=1))}
     assert keys.status("access_observation", ahead, keys.device) == ("ok", None)
@@ -748,7 +905,7 @@ def test_only_the_content_of_an_item_refuses_it(keys: Keys, monkeypatch: pytest.
     assert failed.status_code == 503
     monkeypatch.undo()
     assert keys.rows("SELECT count(*) FROM hub.access_observation") == [(1,)]
-    assert keys.rows("SELECT count(*) FROM hub.outbox_receipt WHERE item_kind = 'access_observation'") == [(18,)]
+    assert keys.rows("SELECT count(*) FROM hub.outbox_receipt WHERE item_kind = 'access_observation'") == [(25,)]
 
 
 def test_a_record_whose_token_expired_is_no_choice(keys: Keys) -> None:

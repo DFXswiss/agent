@@ -147,11 +147,13 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
 
     async def body(env: Env) -> None:
         took: list[Any] = []
+        sizes: list[int | None] = []
         held: dict[str, Any] = {}
 
         async def start(_ctx: Any) -> dict[str, Any]:
             context = held["context"]
             took.append((orders.remembered(context, CHILD), orders.remembered_model(context, CHILD)))
+            sizes.append(orders.remembered_cpus(context, CHILD))
             return {}
 
         kit_ = await setup(env, executors={"subagent.request": start})
@@ -179,6 +181,14 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
         # answer names both as for every child, and this device keeps neither (`pipeline._decide`)
         await request("d", child_access=ORDER, child_model=MODEL, child_elsewhere=True)
         assert took.pop() == (None, None)
+        # ADR-1085: the size of the child's new VM (`child_vm_cpus`) is kept for its start here, like its order, and
+        # dropped with the operation; a child placed on another device takes its size from that device's state
+        assert sizes == [None, None, None, None]
+        await request("e", child_access=ORDER, child_vm_cpus=8)
+        assert (took.pop(), sizes.pop()) == ((orders.parse(ORDER), None), 8)
+        assert orders.remembered_cpus(context, CHILD) is None
+        await request("f", child_access=ORDER, child_vm_cpus=8, child_elsewhere=True)
+        assert (took.pop(), sizes.pop()) == ((None, None), None)
         # the model reaches the child's start: required where the hub says so, else the parent's as a preference
         parent = await kit_.kit.stored(sid)
         decided = controller.child_desired(parent, CHILD, None, orders.parse(ORDER), orders.parse_model(MODEL))

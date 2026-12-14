@@ -19,7 +19,7 @@ import pytest
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.mac import billing_vms, reconcile, records
-from agent_runner.mac.manager import OTHER_WORKGROUP, RELEASING, TIMEOUT, Macs, Settings
+from agent_runner.mac.manager import OTHER_WORKGROUP, RELEASING, STALE, TIMEOUT, Macs, Plan, Settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -561,6 +561,197 @@ def test_a_hold_that_cannot_be_taken_and_an_unhold_without_holder(
     caught = world.run(body)
     assert (caught.code, caught.message) == ("timeout", RELEASING)
     assert [body["reason"] for body in world.states()].count("released") == 1
+
+
+def test_a_stale_request_order_never_moves_the_mac_back(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> tuple[OperationFailed, dict[str, Any]]:
+        stale = order()  # decided first, carried out last
+        await book(macs, second())
+        with pytest.raises(OperationFailed) as caught:
+            await book(macs, session(), stale)
+        # the holder's own older order and a newer order of the other session are carried out
+        kept = await book(macs, second(), stale)
+        await book(macs, session())
+        return caught.value, kept
+
+    caught, kept = world.run(body)
+    assert (caught.code, caught.retryable, caught.message) == ("timeout", True, STALE)
+    assert kept["created"] is False
+    [row] = rows(world)
+    assert row["holder"] == SESSION
+    states = [(body["state"], body["reason"]) for body in world.states()]
+    assert states == [("assigned", None), ("released", "moved"), ("assigned", "moved")]
+
+
+def test_a_stale_request_order_never_takes_a_mac_nobody_holds(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> OperationFailed:
+        stale = order()  # decided before the holder's assignment and release
+        await book(macs, second())
+        await macs.release(second(), {}, order={"booking_id": BOOKING})
+        with pytest.raises(OperationFailed) as caught:
+            await book(macs, session(), stale)
+        return caught.value
+
+    caught = world.run(body)
+    assert (caught.code, caught.retryable, caught.message) == ("timeout", True, STALE)
+    [row] = rows(world)
+    assert (row["state"], row["holder"]) == ("assigned", None)
+
+
+def test_a_replacement_box_takes_over_the_minimum_period_and_ends_with_the_booking(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.add("mini-03")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        first = await book(macs, ordered=order(ends_in=timedelta(hours=30)))
+        lost = await records.mac(macs.deps.db, first["mac_id"])
+        assert lost is not None
+        await macs.end(lost, reason="failed")  # the box was lost
+        world.now += timedelta(hours=5)
+        await book(macs, ordered=order(ends_in=timedelta(hours=30)))
+        await macs.end(cast(Any, await records.for_booking(macs.deps.db, BOOKING)), reason="failed")
+        world.now += timedelta(hours=1)
+        # the device state's entry gets a replacement too, with the same minimum period, never past the end
+        await macs.follow(entry(SESSION, 9, ends_at=stamp(START + timedelta(hours=20))))
+
+    world.run(body)
+    first, request, follow = [row for row in rows(world) if row["booking"] == BOOKING]
+    assert (first["minimum_until"], first["until"]) == (START + timedelta(hours=24), START + timedelta(hours=30))
+    assert (request["minimum_until"], request["until"]) == (START + timedelta(hours=24), START + timedelta(hours=30))
+    assert (follow["minimum_until"], follow["until"]) == (START + timedelta(hours=20), START + timedelta(hours=20))
+
+
+def test_a_box_that_could_not_be_prepared_hands_no_minimum_period_to_the_next_box(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        world.account_error = OSError("ssh")
+        await macs.follow(entry(SESSION, 1))  # the box cannot be prepared: it is erased, the booking never started
+        world.account_error = None
+        world.now += timedelta(hours=3)
+        await macs.follow(entry(SESSION, 2))
+
+    world.run(body)
+    failed, booked_box = [row for row in rows(world) if row["booking"] == BOOKING]
+    assert (failed["state"], failed["reason"]) == ("released", "prepare_failed")
+    # the box that was prepared starts the booking: its minimum period counts from its start, not from the failed one
+    assert (booked_box["state"], booked_box["minimum_until"]) == ("assigned", START + timedelta(hours=27))
+    assert booked_box["until"] == START + timedelta(hours=48)
+    assert world.box_rows()["mini-01"]["state"] == "erasing"
+    assert [(body["state"], body["reason"]) for body in world.states()] == [("released", "failed"), ("assigned", None)]
+
+
+def test_a_failed_prepare_of_a_members_booking_lets_the_reconcile_step_go_on(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.session_row(SESSION, TASK)
+    held: dict[str, Macs] = {}
+
+    async def body(macs: Macs) -> None:
+        held["macs"] = macs
+        monkeypatch.setattr(reconcile, "existing", lambda context: held["macs"])
+        await book(macs, second(), order(OTHER_BOOKING, ends_in=timedelta(hours=30)))
+        world.account_error = OSError("ssh")
+        desired = {
+            "mac_bookings": [
+                entry(SESSION, 1),  # a member's booking: its box cannot be prepared
+                entry(None, None, booking_id=OTHER_BOOKING, ends_at=stamp(START + timedelta(hours=40))),
+            ]
+        }
+        await reconcile.step(cast(Any, SimpleNamespace(context=None, desired=desired)))
+
+    world.run(body)
+    other = [row for row in rows(world) if row["booking"] == OTHER_BOOKING]
+    # the step went on after the failed box: the other booking's end follows the hub
+    assert [(row["state"], row["until"]) for row in other] == [("assigned", START + timedelta(hours=40))]
+    [failed] = [row for row in rows(world) if row["booking"] == BOOKING]
+    assert (failed["state"], failed["reason"]) == ("released", "prepare_failed")
+    assert any(line.startswith("runner.mac prepare_failed") for line in world.logs)
+
+
+def test_a_stale_request_order_books_no_replacement_for_a_lost_box(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.add("mini-03")
+
+    async def body(macs: Macs) -> tuple[OperationFailed, dict[str, Any]]:
+        stale = order()  # decided before the assignment the lost box carried out
+        newer = order()
+        first = await book(macs, ordered=newer)
+        lost = await records.mac(macs.deps.db, first["mac_id"])
+        assert lost is not None
+        await macs.end(lost, reason="failed")  # the box was lost
+        world.now += timedelta(hours=1)
+        with pytest.raises(OperationFailed) as caught:
+            await book(macs, second(), stale)
+        # the same number books the replacement (the hub's number is unchanged after the loss)
+        return caught.value, await book(macs, ordered=newer)
+
+    caught, replacement = world.run(body)
+    assert (caught.code, caught.retryable, caught.message) == ("timeout", True, STALE)
+    assert replacement["created"] is True
+    assert [row["state"] for row in rows(world)] == ["released", "assigned"]
+
+
+def test_the_device_state_books_nothing_past_the_queue_or_the_end(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        macs.queue.append("waiting")  # a mac.request waits for a box, maybe the one that created this booking
+        await macs.follow(entry(SESSION, 1))
+        macs.queue.clear()
+        await macs.follow(entry(SESSION, 1, ends_at=stamp(START)))  # the booking ended
+
+    world.run(body)
+    assert rows(world) == []
+    assert world.box_rows()["mini-01"]["state"] == "free"
+
+
+def test_the_first_box_starts_the_booking_and_its_end_moves_with_the_start() -> None:
+    thirty = timedelta(hours=30)
+    plan = Plan(BOOKING, START + thirty, timedelta(hours=24), 1, "x", duration=thirty)
+    later = START + timedelta(hours=2)
+    # the order waited two hours for a box: the minimum period and the requested duration count from the start
+    assert plan.period(later) == (later + timedelta(hours=24), START + timedelta(hours=32))
+    short = dataclasses.replace(plan, ends=START + timedelta(hours=1), duration=timedelta(hours=1))
+    assert short.period(later) == (later + timedelta(hours=24), later + timedelta(hours=24))
+    # a member's booking names no duration to the runner: its end stands until the hub's next desired state
+    member = dataclasses.replace(plan, duration=None)
+    assert member.period(later) == (later + timedelta(hours=24), START + thirty)
+    # a replacement starts nothing and never lasts past the booking's end
+    again = dataclasses.replace(plan, taken_over=START + timedelta(hours=24))
+    assert again.period(later) == (START + timedelta(hours=24), START + timedelta(hours=30))
+
+
+def test_the_reconcile_step_follows_the_booking_end_the_hub_moved_with_the_start(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("mini-01")
+    held: dict[str, Macs] = {}
+
+    async def body(macs: Macs) -> list[datetime]:
+        held["macs"] = macs
+        monkeypatch.setattr(reconcile, "existing", lambda context: held["macs"])
+        await book(macs, ordered=order(ends_in=timedelta(hours=30)))
+        found = []
+        for ends in (START + timedelta(hours=31), START + timedelta(hours=26)):
+            desired = {"mac_bookings": [entry(None, None, ends_at=stamp(ends))]}
+            await reconcile.step(cast(Any, SimpleNamespace(context=None, desired=desired)))
+            found.append(booked(world)["until"])
+        return found
+
+    assert world.run(body) == [START + timedelta(hours=31), START + timedelta(hours=26)]
 
 
 def test_a_holder_with_a_running_job_on_an_unreachable_box_settles_it_lost(world: MacWorld) -> None:

@@ -57,6 +57,7 @@ def test_the_copy_is_the_one_catalogue_of_the_contracts() -> None:
         )
         for name, entry in found["classes"].items()
     }
+
     def row(size: vm_size.Size) -> tuple[int, int | str, int]:
         return size.cpus, vm_size.DEVICE_BUDGET if size.memory_mib is None else size.memory_mib, size.disk_gib
 
