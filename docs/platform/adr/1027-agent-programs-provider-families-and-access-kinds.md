@@ -93,7 +93,7 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
 ### 2. Identifiers (the specification the code follows)
 
 - Name: Feature switch
-  - Values: `multi_agent` in `src/agent_hub/features.json`: `dev` true, `local` true, `stg` false, `prd` false
+  - Values: `multi_agent` in `src/agent_hub/features.json`, one line per environment
 - Name: `agent_program`
   - Values: `claude-code`, `codex-app-server`, `antigravity-cli`
 - Name: Device runtime feature
@@ -304,7 +304,7 @@ Every other triple is refused (`400 request_invalid`).
 
 ### 8. The feature switch
 
-`multi_agent` in `src/agent_hub/features.json` (`dev` true, `local` true, `stg` false, `prd` false).
+`multi_agent` in `src/agent_hub/features.json` (one line per environment).
 Off: everything
 behaves as before this decision: a request that names a combination other than `claude-code` with `claude` or
 `openrouter` is refused with `409 combination_unavailable` `feature_off` (never silently changed), a task of such a
