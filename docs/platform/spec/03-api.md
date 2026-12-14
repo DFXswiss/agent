@@ -2175,6 +2175,8 @@ The answer and its rules are those of `contracts/changes/TASK-GLANCE.md`; the hu
 The job `glance.stages` (`agent_hub.glance.check`) checks the stages of the merged pull requests at GitHub in the background with the hub's read-only GitHub App and stores them (`hub.core_pull_stage`); it finds reverts by GitHub's revert title (`hub.core_pull_revert`).
 After a change it sends the frame `task` of every task linked to the pull request.
 A stage says only that the change is contained in the branch; the hub knows no deployment.
+Its share of the App's budget (ADR-1137 section 3): one pass every 150 s with at most 5 pull requests, each at most 5 GraphQL queries of about 1 point, so at most about 25 points a pass and 600 points an hour (with the pull reader's 4,320 at 120 pushes an hour, 4,920 of the 5,000).
+It runs only while the guard is `ok`: below 1,000 remaining points (`slow`) and while `throttled` it sends nothing and yields the budget to the pull reader, read again before every pull request.
 
 **Audit:** the read appends `read.task.glance`.
 

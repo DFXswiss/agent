@@ -88,10 +88,52 @@ def test_both_releases_reach_production(repo: GitRepo) -> None:
     develop = repo.head("develop")
     staging = repo.merge("staging", "develop")
     repo.merge("main", "staging")
+    main = repo.head("main")
     releases = [Release(11, "staging", "develop", develop, at(10)), Release(12, "main", "staging", staging, at(20))]
-    found = decide(GitSource(repo), merge, releases)
+    found = decide(GitSource(repo, {11: staging, 12: main}), merge, releases)
     assert by_branch(found) == {"staging": ("reached", "ancestor", None, 11), "main": ("reached", "ancestor", None, 12)}
     assert [o.reached_at for o in found] == [at(10), at(20)]
+    # main is asked with the merge commit of release 11, the commit on staging's line that carries the change
+    assert found[1].carrier_sha == staging
+
+
+def test_without_the_merge_commit_of_the_release_main_is_only_asked_for_the_change(repo: GitRepo) -> None:
+    merge = merged(repo)
+    develop = repo.head("develop")
+    staging = repo.merge("staging", "develop")
+    repo.merge("main", "staging")
+    releases = [Release(11, "staging", "develop", develop, at(10)), Release(12, "main", "staging", staging, at(20))]
+    found = decide(GitSource(repo, {11: None}), merge, releases)
+    # the change is contained in main; with no commit on staging's line no release into main is asked
+    assert by_branch(found) == {
+        "staging": ("reached", "ancestor", None, 11),
+        "main": ("reached", "ancestor", None, None),
+    }
+    assert found[1].carrier_sha == merge
+
+
+def test_an_older_release_into_main_does_not_carry_a_change_that_reached_staging_later(repo: GitRepo) -> None:
+    """Review 1 of #1175: after staging is reached through a merge commit, the merge commit of the change lies on
+    develop's line, and on staging its `behindBy` counts earlier release merges; a release staging -> main merged
+    before the change reached staging must not be taken as carrying it."""
+    for index in range(5):
+        repo.commit("develop", f"earlier-{index}.txt")
+        repo.merge("staging", "develop")
+    merge = merged(repo)
+    staging_then = repo.head("staging")
+    main_merge = repo.merge("main", "staging")
+    develop = repo.head("develop")
+    staging_merge = repo.merge("staging", "develop")
+    releases = [
+        Release(12, "main", "staging", staging_then, at(5)),
+        Release(11, "staging", "develop", develop, at(10)),
+    ]
+    found = decide(GitSource(repo, {11: staging_merge, 12: main_merge}), merge, releases)
+    assert not repo.ancestor(merge, repo.head("main"))
+    assert by_branch(found) == {
+        "staging": ("reached", "ancestor", None, 11),
+        "main": ("outstanding", None, None, None),
+    }
 
 
 def test_a_squash_merged_release_carries_the_change_by_its_head(repo: GitRepo) -> None:

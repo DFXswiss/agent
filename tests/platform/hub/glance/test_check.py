@@ -28,18 +28,22 @@ from tests.platform.hub.tasks.support import frames
 
 
 class _Guard:
-    def __init__(self, admits: bool = True) -> None:
-        self.ok = admits
+    """The guard's states, one per reading; the last one stays."""
 
-    def admits(self, _now: float) -> bool:
-        return self.ok
+    def __init__(self, states: tuple[str, ...]) -> None:
+        self.states = list(states)
+        self.read = 0
+
+    def state(self, _now: float) -> str:
+        self.read += 1
+        return self.states.pop(0) if len(self.states) > 1 else self.states[0]
 
 
 class _App:
     """In place of the GitHub App client: its rate guard only (the source is replaced)."""
 
-    def __init__(self, admits: bool = True) -> None:
-        self.guard = _Guard(admits)
+    def __init__(self, *states: str) -> None:
+        self.guard = _Guard(states or ("ok",))
 
     async def graphql(self, query: str, variables: Any = None) -> GraphQLAnswer:
         raise AssertionError("the tests replace the source; no query reaches the App")
@@ -207,9 +211,33 @@ def test_without_the_app_or_while_the_guard_holds_only_reverts_are_found(
     _use(monkeypatch, _Failing("timeout"))
     assert check.run_pass(_context(ops), None) == framed(task)
     assert ops.desk.rows("SELECT number, by_number FROM hub.core_pull_revert") == [(10, 20)]
-    assert check.run_pass(_context(ops), _App(admits=False)) == []
+    assert check.run_pass(_context(ops), _App("throttled")) == []
     assert _stages(ops, repo_id, 10) == {}
     assert len(frames(published, "task")) == 1
+
+
+def test_below_the_slow_mark_the_job_yields_the_budget_to_the_pull_reader(
+    ops: Ops, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1137 section 3: below 1,000 remaining points the pull reader stretches its reconciliation; the stage job
+    then sends no query at all, also when the guard drops below the mark during a pass."""
+    task, core, repo_id = _scene(ops)
+    git = GitRepo(tmp_path / "repo")
+    merge = git.merge("develop", git.feature("feature"))
+    later = git.merge("develop", git.feature("other"))
+    core.pull(repo_id, 10, state="merged", merged_at=minutes(20), closed_at=minutes(20))
+    core.link(repo_id, 10, task)
+    core.pull(repo_id, 12, state="merged", merged_at=minutes(10), closed_at=minutes(10))
+    core.link(repo_id, 12, task)
+    source = GitSource(git, {10: merge, 12: later})
+    _use(monkeypatch, source)
+    assert check.run_pass(_context(ops), _App("slow")) == []
+    assert source.asked == []
+    assert _stages(ops, repo_id, 10) == {}
+    # ok when the pass starts and for the newest pull request, slow before the next one: the pass ends there
+    assert check.run_pass(_context(ops), _App("ok", "ok", "slow")) == framed(task)
+    assert _stages(ops, repo_id, 10) != {}
+    assert _stages(ops, repo_id, 12) == {}
 
 
 def test_a_pull_request_not_due_is_left_alone(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

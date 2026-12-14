@@ -10,7 +10,8 @@ Per later branch `S`, with `P` the branch before it and `C` the carrier (the com
 on the base it is the pull request's merge commit `M`):
 
 1. **Contained** (`via: ancestor`): `C` is `IDENTICAL` to or `BEHIND` the head of `S`. This holds for a release
-   pull request merged with a merge commit and for any other way the commit reached `S`. The carrier stays `C`.
+   pull request merged with a merge commit and for any other way the commit reached `S`. The stored carrier of `S`
+   is `C`; which commit the next stage goes on with is point 5.
 2. **Carried by a squash- or rebase-merged release pull request** (`via: release_pull`): `C` is not contained, but a
    release pull request `R` from `P` into `S`, merged after the pull request, had a head that contained `C`, and the
    commit `R` was merged as (`R`'s merge commit `M_R`) is contained in `S`. Then the change's content is on `S` and
@@ -28,6 +29,13 @@ on the base it is the pull request's merge commit `M`):
    request or of the carrying release pull request (`merge_commit_unknown`), or the carrier is no longer contained in
    the branch it was on, or a merged release pull request's commit is not contained in its base
    (`history_rewritten`, a force push). Later stages are then asked as in point 3.
+5. **The carrier of the next stage** must be a commit on the line of heads of `S`, or the rule of point 2 does not
+   hold there: `C` is on the line of `P`, and on `S` its `behindBy` counts commits of `S` alone (earlier release
+   merges), so an older release from `S` merged before the change reached `S` could pass as carrying it. After point
+   2 the next carrier is `M_R`. After point 1 it is the merge commit of the carrying release pull request found on
+   `S` (valid there, because `C` was on the line of `P`): GitHub's merge commit of a release merged with a merge
+   commit is a head of `S`. When no carrying release was found, or GitHub names no merge commit of it, the later
+   stages are asked as in point 3, only whether `C` is contained.
 
 `decide` asks the `Source` once per stage and once more for the commit of a carrying release pull request; the
 caller (`agent_hub.glance.check`) stores the outcomes. The tests feed it the answers of real git repositories.
@@ -140,12 +148,15 @@ async def decide(
     walk = _Walk(base, merge_sha)
     found: list[Outcome] = []
     for branch in later:
-        outcome = await _stage(source, walk, branch, merged_at=merged_at, releases=releases, previous=previous, now=now)
+        outcome, follow = await _stage(
+            source, walk, branch, merged_at=merged_at, releases=releases, previous=previous, now=now
+        )
         found.append(outcome)
-        if outcome.state != "reached":
+        # the next stage goes on only with a commit on this branch's line of heads (module docstring, point 5)
+        if follow is None:
             walk.chain = False
-        elif outcome.via == "release_pull":
-            walk.carrier = str(outcome.carrier_sha)
+        else:
+            walk.carrier = follow
         walk.prev = branch
     return found
 
@@ -164,7 +175,9 @@ async def _stage(
     releases: Sequence[Release],
     previous: Mapping[str, datetime],
     now: datetime,
-) -> Outcome:
+) -> tuple[Outcome, str | None]:
+    """The outcome of `branch` and the commit the next stage goes on with (None: the next stage is asked only whether
+    the carrier is contained, module docstring point 5)."""
     candidates = _candidates(releases, branch, walk.prev, merged_at) if walk.chain else []
     questions = [(branch, walk.carrier)]
     if walk.chain:
@@ -172,21 +185,24 @@ async def _stage(
     answer = await source.ask(questions, [r.number for r in candidates])
     head, direct = answer.heads.get(branch), answer.compares.get((branch, walk.carrier))
     if head is None or direct is None:
-        return Outcome(branch, "unknown", reason="compare_failed")
+        return Outcome(branch, "unknown", reason="compare_failed"), None
     own = answer.compares.get((walk.prev, walk.carrier)) if walk.chain else None
     contained = own is not None and own.status in CONTAINED
     carried = _carrying(candidates, own, answer.compares, walk.prev) if own is not None and contained else None
     if direct.status in CONTAINED:
         at = carried.merged_at if carried is not None else previous.get(branch, now)
         number = None if carried is None else carried.number
-        return Outcome(branch, "reached", "ancestor", at, None, number, walk.carrier, head)
+        # the carrier is on the line of the branch before; on this branch the carrying release's merge commit is
+        follow = None if carried is None else answer.merges.get(carried.number)
+        return Outcome(branch, "reached", "ancestor", at, None, number, walk.carrier, head), follow
     if walk.chain and own is None:
-        return Outcome(branch, "unknown", reason="compare_failed", branch_sha=head)
+        return Outcome(branch, "unknown", reason="compare_failed", branch_sha=head), None
     if walk.chain and own is not None and own.status not in CONTAINED:
-        return Outcome(branch, "unknown", reason="history_rewritten", branch_sha=head)
+        return Outcome(branch, "unknown", reason="history_rewritten", branch_sha=head), None
     if carried is None:
-        return Outcome(branch, "outstanding", branch_sha=head)
-    return await _squashed(source, branch, carried, answer.merges.get(carried.number), head)
+        return Outcome(branch, "outstanding", branch_sha=head), None
+    outcome = await _squashed(source, branch, carried, answer.merges.get(carried.number), head)
+    return outcome, outcome.carrier_sha if outcome.state == "reached" else None
 
 
 async def _squashed(source: Source, branch: str, carried: Release, commit: str | None, head: str) -> Outcome:

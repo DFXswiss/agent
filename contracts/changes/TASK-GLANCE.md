@@ -40,6 +40,8 @@ The route belongs to the feature switch `task_glance` (`src/agent_hub/features.j
 - Every later branch is checked by the hub in the background, never in the request path, with its own read-only GitHub App (`via: "ancestor"` or `via: "release_pull"`, contracts of the stored rows in the migration `core_pull_stages`).
 - `release_pull` names the release pull request that carried the change, or the open release pull request into the branch while the stage is outstanding.
 - The hub knows no deployment of a branch; a stage says only that the change is contained in the branch.
+- The background check spends at most about 600 GraphQL points an hour of the App's budget: one pass every 150 seconds with at most 5 pull requests of at most 5 queries each.
+  It runs only while the App's rate guard is `ok` and yields below 1,000 remaining points (`slow`) and while `throttled`, so the pull reader of ADR-1137 keeps its share (4,320 at 120 pushes an hour, 4,920 of 5,000 together).
 
 Reasons of an unknown stage:
 

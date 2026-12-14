@@ -6,7 +6,9 @@ Every `PASS_SECONDS`, while the feature `task_glance` is on, one hub process (an
    request of the same repository and base (`Revert "<title>"`) that was merged before it is written to
    `hub.core_pull_revert` (append-only). A title the hub stores cut at 300 characters matches nothing: the hub claims
    no revert it cannot read.
-2. **Stages**, only with the hub's GitHub App (ADR-1137 section 2) and while its rate guard admits a query: the
+2. **Stages**, only with the hub's GitHub App (ADR-1137 section 2) and only while its rate guard is `ok` (at least
+   1,000 remaining points; below that, in `slow` and `throttled`, the job yields the budget to the pull reader and
+   asks again before every pull request; budget at `TAKE`): the
    `TAKE` newest due pull requests of a listed repository without a read error - merged, into a branch of its flow
    that has a later branch, merged within `HORIZON`, and linked to a task (a `hub.core_pull_task` row or a title
    with a task prefix). A pull request is due while it has no stage row, or while a stage is not reached and it was
@@ -49,9 +51,12 @@ from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.glance")
 Connection = psycopg.Connection[Any]
-PASS_SECONDS = 120.0
+PASS_SECONDS = 150.0
 TAKE = 5
-"""Pull requests checked per pass: at most about 5 GraphQL points each, so at most about 750 points an hour."""
+"""Pull requests checked per pass. A pull request costs at most 5 GraphQL queries of about 1 point each (its merge
+commit once, then per later branch one comparison and one for a carrying release's commit), so a pass costs at most
+about 25 points and the job at most 24 * 25 = 600 points an hour: with the pull reader's 4,320 points at 120 pushes an
+hour (ADR-1137 section 3) 4,920 of the 5,000, and nothing at all while the guard is not `ok` (`run_pass`)."""
 RECHECK = timedelta(minutes=30)
 HORIZON = timedelta(days=90)
 LOCK_KEY = 1175_0001
@@ -63,9 +68,10 @@ MATERIAL = ("state", "via", "reached_at", "reason", "release_number", "merge_sha
 
 
 class Guard(Protocol):
-    """The App's rate guard (`agent_hub.pulls.github_app.RateGuard`): whether a query may be sent now."""
+    """The App's rate guard (`agent_hub.pulls.github_app.RateGuard`): its state now (`ok`, `slow` below 1,000
+    remaining points, `throttled`)."""
 
-    def admits(self, now: float) -> bool: ...
+    def state(self, now: float) -> str: ...
 
 
 class App(GraphQL, Protocol):
@@ -319,6 +325,13 @@ async def _check(app: App, context: Any, pull: Due, now: datetime) -> bool:
         return write(connection, pull, merge_sha, outcomes, now)
 
 
+def _spare(app: App, now: datetime) -> bool:
+    """Whether the App's budget has room for the job: only while the guard is `ok`. Below 1,000 remaining points
+    (`slow`, where the pull reader stretches its reconciliation) and while `throttled` the job sends nothing and leaves
+    the rest to the reader (ADR-1137 section 3); the guard's state is read again before every pull request."""
+    return app.guard.state(now.timestamp()) == "ok"
+
+
 def run_pass(context: Any, app: App | None) -> list[UUID]:
     """One pass (module docstring); the tasks that got their frame."""
     now = context.clock()
@@ -326,10 +339,13 @@ def run_pass(context: Any, app: App | None) -> list[UUID]:
     changed: list[tuple[UUID, int]] = []
     with transaction(context.pool) as connection:
         changed += reverts(connection, now)
-    if app is not None and app.guard.admits(now.timestamp()):
+    if app is not None and _spare(app, now):
         with transaction(context.pool) as connection:
             pulls = due(connection, now, flows())
         for pull in pulls:
+            if not _spare(app, context.clock()):
+                LOG.info("glance.stages yields: the GitHub App's budget is below its slow mark")
+                break
             try:
                 if STATE.loop.run_until_complete(_check(app, context, pull, now)):
                     changed.append((pull.repo_id, pull.number))
