@@ -70,12 +70,17 @@ production the operator decides the next attempt, and every attempt needs the tw
   - Red means: the old hub keeps running: start nothing new
 - #: 5
   - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction
+    Then, after its commit, each pending file whose header holds `-- transaction: none` outside a transaction, statement by statement (an index built concurrently, which blocks no writer of its table; under the advisory lock `OUTSIDE_LOCK`, `objid = 742180105`, each statement with the 60 s lock timeout).
+    Migration `20261214160731_audit_prompt_refused` builds an index of hub.audit this way: on 12 million rows (10 GB) it took 7.6 s in the measurement of its pull request, about two reads of the table.
   - Red means: `failed <step>`; the commit is marked.
     Step 2 had nothing pending: the schema is the old one (at most the one-time widening of `hub.schema_version.version`, which the previous image accepts), start the previous image, no restore.
     Step 2 had a pending migration: start no image yet.
     Wait, at most two minutes, until no backend holds the advisory lock `MIGRATE_LOCK` of `agent_hub.db.migrate` in the hub's database (`pg_locks`: `locktype = 'advisory'`, `database` the hub database, `classid = 0`, `objid = 742180100`, `objsubid = 1`;
     the migrate transaction holds it until it has ended on the server, also after its client lost the connection), then run `migrate --plan --list` of the new image: the same pending versions as in step 2 - rolled back, start the previous image, no restore; nothing pending any more - the connection broke during the commit and the migration is applied, take the way back of step 6;
     anything else (the lock still held after two minutes, the lock check or the plan red, or other pending versions) - unknown whether it is applied: keep the hub stopped, alert that it is stopped, repeat until they answer; a fault that stays needs a person, and no newer head starts a release meanwhile
+    One case of "other pending versions" is decided: only versions of files with `-- transaction: none` are pending, the others are applied (the transaction committed and such a file stopped, for example at its lock timeout).
+    Then wait, at most two minutes, until no backend holds `OUTSIDE_LOCK` either (`objid = 742180105`), and run `agent-hub migrate` of the new image again: such a file drops what the stopped build left and builds it again.
+    `applied <n>`: go on with step 6; red again: take the way back of step 6.
 - #: 6
   - Step: start the hub of the new image and check it (`GET /v1/health` answers `200`, the checks of the stack; once the image build passes the commit, `commit` of the answer equals the release commit - `unknown` is no reason for red, §0.1)
   - Red means: the commit is marked.

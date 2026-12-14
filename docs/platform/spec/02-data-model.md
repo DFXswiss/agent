@@ -1097,6 +1097,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     `main_agent`/`subagent`: ADR-095 §4), `action` text, `result` CHECK in (`ok`,`denied`,`rejected`,`duplicate`,`failed`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `target_kind`, `target_id`, `detail` jsonb, `event_id` NULL, `prev_hash` text, `hash` text, `agent_id` NULL (KOR-24: the agent whose request wrote the row;
     part of the hashed row only when set), `on_behalf_of` NULL (KOR-52: the person a `main_agent`/`subagent` actor acted for; part of the hashed row only when set)
   - Notes: `hash = sha256_hex("agent-audit-v1\n" ‖ seq ‖ "\n" ‖ canonical(row without hash fields) ‖ "\n" ‖ (prev_hash or "-"))`
+    The partial index `audit_prompt_refused` (`session_id`, `at`) `WHERE action = 'session.prompt_refused'` holds the refusals the prompt routing counts as steps (`agent_hub.sessions.prompts.main_sessions`), so the routing never reads a session's other audit rows (migration `20261214160731_audit_prompt_refused`, built concurrently).
 - Table: `audit_checkpoint` [AO]
   - Columns: (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature`
   - Notes: hourly, text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<time>` signed with the hub key (format of `record/checkpoint.py`)
@@ -1597,6 +1598,7 @@ notices: {<session>: text}}`), not in a table of its own.
   - Guest: `src/agent_guest/schema.sql` (+ `PRAGMA user_version`)
 - Item: Tool
   - Hub: `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout)
+    A file whose header holds `-- transaction: none` (an index built concurrently) runs after the transaction of the others, statement by statement, under advisory lock `742180105`, taken by asking again every 0.1 s for at most the lock timeout, and stays pending until its last statement ran; it must be safe to run again (`agent_hub.db.migrate`).
   - Runner: applied by `agent-runner` at start under advisory lock `742180200`
   - Guest: applied by `agent-guest` at start
 - Item: Version table

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -320,6 +321,148 @@ def test_an_unmet_requirement_fails_step_files(hub_db: HubDatabase, tmp_path: Pa
     assert not _schema_exists(hub_db)
 
 
+# --- migrations outside a transaction --------------------------------------------------------------------------------
+
+
+def _outside(text: str) -> Migration:
+    return Migration(ID, "outside", text, "a" * 64)
+
+
+def test_only_a_header_line_marks_a_migration_outside_a_transaction() -> None:
+    assert migrate.outside_transaction(
+        _outside("-- x: y\n--  transaction:  none \nCREATE INDEX CONCURRENTLY a ON b;\n")
+    )
+    assert not migrate.outside_transaction(_outside("-- x: y\n\nSELECT 1;\n-- transaction: none\n"))
+    assert not migrate.outside_transaction(_outside("-- x: y\n-- transaction: none please\n"))
+    assert not migrate.outside_transaction(_outside(""))
+
+
+def test_the_statements_of_a_migration_outside_a_transaction() -> None:
+    text = (
+        "-- head;\n-- transaction: none\n\nDROP INDEX CONCURRENTLY IF EXISTS hub.x;\n"
+        "CREATE INDEX CONCURRENTLY x\n  ON hub.audit (at) WHERE action = 'a;b';\n-- tail;\n"
+    )
+    parts = migrate.statements(_outside(text))
+    assert [part.text for part in parts] == [
+        "-- head;\n-- transaction: none\n\nDROP INDEX CONCURRENTLY IF EXISTS hub.x;",
+        "CREATE INDEX CONCURRENTLY x\n  ON hub.audit (at) WHERE action = 'a;b';",
+    ]
+    assert {(part.version, part.name, part.checksum) for part in parts} == {(ID, "outside", "a" * 64)}
+    # a last statement without its semicolon is a statement as well
+    assert [part.text for part in migrate.statements(_outside("SELECT 1;\nSELECT 2\n-- end\n"))] == [
+        "SELECT 1;",
+        "SELECT 2\n-- end",
+    ]
+
+
+OUTSIDE_FILE = (
+    "-- transaction: none\n"
+    "DROP INDEX CONCURRENTLY IF EXISTS hub.principal_created_outside;\n"
+    "CREATE INDEX CONCURRENTLY principal_created_outside ON hub.principal (created_at);\n"
+)
+
+
+def _index(db: HubDatabase, name: str) -> tuple[Any, ...] | None:
+    with db.admin() as admin:
+        return admin.execute(
+            "SELECT i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i"
+            " JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = 'hub' AND c.relname = %s",
+            (name,),
+        ).fetchone()
+
+
+def test_a_migration_outside_a_transaction_runs_after_the_others(migrated_db: HubDatabase, tmp_path: Path) -> None:
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE)
+    (directory / f"{ID + 1}_inside.sql").write_text("ALTER TABLE hub.principal ADD COLUMN inside_note text NULL;\n")
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 2}", 0)
+    # the later version first: its transaction committed before the file outside it ran
+    with migrated_db.admin() as admin:
+        order = admin.execute(
+            "SELECT name FROM hub.schema_version WHERE version >= %s ORDER BY applied_at, version", (ID,)
+        ).fetchall()
+    assert order == [("inside",), ("outside",)]
+    assert _index(migrated_db, "principal_created_outside") == (
+        True,
+        "CREATE INDEX principal_created_outside ON hub.principal USING btree (created_at)",
+    )
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"unchanged {COUNT + 2}", 0)
+
+
+def test_a_failed_statement_outside_a_transaction_leaves_its_migration_pending(
+    migrated_db: HubDatabase, tmp_path: Path
+) -> None:
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + "SELECT 1 / 0;\n")
+    (directory / f"{ID + 1}_inside.sql").write_text("SELECT 1;\n")
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == ("failed migrate", 1)
+    # the transaction of the others committed; the file outside it stays pending, its index as far as it got
+    assert [row[1] for row in _versions(migrated_db)[-1:]] == ["inside"]
+    assert _index(migrated_db, "principal_created_outside") is not None
+    assert run_plan(migrated_db.migrate_env(), directory=directory, listing=True) == (
+        [f"plan {COUNT + 1} 1", f"{ID} late"],
+        0,
+    )
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE)
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 2}", 0)
+    assert _index(migrated_db, "principal_created_outside") is not None
+    assert [row[1] for row in _versions(migrated_db)[-2:]] == ["outside", "inside"]
+
+
+def test_the_lock_of_the_migrations_outside_a_transaction(migrated_db: HubDatabase, tmp_path: Path) -> None:
+    """OUTSIDE_LOCK is asked for again and again: held by another session for the whole lock timeout the run fails
+    `lock` and leaves the file pending; released while the run asks, the run goes on."""
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE)
+    with psycopg.connect(**{**migrated_db.admin_params, "dbname": migrated_db.name}, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (migrate.OUTSIDE_LOCK,))
+        assert run_migrate(migrated_db.migrate_env(), directory=directory, lock_timeout_ms=300) == ("failed lock", 1)
+        assert _versions(migrated_db)[-1][1] != "outside"
+        unlock = "SELECT pg_advisory_unlock(%s)"
+        release = threading.Timer(0.5, lambda: holder.execute(unlock, (migrate.OUTSIDE_LOCK,)))
+        release.start()
+        assert run_migrate(migrated_db.migrate_env(), directory=directory, lock_timeout_ms=5000) == (
+            f"applied {COUNT + 1}",
+            0,
+        )
+        release.join()
+    assert _index(migrated_db, "principal_created_outside") is not None
+
+
+def test_a_file_outside_a_transaction_another_run_applied_meanwhile_is_not_run_again(
+    migrated_db: HubDatabase, tmp_path: Path
+) -> None:
+    """The run reads the pending files again once it holds OUTSIDE_LOCK: another run that held it applied them, so
+    this run changes nothing (`unchanged`)."""
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + "SELECT 1 / 0;\n")
+    outside = next(item for item in load_migrations(directory) if item.version == ID)
+    results: list[tuple[str, int]] = []
+    with psycopg.connect(**{**migrated_db.admin_params, "dbname": migrated_db.name}, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (migrate.OUTSIDE_LOCK,))
+        run = threading.Thread(
+            target=lambda: results.append(run_migrate(migrated_db.migrate_env(), directory=directory))
+        )
+        run.start()
+        # the run asks for the lock; meanwhile the holder applies the file (as another run would) and lets go
+        asking = (
+            "SELECT count(*) > 0 FROM pg_stat_activity"
+            " WHERE query LIKE '%pg_try_advisory_lock%' AND pid <> pg_backend_pid()"
+        )
+        while holder.execute(asking).fetchone() != (True,):
+            time.sleep(0.05)
+        holder.execute(
+            "INSERT INTO hub.schema_version (version, name, checksum, applied_at) VALUES (%s, %s, %s, now())",
+            (outside.version, outside.name, outside.checksum),
+        )
+        holder.execute("SELECT pg_advisory_unlock(%s)", (migrate.OUTSIDE_LOCK,))
+        run.join()
+    # the failing statement of the file never ran: the run found nothing pending
+    assert results == [(f"unchanged {COUNT + 1}", 0)]
+    assert _index(migrated_db, "principal_created_outside") is None
+
+
 # --- configuration and roles -----------------------------------------------------------------------------------------
 
 
@@ -442,6 +585,7 @@ def test_the_plan_takes_no_lock_widens_nothing_and_reads_read_only(
 def test_the_default_lock_timeout_is_sixty_seconds() -> None:
     assert migrate.LOCK_TIMEOUT_MS == 60000
     assert MIGRATE_LOCK == 742180100
+    assert migrate.OUTSIDE_LOCK == 742180105
 
 
 def test_concurrent_runs_apply_once(hub_db: HubDatabase) -> None:

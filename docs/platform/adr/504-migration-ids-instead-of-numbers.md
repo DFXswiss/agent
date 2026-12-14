@@ -221,6 +221,7 @@ Both loaders (`agent_hub.db.migrate`, `agent_runner.store.migrate`) share one fi
 - Pending = files whose version is not applied, in version order.
   The hub applies them in one transaction (as today),
   the runner each in its own (as today).
+  Correction of 2026-12-14: a hub migration whose header holds `-- transaction: none` (an index built concurrently) runs after that transaction, outside one, and stays pending until its last statement ran (`agent_hub.db.migrate`, migration `20261214160731_audit_prompt_refused`).
   The output line stays `applied <n>` / `unchanged <n>` / `failed <step>`
   (correction of 2026-12-10: the hub's step `files` adds `: <rule>: <file> ...`, every file that breaks the rule -
   before, a duplicate named neither of its two files; the runner's `migration_invalid` still names one file); `n`

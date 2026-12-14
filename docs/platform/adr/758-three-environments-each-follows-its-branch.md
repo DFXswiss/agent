@@ -173,6 +173,7 @@ In this order, for the head commit of the environment's branch; the running hub 
 5. **Migrate**: `agent-hub migrate` from the new image.
    It prints `applied <n>` or `unchanged <n>`; every pending
    file is applied in one transaction.
+   Correction of 2026-12-14: a file with the header `-- transaction: none` runs after that transaction, outside one; the runbook ([platform-release.md](../runbooks/platform-release.md) step 5) says what a red step 5 means then.
    Red (`failed <step>`): the transaction is rolled back, the schema is the old
    one; start the previous image and mark the commit.
    No restore is needed.

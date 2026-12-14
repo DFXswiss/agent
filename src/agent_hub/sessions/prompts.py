@@ -234,20 +234,28 @@ def steps_since(connection: Connection) -> datetime | None:
     return None if found is None else cast(datetime, found[0])
 
 
+MAIN_SESSIONS_SQL = (
+    "SELECT s.task_id, s.id, s.created_at, ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
+    " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'"
+    " AND NOT COALESCE(t.reason = ANY(%s), false) UNION ALL SELECT a.at FROM hub.audit a"
+    " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused') x ORDER BY x.at),"
+    " s.state,"
+    " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
+    " false), s.redeliver_event_id"
+    " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id"
+)
+"""The statement of `main_sessions`. A session's refusals are read through the partial index `audit_prompt_refused`
+(migration `20261214160731_audit_prompt_refused`), never through the session's other audit rows: `hub.audit` holds
+millions of rows, and reading every audit row of every main session of a device's tasks took seconds per request
+(2026-12-14, the hub's pool exhausted)."""
+
+
 def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Main]]:
     """The main sessions of the tasks, oldest first, with their steps: counted before `steps_since`, by time after."""
     since = steps_since(connection)
     found: dict[str, list[Main]] = {str(task): [] for task in task_ids}
     for row in connection.execute(
-        "SELECT s.task_id, s.id, s.created_at, ARRAY(SELECT x.at FROM (SELECT t.received_at AS at"
-        " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'"
-        " AND NOT COALESCE(t.reason = ANY(%s), false) UNION ALL SELECT a.at FROM hub.audit a"
-        " WHERE a.session_id = s.id AND a.action = 'session.prompt_refused') x ORDER BY x.at),"
-        " s.state,"
-        " COALESCE((SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1) = ANY(%s),"
-        " false), s.redeliver_event_id"
-        " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id",
-        (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids]),
+        MAIN_SESSIONS_SQL, (list(UNCOUNTED_TURNS), list(RETRY_REASONS), [UUID(str(task)) for task in task_ids])
     ):
         again = None if row[6] is None else str(row[6])
         steps: list[datetime] = list(row[3])
