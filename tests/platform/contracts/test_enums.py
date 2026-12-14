@@ -531,6 +531,9 @@ def test_outbox_audit_actions() -> None:
 
 
 DEVICE_RETIRE_AUDIT = "device.retire"
+DEVICE_CLASS_AUDIT = "device.vm_class"
+"""The device classes of the owner decision of 2026-12-14 (contracts/changes/VM-PACKAGES.md): a platform operator
+set the class of a device."""
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 # ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup

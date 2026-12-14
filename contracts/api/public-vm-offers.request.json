@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/public-vm-offers.request.json",
+  "title": "GET /v1/public/vm-offers request",
+  "description": "query parameters: the estimate of the calculator takes both or none (03-api.md section 4.1, ADR-1085 D14)",
+  "type": "object",
+  "properties": {
+    "agent_memory_gib": {
+      "type": "string",
+      "pattern": "^[0-9]{1,6}$",
+      "description": "the RAM one agent needs in GiB, 1 to 24 (the RAM of the largest VM of class M6)"
+    },
+    "agents": {
+      "type": "string",
+      "pattern": "^[0-9]{1,6}$",
+      "description": "the number of agents, 1 to 10000"
+    }
+  },
+  "additionalProperties": false
+}

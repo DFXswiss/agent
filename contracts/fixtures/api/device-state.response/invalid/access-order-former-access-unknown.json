@@ -29,6 +29,7 @@
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
       "vm_cpus": 4,
+      "vm_class": "M6",
       "access": {
         "seq": 3,
         "kind": "subscription",
@@ -58,6 +59,7 @@
       "model_access_pref": "platform",
       "model_id_pref": "deepseek/deepseek-v4.1-flash-1017",
       "vm_cpus": 4,
+      "vm_class": "M6",
       "resume_from": "01930027-0000-7000-8000-000000000027",
       "access": {
         "seq": 1,
@@ -84,6 +86,7 @@
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
       "vm_cpus": 4,
+      "vm_class": "M6",
       "model_required": true,
       "access": {
         "seq": 1,
@@ -112,6 +115,7 @@
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
       "vm_cpus": 4,
+      "vm_class": "M6",
       "model_required": true,
       "access": {
         "seq": 2,
@@ -140,6 +144,7 @@
       "model_access_pref": "auto",
       "model_id_pref": "claude-opus-4-8",
       "vm_cpus": 4,
+      "vm_class": "M6",
       "model_required": true,
       "access": {
         "seq": 1,
@@ -216,5 +221,6 @@
       }
     ],
     "duplicates": []
-  }
+  },
+  "vm_class": "M6"
 }

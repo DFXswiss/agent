@@ -46,7 +46,8 @@ field says USD.
   A model without entry uses `default`.
 - Runtime prices are USD per hour (≥ 0, at most 1000), in exactly one of two forms.
 - The package form (rule E-83, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D11): a Lima VM is 1 to 12 packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (`contracts/vm/packages.json`), every kind alike (session, work, test, browser, subagent and CI VMs); the disk has no price of its own.
-  `per_package_hour` is the price of one package hour; `mac_packages` the package hours one hour of a dedicated Mac (ADR-325, a whole Mac mini) costs, so its price is derived and never a second number (12 packages: what a VM of 12 packages costs).
+  `per_package_hour` is the price of one package hour of class M6, the only class sold (owner decision of 2026-12-14): a Lima VM of a device of class M5 (`hub.device.vm_class`, the operator's own workspace devices with 6 GiB RAM and 25 GiB disk per core) is never charged, while its reserved capacity is still recorded for the USD equivalent.
+  `mac_packages` the package hours one hour of a dedicated Mac (ADR-325, a whole Mac mini) costs, so its price is derived and never a second number (12 packages: what a VM of 12 packages costs).
   The packages of a VM are its cores; a VM of an older size with more RAM than twice its cores counts max(cores, ⌈memory_mib / 2048⌉), and an item of an older runner that names only its size counts the capacity that size had (`standard` 4, `large` 8, `xlarge` 16, a session VM 4).
 - The size form of the lists stored before (`per_hour` per size: `session` the workgroup VM, `standard`, `large`, `xlarge` the work VM sizes, `mac`, and `default` for an unknown size) stays valid and is charged as before.
   An item of a runner of the packages names no size; under the size form it takes the smallest old size with at least its cores (`standard` up to 4, `large` up to 8, `xlarge` up to 12).

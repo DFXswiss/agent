@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/public-vm-offers.response.json",
+  "title": "GET /v1/public/vm-offers response",
+  "description": "Body of GET /v1/public/vm-offers (anon; 03-api.md section 4.1, rule E-83 point 8, ADR-1085 D14): the twelve offers of the class sold, M6, with cores, RAM, disk and price per hour, a dedicated Mac, and with both query parameters the estimate of the calculator; class M5 never appears. The prices are those of the price list of 2026-12-14 (billing_active: whether any price list is in force now).",
+  "type": "object",
+  "properties": {
+    "vm_class": {
+      "type": "string",
+      "const": "M6"
+    },
+    "currency": {
+      "type": "string",
+      "const": "USD"
+    },
+    "per_package_hour": {
+      "type": "number",
+      "minimum": 0
+    },
+    "billed_per": {
+      "type": "string",
+      "const": "millisecond"
+    },
+    "billing_active": {
+      "type": "boolean"
+    },
+    "offers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cpus": {
+            "$ref": "../common.json#/$defs/vm_cpus"
+          },
+          "memory_mib": {
+            "type": "integer",
+            "minimum": 2048,
+            "maximum": 24576
+          },
+          "disk_gib": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "usd_per_hour": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "cpus",
+          "memory_mib",
+          "disk_gib",
+          "usd_per_hour"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 12,
+      "maxItems": 12
+    },
+    "mac": {
+      "type": "object",
+      "properties": {
+        "packages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "usd_per_hour": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "packages",
+        "usd_per_hour"
+      ],
+      "additionalProperties": false
+    },
+    "estimate": {
+      "type": "object",
+      "properties": {
+        "agent_memory_gib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "agents": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "cpus_per_agent": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "packages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000
+        },
+        "usd_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "usd_per_month": {
+          "type": "number",
+          "minimum": 0
+        },
+        "hours_per_month": {
+          "type": "integer",
+          "const": 730
+        }
+      },
+      "required": [
+        "agent_memory_gib",
+        "agents",
+        "cpus_per_agent",
+        "packages",
+        "usd_per_hour",
+        "usd_per_month",
+        "hours_per_month"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "vm_class",
+    "currency",
+    "per_package_hour",
+    "billed_per",
+    "billing_active",
+    "offers",
+    "mac"
+  ],
+  "additionalProperties": false
+}

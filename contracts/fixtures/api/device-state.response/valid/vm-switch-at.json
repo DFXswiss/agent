@@ -28,7 +28,8 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
       "model_id_pref": null,
-      "vm_cpus": 4
+      "vm_cpus": 4,
+      "vm_class": "M6"
     },
     {
       "session_id": "01930029-0000-7000-8000-000000000029",
@@ -42,6 +43,7 @@
       "model_access_pref": "platform",
       "model_id_pref": "deepseek/deepseek-v4.1-flash-1017",
       "vm_cpus": 4,
+      "vm_class": "M6",
       "resume_from": "01930027-0000-7000-8000-000000000027"
     }
   ],
@@ -102,5 +104,6 @@
   "vm_switch_at": {
     "vm-0a1b2c3d": "2026-11-21T12:05:00.000Z"
   },
-  "vm_upgrade_version": 2
+  "vm_upgrade_version": 2,
+  "vm_class": "M6"
 }

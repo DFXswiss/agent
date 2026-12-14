@@ -628,6 +628,9 @@
   "src/agent_hub/notifications/routes.py": {
    "LIST_MAX": "page"
   },
+  "src/agent_hub/offers/routes.py": {
+   "AGENTS_MAX": "integer"
+  },
   "src/agent_hub/operations/jobs.py": {
    "ACCEPTED_LIMIT": "page",
    "RECEIVED_LIMIT": "page"
@@ -2834,6 +2837,15 @@
   },
   "contracts/api/platform-waiting.response.json": {
    "/properties/waiting/maxItems": "answer"
+  },
+  "contracts/api/public-vm-offers.response.json": {
+   "/properties/estimate/properties/agent_memory_gib/maximum": "integer",
+   "/properties/estimate/properties/agents/maximum": "integer",
+   "/properties/estimate/properties/packages/maximum": "integer",
+   "/properties/mac/properties/packages/maximum": "integer",
+   "/properties/offers/items/properties/disk_gib/maximum": "integer",
+   "/properties/offers/items/properties/memory_mib/maximum": "integer",
+   "/properties/offers/maxItems": "answer"
   },
   "contracts/api/push-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"

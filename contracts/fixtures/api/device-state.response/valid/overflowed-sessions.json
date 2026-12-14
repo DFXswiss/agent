@@ -29,6 +29,7 @@
       "model_access_pref": "auto",
       "model_id_pref": null,
       "vm_cpus": 4,
+      "vm_class": "M6",
       "resume_from": "01930027-0000-7000-8000-000000000027",
       "context_refused": {
         "object_id": "01930033-0000-7000-8000-000000000001",
@@ -52,5 +53,6 @@
     "usd_per_org_day": 5.0,
     "spent_today_by_org": {}
   },
-  "hub_time": "2026-11-21T12:00:00.000Z"
+  "hub_time": "2026-11-21T12:00:00.000Z",
+  "vm_class": "M6"
 }

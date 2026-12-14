@@ -6,6 +6,10 @@ The number of cores is the only size input; the size names `standard`, `large` a
 Not additive for the inputs that named a size; additive everywhere else, and every stored record that names a size stays readable.
 
 - `vm/packages.json` (new data file, ADR-1085 D14): the one catalogue of the 12 packages, each with `cpus`, `memory_mib` (2048 per core) and `disk_gib` (15 per core), and the fixed sentence of `vm_size_invalid`.
+- `vm/packages.json` per device class (owner decision of 2026-12-14): `classes.M6` (2 GiB RAM and 15 GiB disk per core, sold) and `classes.M5` (6 GiB RAM and 25 GiB disk per core, never sold); the bounds, `error_code` and `message` stay at the top.
+- `common.json`: `vm_class` (`M6`, `M5`); `api/device-state.response.json` names it for the device and next to `vm_cpus` for every session; `api/platform-fleet.response.json` names it per device.
+- `api/platform-device-vm-class.request.json` and `.response.json`: `PUT /v1/platform/devices/{device}/vm-class` of a platform operator, audited as `device.vm_class` (`audit/device.vm_class.json`).
+- `api/public-vm-offers.request.json` and `.response.json`: `GET /v1/public/vm-offers` without sign-in, the twelve offers of class M6 only, the Mac and the estimate of the calculator.
 - `common.json`: `vm_cpus` (integer 1 to 12), the size of every VM.
 - `common.json`, `enums/error-codes.json`: `vm_size_invalid` (400) and the `detail.reason` values `cores_missing`, `cores_out_of_range` and `size_name`.
 - `enums/operation-error-codes.json` (and `common.json#/$defs/operation_error_code`): `vm_size_invalid`.

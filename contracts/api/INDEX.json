@@ -38,6 +38,23 @@
       "owner": "CTR-01"
     },
     {
+      "method": "GET",
+      "path": "/v1/public/vm-offers",
+      "name": "public-vm-offers",
+      "section": "4.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/public-vm-offers.request.json",
+      "response": "api/public-vm-offers.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "VM-PACKAGES"
+    },
+    {
       "method": "POST",
       "path": "/v1/invites/lookup",
       "name": "invites-lookup",
@@ -3938,6 +3955,25 @@
       "read_resource": null,
       "streaming": false,
       "owner": "DEVICE-PAUSE"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/platform/devices/{device}/vm-class",
+      "name": "platform-device-vm-class",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {
+        "device": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/platform-device-vm-class.request.json",
+      "response": "api/platform-device-vm-class.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "VM-PACKAGES"
     },
     {
       "method": "POST",

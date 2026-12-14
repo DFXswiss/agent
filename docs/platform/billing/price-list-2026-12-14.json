@@ -19,5 +19,5 @@
     "per_package_hour": 0.072,
     "mac_packages": 12
   },
-  "note": "VM packages (rule E-83, ADR-1085 D11): a Lima VM is 1 to 12 packages of 1 core, 2 GiB RAM and 15 GiB disk. 0.072 USD per package hour: one Mac mini M6 plus a year of electricity (USD 1700.89) over 26280 package-hours a year at 25 % utilisation is 0.0647, divided by 0.9 for the 10 % referral and rounded up. A dedicated Mac costs 12 packages per hour (0.864 USD). Tokens and factors as in the 2026-11-24 list. Not in force."
+  "note": "VM packages (rule E-83, ADR-1085 D11): a Lima VM is 1 to 12 packages; per_package_hour is the price of class M6 (1 core, 2 GiB RAM, 15 GiB disk), the only class sold; M5 is never charged. 0.072 USD per package hour: one Mac mini M6 plus a year of electricity (USD 1700.89) over 26280 package-hours a year at 25 % utilisation is 0.0647, /0.9 for the 10 % referral, rounded up. A dedicated Mac costs 12 packages per hour (0.864 USD). Tokens and factors as in 2026-11-24. Not in force."
 }

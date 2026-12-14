@@ -14,10 +14,12 @@
 - `runtime` (base handler claimed here): VM runtime attributed to a session of an org the pushing device serves (also
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
   item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
-  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. `runtime_ms` may not exceed the
-  interval `to - from`, the interval may not be longer than one hour (`MAX_INTERVAL`), and `to` may not lie after the
-  receive time by more than the clock skew allowance; an item that breaks one of them is refused (`request_invalid`)
-  before the extension records anything.
+  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. Neither is a Lima VM of a device
+  of class M5 charged (`hub.device.vm_class`, owner decision of 2026-12-14: the operator's own workspace devices are
+  never sold); the price per package and hour is the price of class M6, and a dedicated Mac is charged as before.
+  `runtime_ms` may not exceed the interval `to - from`, the interval may not be longer than one hour
+  (`MAX_INTERVAL`), and `to` may not lie after the receive time by more than the clock skew allowance; an item that
+  breaks one of them is refused (`request_invalid`) before the extension records anything.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
@@ -43,6 +45,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.crypto.encoding import parse_time
@@ -176,6 +179,14 @@ def platform_device(item: ItemContext) -> bool:
     return row is not None and row[0] == "platform"
 
 
+def device_class(item: ItemContext) -> str:
+    """The class of the pushing device (`hub.device.vm_class`; its row exists, `platform_device` read it)."""
+    row = cast(
+        tuple[str], item.connection.execute("SELECT vm_class FROM hub.device WHERE id = %s", (item.device,)).fetchone()
+    )
+    return row[0]
+
+
 def book_tokens(item: ItemContext, body: UsageBody) -> None:
     """The token charge of one `usage` item (module docstring)."""
     ids = session_on_device(item, body.session_id)
@@ -222,6 +233,10 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
         raise HubError("request_invalid")
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
+        return
+    if body.vm_kind != prices.MAC and device_class(item) != vm_size.SOLD:
+        # a Lima VM of a device of class M5 is never charged (owner decision of 2026-12-14); its reserved capacity is
+        # still recorded by the extension `agent_hub.consumption.outbox`
         return
     at = min(end, item.now)
     version = prices.in_force(item.connection, at)

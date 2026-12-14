@@ -83,6 +83,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "ci_handovers_out": lambda: OMIT,  # ADR-631 section 8: only while the device handed CI checks away
     "handed_runs_out": lambda: OMIT,  # ADR-631 section 8: only while runs the device handed away ended lately
     "handover_room": lambda: OMIT,  # ADR-631 section 8: only while a short device may hand a CI check over
+    "vm_class": lambda: OMIT,  # the device classes: always provided by the sessions area (`hub.device.vm_class`)
 }
 """The fields sections provide, with the value of a field no area provides."""
 

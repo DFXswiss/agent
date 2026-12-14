@@ -1,6 +1,10 @@
-"""The sections `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
-`GET /v1/device/state`
+"""The sections `vm_class`, `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and
+`restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
+
+- `vm_class`: the class of the requesting device (`hub.device.vm_class`, set by a platform operator,
+  `agent_hub.platform.vm_class`): the RAM and disk per core of the VMs it creates (`contracts/vm/packages.json`); every
+  session also names it next to `vm_cpus`.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -103,7 +107,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from agent_hub.agents import hosted, programs
 from agent_hub.capacity import marks
@@ -239,6 +243,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         "fallback": {"own_to_dfx": row[14], "operator_to_platform": row[15]},
         "model_consent": row[16],
         "vm_cpus": row[26],  # the workgroup's session VM in packages (13-work-vm.md section 2)
+        "vm_class": row[27],  # the class of the device: the RAM and disk per core of a new VM
     }
     if row[19]:
         # the requested or the task's model (ADR-641 section 2, ADR-818 section 5); a role model or an executor model
@@ -293,7 +298,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
         " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
         " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id,"
-        " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id)"
+        " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
+        " (SELECT dv.vm_class FROM hub.device dv WHERE dv.id = s.device_id)"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
@@ -331,7 +337,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         )
     ids = [item["event_id"] for item in pending]
     agent, withdrawn = prompts.via_agent(request.connection, ids), prompts.withdrawing(request.connection, ids)
+    # the requesting device's row exists: the signature gate admitted it
+    device_class = cast(
+        tuple[str],
+        request.connection.execute("SELECT vm_class FROM hub.device WHERE id = %s", (request.device_id,)).fetchone(),
+    )
     return {
+        "vm_class": device_class[0],
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -345,6 +357,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 
 SECTION = Section(
     fields=(
+        "vm_class",
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

@@ -20,7 +20,9 @@ longer holds.
   of the workgroup (assigned to it directly or through the organization, an active member of the org,
   `device.state = active`, named in no central certificate): else `403 placement_forbidden`. A device a central
   certificate names (`hub.central_certificate`, any row; rule E-62, ADR-538 section 1) is no candidate, as for the
-  scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM. A device a platform operator closed
+  scheduler (`agent_hub.scheduler.load`): a central executor runs no session VM. A device of class M5 is no candidate
+  of a workgroup of another organization than its own (`load.CLASS_ALLOWS`, owner decision of 2026-12-14): `403
+  placement_forbidden`, whoever chooses it. A device a platform operator closed
   for new sessions (`device.placement_paused_at`, ADR-075 addendum 11) cannot be chosen: `409 placement_invalid` with
   the pointer of `device_id`. A chosen VM must be a live VM (`hub.vm`, state not `deleted`) of that workgroup on that
   device: else `409 placement_invalid` with the pointer of `vm_id`.
@@ -49,7 +51,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.platform.fleet import is_admin
 from agent_hub.platform.pause import OPERATOR_ROLES
-from agent_hub.scheduler.load import Pin
+from agent_hub.scheduler.load import CLASS_ALLOWS, Pin
 from agent_hub.workgroups import read, session_vm
 
 Connection = psycopg.Connection[Any]
@@ -66,7 +68,8 @@ def is_candidate(connection: Connection, wg_id: UUID | str, device_id: UUID | st
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " WHERE a.wg_id = %s AND a.device_id = %s AND a.unassigned_seq IS NULL"
-        " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = a.device_id)",
+        " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = a.device_id)"
+        f" AND {CLASS_ALLOWS}",
         (wg_id, device_id),
     ).fetchone()
     return row is not None

@@ -1,71 +1,19 @@
 {
-  "description": "The one catalogue of the VM packages (rule E-83, ADR-1085 D14): a Lima VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N = cores_min to cores_max; cpus is the only size input, memory_mib is memory_mib_per_core x cpus and disk_gib disk_gib_per_core x cpus (packages lists all twelve). Hub, runner, CLI, web and the public page read it or keep a copy a test compares with it. error_code and message are the code and the fixed first sentence of every refused size (D2). No price: the price per package and hour comes from the price list in force (D11).",
+  "description": "The one catalogue of the VM packages (rule E-83, ADR-1085 D14) per device class: a Lima VM is N packages, N = cores_min to cores_max; cpus is the only size input, memory_mib is memory_mib_per_core x cpus and disk_gib disk_gib_per_core x cpus of the class of the device the VM runs on (hub.device.vm_class). M6 is the class sold to every organization (sold true); M5 devices are the operator's own workspace devices, never sold and never charged, with a ratio for their hardware (owner decision of 2026-12-14). Hub, runner, CLI, web and the public page read it or keep a copy a test compares with it. error_code and message are the code and the fixed first sentence of every refused size (D2); its RAM figures are those of the class sold, M6. No price: the price per package and hour of class M6 comes from the price list in force (D11).",
   "cores_min": 1,
   "cores_max": 12,
-  "memory_mib_per_core": 2048,
-  "disk_gib_per_core": 15,
-  "error_code": "vm_size_invalid",
-  "message": "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).",
-  "packages": [
-    {
-      "cpus": 1,
-      "memory_mib": 2048,
-      "disk_gib": 15
+  "classes": {
+    "M6": {
+      "memory_mib_per_core": 2048,
+      "disk_gib_per_core": 15,
+      "sold": true
     },
-    {
-      "cpus": 2,
-      "memory_mib": 4096,
-      "disk_gib": 30
-    },
-    {
-      "cpus": 3,
-      "memory_mib": 6144,
-      "disk_gib": 45
-    },
-    {
-      "cpus": 4,
-      "memory_mib": 8192,
-      "disk_gib": 60
-    },
-    {
-      "cpus": 5,
-      "memory_mib": 10240,
-      "disk_gib": 75
-    },
-    {
-      "cpus": 6,
-      "memory_mib": 12288,
-      "disk_gib": 90
-    },
-    {
-      "cpus": 7,
-      "memory_mib": 14336,
-      "disk_gib": 105
-    },
-    {
-      "cpus": 8,
-      "memory_mib": 16384,
-      "disk_gib": 120
-    },
-    {
-      "cpus": 9,
-      "memory_mib": 18432,
-      "disk_gib": 135
-    },
-    {
-      "cpus": 10,
-      "memory_mib": 20480,
-      "disk_gib": 150
-    },
-    {
-      "cpus": 11,
-      "memory_mib": 22528,
-      "disk_gib": 165
-    },
-    {
-      "cpus": 12,
-      "memory_mib": 24576,
-      "disk_gib": 180
+    "M5": {
+      "memory_mib_per_core": 6144,
+      "disk_gib_per_core": 25,
+      "sold": false
     }
-  ]
+  },
+  "error_code": "vm_size_invalid",
+  "message": "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
 }

@@ -524,6 +524,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["kind", "state_before", "vms", "requests", "dfx_keys"],
     },
+    "device.vm_class": {
+        "properties": {
+            "vm_class": [{"type": "string", "enum": ["M6", "M5"]}],
+            "previous": [{"type": "string", "enum": ["M6", "M5"]}],
+        },
+        "required": ["vm_class", "previous"],
+    },
     "device_request.answered": {
         "properties": {
             "kind": [

@@ -1,14 +1,14 @@
 """The VM packages of the hub (rule E-83, ADR-1085; 13-work-vm.md section 2).
 
-A Lima VM is sold only in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a VM has `N` packages,
-`MIN_CPUS <= N <= MAX_CPUS`, so exactly twelve sizes exist. The number of cores `N` is the only size input; everything
-else follows from it (ADR-1085 D3):
+A Lima VM has `N` packages, `MIN_CPUS <= N <= MAX_CPUS`, so exactly twelve sizes exist per device class. The number of
+cores `N` is the only size input; RAM and disk follow from it and from the class of the device the VM runs on
+(`hub.device.vm_class`, owner decision of 2026-12-14):
 
-- `memory_mib(N)` = 2048 x N;
-- `disk_gib(N)` = 15 x N, given with every core, never chosen on its own and without a price of its own;
-- `CATALOGUE`: the twelve tuples `(N, memory_mib, disk_gib)`, a copy of the one catalogue `contracts/vm/packages.json`
-  (ADR-1085 D14; the contracts directory is not installed with the package, and a test compares the two), like
-  `SENTENCE`.
+- class M6, the class sold to every organization: 2 GiB RAM and 15 GiB disk per core (ADR-1085 D3);
+- class M5, the operator's own workspace devices: 6 GiB RAM and 25 GiB disk per core, never sold and never charged;
+- `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the twelve tuples `(N, memory_mib, disk_gib)`;
+  `CLASSES` is a copy of the one catalogue `contracts/vm/packages.json` (ADR-1085 D14; the contracts directory is not
+  installed with the package, and a test compares the two), like `SENTENCE`, whose RAM figures are those of M6.
 
 `check_cpus` takes a requested size and answers `N` or raises `VmSizeInvalid`, whose message starts with the fixed
 sentence `SENTENCE` and ends with one short reason (missing, out of range - any other value, also a text that is no
@@ -26,15 +26,37 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from agent_hub.errors import HubError
 
 MIN_CPUS = 1
 MAX_CPUS = 12
 MIB_PER_CPU = 2048
-"""The RAM of one package in MiB (2 GiB)."""
+"""The RAM of one package of the class sold (M6) in MiB (2 GiB)."""
 DISK_GIB_PER_CPU = 15
-"""The disk of one package in GiB (ADR-1085 D3)."""
+"""The disk of one package of the class sold (M6) in GiB (ADR-1085 D3)."""
+
+
+@dataclass(frozen=True)
+class VmClass:
+    """A device class (owner decision of 2026-12-14): the RAM and disk per core of its VMs and whether it is sold."""
+
+    memory_mib_per_core: int
+    disk_gib_per_core: int
+    sold: bool
+
+
+SOLD = "M6"
+"""The class sold to every organization, charged by the price list."""
+WORKSPACE = "M5"
+"""The operator's own workspace devices: never sold, never charged, only for the workgroups of the device's own
+organization (`agent_hub.scheduler.load`)."""
+CLASSES: Mapping[str, VmClass] = {
+    SOLD: VmClass(memory_mib_per_core=MIB_PER_CPU, disk_gib_per_core=DISK_GIB_PER_CPU, sold=True),
+    WORKSPACE: VmClass(memory_mib_per_core=6144, disk_gib_per_core=25, sold=False),
+}
+"""The classes of `contracts/vm/packages.json`."""
 SENTENCE = (
     "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
     "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
@@ -67,20 +89,23 @@ class VmSizeInvalid(ValueError):
         self.reason = reason
 
 
-def memory_mib(cpus: int) -> int:
-    """The RAM of a VM of `cpus` packages in MiB."""
-    return MIB_PER_CPU * cpus
+def memory_mib(cpus: int, vm_class: str = SOLD) -> int:
+    """The RAM of a VM of `cpus` packages of the class in MiB."""
+    return CLASSES[vm_class].memory_mib_per_core * cpus
 
 
-def disk_gib(cpus: int) -> int:
-    """The disk of a VM of `cpus` packages in GiB."""
-    return DISK_GIB_PER_CPU * cpus
+def disk_gib(cpus: int, vm_class: str = SOLD) -> int:
+    """The disk of a VM of `cpus` packages of the class in GiB."""
+    return CLASSES[vm_class].disk_gib_per_core * cpus
 
 
-CATALOGUE: tuple[tuple[int, int, int], ...] = tuple(
-    (cpus, memory_mib(cpus), disk_gib(cpus)) for cpus in range(MIN_CPUS, MAX_CPUS + 1)
-)
-"""The twelve sizes `(cores, MiB, disk GiB)` of `contracts/vm/packages.json`."""
+def catalogue(vm_class: str = SOLD) -> tuple[tuple[int, int, int], ...]:
+    """The twelve sizes `(cores, MiB, disk GiB)` of the class."""
+    return tuple((cpus, memory_mib(cpus, vm_class), disk_gib(cpus, vm_class)) for cpus in range(MIN_CPUS, MAX_CPUS + 1))
+
+
+CATALOGUE: tuple[tuple[int, int, int], ...] = catalogue(SOLD)
+"""The twelve sizes of the class sold (M6)."""
 
 
 def check_cpus(value: object) -> int:

@@ -17,7 +17,9 @@ False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devi
 device that joined the org by itself (ADR-471, `agent_hub.platformjoin.sql.self_joined`) is no candidate while the
 org has no platform access: every verifier excludes it then (`PlatformState.excluded`). A device a central certificate
 names (`hub.central_certificate`, rule E-62, ADR-538 section 1) is never a candidate: a central executor runs no session
-VM.
+VM. A device of class M5 (`hub.device.vm_class`, owner decision of 2026-12-14) is a candidate only for a workgroup of
+the organization that owns it (`CLASS_ALLOWS`); every path that places work on a device - a session, a subagent, a move,
+a handed test run or CI check - takes its candidates here.
 
 Refusals for lack of capacity (KOR-14, ADR-049, ADR-819 section 5 point 7; a session the device ended `failed` with
 `capacity_exhausted`). Both rules hold until the device's next heartbeat after the refusal; then the device is judged
@@ -110,6 +112,12 @@ OCCUPYING = (
     "stopping",
 )
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
+CLASS_ALLOWS = "(d.vm_class <> 'M5' OR (d.kind = 'org' AND d.owner_org = w.org_id))"
+"""SQL over a device `d` and the workgroup `w` of the work: the device class lets the device take the work (owner
+decision of 2026-12-14). An M6 device takes every workgroup assigned to it; an M5 device - the operator's own workspace
+device, never sold - only a workgroup of the organization that owns it, so a workgroup of another organization never
+gets an M5 VM, whatever is assigned; a platform device marked M5 belongs to no organization and takes none (fail
+closed)."""
 LOAD_COLUMNS = (
     "d.load_score, d.load_measured_at,"
     " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at),"
@@ -227,6 +235,8 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         f" AND {self_joined('w.org_id', 'd.id')})"
         # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
         " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
+        # the device classes (owner decision of 2026-12-14): an M5 device serves only its own organization
+        f" AND {CLASS_ALLOWS}"
         " ORDER BY d.id",
         (online_after(now, online_seconds), online_seconds, online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()

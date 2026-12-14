@@ -168,6 +168,14 @@
       "maximum": 12,
       "description": "the size of a VM: the number of packages of 1 CPU core and 2 GiB RAM, so the VM has this many cores, twice as many GiB of RAM and 15 GiB of disk per core (rule E-83, ADR-1085; the catalogue vm/packages.json); any other value, a missing one where the size is required and a size name are refused with vm_size_invalid"
     },
+    "vm_class": {
+      "type": "string",
+      "enum": [
+        "M6",
+        "M5"
+      ],
+      "description": "the class of a device (owner decision of 2026-12-14, the catalogue vm/packages.json): M6 is sold to every organization, 2 GiB RAM and 15 GiB disk per core; M5 is an operator's own workspace device, 6 GiB RAM and 25 GiB disk per core, never sold, never charged and only for the workgroups of the device's own organization; set by a platform operator (PUT /v1/platform/devices/{device}/vm-class)"
+    },
     "workvm_id": {
       "type": "string",
       "description": "ID of a work VM (13-work-vm.md section 1, KOR-29)",

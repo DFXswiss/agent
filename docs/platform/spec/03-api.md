@@ -190,6 +190,13 @@ The hub is operated as exactly one process
     `cost_monitoring` (the two routes of §4.11b) is on in `dev` and `local` and off in `stg` and `prd` as well (ADR-1010 §6).
     Because `local` is on, production is off only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
+- Endpoint: `GET /v1/public/vm-offers` **(rule E-83 point 8, ADR-1085 D14)**
+  - Right: anon
+  - Request → Response: `?agent_memory_gib=&agents=` (both or none) → `{vm_class:"M6",currency,per_package_hour,billed_per:"millisecond",billing_active,offers:[{cpus,memory_mib,disk_gib,usd_per_hour}],mac:{packages,usd_per_hour},estimate?:{agent_memory_gib,agents,cpus_per_agent,packages,usd_per_hour,usd_per_month,hours_per_month}}` (`agent_hub.offers.routes`).
+    The twelve offers of class M6, the only class sold (owner decision of 2026-12-14): class M5 never appears.
+    The prices are those of the price list of 2026-12-14 (`12-billing.md` §2), whether or not a price list is in force (`billing_active`); the Mac costs `mac.packages` packages per hour.
+    The estimate of the calculator puts each agent in a VM of its own with the fewest packages whose RAM holds `agent_memory_gib` (1 to 24) and counts `agents` (1 to 10000) of them; one parameter without the other or a value outside its range is `400 request_invalid` with the pointer of the parameter.
+    The hub computes every figure; the page shows them (rule E-58).
 - Endpoint: `POST /v1/invites/lookup`
   - Right: anon
   - Request → Response: `{invite_id, lookup_sig?}` → `{kind,scope,org_id?,expires_at,registered:bool,package_ct?,log_head?,log?:[entries]}` (org invitations return the full membership log up to the head so that the invitee – user or device – can verify it before it is a member);
@@ -2499,6 +2506,14 @@ Follow-up requests
     `400 request_invalid` (pointer `/reason`) for a reason without `paused: true` or none with it, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
     Neither stops nor moves anything that runs (no drain; the evacuation is the runbook's, `runbooks/device-certification.md` §5).
     CLI: `agent-platform device pause --device <id> --reason <text>`, `agent-platform device resume --device <id>`
+- Endpoint: `PUT /v1/platform/devices/{device}/vm-class`
+  - Right: platform:operator
+  - Request → Response: `{vm_class}` (`M6` or `M5`) → `{device_id,changed,vm_class}`: the class of the device (owner decision of 2026-12-14, `contracts/vm/packages.json`; `agent_hub.platform.vm_class`).
+    M6 is the class sold to every organization (2 GiB RAM and 15 GiB disk per core); M5 marks the operator's own workspace devices (6 GiB RAM and 25 GiB disk per core), never sold and never charged.
+    Every device that existed before has M6, and so has a new device until an operator sets another class.
+    Idempotent: the same class again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` and re-runs the scheduler for the device's workgroups.
+    The class reaches the runner in the device state (§6.1, `vm_class`), and an M5 device takes work only of the workgroups of the organization that owns it: the scheduler passes it over for any other workgroup and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device marked M5 takes none.
+    `400 request_invalid` for another value, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
   - Right: platform:operator
   - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).
@@ -3171,7 +3186,8 @@ receive → browser frame: p95 < 300 ms on LAN.
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?,vm_new_allowed?` (no longer sent,
     ADR-075 addendum 2)`,vm_dedicated?,vm_cpus` (the size of the workgroup's session VM in packages, `session_vm_cpus` of §4.5;
-    a new workgroup VM gets exactly that many cores, a running one keeps its size until it is replaced, ADR-1085 D5)`,task_closed?,orchestrator_kept?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
+    a new workgroup VM gets exactly that many cores, a running one keeps its size until it is replaced, ADR-1085 D5)`,vm_class` (the class of the device, M6 or M5;
+    a new VM gets the RAM and disk per core of it, and the answer names it once more at its top, §4.11)`,task_closed?,orchestrator_kept?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
     the model access the hub decided for it - `{seq,kind:"subscription"|"api_key"|"platform"|null,source?:"own"|"shared"|"file",subscription_id?,file?,wait:{until,dfx_choice}|null,cause:{trigger,reason,former?:{access,why,until}}}`; `seq` grows with every new order of the session;
     `cause.former` - only for a session that ran on an access before - names that access (`subscription`, `api_key`, `operator`, `platform`), why the session leaves it (`why`: `exhausted`, `removed`, `unusable`, `released`, `model`) and, only with `exhausted`, until when it is used up (`until`, else null): the fields the runner renders the continuation sentence from (ADR-081 §5);
     `source` names the access of that kind - `own` the owner's own record, `shared` the further subscription `subscription_id`, `file` the token file `file` of this device; none for `platform` and without a kind; `kind` null: the session gets no access, `cause.reason` says why;

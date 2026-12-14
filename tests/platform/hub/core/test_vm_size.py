@@ -66,6 +66,23 @@ def test_a_long_value_is_cut_in_the_reason() -> None:
     assert raised.value.reason == "cores out of range: " + "x" * 32
 
 
+@pytest.mark.parametrize(
+    ("vm_class", "cpus", "memory", "disk"),
+    [
+        ("M6", 1, 2048, 15),
+        ("M6", 4, 8192, 60),
+        ("M6", 12, 24576, 180),
+        ("M5", 1, 6144, 25),
+        ("M5", 4, 24576, 100),
+        ("M5", 12, 73728, 300),
+    ],
+)
+def test_ram_and_disk_follow_the_class(vm_class: str, cpus: int, memory: int, disk: int) -> None:
+    assert (vm_size.memory_mib(cpus, vm_class), vm_size.disk_gib(cpus, vm_class)) == (memory, disk)
+    assert len(vm_size.catalogue(vm_class)) == 12
+    assert vm_size.CLASSES[vm_class].sold is (vm_class == vm_size.SOLD)
+
+
 def test_old_names_and_the_billed_packages_of_older_vms() -> None:
     assert vm_size.OLD_NAMES == {"standard": 4, "large": 8, "xlarge": 12}
     assert vm_size.HISTORY_CAPACITY["xlarge"] == (16, 32768, 200)

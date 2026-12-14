@@ -178,6 +178,23 @@ def test_a_runtime_item_without_size_under_the_size_form(bill: Bill) -> None:
     assert quantity["size"] == "large"
 
 
+@pytest.mark.parametrize("cpus", [1, 4, 12])
+def test_a_vm_of_an_m5_device_is_never_charged(bill: Bill, cpus: int) -> None:
+    """Owner decision of 2026-12-14: the M5 devices are the operator's own workspace devices, never charged; their
+    usage is still recorded for the USD equivalent, and a dedicated Mac is charged as before."""
+    session = _scene(bill, package_list())
+    bill.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", bill.device.id)
+    capacity = {"cpus": cpus, "memory_mib": vm_size.memory_mib(cpus, "M5"), "disk_gib": vm_size.disk_gib(cpus, "M5")}
+    body = {"vm_kind": "work", "vm_id": "wvm-0a1b2c3d", **capacity}
+    assert bill.runtime(session, HOUR_MS, size=None, extra=body, valid=False) == ("ok", None)
+    assert bill.runtime(session, HOUR_MS, extra={"vm_kind": "session", "cpus": cpus}, valid=False) == ("ok", None)
+    assert bill.charges() == []
+    held = bill.rows("SELECT resource, quantity FROM hub.reservation_counter WHERE vm_id = 'wvm-0a1b2c3d'")
+    assert {resource for resource, _quantity in held} >= {"held", "vcpu", "memory"}
+    assert bill.runtime(session, HOUR_MS, vm_kind="mac", vm_id="mac-0a1b2c3d", size="mac") == ("ok", None)
+    assert [amount for _k, amount, _v, _q in bill.charges()] == [12 * PER]
+
+
 def test_a_runtime_item_with_neither_size_nor_capacity_is_refused(bill: Bill) -> None:
     session = _scene(bill, package_list())
     assert bill.runtime(session, HOUR_MS, size=None, extra={"vm_kind": "work"}, valid=False) == (

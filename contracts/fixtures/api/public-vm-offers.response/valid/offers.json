@@ -1,0 +1,85 @@
+{
+  "vm_class": "M6",
+  "currency": "USD",
+  "per_package_hour": 0.072,
+  "billed_per": "millisecond",
+  "billing_active": false,
+  "offers": [
+    {
+      "cpus": 1,
+      "memory_mib": 2048,
+      "disk_gib": 15,
+      "usd_per_hour": 0.072
+    },
+    {
+      "cpus": 2,
+      "memory_mib": 4096,
+      "disk_gib": 30,
+      "usd_per_hour": 0.144
+    },
+    {
+      "cpus": 3,
+      "memory_mib": 6144,
+      "disk_gib": 45,
+      "usd_per_hour": 0.216
+    },
+    {
+      "cpus": 4,
+      "memory_mib": 8192,
+      "disk_gib": 60,
+      "usd_per_hour": 0.288
+    },
+    {
+      "cpus": 5,
+      "memory_mib": 10240,
+      "disk_gib": 75,
+      "usd_per_hour": 0.36
+    },
+    {
+      "cpus": 6,
+      "memory_mib": 12288,
+      "disk_gib": 90,
+      "usd_per_hour": 0.432
+    },
+    {
+      "cpus": 7,
+      "memory_mib": 14336,
+      "disk_gib": 105,
+      "usd_per_hour": 0.504
+    },
+    {
+      "cpus": 8,
+      "memory_mib": 16384,
+      "disk_gib": 120,
+      "usd_per_hour": 0.576
+    },
+    {
+      "cpus": 9,
+      "memory_mib": 18432,
+      "disk_gib": 135,
+      "usd_per_hour": 0.648
+    },
+    {
+      "cpus": 10,
+      "memory_mib": 20480,
+      "disk_gib": 150,
+      "usd_per_hour": 0.72
+    },
+    {
+      "cpus": 11,
+      "memory_mib": 22528,
+      "disk_gib": 165,
+      "usd_per_hour": 0.792
+    },
+    {
+      "cpus": 12,
+      "memory_mib": 24576,
+      "disk_gib": 180,
+      "usd_per_hour": 0.864
+    }
+  ],
+  "mac": {
+    "packages": 12,
+    "usd_per_hour": 0.864
+  }
+}
