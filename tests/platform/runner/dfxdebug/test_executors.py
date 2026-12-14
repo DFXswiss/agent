@@ -282,6 +282,24 @@ REFUSALS: list[tuple[str, tuple[int, Any], str, str, bool, str]] = [
         False,
         "upstream_error",
     ),
+    # A staff wallet while the API's hardwareKeyLogin is on: its sign-in gives a pending Account token, and the query
+    # answers this 403 (DFXswiss/backend docs/hardware-key-login.md); the message names the cause and the remedy.
+    (
+        "debug",
+        (403, {"message": "Forbidden resource", "error": "Forbidden", "statusCode": 403}),
+        "upstream_error",
+        "holds a staff role that needs a hardware key",
+        False,
+        "upstream_error",
+    ),
+    (
+        "debug",
+        (403, {"message": "Forbidden resource"}),
+        "upstream_error",
+        "stores the signature of a wallet with the Debug role with agent-platform credentials set-dfx-debug",
+        False,
+        "upstream_error",
+    ),
     ("debug", (401, {"message": "Unauthorized"}), "upstream_error", "needs the Debug role", False, "upstream_error"),
     ("debug", (503, {"message": "down"}), "upstream_error", "not available right now", True, "upstream_error"),
     ("debug", (429, {"message": "slow down"}), "upstream_error", "not available right now", True, "upstream_error"),

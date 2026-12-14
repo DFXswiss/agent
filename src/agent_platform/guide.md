@@ -1969,6 +1969,7 @@ agent-platform credentials release-dfx-debug --wg <wg_id>        # only the rele
 The debug sign-in of the DFX API (ADR-110, rule E-31): `--address` is the address of a wallet with the Debug role,
 the signature of the API's sign-in message comes from stdin only, never from the command line; `--api-url` is the
 API's base URL with its version (`https` only).
+Use a wallet whose role is exactly Debug: while the API requires a YubiKey proof for staff roles (switch `hardwareKeyLogin`), the signature of a Support, Compliance, Admin or SuperAdmin wallet gives only an Account token, and the platform holds no YubiKey, so `dfx.debug` answers `upstream_error`.
 The record is sealed under your user's credential key like every credential: the hub, the
 sessions and the VMs never see address, signature or token.
 `--release` (repeatable, workgroup IDs) releases it; a new
