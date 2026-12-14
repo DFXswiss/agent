@@ -55,7 +55,7 @@ field says USD.
 
 ## 3. Data (hub, migration 0014)
 - Table: `hub.price_list` [AO]
-  - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `body` jsonb, `created_at`
+  - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `document` jsonb, `created_at`
   - Notes: append-only
 - Table: `hub.credit_account`
   - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now()
