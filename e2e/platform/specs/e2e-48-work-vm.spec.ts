@@ -3,8 +3,8 @@
 // session checks out a repository through the platform, requests a work VM (answered from the warm pool), runs the
 // failing tests as root, fixes the code in its workspace, runs them green and opens a draft pull request through
 // the GitHub operations. A follow-up prompt of the same task uses the same VM: it starts a program as a service,
-// reads its page with the browser of the VM and shows the VM's status; a VM above the device's size limit is refused
-// with `limit_exceeded`. The chat shows every run; closing the task tears the VM down at once (`task_closed`, or `session_ended` when the stop of
+// reads its page with the browser of the VM and shows the VM's status; a VM of 12 cores, above the device's limit of
+// 8 (`WORKVM_MAX_CPUS`, ADR-1085), is refused with `limit_exceeded`. The chat shows every run; closing the task tears the VM down at once (`task_closed`, or `session_ended` when the stop of
 // the session came first; KOR-43). The measured
 // times (assignment, cold start of a pool entry) go to the iteration's artefacts (`e2e-48/work-vm.json`). T1 only.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -54,7 +54,7 @@ const CLOSED = new Set(['task_closed', 'session_ended']);
 interface WorkvmRow {
   readonly state: string;
   readonly delete_reason: string | null;
-  readonly size: string;
+  readonly cpus: number;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -114,7 +114,7 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
   // 2. The follow-up uses the same VM: a service, the browser, the status, and the size limit of the device.
   await page.getByTestId('chat.composer.prompt').fill(FOLLOW_UP);
   await page.getByTestId('chat.composer.send').click();
-  await expectAnswerInChat(page, 'A work VM of size xlarge is above the limit of this device kz48-answer-p8o2i6u3.');
+  await expectAnswerInChat(page, 'A work VM of 12 cores is above the limit of this device kz48-answer-p8o2i6u3.');
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
   const [session] = await mainSessions(orchestrator, task);
 
@@ -122,8 +122,11 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
   const results = await taskBodies(page, orchestrator, onboarded, task, 'operation.result');
   const requested = results.filter(
     (body) => (body.result as { workvm_id?: string } | null)?.workvm_id !== undefined,
-  ) as { result: { created: boolean; ready_ms: number; size: string } }[];
-  expect(requested.map((body) => [body.result.created, body.result.size])).toEqual([[true, 'standard']]);
+  ) as { result: { created: boolean; ready_ms: number; cpus: number; memory_mib: number; size?: string } }[];
+  // VM packages (ADR-1085): the request named 4 cores, the VM has 4 cores and 8 GiB and no size name
+  expect(
+    requested.map((body) => [body.result.created, body.result.cpus, body.result.memory_mib, body.result.size]),
+  ).toEqual([[true, 4, 8192, undefined]]);
   const readyMs = requested[0]!.result.ready_ms;
   expect(readyMs).toBeLessThan(10_000);
   const refused = results.filter((body) => body.status === 'failed') as { error: { code: string } }[];
@@ -159,12 +162,12 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
         (
           await runnerStore<WorkvmRow>(
             orchestrator,
-            `SELECT state, delete_reason, size FROM runner.workvm WHERE task_id = '${uuid(task)}'`,
+            `SELECT state, delete_reason, cpus FROM runner.workvm WHERE task_id = '${uuid(task)}'`,
           )
         ).map((row) => ({ ...row, delete_reason: CLOSED.has(row.delete_reason ?? '') ? 'closed' : row.delete_reason })),
       { timeout: 180_000, intervals: [2_000] },
     )
-    .toEqual([{ state: 'deleted', delete_reason: 'closed', size: 'standard' }]);
+    .toEqual([{ state: 'deleted', delete_reason: 'closed', cpus: 4 }]);
   await expect
     .poll(
       async () =>

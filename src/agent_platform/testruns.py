@@ -4,8 +4,8 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
 - `parse_run`: a decrypted `test.run` body checked against `contracts/events/objects.json#/$defs/body_test_run`
   (every field required but the optional `resources` of ADR-390, the `tail` of events written before 2026-12-12 and
   the command's measures of events written since - the hub stores no output and only the program name since, owner
-  decision of 2026-12-12 -, no other field); anything else is None and counted
-  as `invalid`;
+  decision of 2026-12-12 -, no other field; the size as `cpus`, `memory_mib` and `disk_gib` of the VM packages or,
+  in an event written before them, the old size name, history); anything else is None and counted as `invalid`;
 - `test list --session|--task`: the runs, the latest `test.run` event per `run_id` (the final one replaces the
   running one), newest start first, without their `tail`, with their `resources` (ADR-390) when the event names
   them. The events are the task's `test.run` events of the workgroup scope, opened and verified like the chat; an
@@ -64,7 +64,6 @@ REASONS = (
     "vault_helper",
     "vault_refused",
 )
-SIZES = ("standard", "large", "xlarge")
 RUN_ID = re.compile(r"tr-[0-9a-f]{12}")
 JOB_ID = re.compile(r"j-[0-9a-f]{12}")
 WINDOW = 64 * 1024
@@ -89,7 +88,6 @@ RUN_SHAPE: Mapping[str, workvm.Check] = {
     "kind": workvm._one_of(*KINDS),
     "command": workvm._text(4096),
     "cwd": workvm._text(4096),
-    "size": workvm._one_of(*SIZES),
     "state": workvm._one_of(*STATES),
     "exit_code": workvm._nullable(workvm._integer(0, 255)),
     "started_at": workvm._time,
@@ -100,16 +98,30 @@ RUN_SHAPE: Mapping[str, workvm.Check] = {
     "log": workvm.LOG_REF,
     "reason": workvm._nullable(workvm._one_of(*REASONS)),
 }
-LIST_FIELDS = tuple(RUN_SHAPE)
+SIZE_SHAPE: Mapping[str, workvm.Check] = {
+    "size": workvm.OLD_SIZE,
+    "cpus": workvm.PACKAGE_CPUS,
+    "memory_mib": workvm._integer(1, 4194304),
+    "disk_gib": workvm._integer(1, 65536),
+}
+"""The size of a run: `cpus`, `memory_mib` and `disk_gib` in a body of the VM packages, the old size name in one
+written before (history; `agent_platform.vmsize`); exactly one of the two."""
+LIST_FIELDS = (*RUN_SHAPE, "size", "cpus", "memory_mib", "disk_gib")
+
+
+def _sized(body: object, shape: Mapping[str, workvm.Check]) -> bool:
+    if "size" in shape:
+        return not {"cpus", "memory_mib", "disk_gib"} & set(shape)
+    return {"cpus", "memory_mib", "disk_gib"} <= set(shape)
 
 
 def parse_run(body: object) -> dict[str, Any] | None:
     """A `test.run` body, or None when it does not follow the contract (`resources` is optional, ADR-390; `tail` only
     in events written before 2026-12-12, the command's measures only in events written since: the hub stores no output
-    and only the program name, owner decision of 2026-12-12)."""
-    extra = {"resources": workvm.RESOURCES, "tail": workvm._text(8192), **workvm.COMMAND_MEASURES}
+    and only the program name, owner decision of 2026-12-12; the size as `SIZE_SHAPE` says)."""
+    extra = {"resources": workvm.RESOURCES, "tail": workvm._text(8192), **workvm.COMMAND_MEASURES, **SIZE_SHAPE}
     shape = workvm.optional(body, RUN_SHAPE, extra)
-    return cast(dict[str, Any], body) if workvm._matches(body, shape) else None
+    return cast(dict[str, Any], body) if workvm._matches(body, shape) and _sized(body, shape) else None
 
 
 @dataclass
@@ -167,7 +179,7 @@ def _read(account: Account, session: str | None, task: str | None, jobs: bool = 
 def _row(event: Mapping[str, Any], body: Mapping[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
     """The fields `names` of a run, with the size it got and why (`resources`, ADR-390) when its event names them."""
     optional = {"resources": body["resources"]} if "resources" in body else {}
-    return {"session_id": event["session"], **{name: body[name] for name in names}, **optional}
+    return {"session_id": event["session"], **{name: body[name] for name in names if name in body}, **optional}
 
 
 def _counts(found: Found) -> dict[str, Any]:

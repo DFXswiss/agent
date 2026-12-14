@@ -45,9 +45,9 @@ def test_an_org_its_members_and_the_rotations(real: RealHub) -> None:
     ada, bob, carol = person(real, "Ada"), person(real, "Bob"), person(real, "Carol")
     for who in (ada, bob, carol):
         pair(real, who)
-    created = run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")
+    created = run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")
     org = str(created["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     for who, options in ((bob, ["--wg", f"{wg}:write"]), (carol, [])):
         invited = run_ok(ada.tool, "org", "invite", "--org", org, *options)
         assert urlsplit(invited["invite_link"]).netloc == urlsplit(real.origin).netloc
@@ -90,8 +90,10 @@ def test_an_org_its_members_and_the_rotations(real: RealHub) -> None:
 def test_tasks_and_credentials(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     # without any device the task is created and waits (ADR-075): no own device and no platform access yet
     early = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Fix the login bug")["task_id"])
     assert run_ok(ada.tool, "task", "show", "--task", early)["waiting"] == "platform_access_required"

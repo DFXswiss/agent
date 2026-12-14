@@ -21,6 +21,8 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import open_pool
 from agent_hub.storage import cleanup, reclaim
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
@@ -155,7 +157,11 @@ def test_the_production_backlog_at_one_hundredth(store: Store, migrated_db: HubD
 
     out = io.StringIO()
     settings = cleanup.Settings(batch=2000, pause_ms=0)
-    done = cleanup.cleanup(cleanup.Run(store.hub.pool, store.now(), settings, out))
+    owner = open_pool(parse_connection_string(migrated_db.owner_url), min_size=1, max_size=2)
+    try:
+        done, _skipped = cleanup.apply(cleanup.Run(owner, store.now(), settings, out), ("terminal",))
+    finally:
+        owner.close()
     after, kinds_after = _sizes(migrated_db), _kinds(store)
 
     report = {

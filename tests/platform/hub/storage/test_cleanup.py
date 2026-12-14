@@ -1,6 +1,7 @@
-"""U-HUB-storage (cleanup and reclaim): the one-time cleanup of the stored terminal output beside the running hub, in
-batches and measured, and giving the space back (HOT-37, ADR-111 section 1). The checkpoints, outbox receipts and raw
-samples have no phase any more (rule E-66): their jobs move old rows into archives, which frees no space."""
+"""U-HUB-storage (cleanup and reclaim): the cleanup of the stored terminal output beside the running hub - a dry run by
+default, removed only with `--apply --class terminal`, in batches and measured - and giving the space back (HOT-37,
+ADR-111 section 1). The live checkpoints, outbox receipts and raw samples are no class: their jobs move old rows into
+archives, which frees no space (the archive classes: `test_cleanup_classes.py`)."""
 
 from __future__ import annotations
 
@@ -8,17 +9,24 @@ import io
 import json
 import os
 import threading
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
 
+from agent_core.record.connection import parse_connection_string
 from agent_hub.cli import main
 from agent_hub.clock import system_clock
+from agent_hub.db.pool import open_pool
 from agent_hub.storage import cleanup, cli, contexts, reclaim
 from agent_hub.storage.counts import Pruned
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.storage.support import DEVICE, Store
+
+Pool = ConnectionPool[psycopg.Connection[Any]]
 
 
 def backlog(store: Store) -> dict[str, Any]:
@@ -50,11 +58,11 @@ def backlog(store: Store) -> dict[str, Any]:
 PAUSES: list[float] = []
 
 
-def run_of(store: Store, out: io.StringIO, **settings: Any) -> cleanup.Run:
+def run_of(pool: Pool, store: Store, out: io.StringIO, **settings: Any) -> cleanup.Run:
     """A run on the test hub; its pauses are noted in `PAUSES` instead of slept."""
     PAUSES.clear()
     chosen = {"batch": 2, **settings}
-    return cleanup.Run(store.hub.pool, store.now(), cleanup.Settings(**chosen), out, sleep=PAUSES.append)
+    return cleanup.Run(pool, store.now(), cleanup.Settings(**chosen), out, sleep=PAUSES.append)
 
 
 def records(out: io.StringIO) -> list[dict[str, Any]]:
@@ -65,19 +73,34 @@ def kept_rows(store: Store) -> tuple[int, ...]:
     return tuple(store.count(table) for table in ("context_object", "context_chunk", "outbox_receipt", "metric_sample"))
 
 
-def test_the_cleanup_removes_the_terminal_output_once_and_reports_it(store: Store) -> None:
+@pytest.fixture
+def owner_pool(migrated_db: HubDatabase) -> Iterator[Pool]:
+    pool = open_pool(parse_connection_string(migrated_db.owner_url), min_size=1, max_size=2)
+    try:
+        yield pool
+    finally:
+        pool.close()
+
+
+def test_the_cleanup_removes_the_terminal_output_once_and_reports_it(store: Store, owner_pool: Pool) -> None:
     found = backlog(store)
     before_rows = kept_rows(store)
+    # the dry run (the default) only counts, as the writer
     out = io.StringIO()
-    done = cleanup.cleanup(run_of(store, out), kinds=True)
-    assert done == {"terminal": Pruned(3, 300)}
+    counted = cleanup.dry_run(run_of(store.hub.pool, store, out), ("terminal",))
+    assert counted["terminal"].events == 3
+    assert len(store.seqs(found["ended"])) == 3
+    assert [line.get("class") for line in records(out)] == [None, "terminal"]
+    out = io.StringIO()
+    done, skipped = cleanup.apply(run_of(owner_pool, store, out), ("terminal",), kinds=True)
+    assert (done, skipped) == ({"terminal": Pruned(3, 300)}, 0)
     assert store.seqs(found["ended"]) == []
-    # rule E-66: the checkpoints, receipts and samples are no phase - the run leaves them, and archives nothing
+    # rule E-66: the checkpoints, receipts and samples are no part of the class - the run leaves them, archives nothing
     assert kept_rows(store) == before_rows == (6, 6, 3, 3)
     assert store.count("context_object_removed") == store.count("outbox_receipt_removed") == 0
     lines = records(out)
     assert (list(lines[0]), list(lines[-1])) == (["before"], ["after"])
-    assert [line["phase"] for line in lines[1:-1]] == ["terminal"]
+    assert [line["class"] for line in lines[1:-1]] == ["terminal"]
     assert (lines[1]["removed"], lines[1]["bytes"]) == (3, 300)
     assert lines[1]["seconds"] >= 0
     before, after = lines[0]["before"], lines[-1]["after"]
@@ -91,11 +114,10 @@ def test_the_cleanup_removes_the_terminal_output_once_and_reports_it(store: Stor
     assert PAUSES == [0.05]
     # a second run finds nothing
     again = io.StringIO()
-    assert cleanup.cleanup(run_of(store, again, pause_ms=0)) == {"terminal": Pruned()}
+    assert cleanup.apply(run_of(owner_pool, store, again, pause_ms=0), ("terminal",)) == ({"terminal": Pruned()}, 0)
     assert "kinds" not in records(again)[0]["before"]
     assert PAUSES == []
-    assert cleanup.cleanup(run_of(store, io.StringIO()), ()) == {}
-    assert cleanup.PHASES == ("terminal", "browser")
+    assert cleanup.PHASES == {"terminal": "terminal", "browser": "browser-pictures"}
 
 
 def environ(migrated_db: HubDatabase, **extra: str) -> dict[str, str]:
@@ -109,12 +131,15 @@ def test_the_cleanup_command(store: Store, migrated_db: HubDatabase, capsys: pyt
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(os, "environ", environ(migrated_db))
             argv = ["storage-cleanup", "--batch", "3", "--pause-ms", "0", "--phase", "terminal"]
-            assert main(argv) == 0
+            assert main(argv) == 0  # a dry run
+            assert len(store.seqs(found["ended"])) == 3
+            patch.setattr(os, "environ", {"AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
+            assert main([*argv, "--apply"]) == 0
     finally:
         cli.CLOCK[0] = system_clock
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert [line.get("phase") for line in lines] == [None, "terminal", None]
-    assert lines[1]["removed"] == 3
+    assert [line.get("class") for line in lines] == [None, "terminal", None, "terminal", None]
+    assert (lines[1]["rows"], lines[3]["removed"]) == (3, 3)
     assert store.seqs(found["ended"]) == []
     assert len(store.objects()) == 6  # the checkpoints stay
 
@@ -125,6 +150,8 @@ def test_the_cleanup_command(store: Store, migrated_db: HubDatabase, capsys: pyt
         (["storage-cleanup", "--batch", "0"], "from 1 to 100000"),
         (["storage-cleanup", "--pause-ms", "x"], "from 0 to 60000"),
         (["storage-cleanup", "--phase", "audit"], "invalid choice"),
+        (["storage-cleanup", "--class", "audit"], "invalid choice"),
+        (["storage-cleanup", "--lock-timeout-ms", "0"], "from 1 to 600000"),
         # rule E-66: the phases that only moved rows are gone, and with them the retention of the run
         (["storage-cleanup", "--phase", "contexts"], "invalid choice"),
         (["storage-cleanup", "--phase", "receipts"], "invalid choice"),
@@ -198,6 +225,21 @@ def test_reclaim_skips_a_busy_table(migrated_db: HubDatabase) -> None:
     finally:
         release.set()
         thread.join(20)
+
+
+def test_reclaim_reports_a_missing_table(migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:
+    """A cleaned table this hub does not have (an archive dropped by `20261214104832_drop_unneeded_archives`) is
+    reported as missing and the run goes on: no skip, exit 0."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        owner.execute("DROP TABLE IF EXISTS hub.request_nonce_removed CASCADE")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "environ", {"AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
+        argv = ["storage-reclaim", "--plain", "--table", "request_nonce_removed", "--table", "context_object"]
+        assert main(argv) == 0
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines[0] == {"table": "request_nonce_removed", "skipped": "missing"}
+    assert lines[1]["table"] == "context_object"
+    assert "after" in lines[1]
 
 
 def test_the_reclaim_command(migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:

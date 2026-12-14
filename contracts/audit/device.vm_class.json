@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/device.vm_class.json",
+  "title": "audit detail device.vm_class",
+  "description": "detail of audit rows with action device.vm_class: a platform operator (actor_id) set the class of the device (device_id, target) with PUT /v1/platform/devices/{device}/vm-class (03-api.md section 4.11): the class after and before the change; written only when it changed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "vm_class": {
+      "$ref": "../common.json#/$defs/vm_class"
+    },
+    "previous": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/vm_class"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the stored class the device had before (derived once from its chip or set by an operator); null for a device without a class"
+    }
+  },
+  "required": [
+    "vm_class",
+    "previous"
+  ],
+  "additionalProperties": false
+}
