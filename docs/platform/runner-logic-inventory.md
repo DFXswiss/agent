@@ -1576,6 +1576,7 @@ covers that.
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
+    Every mark is a numbered request (`due_seq`): a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
