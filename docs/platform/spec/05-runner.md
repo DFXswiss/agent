@@ -1306,9 +1306,10 @@ and a switch by hand (`Switch now`, ADR-093 section 5) does not override this ho
 `TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
 large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
 learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
-as the one exception, this cause also ends before the session's end: the next `github.commit` on that parent or a
-`github.checkout` of the directory records a whole tree, and after its push the next checkpoint is counted and can
-be `git`) -,
+as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
+tree is unknown (the branch head after its push) records a whole tree, and after that commit's push the next
+checkpoint is counted and can be `git`; a `github.checkout` of the directory records a pushed whole tree, so the next
+checkpoint is counted at once) -,
 a walk the kernel broke off, and an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`
 (`omitted_too_large`); for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries
 left out),
