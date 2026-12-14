@@ -7,7 +7,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 - Deviates from DESIGN.md: no
 - Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 50, 100 or 200 GiB.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
-  The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.09 USD per package and hour is added but not put in force.
+  The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.065 USD per package and hour is added but not put in force.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -15,7 +15,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 
 The owner, 2026-12-14 ([E-83](../KONZEPT.md#e-83), quoted there in full): the money is earned by renting Lima VM capacity, the central hub is free of charge, RAM and CPU are coupled, the largest package sold is 12 cores and 24 GB, and „agent hub soll nur noch diese 12 Möglichkeiten anbieten […] auch alle LIM VM die Agent Hub vergibt“.
 „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“
-The price is 0.09 USD per package and hour, chosen by the owner from the options offered.
+The price is 0.065 USD per package and hour, calculated as the owner ordered: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ (D11).
 Overbooking is explicitly not yet ordered.
 
 What was built before this decision:
@@ -110,12 +110,20 @@ Reason: a CI run is treated like every other VM („CI Läufe für Github wird a
 
 ### D11 - Price per package and hour
 
-The price list format gets `runtime` = `{"per_package_hour": 0.09, "per_hour": {"mac": 1.44}}`.
+The price list format gets `runtime` = `{"per_package_hour": 0.065, "per_hour": {"mac": 1.44}}`.
 A charge is packages × hours × `per_package_hour`, with packages = `cpus` of the VM.
 Price lists with prices per size name stay valid for stored history.
 The new list is `docs/platform/billing/price-list-2026-12-14.json`; it is not in force, and billing is not switched on.
-Origin: the level of the list of 2026-11-24, 0.36 USD per hour for 4 cores / 8 GiB, divided by 4 packages.
-Reason: the owner chose 0.09 USD per package and hour; the dedicated Mac ([ADR-325](325-dedicated-mac.md)) is no Lima VM and keeps its price.
+
+Origin of 0.065 USD, the owner's rule: the purchase of one device plus its electricity for one year equals the income of one year at 25 % utilisation; taxes and all other charges are left out.
+
+- Device: one Mac mini M6 (12 cores, 32 GB, 256 GB), CHF 1'299 (Swiss list price including VAT) = USD 1'511.78 at 1 CHF = 1.1638 USD (rate of 2026-12-11).
+- Electricity for one year: 613.2 kWh (70 W maximum draw, continuous) at 26.5 Rp./kWh (ElCom household median 2027) = CHF 162.50 = USD 189.12.
+- Together: USD 1'700.89.
+- Package-hours a year at 25 % utilisation: 12 packages × 8'760 h × 0.25 = 26'280.
+- Price: 1'700.89 / 26'280 = 0.0647 USD, rounded up to 0.065 USD so the income is not below the cost.
+
+Reason: the owner's order quoted in the context; the dedicated Mac ([ADR-325](325-dedicated-mac.md)) is no Lima VM and keeps its price.
 
 ### D12 - No feature switch
 

@@ -3330,7 +3330,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      alles identisch.
   5. **Preis je Kern nach Generation.**
      Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
-     **Ergänzt durch [E-83](#e-83)** (2026-12-14): Vorerst kostet ein Paket auf jeder Generation gleich viel, 0,09 USD je Paket und Stunde; ein Preis je Generation bleibt offen.
+     **Ergänzt durch [E-83](#e-83)** (2026-12-14): Vorerst kostet ein Paket auf jeder Generation gleich viel, 0,065 USD je Paket und Stunde; ein Preis je Generation bleibt offen.
 - **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen.
   Wir dürfen keine
   VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen.
@@ -3530,16 +3530,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
   5. **Preis je Paket und Stunde.**
-     Eine VM kostet 0,09 USD je Paket und Stunde, gerechnet nach den reservierten Paketen mal der Zeit, die sie gehalten wird.
+     Eine VM kostet 0,065 USD je Paket und Stunde, gerechnet nach den reservierten Paketen mal der Zeit, die sie gehalten wird.
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
   6. **Noch kein Überbuchen.**
      Ein Gerät vergibt nicht mehr Pakete, als es hat; leichtes Überbuchen bei mehreren Kunden ist ausdrücklich noch nicht angeordnet.
+  7. **Kein Überschuss im ersten Jahr.**
+     Der Preis ist so kalkuliert, dass die Beschaffung eines Geräts plus der Strom eines Jahres gleich den Einnahmen eines Jahres bei 25 % Auslastung sind; Steuern und alle übrigen Abgaben bleiben aussen vor.
+     Herleitung: ein Mac Mini M6 (12 Kerne, 32 GB, 256 GB) kostet CHF 1'299 (Schweizer Listenpreis inkl. MWST) = USD 1'511.78 bei 1 CHF = 1.1638 USD (Kurs vom 2026-12-11).
+     Strom eines Jahres: 613.2 kWh (70 W höchste Leistungsaufnahme, durchgehend) zu 26.5 Rp./kWh (Median der Haushalte 2027 der ElCom) = CHF 162.50 = USD 189.12.
+     Zusammen USD 1'700.89.
+     Bei 25 % Auslastung sind das 12 Pakete × 8'760 h × 0.25 = 26'280 Paketstunden im Jahr; 1'700.89 / 26'280 = 0.0647 USD, aufgerundet auf 0.065 USD, damit die Einnahmen nicht unter den Kosten liegen.
 - **Wortlaut:** „geld verdienen wir mit der vermietung von LIM VM Kapazität“ – „der zentrale Hub Koordinator ist kostenlos“ –
   „wir könnnten ram und cpu fix koppeln“ –
   „ok, nehmen wir an das grösste packet das wir verkaufen ist 12 Kern, 24 GB RAM, aber wenn wir mehrere Kunden haben dann überbuchen wir leicht“ –
   „ok das sollten wir jetzt umsetzen. das mit dem überbuchen noch nicht, aber die kopplung von RAM und CPU und diese 1 CPU Schirtte.
   Es gibt also exakt 12 Möglichkeiten die man buchen kann korrekt? 1 - 12 CPU ?“ –
-  zum Preis wählte der Auftraggeber aus den vorgelegten Varianten 0,09 USD je Paket und Stunde –
+  zum Preis: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ –
   „das soll jetzt umgesetzt werden! agent hub soll nur noch diese 12 Möglichkeiten anbieten. ich bin mir nicht ganz sicher wie es heute gemacht wird, aber das sollten wir jetzt so umsetzen, fix nur noch diese 12 Möglichkeiten. auch alle LIM VM die Agent Hub vergibt.“ –
   „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“ –
   zu den Einzelheiten der Umsetzung: „eigenständig arbeiten und selber entscheiden“
@@ -3791,7 +3797,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Jede Auslassung
   ist mit „[…]“ gekennzeichnet; ausgelassen sind unter anderem die Namen der Geräte.
 - Die Zitate von [E-83](#e-83) sind ungekürzte schriftliche Anweisungen, mit ihren Tippfehlern; „LIM VM“ steht für „Lima-VM“.
-  Der Preis ist eine Wahl aus vorgelegten Varianten und deshalb kein Zitat.
+  Die Zahlen der Herleitung des Preises (Punkt 7) stehen in der Schreibweise des Auftrags.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
   Nicht wiedergegeben ist
@@ -3996,7 +4002,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-79](#e-79), [E-83](#e-83) Mindesthardware und Preis
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine der 12 Paketgrössen, jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
-    Die Preisliste vom 2026-12-14 (0,09 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5)
+    Die Preisliste vom 2026-12-14 (0,065 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5)
   - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
