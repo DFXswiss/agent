@@ -326,7 +326,7 @@ No session of the platform can read the production database; the figures below c
 
 ## 6. Expected size and growth
 
-Every figure in this section is an estimate until `--measure` confirms it.
+Every expected size, share, slack and rate in this section is an estimate until `--measure` confirms it; the table sizes of 2026-12-14 in the update below are measured.
 
 **Update of 2026-12-14: the expected size without the archives.**
 Measured on 2026-12-14 at 10:05 UTC, read-only (ADR-111 addendum 2026-12-14): database 110 GB, of which `hub.context_chunk_removed` 45 GB, `hub.context_chunk` 28 GB, `hub.event` 21 GB, `hub.audit` 9277 MB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB, `hub.outbox_receipt` 883 MB, `hub.outbox_receipt_removed` 781 MB and `hub.metric_sample` 403 MB.
@@ -349,9 +349,9 @@ From there, still open and estimated:
 The source of these figures is the ADR-111 addendum 2026-12-14 ("Measured" and "Expected"); the database figure after the release is that addendum's expectation, to be confirmed by the measurement after the release.
 After that release no archive of chunks, receipts, samples, rollups or nonces remains; only `context_object_removed` and `attachment_object_removed` (metadata, small) stay and grow.
 
-The steps below are the state before the decision, the computation of 2026-12-12; decisions a, b and c in them are overtaken, and their rows of archive bytes no longer exist.
+The steps below are the state before the decision, the computation of 2026-12-12; decisions a, b and c in them are overtaken, and from the release that carries #1133 the archive bytes their rows count no longer exist.
 
-Measured are only the table sizes of section 1 and the audit counts of section 1.1; every share, slack and rate below is an estimate.
+Measured are only the table sizes of section 1 and the audit counts of section 1.1 (and those of 2026-12-14 in the update above); every share, slack and rate below is an estimate.
 
 **Step 1 (as of 2026-12-12): the classes whose size is bounded by a measured table.**
 Starting from 90 GB:
