@@ -187,7 +187,7 @@ def rotated_at(connection: Connection, scope: str, scope_id: str) -> datetime | 
 
 
 LATE_KINDS = frozenset({"test.run"})
-"""Records a device may still bring for a moved session: the end of a test run it ran there (its kept log, ADR-087
+"""Records a device may still bring for a moved session: the end of a test run it ran there (its log reference, ADR-087
 section 5) is a record of the past, not output beside the successor."""
 
 

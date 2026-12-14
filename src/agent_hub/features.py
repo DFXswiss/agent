@@ -71,6 +71,11 @@ DIRECT_MESSAGES = "direct_messages"
 MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+REFERRAL = "referral"
+"""Referral credit (ADR-1104, rule E-85): the settle records what a referred customer's VM charges earn for the
+referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
+and other credit of every organization are recorded whatever the switch: a period switched on later must already know
+them."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -81,6 +86,7 @@ FEATURES = (
     TASK_HANDLING,
     DIRECT_MESSAGES,
     MILESTONES,
+    REFERRAL,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

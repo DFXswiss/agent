@@ -90,6 +90,16 @@ def test_with_monitor() -> None:
 # --- monitor list and monitor show ---
 
 
+def by_state(**counts: int) -> dict[str, int]:
+    """The hub's `by_state`: every monitor state, 0 where not given."""
+    return {state: counts.get(state, 0) for state in ("running", "degraded", "stale", "paused", "off")}
+
+
+def listing(rows: Any, *, total: Any, states: Any, truncated: Any = False) -> dict[str, Any]:
+    """`GET /v1/monitors` in its contract form (`api/monitors-list.response.json`)."""
+    return {"monitors": rows, "total": total, "by_state": states, "truncated": truncated}
+
+
 def test_monitor_list(tool: Tool, hub: HubFake, account: User) -> None:
     first, second = uuid7(), uuid7()
     paused = record(first, state="paused", reason="wake_cap", check_version=3, last_ok_at="2026-12-11T09:57:00.000Z")
@@ -97,12 +107,14 @@ def test_monitor_list(tool: Tool, hub: HubFake, account: User) -> None:
     paused["wakes_last_hour"] = 7
     plain = record(second, open_hits=None)
     rows: list[Any] = [paused, plain, "junk", {"task_id": 1}]
-    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, {"monitors": rows, "truncated": False}))
+    states = by_state(running=1, paused=1, off=3)
+    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, listing(rows, total=5, states=states)))
     code, listed = tool.run("monitor", "list")
     assert code == 0, listed
     assert listed["monitors"] == [paused, plain]
-    assert listed["truncated"] is False
+    assert (listed["total"], listed["by_state"], listed["truncated"]) == (5, states, False)
     assert listed["lines"] == [
+        "total 5: running 1, degraded 0, stale 0, paused 1, off 3",
         f"{first}  paused (wake_cap)  every 180s  check v3  last ok 2026-12-11T09:57:00.000Z  open hits 1  wakes 7/6"
         " per hour",
         f"{second}  running  every 180s  check none  last ok never  open hits 0  wakes 0/6 per hour",
@@ -112,25 +124,53 @@ def test_monitor_list(tool: Tool, hub: HubFake, account: User) -> None:
 
 def test_monitor_list_says_when_the_hub_cut_it(tool: Tool, hub: HubFake, account: User) -> None:
     task = uuid7()
-    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, {"monitors": [record(task)], "truncated": True}))
+    answer = listing([record(task)], total=101, states=by_state(running=99, stale=2), truncated=True)
+    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, answer))
     code, listed = tool.run("monitor", "list")
     assert code == 0, listed
-    assert listed["truncated"] is True
+    assert (listed["total"], listed["truncated"]) == (101, True)
     assert listed["lines"] == [
+        "total 101: running 99, degraded 0, stale 2, paused 0, off 0",
         f"{task}  running  every 180s  check none  last ok never  open hits 0  wakes 0/6 per hour",
         monitors.CUT_LINE,
     ]
     assert account.id
 
 
+def test_monitor_list_of_none(tool: Tool, hub: HubFake, account: User) -> None:
+    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, listing([], total=0, states=by_state())))
+    code, listed = tool.run("monitor", "list")
+    assert code == 0, listed
+    assert listed["lines"] == ["total 0: running 0, degraded 0, stale 0, paused 0, off 0"]
+    assert account.id
+
+
 @pytest.mark.parametrize(
     "answer",
     [
-        {"monitors": None, "truncated": False},
-        {"monitors": []},
-        {"monitors": [], "truncated": "yes"},
-        {"monitors": [], "truncated": None},
-        {"monitors": [], "truncated": 1},
+        listing(None, total=0, states=by_state()),
+        {"monitors": [], "total": 0, "by_state": by_state()},
+        listing([], total=0, states=by_state(), truncated="yes"),
+        listing([], total=0, states=by_state(), truncated=None),
+        listing([], total=0, states=by_state(), truncated=1),
+        # the figures: a total that is no non-negative integer
+        {"monitors": [], "by_state": by_state(), "truncated": False},
+        listing([], total=None, states=by_state()),
+        listing([], total="1", states=by_state()),
+        listing([], total=-1, states=by_state()),
+        listing([], total=True, states=by_state()),
+        listing([], total=1.0, states=by_state()),
+        # a by_state without exactly the monitor states, or a count that is no non-negative integer
+        {"monitors": [], "total": 0, "truncated": False},
+        listing([], total=0, states=None),
+        listing([], total=0, states=[0, 0, 0, 0, 0]),
+        listing([], total=0, states={"running": 0, "degraded": 0, "stale": 0, "paused": 0}),
+        listing([], total=0, states={**by_state(), "other": 0}),
+        listing([], total=0, states={**by_state(), "off": -1}),
+        listing([], total=0, states={**by_state(), "off": "1"}),
+        listing([], total=0, states={**by_state(), "off": None}),
+        listing([], total=0, states={**by_state(), "off": False}),
+        listing([], total=0, states={**by_state(), "off": 1.5}),
     ],
 )
 def test_monitor_list_refuses_a_malformed_answer(

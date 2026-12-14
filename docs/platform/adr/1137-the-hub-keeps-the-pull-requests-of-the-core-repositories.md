@@ -105,7 +105,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 - `check_run`, `status`: written straight from the payload into `hub.core_check` (head SHA, name, status, conclusion, times), without a call to GitHub; the hub then recomputes the CI rollup of every pull request and listed branch whose head is that commit (an index on `head_sha`).
 - `check_suite`: its state is written the same way; on the action `completed` the pull requests with that head are read (the rollup's confirmation and the merge state).
 - A check event other than a completed check suite reads a pull request only when the rollup the hub recomputed changed (for example the first failure), and at most once per 30 seconds per pull request.
-- `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch is marked `mergeable_stale` and read in batches (GitHub computes the merge state again after a move of the base).
+- `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch gets `mergeable_current` false (its last known `mergeable` and `mergeable_for` stay) and is read in batches (GitHub computes the merge state again after a move of the base).
 - `push` to another branch: the pull requests with that head branch are read.
 - `issues`: the repository's count of open issues is read.
 
@@ -159,6 +159,7 @@ One migration (`<timestamp>_core_pulls`, created with `scripts/new_migration.py 
 This list is the complete set of columns; section 8 and 04-crypto.md section 7 name the same.
 
 - `hub.core_repo`: ID, organization, `full_name` (lower case), alias, GitHub's repository ID, `private`, default branch, `listed_at`, `unlisted_at`, `read_at`, `read_error`, `open_issues`, the reader's state.
+  - The reader's state with its details of section 2: `reader` (`ok`, `throttled`, `not_configured`), `reconcile_seconds` (60 or 300, exactly while `ok`) and `reader_reset_at` (exactly while `throttled`), so every answer shows what the database holds.
 - `hub.core_branch`: per repository and listed branch its name, head SHA, its CI state and counts per conclusion, `read_at`, `listed_at` and `unlisted_at` (a branch no longer in `core_repos.json` is unlisted, never deleted, E-66).
 - `hub.core_pull`: one current row per repository and number.
   - GitHub's facts: number, title (300 characters at most), author login, `draft` (`isDraft`), `labels` (their names), `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`, and GitHub's `review_decision` (`reviewDecision`, stored for display only, no rule reads it).
@@ -234,6 +235,7 @@ The owner's decision is the authority: the state of the core repositories' pull 
 In the clear, every column of section 4:
 
 - per repository: its name (also of a private core repository), alias, GitHub's ID, whether it is private, its default branch, the times it was listed and unlisted, the time, error and reader state of its newest read, the count of open issues;
+  the details of its reader state: the reconciliation interval (`reconcile_seconds`) while `ok` and the reset time (`reader_reset_at`) while `throttled`;
 - per listed branch: its name, head SHA, CI state and counts, the time of its read, the times it was listed and unlisted;
 - per pull request: number, title, author, the names of its labels, draft, state, base and head branch, head SHA, who merged it, GitHub's times, GitHub's review decision (`reviewDecision`);
   the merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state, the count of comments and the newest comment's ID, author and time, `release`, `counted`, `merge_ready`, the class, and what wrote the row when;

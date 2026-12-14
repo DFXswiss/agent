@@ -470,6 +470,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "pr_involvement": (Kept(WG, ("id",)),),
+        # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
+        # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
+        # `core_pull_change` and `core_pull_task` are append-only
+        "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq")),),
+        "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
         # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
         # (agents/defaults.py)
@@ -601,6 +609,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
         "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),
         "credit_account": ("additive", "the balance; every booking is in credit_entry"),
+        "credit_origin": (
+            "additive",
+            "the purchased and other credit of an org; every change is a credit_entry or a charge_cover (ADR-1104)",
+        ),
+        "referral_earning": (
+            "additive",
+            "a referrer's earnings per invitation and UTC day: an update only adds until the row is booked, then the"
+            " booking is set once; every earning's source is in charge_cover or referral_paid (ADR-1104)",
+        ),
         "ui_health_daily": (
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
