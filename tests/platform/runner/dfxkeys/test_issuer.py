@@ -9,15 +9,17 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import pytest
 
 from agent_doubles.common.client import DoubleClient
 from agent_doubles.model.server import ModelDouble
 from agent_runner.dfxkeys.issuer import ATTRIBUTE as ISSUER_ATTRIBUTE
 from agent_runner.dfxkeys.issuer import Issuer, IssuerOptions, issuer_for
-from agent_runner.model import provision
+from agent_runner.model import gateways, provision
 from agent_runner.model.catalog import load_catalog
 from agent_runner.model.dfxkey import accept, platform_key
 from agent_runner.sessions.records import time_text
@@ -257,6 +259,31 @@ def test_an_issuer_that_loses_its_key_withdraws_also_after_a_restart(store_dsn: 
                 states = [item["issuer"] for item in await issuing.items("dfx_key_state")]
                 assert states == [True, False, True, True, False]
                 assert "announced issuer=false" in issuing.env.log()
+
+    asyncio.run(main())
+
+
+def test_a_runner_device_issues_until_the_hub_names_the_secrets(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-538 section 7 item 4: a central executor that announced `central.secrets` but holds no imported key yet
+    changes nothing - the hub names no `secrets`, so the runner device keeps its management key and stays the issuer;
+    only once the hub names `secrets` (an online executor holds both keys) does it withdraw."""
+    desired: dict[str, Any] = {"central": {"functions": ["relay"]}}
+    service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+    monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+
+    async def main() -> None:
+        with double() as started:
+            async with issuer_env(store_dsn, started, tmp_path) as issuing:
+                found = issuer(issuing)
+                await found.observe(issuer_state())
+                assert await issuing.items("dfx_key_state") == [{"issuer": True}]
+                assert found.management.key() == MANAGEMENT  # the file, as before
+                service.env.desired = {"central": {"functions": ["relay", "secrets"]}}
+                await found.observe(issuer_state())
+                assert await issuing.items("dfx_key_state") == [{"issuer": True}, {"issuer": False}]
+                assert found.management.key() is None
 
     asyncio.run(main())
 

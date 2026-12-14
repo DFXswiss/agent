@@ -29,6 +29,12 @@ from agent_runner.vm import golden
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CLAUDE = "2.1.330"
+CODEX = "0.166.0"
+CODEX_ARCHIVE_SHA = "94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9"
+CODEX_BINARY_SHA = "bb2291bd1d9e619aeb142ef02b55cad62af41ae13b08fdd54b113e0cba19a6f1"
+AGY = "1.5.30"
+AGY_ARCHIVE_SHA = "7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192"
+AGY_BINARY_SHA = "c" * 64
 GUEST = agent_guest.__version__
 TOKEN = "t" * 43
 EXEC_SHA = "66a6c4ac95894cf4fb078a9fc7f2964f6fec21cf18b8448a494967a6276b16a2"
@@ -68,6 +74,25 @@ def default_shell_answers() -> dict[str, tuple[int, str, str]]:
             + "\n",
             "",
         ),
+        "codex": (
+            0,
+            json.dumps(
+                {
+                    "archive_sha256": CODEX_ARCHIVE_SHA,
+                    "binary_sha256": CODEX_BINARY_SHA,
+                    "ok": True,
+                    "version": CODEX,
+                }
+            )
+            + "\n",
+            "",
+        ),
+        "agy": (
+            0,
+            json.dumps({"archive_sha256": AGY_ARCHIVE_SHA, "binary_sha256": AGY_BINARY_SHA, "ok": True, "version": AGY})
+            + "\n",
+            "",
+        ),
         "build_file": (0, "", ""),
         "token": (0, TOKEN + "\n", ""),
         "api": (0, json.dumps({"state": "ok", "guest_version": GUEST}), ""),
@@ -85,6 +110,8 @@ def shell_step(argv: Sequence[str]) -> str:
     text = "\0".join(argv)
     if golden.INSPECT_SCRIPT in argv:
         return "inspect"
+    if golden.RUNTIME_PROBE_SCRIPT in argv:
+        return "codex" if golden.CODEX_BINARY in argv else "agy"
     if golden.TUI_SCRIPT in argv:
         return "tui"
     for marker, step in (

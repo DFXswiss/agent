@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-repo-overview.request.json",
+  "title": "GET /v1/device/repo-overview request",
+  "description": "query parameters of GET /v1/device/repo-overview (03-api.md section 6.1, ADR-1035): the watched repositories this platform device reads (ADR-1035 section 2) with their open pull requests and the timing it follows",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

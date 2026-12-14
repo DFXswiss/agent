@@ -119,10 +119,12 @@ starting services and containers are allowed there without asking.
    explicitly with `mcp__platform__request_operation` type `workvm.request` only with `scope` `session` when you are
    a subagent that needs its own VM, or with `command` for the script it is for.
 5. The work VM is temporary: it is torn down after `workvm.release`, after 30 minutes without use and when the
-   session ends, and never resumed. Request a new one any time (the next `workvm_exec` does it for you). Files that
-   must survive belong in your workspace: bring them back with `mcp__platform__workvm_sync` direction `from_vm` and
-   a `path` (a directory of the workspace); then view them with `Read`. Changes leave the platform only through the
-   GitHub operations (`github.commit` and the others below).
+   session ends, and never resumed. Request a new one any time (the next `workvm_exec` does it for you). Files you
+   need from it you bring into your workspace with `mcp__platform__workvm_sync` direction `from_vm` and a `path` (a
+   directory of the workspace); then view them with `Read`. Your workspace does not survive either: what must
+   survive belongs in a repository (committed and pushed), in your answer or in the task (its whiteboard, a pull
+   request text) - files outside repositories last only while your session's VM lives, and a restore names them as
+   lost. Changes leave the platform only through the GitHub operations (`github.commit` and the others below).
 6. Release it with type `workvm.release` when you no longer need it.
 
 The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility. The only
@@ -139,7 +141,8 @@ check it with `get_operation`. Work on it with the work VM tools with `"target":
 `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync`): your workspace is mirrored to `/workspace` on the Mac,
 commands run as its administrator account and may use `sudo`. Everything is allowed there. Release it with type
 `mac.release` when you are done; it also ends after an hour without use, at the end of its duration and with the task.
-It is then erased completely before another task gets it: keep what must survive in your workspace.
+It is then erased completely before another task gets it: bring what you need into your workspace, and keep what
+must survive in a repository (committed and pushed), in your answer or in the task.
 
 ## The platform browser
 
@@ -444,6 +447,23 @@ Operation types and parameter examples:
   known credential tools:
   `{"type": "host.exec", "params": {"command": "ls -la", "cwd": "~/Documents", "timeout_seconds": 30}}`
   `{"type": "host.file", "params": {"action": "read", "path": "~/notes/todo.txt"}}`
+- `host.applescript` – run one AppleScript on the owner's laptop through the same bridge and under the same rules
+  (`script`, `timeout_seconds` up to 600; the result of `host.exec`); never the keychain or a hardware key, which the
+  bridge refuses:
+  `{"type": "host.applescript", "params": {"script": "tell application \"Finder\" to get name of front window"}}`
+- `host.browser.navigate`, `host.browser.snapshot`, `host.browser.click`, `host.browser.type`, `host.browser.evaluate`
+  and `host.browser.screenshot` – the owner's own, signed-in Chrome on the laptop through the same bridge and rules, in
+  a tab of its own, with the shape of the platform browser tools: every answer is the page after the action (`url`,
+  `title`, a `snapshot` whose lines name elements by `[ref=e12]`; `target` is such a ref or a CSS selector), a failed
+  action is `ok` false with `error`. It acts as the owner, so use it only for what needs the owner's sign-ins; for
+  everything else use the platform browser. `no_browser` (`upstream_error`): the owner has not opened Chrome's
+  developer connection for the bridge:
+  `{"type": "host.browser.navigate", "params": {"url": "https://example.com/", "wait_seconds": 60}}`
+  `{"type": "host.browser.snapshot", "params": {}}`
+  `{"type": "host.browser.click", "params": {"target": "e12"}}`
+  `{"type": "host.browser.type", "params": {"target": "e3", "text": "invoice 2026", "submit": true}}`
+  `{"type": "host.browser.evaluate", "params": {"expression": "document.querySelectorAll('tr').length"}}`
+  `{"type": "host.browser.screenshot", "params": {"full_page": true}}`
 - `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
   (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
   `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most
@@ -561,14 +581,23 @@ the first file is written in `repos/<owner>/<name>`, are:
 4. `github.create_pull_request` with `draft: true`.
 
 Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
-repository's own rules make it ready. A task that only reads or researches opens no pull request; bring build
-output, logs or reports of such a task back outside `repos/`, because every `workvm_sync` from the work VM into a
-checkout counts as a change, also one that brought nothing back. Ten minutes after the first change of a checkout (a
+repository's own rules make it ready. A task that only reads or researches opens no pull request and gives its
+results in its answer (or on the task's whiteboard), never as files only: build output, logs or reports it brings
+back from the work VM go outside `repos/`, because every `workvm_sync` from the work VM into a checkout counts as a
+change, also one that brought nothing back, and they last only while the session's VM lives. Ten minutes after the first change of a checkout (a
 file written there, also with `workvm_sync` from the work VM, or a `github.commit` that changes files and is not
 refused; the empty initial commit of step 2 is no change) the open task is marked "no PR" in the task list for the
 people of the workgroup, while it has no linked pull request of its own that is open or merged (a pull request linked
 to another task does not count). The repository's own rules on pull requests (`CONTRIBUTING.md` and the documents it
 names) apply in addition.
+
+Git holds your code, the platform does not: it stores no copy of your workspace. When your VM is lost, your
+conversation continues on a new one with an empty workspace, and you check your branches out again with
+`github.checkout` - the session is told which. Whatever git does not hold is lost then: edits you have not committed
+and files outside the repositories (notes, build output, `.env`). A commit you made with `github.commit` but did not
+push is not lost at once, but only a pushed branch names it and GitHub keeps an unreferenced commit only for a while:
+push it - after a lost VM the session is told which push to do before the checkout. So commit and push your work at
+least before every turn ends, and keep what must survive in a repository.
 
 ## A moved target branch is never a reason to wait
 
@@ -798,7 +827,7 @@ capture tasks and manage other sessions, and you may look things up read only (p
    - is a task you capture and instruct.
 4. Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
    merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, `host.exec`,
-   `host.file`, subagents, questions as
+   `host.file`, `host.applescript`, `host.browser.*`, subagents, questions as
    operations), writing files, typing, clicking, downloading or uploading in the browser, every organization or
    workgroup command other than `org list` and `wg list`, members, devices, whiteboards and billing.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the

@@ -29,7 +29,7 @@ What exists and what this concept builds on:
 | Working modes and drivers | [ADR-098](098-working-modes.md) §1–§4, `src/agent_runner/modes/drivers.py` (`Step`, `DRIVERS`, `wake`), `contracts/modes/test.json` | a mode adds a brief, operations and a driver to a task; the driver runs in the runner, keeps its state in `runner.mode_driver`, is taken over by another device, requests operations that act with the task's access (the chooser named for the audit only, ADR-636) and wakes the session with a platform prompt that is never lost (`wake_deferred`) |
 | Rights profiles | [ADR-094](094-rights-profiles-and-agent-roles.md), `contracts/ops/classes.json` | a task's operation types and read reach, enforced by hub, runner and guest |
 | Read-only analysis | [ADR-097](097-process-analysis.md) | the read tools `get_usage`, `list_audit`, `list_workgroup_operations`, `get_metrics`; a brief as a harness section; the report as chat output |
-| Context continuity | [ADR-072](072-session-context-resume.md), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), [ADR-087](087-device-failure.md) | encrypted checkpoints of transcript and workspace, restore on any VM; the hub restarts failed main sessions; drivers survive device moves |
+| Context continuity | [ADR-072](072-session-context-resume.md), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), [ADR-087](087-device-failure.md) | encrypted checkpoints of the transcript (since the ADR-072 addendum of 2026-12-12 no workspace: the code comes back from git), restore on any VM; the hub restarts failed main sessions; drivers survive device moves |
 | Billing | [ADR-062](062-prepaid-credit-and-usage-billing.md), [E-14](../KONZEPT.md#e-14)–[E-17](../KONZEPT.md#e-17) | credit per organization, `hub.charge`, `hub.credit_account`, `hub.price_list`, provider cost in `hub.usage_counter`; the organization is the cost bearer |
 | Mailboxes | [ADR-099](099-mailboxes-read-by-the-platform.md) | mailbox credentials of a member, released to workgroups, read by the device (`mail.find`); never in a VM |
 | Outside messages | [ADR-098](098-working-modes.md) §5 (`notifications`, `notify.send`), §7 (access D4) | planned, not built; ADR-098 §5 makes every message to a person outside the platform content-free (by analogy with the session pings of [§12 Punkt 5](../KONZEPT.md#k-12-b5)); since [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) the hosted orchestrator's conversation reaches the Telegram accounts its user linked explicitly, a channel of that one conversation and not a notification - pending the owner's E-57 decision (whether that agrees with [E-57](../KONZEPT.md#e-57) is open for the owner) |
@@ -135,8 +135,12 @@ status, decisions asked); end the turn. **The report** (§4) is the same plus th
 #### 2.2 Restarts, releases, VM moves and device moves
 - **Runner restart or release:** the driver's state is in `runner.mode_driver` and reported to the hub; a wake that
   cannot be delivered stays in `wake_ref` and goes out at a later pass (drivers.py steps 1 and 5).
-- **VM move, new golden, idle suspend:** the session is restored from its context checkpoint (transcript and
-  workspace, [ADR-072](072-session-context-resume.md)) on any VM; the notes file is part of the workspace checkpoint.
+- **VM move, new golden, idle suspend:** the session is restored from its context checkpoint (the transcript,
+  [ADR-072](072-session-context-resume.md)) on any VM. Since the ADR-072 addendum of 2026-12-12 a checkpoint holds no
+  workspace, so the notes file survives only in git: the business agent must keep it in a repository and commit and
+  push it after every update (until then a checkpoint carried it). **Open point for the owner:** the brief does not
+  give the business agent such a repository yet; until it does, the restore note names `business/notes.md` as lost
+  when it was not committed and pushed, and a paused session with it unsaved holds its VM's golden switch.
 - **Device move or failure:** the new device takes the driver over from the state the hub holds
   ([ADR-087](087-device-failure.md), drivers.py step 1).
 - **The session failed for a platform reason:** the hub starts it again only when an instruction is unanswered
@@ -153,8 +157,10 @@ One conversation over months outgrows any context window. Claude Code compacts t
 survive is not the conversation but the **notes file** `business/notes.md` (current figures with their source and
 date, the ranked list of open questions, proposals with status, decisions asked and answered). The brief makes reading
 it the first step of every turn and updating it the last. A daily report is also kept in the task's chat (the session
-output of §4), so the history is the task itself. Nothing of this leaves the workspace checkpoint, which is sealed for
-the workgroup ([ADR-072](072-session-context-resume.md) §3).
+output of §4), so the history is the task itself. Since the ADR-072 addendum of 2026-12-12 no checkpoint
+carries the workspace: the notes file survives a VM move only when it is committed and pushed (see the open point
+under "VM move" above); before, it never left the workspace checkpoint, sealed for the workgroup
+([ADR-072](072-session-context-resume.md) §3).
 
 #### 2.4 Pauses by quota, credit and cap
 - **Quota (urgency rule, task 01a2421b, pull request #639, in progress):** as a `low` task it is paused when the
@@ -366,7 +372,7 @@ member, ADR-351 §5), is not in its profile (§1; §10 D8).
 | Decisions recorded in [KONZEPT.md part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers) and in ADRs | [E-57](../KONZEPT.md#e-57) and this ADR; its rules are the harness section "Working mode: business", changed only by a pull request |
 | The agent is the agent of its task (task 01a24211, #636) | its access follows the task, its workgroup and organization; the driver's operations act with the task's access too, the chooser is their acting user for the audit only (ADR-636, drivers.py step 4), and the mode is held or switched off (`chooser_left`) when the chooser loses `wg:write`; the owner is the chooser |
 | Agents equal to their person ([E-49](../KONZEPT.md#e-49)) | unchanged: the profile `business` is a restriction of one task that the owner chooses ([A1](../KONZEPT.md#a-1), ADR-094), not an unequal treatment of agents; the owner keeps every right |
-| Nothing local, everything central ([E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50)) | mode, settings, mailbox and notes live on the platform |
+| Nothing local, everything central ([E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50)) | mode, settings and mailbox live on the platform; the notes file since 2026-12-12 only in git (the open point under "VM move") |
 | No secrets in chat or repository | the SMTP secret stays in the mailbox record (ADR-099); the address is never written down; fixed costs are a sealed setting |
 | Text only ([E-46](../KONZEPT.md#e-46)) | notes, reports and mails are text |
 | Read scope ([§8 Punkt 5](../KONZEPT.md#k-8-b5), [ADR-089](089-sessions-read-like-their-human.md)) | unchanged; `business.figures` reads figures across organizations only while the chooser and every writer of the workgroup hold the role `operator`, so no person learns more through the agent than the role allows (§3.3; reads follow the task since ADR-636) |

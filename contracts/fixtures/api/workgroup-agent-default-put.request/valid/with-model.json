@@ -1,0 +1,6 @@
+{
+  "agent_program": "claude-code",
+  "provider_family": "claude",
+  "access_kind": "api_key",
+  "model_id": "claude-sonnet-4-5"
+}
