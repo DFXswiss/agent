@@ -976,9 +976,9 @@ starts only the jobs that decide something about it: `platform-static`, which th
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
-The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured worker-seconds of
-`tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen, 0.745 s per
-worker-second, within the 390 s a 9-minute job leaves after its setup).
+The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 360 measured worker-seconds of
+`tests/platform/shard_seconds.json`, at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
+worker-second on 14 December, 504 s with the longest setup seen, 7 % below the 9 minutes).
 `plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
 shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
 the scripts.

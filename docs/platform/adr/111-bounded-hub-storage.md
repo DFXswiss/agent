@@ -790,7 +790,7 @@ checkpoint carries (the transcript with its tool results and tool inputs, [ADR-0
 ## Addendum 2026-12-14: what nothing reads is deleted
 
 The owner's decision of 2026-12-14 (about 10:10 UTC), verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
-It amends [E-66](../KONZEPT.md#e-66) (KONZEPT, amendment of 2026-12-14).
+It amends [E-66](../KONZEPT.md#e-66) ([KONZEPT, amendment of 2026-12-14](../KONZEPT.md#e-66)).
 
 **Measured** on the production hub on 2026-12-14 at 10:05 UTC (read-only): the backup disk (200 GiB) no longer holds a backup, and the owner decided not to enlarge it.
 Database `agent_hub` 110 GB: `hub.context_chunk_removed` 45 GB (27 488 rows), `hub.context_chunk` 28 GB (53 752 rows), `hub.event` 21 GB, `hub.audit` 9277 MB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB, `hub.outbox_receipt` 883 MB, `hub.outbox_receipt_removed` 781 MB, `hub.metric_rollup` 438 MB, `hub.metric_sample` 403 MB.
