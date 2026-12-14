@@ -5150,6 +5150,10 @@ covers that.
   - Items: CR-34
 - Module: `src/agent_runner/dfxdebug/executors.py`
   - Items: CR-34
+- Module: `src/agent_runner/dfxdebug/hardware_key.py`
+  - Items: none - protocol client of the API's PIV proof (message format, transport; ADR-1252)
+- Module: `src/agent_runner/dfxdebug/key_check.py`
+  - Items: none - the owner's command on the key host (ADR-1252 section 4), not run by the runner
 - Module: `src/agent_runner/dfxdebug/limits.py`
   - Items: CR-33
 - Module: `src/agent_runner/dfxdebug/op_prechecks.py`
