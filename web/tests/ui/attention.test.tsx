@@ -47,9 +47,11 @@ import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
-import { actor, idOf, T0 } from '../core/log/world';
+import { idOf, T0 } from '../core/log/world';
+import { Secret } from '../../src/core/crypto/secret';
 import {
   asked,
+  assertListPair,
   account as hubRow,
   answer as hubAnswer,
   SUMMARY as HUB_SUMMARY,
@@ -562,47 +564,56 @@ describe('situation view', () => {
   it('lists in "Needs a decision" exactly the subscriptions the hub names in `owner_requests` of its summary', async () => {
     const [NAMED, UNNAMED] = ['0190f000-0000-7000-8000-0000000006c1', '0190f000-0000-7000-8000-0000000006c2'];
     const since = (hours: number) => new Date(T0 - hours * 3_600_000).toISOString();
-    /** Two records whose needs name a blocker, seen differently by the browser and by the hub, as the hub can send
-     *  them: `NAMED` does not verify in the browser (an author that is no writer), so its status asks nobody, but the
-     *  hub verifies and names it; `UNNAMED` opens with a check needed, but the hub does not verify it, so it names it
-     *  not. `named`: false for an older hub whose summary has no `owner_requests`. */
+    /** Two records of the user whose needs name a blocker, none read yet, seen differently by the browser and by the
+     *  hub, as the hub can send them:
+     *  - `NAMED`, whose login ended (a need its device stored, blocker `manual`), is sealed for the epoch 2 of the `CK`,
+     *    which the hub holds but this browser has no key of yet (no wrap of it): the hub verifies it and names it
+     *    (`verdict.py` does not ask whether a client holds the key of the epoch, step 4; `owner_keys`), the browser
+     *    cannot open it (`epoch_stale` with its keys loaded), so its status is `unverifiable` and asks nobody.
+     *  - `UNNAMED` opens with a check needed (a need its device stored, blocker `human_check`), which the hub does not
+     *    name: the summary was read just before the device stored that need, the list just after - two reads of two
+     *    instants, each as the hub gives it (`need_of`: no stored need, no block and no unreadable reading is no need,
+     *    so `owner_keys` leaves the verified record out; a moment later `rows_for` lists the stored need).
+     *  `named`: false for an older hub whose summary has no `owner_requests`. */
     const apart = async (named: boolean) => {
       const w = await world();
-      w.client.on('GET /v1/me/subscriptions', () => ({
+      const list = {
         subscriptions: [NAMED, UNNAMED].map((id, index) => ({
           id,
           owner_id: 'x',
           primary: false,
           version: 1,
-          epoch: 1,
+          epoch: index === 0 ? 2 : 1,
           created_at: since(48),
           updated_at: since(48),
           reading: null,
-          need: { cause: 'provider_refused', blocker: index === 0 ? 'manual' : 'human_check', since: since(index + 1) },
+          need: { cause: 'token_expired', blocker: index === 0 ? 'manual' : 'human_check', since: since(index + 1) },
         })),
-      }));
+      };
+      w.client.on('GET /v1/me/subscriptions', () => list);
       w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: since(48) }] }));
-      const stranger = await actor('no writer');
-      for (const [id, author] of [
-        [NAMED, stranger],
-        [UNNAMED, w.me],
+      for (const [id, epoch] of [
+        [NAMED, { epoch: 2, key: Secret.random() }],
+        [UNNAMED, {}],
       ] as const) {
         const sealed = await storedRecord(
           w as unknown as CredWorld,
           'claude_subscription',
           { kind: 'setup_token', email: null },
-          { id, author },
+          { id, ...epoch },
         );
         w.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
       }
-      // the hub's rows: both own records, in its order; it names only the one it verifies
-      const general = variant(T0, [hubRow(NAMED), hubRow(UNNAMED, { verdict: 'unverifiable' })]);
+      // the hub's rows: both own records, verified and not read, in its order; it names only `NAMED`
+      const general = variant(T0, [hubRow(NAMED), hubRow(UNNAMED)]);
+      const found = named ? asked(T0, [NAMED], general) : hubAnswer(T0, general);
+      assertListPair(list, found);
       // the summary answers once the test lets it (`release`), so the list is seen first without it
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
       w.client.on(HUB_SUMMARY, async () => {
         await gate;
-        return named ? asked(T0, [NAMED], general) : hubAnswer(T0, general);
+        return found;
       });
       const across = w.client.routes.get('GET /v1/me/attention/summary')!;
       w.client.on('GET /v1/me/attention/summary', async (body, target) => ({

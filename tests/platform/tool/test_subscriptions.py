@@ -178,7 +178,7 @@ def test_list_names_a_subscription_the_provider_refuses_as_login_needed(
 
     The list's `summary` comes from the summary the hub sends beside these needs (`summary_stubs`): both refused
     records are held, and its `owner_requests` names both, so the list ends with the line "Action needed"."""
-    # the builders of the hub's answers import this module (`body`, `reading`, `sealed`): imported here, not at the top
+    # the stub builders import `_shared_row`, `body` and `sealed` from this module: imported here, not at the top
     from .summary_stubs import ANSWER, POOL, PRIMARY, assert_hub_order, beside, hold, seed  # noqa: PLC0415
 
     seed(hub, account)

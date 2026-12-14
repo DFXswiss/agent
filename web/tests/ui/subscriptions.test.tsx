@@ -12,6 +12,7 @@ import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
+import { Secret } from '../../src/core/crypto/secret';
 import { buildPlatformEntries } from '../../src/core/log/entries';
 import { appendPlatform } from '../../src/core/log/platform';
 import { setPlatform } from '../../src/core/store/slices/orgs';
@@ -30,6 +31,7 @@ import {
   account as sub,
   answer,
   asked,
+  assertServedPair,
   entry,
   factor,
   figure,
@@ -265,6 +267,7 @@ async function fullWorld(): Promise<CredWorld> {
   // records (`summaryTarget`, `useSubscriptions`) -, which the tests of this world check without it; the test of the
   // query grants it where it matters ("never tells the hub what the browser could open ...").
   summary(t, asked(NOW, [id(4)], GENERAL, FABLE));
+  await assertServedPair(t.client);
   return t;
 }
 
@@ -1684,6 +1687,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         }),
       ),
     );
+    await assertServedPair(t.client);
     return t;
   }
 
@@ -1880,6 +1884,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // the hub names both as asking (`owner_keys`: token files that cannot be read), in the order of its rows
     const keys = ['operator:new-file', 'operator:night-file'];
     summary(t, asked(NOW, keys, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
+    await assertServedPair(t.client);
     await operator(t);
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     const acting = await screen.findByTestId('subscriptions.acting.list');
@@ -1943,45 +1948,43 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(screen.queryByTestId('attention.subscriptions')).toBeNull();
   });
 
-  /** Four records whose needs name a blocker, where the browser and the hub see them differently, as the hub can send
-   *  them: One opens and the hub names it; Two and Four do not verify in the browser (an author that is no writer),
-   *  so their status asks nobody, but the hub verifies and names them (`owner_keys`); Three opens with a check needed,
-   *  but the hub does not verify it, so it names it not. The hub names three, the browser's statuses ask for two.
-   *  `named`: false for an older hub without `owner_requests`. */
+  /** Four records whose needs name a blocker, none read yet, where the browser and the hub see them differently, as
+   *  the hub can send them:
+   *  - One opens, its login ended (a need its device stored, blocker `manual`): the hub names it, its status asks.
+   *  - Two and Four are sealed by the user for the epoch 2 of the `CK`, which the hub holds but this browser has no key
+   *    of yet (no wrap of it): the hub verifies them and names them (`verdict.py` does not ask whether a client holds
+   *    the key of the epoch, step 4; `owner_keys`), the browser cannot open them (`epoch_stale` with its keys loaded),
+   *    so their status is `unverifiable` and asks nobody.
+   *  - Three opens with a check needed (a need its device stored, blocker `human_check`), which the hub does not name:
+   *    the summary was read just before the device stored that need, the list just after - two reads of two instants,
+   *    each as the hub gives it (`need_of`: no stored need, no block and no unreadable reading is no need, so
+   *    `owner_keys` leaves the verified record out; a moment later `rows_for` lists the stored need).
+   *  The hub names three, the browser's statuses ask for two. `named`: false for an older hub without
+   *  `owner_requests`. */
   async function apartWorld(named: boolean): Promise<CredWorld> {
     const t = await world();
-    const need = (blocker: string, hours: number) => ({
-      cause: 'provider_refused',
-      blocker,
-      since: iso(NOW - hours * H),
-    });
-    t.client.on(LIST, () => ({
+    const need = (cause: string, blocker: string, hours: number) => ({ cause, blocker, since: iso(NOW - hours * H) });
+    const list = {
       subscriptions: [
-        item(1, { reading: measured(), need: need('manual', 1) }),
-        item(2, { need: need('manual', 2) }),
-        item(3, { reading: measured(), need: need('human_check', 4) }),
-        item(4, { need: need('manual', 3) }),
+        item(1, { need: need('token_expired', 'manual', 1) }),
+        item(2, { need: need('token_expired', 'manual', 2) }),
+        item(3, { need: need('token_expired', 'human_check', 4) }),
+        item(4, { need: need('token_expired', 'manual', 3) }),
       ],
-    }));
-    const stranger = await actor('no writer');
+    };
+    t.client.on(LIST, () => list);
+    // sealed for an epoch whose key this browser does not hold
+    const later = { epoch: 2, key: Secret.random() };
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'One', use: POOL });
-    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two', use: POOL }, { author: stranger });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two', use: POOL }, later);
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three', use: POOL });
-    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four', use: POOL }, { author: stranger });
-    const subs = [
-      sub(id(1), { measured_at: iso(FRESH) }),
-      sub(id(2)),
-      sub(id(3), { verdict: 'unverifiable', measured_at: iso(FRESH) }),
-      sub(id(4)),
-    ];
-    const parts = [
-      part(id(1), null, 'unmeasured'),
-      part(id(2), null, 'unmeasured'),
-      part(id(3), null, 'unverifiable'),
-      part(id(4), null, 'unmeasured'),
-    ];
-    const general = variant(NOW, subs, { sections: [section('workspace', parts, { unverifiable: 1 })] });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four', use: POOL }, later);
+    // every one verified and not read: no state, no figure, its part "unmeasured"
+    const subs = [sub(id(1)), sub(id(2)), sub(id(3)), sub(id(4))];
+    const parts = [1, 2, 3, 4].map((n) => part(id(n), null, 'unmeasured'));
+    const general = variant(NOW, subs, { sections: [section('workspace', parts)] });
     summary(t, named ? asked(NOW, [id(1), id(2), id(4)], general) : answer(NOW, general));
+    await assertServedPair(t.client);
     return t;
   }
 
@@ -2147,6 +2150,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     });
     // the hub names every own record it verifies whose need names a blocker, in the order of its rows
     summary(t, asked(NOW, [id(1), id(2), id(4), ...extra.map((n) => id(n))], general));
+    await assertServedPair(t.client);
     return t;
   }
 
@@ -2372,6 +2376,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       t,
       asked(NOW, [id(1)], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })),
     );
+    await assertServedPair(t.client);
     mount(t, ALL, '/subscriptions/all?waiting=1');
     const list = await screen.findByTestId('subscriptions.waiting.list');
     await opened();
@@ -2386,6 +2391,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Fresh', use: POOL });
     const parts = [part(id(1), null, 'unmeasured')];
     summary(t, asked(NOW, [], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })));
+    await assertServedPair(t.client);
     mount(t, ALL, '/subscriptions/all?waiting=1');
     expect(await screen.findByTestId('subscriptions.waiting.none')).toHaveTextContent(
       'No subscription is waiting for your login or check.',

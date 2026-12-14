@@ -200,4 +200,57 @@ export function assertHubAnswer(found: Json): void {
   const owned = (rows.subscriptions as Json[]).filter((row) => row.source !== 'shared').map((row) => String(row.key));
   expect(requested.count).toBe(requested.subscriptions.length);
   expect(inOrder(requested.subscriptions, owned), 'owner_requests').toBe(true);
+  // `owner_keys` names only records the hub verifies (`verdict.py`)
+  for (const row of rows.subscriptions as Json[])
+    if (row.source === 'record' && requested.subscriptions.includes(String(row.key)))
+      expect(row.verdict, `verdict of ${String(row.key)}`).toBe('verified');
+}
+
+export const LIST = 'GET /v1/me/subscriptions';
+
+/**
+ * What the hub's rules allow for a list of `GET /v1/me/subscriptions` beside the summary `found` (a stub of a test
+ * that this cannot pass is no pair the hub sends): a need `provider_refused` is the hub's own and has the blocker
+ * `manual` (`need_of`); a record with a reading and that need is refused by its provider, so the summary shows it
+ * `exhausted` without a release at 0 % (`usage_of` with the block); and every record `owner_requests` names is in the
+ * list with a need that names a blocker (`owner_keys` over `need_of`). Two reads of different instants may differ the
+ * other way only: a record whose need the list names that the summary, read before, does not name yet.
+ */
+export function assertListPair(list: Json, found: Json): void {
+  const items = list.subscriptions as Json[];
+  const variants = [found.general, found.fable].filter((variant): variant is Json => variant !== null);
+  for (const item of items) {
+    const need = item.need as Json | null | undefined;
+    if (need?.cause !== 'provider_refused') continue;
+    expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
+    if (item.reading === null || item.reading === undefined) continue;
+    for (const variant of variants) {
+      const row = (variant.subscriptions as Json[]).find((candidate) => candidate.key === item.id);
+      if (row === undefined) continue;
+      expect(row, `refused ${String(item.id)}`).toMatchObject({
+        state: 'exhausted',
+        release: null,
+        figure: { free_percent: 0, usable: false },
+      });
+    }
+  }
+  const requested = (found.owner_requests as { subscriptions: string[] } | undefined)?.subscriptions ?? [];
+  const records = new Set(
+    variants.flatMap((variant) =>
+      (variant.subscriptions as Json[]).filter((row) => row.source === 'record').map((row) => String(row.key)),
+    ),
+  );
+  for (const key of requested.filter((named) => records.has(named))) {
+    const item = items.find((candidate) => candidate.id === key);
+    expect(item, `listed ${key}`).toBeDefined();
+    expect((item!.need as Json | null | undefined)?.blocker ?? null, `need of ${key}`).not.toBeNull();
+  }
+}
+
+/** `assertListPair` of the list and the summary a world serves (its client's `routes`), read without a call. */
+export async function assertServedPair(client: {
+  readonly routes: ReadonlyMap<string, (body: never, target: string) => unknown>;
+}): Promise<void> {
+  const read = async (route: string) => (await client.routes.get(route)!(undefined as never, route)) as Json;
+  assertListPair(await read(LIST), await read(SUMMARY));
 }

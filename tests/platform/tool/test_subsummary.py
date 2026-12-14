@@ -155,7 +155,13 @@ def test_a_subscription_of_another_owner_is_named_by_its_label_and_counted(
 
 
 def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
+    """The fixture beside the list the hub sends with it (`beside`): the measured readings of its records and the
+    role `operator` that lets it list the token file `operator:seat-b`."""
     seed(hub, account)
+    answer = json.loads(json.dumps(ANSWER))
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    assert_hub_order(answer, hub, account)
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     workspace, view, asking = found["lines"]
@@ -228,7 +234,12 @@ def test_an_unknown_order_is_refused(tool: Tool, hub: HubFake, account: User) ->
 def test_the_list_carries_the_line_of_every_category_and_the_one_of_action_needed(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
+    """The fixture beside the list the hub sends with it (`beside`), as in `test_the_lines_of_the_page`."""
     seed(hub, account)
+    answer = json.loads(json.dumps(ANSWER))
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    assert_hub_order(answer, hub, account)
     code, found = tool.run("subscriptions", "list")
     assert code == 0, found
     assert [line.split(":")[0] for line in found["summary"]] == ["DFX Workspace", "View only", "Action needed"]
@@ -286,7 +297,11 @@ def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, accou
 
 def test_the_subscriptions_that_do_not_recover_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
     """The hub's `held` of a line (ADR-091 section 3d as of 2026-12-12) ends the category's line of `summary`, is its
-    `not_recovering`, and comes with the line of `history --preview`."""
+    `not_recovering`, and comes with the line of `history --preview`.
+
+    Deliberately not paired with the list (`beside`, `assert_hub_order`): an answer of a hub of 2026-12-12, whose
+    `held` names only counts, without keys and without rows shaped as held (`hold`); the test checks only that the tool
+    passes those counts on, and the older hub without `held` at its end."""
     seed(hub, account)
     held = [{"reason": "blocked", "count": 3}, {"reason": "unknown_release", "count": 1}]
     answer = json.loads(json.dumps(ANSWER))

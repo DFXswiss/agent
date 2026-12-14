@@ -18,6 +18,7 @@ import {
   account as sub,
   answer,
   asked,
+  assertServedPair,
   factor,
   figure,
   headline,
@@ -359,6 +360,7 @@ describe('My subscriptions: the landing page', () => {
         }),
       ),
     );
+    await assertServedPair(t.client);
     const { router } = mount(t, PAGES, '/subscriptions');
     // the ones that ask their owner for a login or a check (the figure "Action needed") stand in the open, below the
     // charts, each once; the others closed
@@ -444,6 +446,7 @@ describe('My subscriptions: the landing page', () => {
         }),
       ),
     );
+    await assertServedPair(t.client);
     const { router } = mount(t, PAGES, '/subscriptions');
     await screen.findByTestId('subscriptions.acting');
     const open = keys('subscriptions.acting.list');
