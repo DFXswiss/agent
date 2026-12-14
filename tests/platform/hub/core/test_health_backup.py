@@ -45,35 +45,15 @@ HOUR = 3600
 STALE = 26 * HOUR
 RESPONSE = "api/health-backup.response.json"
 
-# A status file as the backup script writes it (HELP/TYPE in its style), with the space gauges of its draft.
-SCRIPT_TEXT = f"""# HELP agent_hub_backup_last_run_timestamp_seconds End of the last full run of bin/backup.sh.
-# TYPE agent_hub_backup_last_run_timestamp_seconds gauge
-agent_hub_backup_last_run_timestamp_seconds {T - HOUR}
-# HELP agent_hub_backup_last_run_exit_code Exit code of the last full run (0 = complete backup).
-# TYPE agent_hub_backup_last_run_exit_code gauge
-agent_hub_backup_last_run_exit_code 0
-# HELP agent_hub_backup_last_run_success 1 when the last full run wrote a complete backup.
-# TYPE agent_hub_backup_last_run_success gauge
-agent_hub_backup_last_run_success 1
-# HELP agent_hub_backup_last_run_dump_only 1 when the last full run kept only the pg_dump.
-# TYPE agent_hub_backup_last_run_dump_only gauge
-agent_hub_backup_last_run_dump_only 0
-# HELP agent_hub_backup_last_success_timestamp_seconds End of the last run that wrote a complete backup (0: none).
-# TYPE agent_hub_backup_last_success_timestamp_seconds gauge
-agent_hub_backup_last_success_timestamp_seconds {T - HOUR}
-# HELP agent_hub_backup_last_dump_timestamp_seconds End of the last run that kept a valid pg_dump (0: none).
-# TYPE agent_hub_backup_last_dump_timestamp_seconds gauge
-agent_hub_backup_last_dump_timestamp_seconds {T - HOUR}
-
-# HELP agent_hub_backup_free_bytes Free bytes of the backup file system at the end of the last run.
-# TYPE agent_hub_backup_free_bytes gauge
-agent_hub_backup_free_bytes {100 * GIB}
-agent_hub_backup_next_full_bytes {8 * GIB}
-agent_hub_backup_next_dump_bytes {4 * GIB}
-agent_hub_backup_reserve_bytes {10 * GIB}
-agent_hub_backup_last_full_bytes {4 * GIB}
-agent_hub_backup_last_dump_bytes {2 * GIB}
-"""
+FIXTURES = Path(__file__).resolve().parent / "health_backup"
+SCRIPT_FILE = FIXTURES / "script-ed8701c.prom"
+"""A real status file of the backup script with its space gauges (head ed8701c of its pull request): written by its
+`write_status` under the stubs of its own test suite (the suite up to its block `backup_status`, then a run with
+`--release` at 1795003800 and a successful full run at 1795090000), unchanged."""
+DEVELOP_FILE = FIXTURES / "script-develop-36fcbbd.prom"
+"""The same runs with the script of its base branch (commit 36fcbbd), which writes no `*_bytes` gauge yet."""
+SCRIPT_RUN_AT = 1795090000
+"""The end of the full run of both files."""
 
 
 def gauges(**changes: float | None) -> dict[str, float]:
@@ -312,13 +292,34 @@ def test_every_reason_names_a_state() -> None:
 # --- the parser and the read -----------------------------------------------------------------------------------------
 
 
-def test_parse_the_script_file() -> None:
-    found = parse_gauges(SCRIPT_TEXT)
-    assert found[LAST_RUN_SUCCESS] == 1
-    assert found["agent_hub_backup_last_run_exit_code"] == 0
-    assert found[FREE_BYTES] == 100 * GIB
-    assert len(found) == 12
-    assert backup_state(found, NOW).status == "ok"
+def test_the_script_file() -> None:
+    """The real file of the script with its space gauges: every gauge with HELP/TYPE is read, nothing is missing and
+    the space verdict holds (an hour after the run)."""
+    text = SCRIPT_FILE.read_text(encoding="utf-8")
+    # 6 of the full run, 2 of the release run, 7 of the space
+    assert text.count("# HELP ") == text.count("# TYPE ") == 15
+    found = parse_gauges(text)
+    assert len(found) == 15
+    assert found[PRUNABLE_BYTES] == 16384
+    assert found["agent_hub_backup_last_release_run_timestamp_seconds"] == 1795003800
+    assert found["agent_hub_backup_last_release_run_exit_code"] == 0
+    state = backup_state(found, datetime.fromtimestamp(SCRIPT_RUN_AT + HOUR, UTC))
+    assert (state.status, state.reasons) == ("ok", ())
+    # (107374182400 free + 16384 prunable - 10737418240 reserve) / 44032 next full, one decimal rounded down
+    assert state.generations_fit == 2194694.3
+    assert state.last_success_at == state.last_dump_at == datetime.fromtimestamp(SCRIPT_RUN_AT, UTC)
+
+
+def test_the_script_file_of_the_base_branch() -> None:
+    """The script of its base branch writes no space gauge: `ok` with `space_unknown`, no generations."""
+    found = parse_gauges(DEVELOP_FILE.read_text(encoding="utf-8"))
+    assert len(found) == 8
+    assert not [name for name in found if name.endswith("_bytes")]
+    state = backup_state(found, datetime.fromtimestamp(SCRIPT_RUN_AT + HOUR, UTC))
+    assert (state.status, state.reasons, state.generations_fit) == ("ok", ("space_unknown",), None)
+
+
+def test_parse_simple_lines() -> None:
     assert parse_gauges("") == {}
     assert parse_gauges("a 1.5\nb 2e3\n") == {"a": 1.5, "b": 2000.0}
 
@@ -376,6 +377,36 @@ def test_read_status_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
     monkeypatch.setattr(backup, "os", fake_os)
     assert read_status(tmp_path) is None
+
+
+def open_descriptors() -> int:
+    return len(os.listdir("/proc/self/fd"))
+
+
+def test_read_status_closes_every_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A regular file, a FIFO, an oversized file and a failing read each leave no open descriptor behind."""
+    regular, fifo, large, failing = (tmp_path / name for name in ("regular", "fifo", "large", "failing"))
+    for directory in (regular, fifo, large, failing):
+        directory.mkdir()
+    write_status(regular, gauges())
+    os.mkfifo(fifo / STATUS_FILE)
+    (large / STATUS_FILE).write_bytes(b"#" * (MAX_STATUS_BYTES + 10))
+    write_status(failing, gauges())
+    before = open_descriptors()
+    for _ in range(20):
+        assert read_status(regular) == gauges()
+        assert read_status(fifo) is None
+        assert read_status(large) is None
+    assert open_descriptors() == before
+
+    def failing_read(_descriptor: int, _size: int) -> bytes:
+        raise OSError("read failed")
+
+    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    monkeypatch.setattr(backup, "os", fake_os)
+    for _ in range(20):
+        assert read_status(failing) is None
+    assert open_descriptors() == before
 
 
 def test_read_status_size_cap(tmp_path: Path) -> None:

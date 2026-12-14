@@ -7,7 +7,9 @@
 - Unset setting: `404 not_found`, as if the route were absent.
 - The file is opened without waiting and read only when it is a regular file, up to 64 KiB; a larger, non-regular, non-UTF-8 or unparsable file (a line that is no `<name> <value>` gauge, a gauge named twice) counts as no file.
 - `ok` and `degraded` answer `200` with `{"status","reasons":[...],"last_success_at","last_dump_at","generations_fit"}`.
-- `failed`, `stale` and `unknown` answer the error body `503 {"error":"backup_unhealthy","detail":{...}}` with the same five fields as `detail`, so a monitor that only reads the status code alerts on every bad state.
+- `failed`, `stale` and `unknown` answer the error body `503 {"error":"backup_unhealthy","detail":{...}}` with the same five fields as `detail`.
+- A monitor alerts on a status other than `200` and warns on a `200` whose body does not hold `"status":"ok"`.
+- That warning is `degraded`: the backup still works, but fewer than two further full backups fit, so the backup disk must grow or old backups must go before the space runs out.
 - The times are those of the file (`null`: absent or 0); `generations_fit` is the number of further full backups that fit, one decimal rounded down, or `null` without a space verdict.
 - The rule, from best to worst state (the worst reason wins; `agent_hub.health.backup`):
   - `ok`: no reason, or only `space_unknown`;
@@ -17,5 +19,5 @@
   - `failed`: `last_run_failed` (the last full run was not successful) or `no_space_for_dump` (free plus prunable less the reserve is below the estimate of the next dump).
 - `space_unknown` is listed when free space, prunable space, reserve, the estimate of the next full run or of the next dump is absent; a verdict that needs the missing figure is not given, and the state does not change for it.
 - Without free space, prunable space or reserve there is no space verdict at all: the script leaves the prunable space out when it cannot size a folder, so an absent figure is not known and never counts as 0.
-- `Cache-Control: public, max-age=30` on both answers, and each hub process reads the file at most once in 30 seconds; the anonymous rate limit applies as to every anonymous route.
+- `Cache-Control: public, max-age=30` on both answers, and each hub process reads the file at most once in 30 seconds (one computation at a time, under a lock); the anonymous rate limit applies as to every anonymous route.
 - The answer names no path, no byte figure and no host name.

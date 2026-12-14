@@ -29,6 +29,7 @@ import math
 import os
 import re
 import stat
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -260,17 +261,21 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
 
 class StateCache:
     """The state per status directory, computed at most once in `CACHE_SECONDS` (per hub process): an outside check
-    that calls often reads the file no more often than that. A clock that went back computes anew."""
+    that calls often reads the file no more often than that. One computation runs at a time (`_lock`: the route
+    computes in the thread pool, so two requests could otherwise read the file at once). A clock that went back
+    computes anew."""
 
     def __init__(self) -> None:
         self._entries: dict[Path, tuple[datetime, BackupState]] = {}
+        self._lock = threading.Lock()
 
     def state(self, directory: Path, now: datetime) -> BackupState:
         """The state of the status file in `directory` at `now`, from the cache while it is younger than
         `CACHE_SECONDS`."""
-        entry = self._entries.get(directory)
-        if entry is not None and 0 <= (now - entry[0]).total_seconds() < CACHE_SECONDS:
-            return entry[1]
-        state = backup_state(read_status(directory), now)
-        self._entries[directory] = (now, state)
-        return state
+        with self._lock:
+            entry = self._entries.get(directory)
+            if entry is not None and 0 <= (now - entry[0]).total_seconds() < CACHE_SECONDS:
+                return entry[1]
+            state = backup_state(read_status(directory), now)
+            self._entries[directory] = (now, state)
+            return state
