@@ -34,6 +34,9 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
         "billing_active": False,
         "price_list_version": None,
         "token_prices": [],
+        "package_usd_per_hour": None,
+        "mac_usd_per_hour": None,
+        "mac_packages": None,
         "hourly": [],
         "credits": [],
         "days": [],
@@ -43,6 +46,17 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
     stored.prices = copy.deepcopy(PRICES)
     stored.balances[org] = 12_340_000
     stored.credits[org] = [
+        {
+            "at": "2026-11-25T08:00:00.000Z",
+            "kind": "referral",
+            "amount_micro_usd": 300,
+            "balance_micro_usd": 12_340_000,
+            "reason": None,
+            "actor": "hub",
+            "referral": {"invite_ids": ["A" * 21 + "Q", 7]},
+        },
+        {"at": "2026-11-25T07:00:00.000Z", "kind": "referral", "referral": {"invite_ids": [7]}},
+        {"at": "2026-11-25T06:00:00.000Z", "kind": "referral", "referral": "x"},
         {
             "at": "2026-11-24T08:00:00.000Z",
             "kind": "grant",
@@ -78,7 +92,16 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
         {"size": "large", "usd_per_hour": 0.72},
         {"size": "xlarge", "usd_per_hour": 1.44},
     ]
-    assert [(row["kind"], row["reason"]) for row in shown["credits"]] == [("grant", "welcome"), ("start", None)]
+    assert [(row["kind"], row["reason"]) for row in shown["credits"]] == [
+        ("referral", None),
+        ("referral", None),
+        ("referral", None),
+        ("grant", "welcome"),
+        ("start", None),
+    ]
+    # a referral credit names the invitations the hub sent (ADR-1104); malformed ones name none
+    assert [row.get("referral_invite_ids") for row in shown["credits"][:3]] == [["A" * 21 + "Q"], None, None]
+    assert "referral_invite_ids" not in shown["credits"][3]
     assert shown["days"] == [
         {"day": "2026-11-24", **consumption(1200, 3400, 900, 60_000), "total_micro_usd": 4600},
     ]
@@ -94,8 +117,13 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
 def test_customer_prices_the_web_leaves_out() -> None:
     """The customer prices are the hub's (`price_list.customer`); rows of another form are left out, as the web's
     `customerPrices` leaves them out."""
-    assert billing_module.customer_prices(None) == {"token_prices": [], "hourly": []}
-    assert billing_module.customer_prices({"tokens": {}, "hourly": "x"}) == {"token_prices": [], "hourly": []}
+    no_runtime = {"package_usd_per_hour": None, "mac_usd_per_hour": None, "mac_packages": None}
+    none: dict[str, Any] = {"token_prices": [], **no_runtime, "hourly": []}
+    assert billing_module.customer_prices(None) == none
+    assert billing_module.customer_prices({"tokens": {}, "hourly": "x"}) == none
+    assert billing_module.customer_prices({"per_package_hour": "1.5", "mac_usd_per_hour": "x"}) == none
+    assert billing_module.customer_prices({"per_package_hour": True, "mac_packages": 0}) == none
+    assert billing_module.customer_prices({"mac_packages": 2.5}) == none
     customer = {
         "tokens": [
             {"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4},
@@ -112,7 +140,18 @@ def test_customer_prices_the_web_leaves_out() -> None:
     }
     assert billing_module.customer_prices(customer) == {
         "token_prices": [{"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4}],
+        **no_runtime,
         "hourly": [{"size": "standard", "usd_per_hour": 1}],
+    }
+    # the price list of the VM packages (owner rules of 2026-12-14): one runtime price per package and hour and the
+    # hour of a dedicated Mac as the price of a number of packages - both derived by the hub and shown unchanged
+    packages = {"tokens": [], "per_package_hour": 1.25, "mac_usd_per_hour": 8.75, "mac_packages": 7, "hourly": []}
+    assert billing_module.customer_prices(packages) == {
+        "token_prices": [],
+        "package_usd_per_hour": 1.25,
+        "mac_usd_per_hour": 8.75,
+        "mac_packages": 7,
+        "hourly": [],
     }
     assert billing_module.number(float("nan")) is None
 
@@ -161,7 +200,8 @@ def test_task_charges(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -
     task = new_task(tool, default_wg(hub, account))
     code, empty = tool.run("task", "charges", "--task", task)
     assert code == 0, empty
-    assert empty == {"ok": True, "task_id": task, "total_micro_usd": 0, "sessions": []}
+    url = f"{hub.origin}/o/{private_org(hub, account)}/t/{task}"  # the task's page (`agent_platform.weblinks`)
+    assert empty == {"ok": True, "task_id": task, "url": url, "total_micro_usd": 0, "sessions": []}
     first, second = add_session(hub, task), add_session(hub, task)
     billing(hub).charges[task] = [
         {"session_id": first, **consumption(1000, 2000, 500, 30_000)},

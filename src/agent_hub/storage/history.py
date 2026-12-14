@@ -371,6 +371,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_tree",
             ),
+            # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
+            # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("estimate_seconds", "remaining_seconds"),
+                events="UPDATE",
+                suffix="history_time",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -437,6 +446,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking, 20261214170512_mac_booking_duration): a request extends
+        # the end and the longest requested duration, the start moves the minimum period and the end, a member's end
+        # overwrites the end (macbooking/store.py)
+        "mac_booking": (
+            Kept(
+                WG,
+                ("id",),
+                watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by", "duration_minutes"),
+            ),
+        ),
         "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
@@ -458,6 +477,18 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "pr_involvement": (Kept(WG, ("id",)),),
+        # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
+        # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
+        # `core_pull_change` and `core_pull_task` are append-only
+        "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq")),),
+        "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
+        # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
+        # keeps nothing; `core_pull_revert` is append-only
+        "core_pull_stage": (Kept(ORG, ("id",), bumped=("checked_at", "branch_sha")),),
         # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
         # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
         # (agents/defaults.py)
@@ -482,6 +513,11 @@ ARCHIVED: tuple[str, ...] = (
     "request_nonce",
 )
 """Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
+
+ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
+"""The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
+them (DEV and STG); on a database that kept them it changes nothing. Where both are pending (production, a fresh
+database) `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`)."""
 
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """The append-only keep tables themselves."""
@@ -534,10 +570,20 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
         "cost_hour": ("additive", "an update only adds (ADR-1010 section 4)"),
+        "unheld_cost_hour": ("additive", "an update only adds (ADR-1085 D15, 20261214122510_unheld_cost_hour)"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
         "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),
         "credit_account": ("additive", "the balance; every booking is in credit_entry"),
+        "credit_origin": (
+            "additive",
+            "the purchased and other credit of an org; every change is a credit_entry or a charge_cover (ADR-1104)",
+        ),
+        "referral_earning": (
+            "additive",
+            "a referrer's earnings per invitation and UTC day: an update only adds until the row is booked, then the"
+            " booking is set once; every earning's source is in charge_cover or referral_paid (ADR-1104)",
+        ),
         "ui_health_daily": (
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",
@@ -590,6 +636,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, a repeated mention changes nothing (ON CONFLICT DO"
             " NOTHING; 20261211180947_work_watchers, watchers/mentions.py)",
         ),
+        "work_log": (
+            "kept",
+            "never deleted or changed: a void sets voided_at and voided_by once, an edit adds the log that replaces it,"
+            " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
+            " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
+        ),
         "telegram_bot_use": (
             "kept",
             "never deleted; a removed or replaced bot keeps its row with removed_at, every change of the state, the"
@@ -636,10 +688,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_handover": (
             "kept",
-            "never deleted (ON DELETE RESTRICT); the state only moves forward (booked, running, ended or gone),"
-            " started_at, the outcome and the cancel are set once; every step of a device is audited (ci.handover,"
-            " ci.handover_reported, ci.handover_cancelled), a stale one ends as gone by handover.expire"
-            " (0105_handed_runs, handover/checks.py)",
+            "never deleted (ON DELETE RESTRICT); no row is written or changed any more since the ADR-631 addendum"
+            " of 2026-12-12 (0105_handed_runs); the rows written before stay as they are",
         ),
         "central_certificate": (
             "kept",
@@ -702,6 +752,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " agent_id, outcome, sealed and finished_at are set once each, every step is also in the audit"
             " (host.use; 20261212012623_host_bridge, hostbridge/service.py)",
         ),
+        "mac_booking_holder": (
+            "kept",
+            "never deleted; a holder row is ended once (unassigned_at, reason and the releasing operation set"
+            " together), a new holder adds a row (20261214091252_mac_booking, macbooking/store.py)",
+        ),
         "access_decision": (
             "kept",
             "never deleted or changed: the writer may only read and insert, every decision of the hub on the model"
@@ -714,8 +769,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "access_limit": (
             "kept",
-            "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
-            " (20261210100510_access_limits, models/limits.py)",
+            "never deleted; ended_at is set once by a newer fact (a reading, an answered request, a new login) with the"
+            " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
+            " 20261214163844_access_limit_ended_by, models/limits.py)",
         ),
     }
 )

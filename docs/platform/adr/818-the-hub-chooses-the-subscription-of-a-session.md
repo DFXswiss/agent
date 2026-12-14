@@ -9,6 +9,7 @@ Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): sect
 the request's, else the task owner's setting for subagents, else the task's, else the owner's default.
 Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §2 - the
 access order of the provider families `openai` and `google` is the route `relay` only.
+Amended by the guest change OWN-REFUSAL (`contracts/changes/OWN-REFUSAL.md`, 2026-12-14): §6, §10, decision h of §13 and step 5 of §14 - a `usage` record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`) is no answer of the provider, so it becomes no `access_observation` and brings no quota read forward.
 
 - [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -56,6 +57,7 @@ Hub ihnen vorgibt.“
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)), and the
   runner trusts only the sealed use of a subscription ([ADR-090](090-every-subscription-logged-in-centrally.md) §3).
   Neither changes.
+  (Rule E-83 of 2026-12-14 lets the hub read the pull requests of the core repositories itself, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md); it changes nothing for subscriptions.)
 
 ## Decision
 
@@ -143,6 +145,7 @@ and says how to do it again; the runner's walk itself is gone with step 5.
   - When: used up for the session's model: `quotas.subscription_state` with the model's family names a release
 - Reason: `blocked`
   - When: the provider refused its credential (`401`/`403`), until a new login or a new file content
+  - Amendment 2026-12-14: for a record of the organization also until its current version is shown to work after the block (a readable reading or an answered request, section 6), unless the block is confirmed.
 - Reason: `deferred`
   - When: the provider answered `429`, for 300 s, for new placements only: a session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one
 - Reason: `refuses_model`
@@ -288,6 +291,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   `model_not_in_plan` (as strings; with `model_not_in_plan` also `model`, the model the access refused - the hub must
   know which model an access does not cover).
   It marks nothing and moves nothing.
+  Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as no `access_observation`.
+  Amended 2026-12-14 (record version): a `401`, `403` or `402` of a further subscription also names `record_version`, the version of the record the session's gateway held when the guest journaled the answer (see the amendment entry below "Limits in the hub").
   A **success** needs no item of its
   own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
   access the session runs on.
@@ -308,7 +313,21 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
-  new version of the record.
+  new version of the record or when its current version is shown to work after the block (below).
+  Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
+  An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
+  A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
+  A reading the usage endpoint refused (`unavailable`) ends nothing, and a usage item without the time of its request ends nothing either.
+  The end is kept with its cause in `hub.access_limit.ended_by` (`reading` or `success`); nothing is deleted.
+  After a reading or an answered request ended its block the record is on probation until an answered request on it made after that end, at most for 24 hours after the end.
+  The request that ended the block does not end the probation; a record that really works leaves it with the next answer of the session placed on it.
+  While it is on probation the decision places one session at a time on it: a further session finds it deferred until 600 s after the newest order that placed a session on it since the end.
+  A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed when the refused session ran on an order the hub made since that end: only a new version ends it.
+  A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
+  So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
+  The next block of that version by a session placed since the end is confirmed.
+  A healthy record pays for this with the wait of its sessions for the one session on probation, and with a block until its next version when that session is refused for another reason of the same version within 24 hours.
+  The untrusted guest can forge an answered request only for a record its session's order named at that time and cannot end a confirmed block, so forged answers cost at most that bound.
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
   (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the
@@ -330,6 +349,19 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   Nothing is
   deleted: a limit ends by its time, by a new version of its record or by an end a newer fact sets
   ([E-66](../KONZEPT.md#e-66)).
+- **Amendment 2026-12-14: a refusal names the record version its gateway held.**
+  A renewal of a record of the organization exchanges the refresh token at the provider, which revokes the former access token at once, and the hub's write of the renewed record follows later.
+  Requests that still carry the former token are refused with `401`, measured on production from 91 s before the hub's write to 138 s after it, on the renewing device and on others; a time window around the write cannot tell such a refusal from a refusal of the record of now.
+  So a `401`, `403` or `402` of a further subscription names the version of the record the session's gateway held when the guest journaled the answer (`record_version` of `access_observation`, towards a hub with `model_fallback.api` 5).
+  The runner keeps, per session, the version its gateway was provisioned with, since when, and the version of the same record before it; it measures and reports and judges nothing (`agent_runner.model.orders.provisioned`, `version_at`).
+  The hub judges by mechanism (`agent_hub.models.limits`): a version older than the record's current one is the refusal of a token a later write replaced, and a version the hub does not hold yet is no fact about any version it holds - both block nothing, make no limit and are no act of the session, and the session keeps its order.
+  A refusal of the current version blocks nothing while the record was written within 180 s before it or after it (`REACH`): the runner names the version its gateway held when the guest journaled the answer, so a request sent with the former token just before the gateway got the new one names the new one.
+  The latest refusal of the former token on a device other than the renewing one was measured 138 s after the write; 180 s is a margin over that, not a bound.
+  The cost: a freshly written record whose token is really dead is not blocked for up to 180 s, and as the runner's continuation gives each refused session at most 3 tries in 300 s, some sessions may show the error instead of being moved.
+  Later, a refusal of the current version blocks that version, and the block carries the version the observation names, never a newer one: a refusal that reaches the hub before the hub's write of the renewal blocks only the old version, and the write ends the block.
+  The session gets the current token by the existing path: the write notifies every eligible device (`credentials_changed`, the hint `credentials {owner_id}`), the device reads the record again and its renewal provisions every session bound to it.
+  A record removed meanwhile and a token file have no version to compare and are judged as before; an observation without a version (a runner before the amendment) keeps the time guard of 60 s around the hub's write.
+  The version is the device's word: one that names an older version only keeps its own observation from blocking, which a device can do already by not reporting, and a newer or out-of-range version blocks nothing or is refused with the item (1 to 2^31 - 1, the record's column).
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
@@ -475,6 +507,7 @@ forward, with the limits the read had before (one per access per 60 s, the wait 
 its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
 The architecture test allows this module by name and holds it to measurement: it imports the access keys only,
 writes no outbox item itself and holds no SQL.
+Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 
 An architecture test, `tests/platform/test_runner_decides_nothing.py`, in the style of
 `tests/platform/test_text_only.py` and the import-boundary tests, fails when one of these names or a ranking over
@@ -612,6 +645,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
   - Applied: Not yet: the hub orders no read.
     The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`).
     It marks nothing; the hub decides on the reading it is sent and on the observations.
+    Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) brings no read forward.
 - i
   - Question: Should the hub decide again at the moment a session resumes or continues?
   - Applied: Not built: a resume and a continuation provision the session's current order and do not ask the hub.
@@ -784,6 +818,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    its reason, and a planted choice - also one in `sessions/start.py` - proves the scan.
    The module that measures
    after a `429` is allowed by name with its reason and held to measurement (section 10).
+   Amended 2026-12-14 (guest change OWN-REFUSAL): `quota/after_limit.py` brings a quota read forward only after a `429` of the provider, never after the gateway's own `429` of the daily budget (`gateway_refusal`).
    **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
    explanation on the session and the remaining documents are step 6.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.

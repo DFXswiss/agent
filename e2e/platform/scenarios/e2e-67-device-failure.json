@@ -61,6 +61,7 @@
               "type": "test.run",
               "params": {
                 "kind": "unit",
+                "cpus": 4,
                 "command": "echo kz65-log-a1m5 started; sleep 900; echo never",
                 "timeout_seconds": 1800
               }
@@ -115,6 +116,7 @@
               "type": "test.run",
               "params": {
                 "kind": "unit",
+                "cpus": 4,
                 "command": "echo kz65-log-b2r8 repeated; echo 'Ran 1 test'; echo OK",
                 "timeout_seconds": 600
               }

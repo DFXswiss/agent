@@ -32,14 +32,14 @@
           "$ref": "../common.json#/$defs/uuid",
           "description": "person.request (ADR-351): the task the hub captured for the person"
         },
-        "handed_to": {
-          "$ref": "../common.json#/$defs/uuid",
-          "description": "test.run with workspace_copy (ADR-631 section 8): the device with room the hub handed the run to; it runs there and reports the operation, the session's device does not run it. Absent: the run starts on the session's device as today (the hub released the copy: kept, KONZEPT E-66)"
-        },
         "child_elsewhere": {
           "type": "boolean",
           "const": true,
           "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
+        },
+        "child_vm_cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "subagent.request (ADR-1085), only with child_session_id and only to a device that announced the feature vm.cpus: the size of a new VM of the child, the session_vm_cpus of its workgroup that every entry of the device state names as vm_cpus - the child starts before the next device state lists it; the runner reads RAM and disk from the row of its device's class and starts no VM of a size the hub did not name"
         },
         "child_access": {
           "anyOf": [
@@ -121,6 +121,51 @@
               },
               "required": [
                 "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "mac_booking": {
+          "description": "mac.request and mac.release while the hub decides bookings (switch mac_booking, a device that announced mac.booking; ADR-1106): the booking order the runner carries out - for mac.request the workgroup's booking the session now holds (booking_id), its end (ends_at, never before the end of its minimum period) and its minimum period in hours and the number of this assignment (holder_seq); for mac.release of the session that holds the booked Mac only booking_id. Absent: no booking decision, the Mac is ordered per task or session (ADR-325)",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "booking_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "ends_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "minimum_hours": {
+                  "type": "integer",
+                  "minimum": 24,
+                  "maximum": 10080
+                },
+                "holder_seq": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "booking_id",
+                "ends_at",
+                "minimum_hours",
+                "holder_seq"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "booking_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "booking_id"
               ],
               "additionalProperties": false
             }

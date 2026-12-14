@@ -49,6 +49,8 @@ class FactsModel(BaseModel):
     approvals: int = Field(ge=0, le=100)
     named_checks: Literal["success", "failure", "pending", "missing", "none"]
     head_at: Time
+    change_class: Literal["markdown", "tests", "none"] | None = None
+    """Optional (ADR-695 addendum of 2026-12-14): only for an item whose assignment carried `by_class`."""
 
     def facts(self) -> Facts:
         return Facts(**{**self.model_dump(), "head_at": parse_time(self.head_at)})

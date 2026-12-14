@@ -2,25 +2,30 @@
 
 `TestRuns.execute` is the executor of `test.run`. One run:
 
-1. **Checks** (the operation fails, nothing ran): credit on a platform device (`credit_exhausted`), size cap of the
-   one VM, a ready work image and boundary (`workvm_unavailable`); no number of VMs per organization or owner - the
-   run VM waits in the queue until the free resources admit it (ADR-075 addendum 2). Vault items of the run (`vault`,
-   ADR-904 stage S1c) are asked from the hub before the run VM is obtained without being opened
-   (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's turn, right
-   before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end of the release
+1. **Checks** (the operation fails, nothing ran): the requested cores (`cpus`, a size of the device class's table: 1,
+   2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5, with RAM and disk from that row; a size name `size` or other cores are
+   `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the cores
+   cap of the one VM (`WORKVM_MAX_CPUS`), a ready work image and boundary (`workvm_unavailable`); no number of VMs per
+   organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
+   Vault items of the run (`vault`, ADR-904 stage S1c) are asked from the hub before the run VM is obtained without
+   being opened (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's
+   turn, right before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end
+   of the release
    or a further writer during the queue wait is honoured (the run ends `error`, `vault_refused`, unstarted, the
    reason as its tail); a run VM whose helper cannot place them ends `error`, `vault_helper`, with `OLD_HELPER`.
 2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest: each file's
-   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size`, `timeout_seconds` and `vault`
+   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `cpus`, `timeout_seconds` and `vault`
    (the items as named, ADR-904 stage S1c) is the
    **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
    that run (same `run_id`, same result). A finished run is never joined.
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
-   start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its size is the requested
-   `size` (default `standard`), enlarged to what the resource declaration of the command's script in the exported
-   workspace needs (`resources.declared`, ADR-390): the result and the `test.run` event carry `resources` (declared
-   need, chosen size, reason `declared`, `not_declared` or `enlarged`); an invalid declaration fails the operation
-   `params_invalid`, one the device cannot give `limit_exceeded` (nothing ran).
+   start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its cores are the larger of
+   the requested `cpus` and what the resource declaration of the command's script in the exported workspace needs
+   (`resources.declared`, ADR-390); neither is `vm_size_invalid`, there is no default size. The result and the
+   `test.run` event carry `resources` (declared need, cores, reason `declared` or `requested`), the event also
+   `cpus`; an invalid declaration fails the operation `params_invalid`
+   (`vm_size_invalid` for cores or RAM that are no package), more cores than the device gives `limit_exceeded`
+   (nothing ran).
 4. The run row (`runner.test_run`, state `running`) and the `test.run` event `running` are written; the workspace is
    mirrored into `/workspace` and the command started (`bash -lc` as root, `cwd`). Then the runner waits in steps of
    `POLL_SECONDS` until the job ended, the time limit passed on the **host clock** (`timed_out`: the job is killed and
@@ -33,23 +38,27 @@
    `runner.testrun unresponsive`). A job whose end was already reported keeps that result when only the rest of its
    output does not come over.
    Every poll also **mirrors the new output to the host** (`Spool`, at most `MIRROR_BYTES` per poll, the last
-   `spool_keep` bytes kept), so the output survives the VM.
-5. **Always**: the complete output is stored as an encrypted log (at most `log_max_bytes`, its last part) within
-   `CAPTURE_TIMEOUT` - from the host mirror when it holds all of it (`capture_spool`), else from the VM (`capture`),
-   and from the mirror when the VM cannot deliver - and the VM is deleted (`run_ended`, or the cancel reason) - in a
-   `finally`, shielded from cancellation. Then the row and the final `test.run` event get the result with its reason,
-   and the operation succeeds with it (also when the tests failed).
+   `spool_keep` bytes kept), so the tail survives the VM.
+5. **Always**: the tail of the output (from the VM, else from the host mirror) and the log reference
+   (`{bytes, kept: "nowhere"}`, `log_reference`) are taken and the VM is deleted (`run_ended`, or the cancel reason) -
+   in a `finally`, shielded from cancellation. The complete output is not kept: the hub stores no full logs (ADR-080,
+   addendum of 2026-12-12) and the run's VM goes with the run, so only the tail and the counts of the result remain.
+   Then the row and the final `test.run` event get the result with its reason, and the operation succeeds with it
+   (also when the tests failed).
 
 After a restart (`reconcile`, before the work VM reconciliation deletes the VMs left over, `tasks.py`) every row
 still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found `executing`
-(`timeout`): a run never runs twice. **The log stays** (ADR-087 section 5): when the run's VM is still `running`, its
-job (the newest of the VM's jobs with the run's command) is killed and its output kept like in step 5 (`_keep`: tail,
-counts and the log of kind `log` with the run ID as `ref`, within `CAPTURE_TIMEOUT`), the result carries `log`, `tail`
-and `summary` and the final event `log` and `summary`; only then is the VM deleted (`restart`). When the VM is gone,
-does not answer or the capture fails, the run ends as before without log. While the volume of the slot homes is away
-this waits (`reconcile` answers None, HOT-25) and the daemon task asks again every round; so does a run whose job list
-cannot be read while a fresh look does not find the volume in place or a look found it away since the list was asked for
+(`timeout`): a run never runs twice. **The tail stays** (ADR-087 section 5): when the run's VM is still `running`, its
+job (the newest of the VM's jobs with the run's command) is killed and its tail taken like in step 5 (`_keep`), the
+result carries `log`, `tail` and `summary` and the final event `log` and `summary`; only then is the VM deleted
+(`restart`). When the VM is gone or does not answer, the run ends as before without tail. While the volume of the slot
+homes is away this waits (`reconcile` answers None, HOT-25) and the daemon task asks again every round; so does a run
+whose job list cannot be read while a fresh look does not find the volume in place or a look found it away since the
+list was asked for
 (`WorkVms.volume_gone`): the run stays `running` with its VM.
+
+A run executes on the device of its session, where its workspace is: it is never handed to another device (ADR-631,
+addendum of 2026-12-12: the hub stores no copy of a workspace).
 
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
@@ -72,13 +81,13 @@ import os
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import bulkio, sealfile
+from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
@@ -89,13 +98,12 @@ from agent_runner.workvm.manager import (
     OLD_HELPER,
     RUN_COMMAND_LIMIT,
     RUN_SCOPE,
-    SIZE_ORDER,
-    SIZES,
     WORKSPACE,
     CallFailed,
     Identity,
     WorkVms,
     export_workspace,
+    requested_cpus,
 )
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.resources import Choice
@@ -107,24 +115,26 @@ ANSWER_MARGIN = 25.0
 LOST_SECONDS = 900.0
 """A run ends `error` (`vm_lost`) only when its VM gave no answer at all for this long (HOT-45)."""
 TAIL_CHARS = 8192
-PIECE_BYTES = 1024 * 1024
 MIRROR_BYTES = 1024 * 1024
 """Output bytes one poll brings to the host mirror at most."""
 SPOOL_KEEP = 256 * 1024 * 1024
-CAPTURE_TIMEOUT = 300.0
 FINAL_STATES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
 RESULT_OUTPUT = frozenset({"tail"})
 """The key of a run's result that carries its output (the last lines it printed): never stored in `runner.test_run`
-(`TestRuns._end`); `summary` holds counts only and `log` the reference of the sealed log object."""
-
-Capture = Callable[[WorkVm, Identity, str, int, str], Awaitable[dict[str, Any] | None]]
-"""Stores the output of a job as a log (`vm, identity, job_id, output_bytes, ref`); returns its `log_ref`."""
-SpoolCapture = Callable[[Identity, "Spool", int, str], Awaitable[dict[str, Any] | None]]
-"""Stores the host mirror of a run's output as a log (`identity, spool, output_bytes, ref`); returns its `log_ref`."""
+(`TestRuns._end`); `summary` holds counts only and `log` the size of the output and where it is kept."""
+NOWHERE = "nowhere"
+"""`kept` of a log reference whose complete output nobody keeps (`log_reference`)."""
 
 
 def new_run_id() -> str:
     return "tr-" + secrets.token_hex(6)
+
+
+def log_reference(output_bytes: int, kept: str) -> dict[str, Any] | None:
+    """The `log` of a result (`contracts/ops/objects.json#/$defs/log_ref`): the full length of the output and where the
+    complete output is kept - `machine` (on the job's work VM or Mac while it lives) or `nowhere`. The hub stores no
+    full log (ADR-080, addendum of 2026-12-12). None without output."""
+    return None if output_bytes <= 0 else {"bytes": output_bytes, "kept": kept}
 
 
 # -- summary ---------------------------------------------------------------------------------------------------------
@@ -264,20 +274,6 @@ class Spool:
         begin = self.end - size
         return b"".join([*(_read_piece(piece, offset) for piece, offset in self._plan(begin)), self._tail(begin)])
 
-    async def pieces(self) -> AsyncIterator[bytes]:
-        """The kept bytes in pieces of at most `PIECE_BYTES` (the last `keep` of them); each file step runs in the
-        threads of `bulkio`, never on the event loop."""
-        if self.end == self.start:
-            return
-        begin = self.end - self.keep
-        for piece, offset in self._plan(begin):
-            data = await bulkio.run(_read_piece, piece, offset)
-            for at in range(0, len(data), PIECE_BYTES):
-                yield data[at : at + PIECE_BYTES]
-        tail = self._tail(begin)
-        for at in range(0, len(tail), PIECE_BYTES):
-            yield tail[at : at + PIECE_BYTES]
-
 
 def _read_piece(piece: Path, offset: int) -> bytes:
     """The bytes of a sealed piece file of the output mirror from `offset` on (at most `SPOOL_PIECE`)."""
@@ -300,11 +296,6 @@ class Active:
     org_id: str
     result: asyncio.Future[dict[str, Any]]
     cancel: str | None = None
-    operations: set[str] = field(default_factory=set)
-    """The operations that started or joined the run (a handed run runs under its source session's ID, so two
-    handed runs of one session are told apart by their operations only)."""
-    dropped: set[str] = field(default_factory=set)
-    """The operations among them whose own end was asked for (`TestRuns.cancel` with `operation_id`)."""
 
 
 @dataclass
@@ -321,8 +312,6 @@ class Store:
 class TestRuns:
     workvms: WorkVms
     store: Store
-    capture: Capture
-    capture_spool: SpoolCapture | None = None
     spool_keep: int = SPOOL_KEEP
     poll_seconds: float = POLL_SECONDS
     clock: Callable[[], float] = time.monotonic
@@ -334,61 +323,25 @@ class TestRuns:
     # -- executor ------------------------------------------------------------------------------------------------
 
     async def execute(self, ctx: OperationContext) -> dict[str, Any]:
-        handed = (getattr(ctx.operation, "checked", None) or {}).get("handed_in")
-        if isinstance(handed, Mapping) and isinstance(handed.get("cancel"), str):
-            raise OperationFailed(
-                "not_found",
-                message="The session, its task or the run's operation ended before the handed run started.",
-            )
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         async with bulkio.scratch_dir(self.workvms.deps.scratch, ctx.session.task_id) as scratch:
-            exported = scratch / "export.tar"
-            if isinstance(handed, Mapping):
-                # ADR-631 section 8: another device handed the run over with the copy it exported
-                ctx = replace(ctx, params=await self.handed(ctx, str(handed.get("object_id")), exported))
-            return await self._execute(ctx, exported, exported_already=isinstance(handed, Mapping))
+            return await self._execute(ctx, scratch / "export.tar")
 
-    async def handed(self, ctx: OperationContext, object_id: str, exported: Path) -> dict[str, Any]:
-        """The copy and the parameters of a run another device handed to this one (`agent_runner.handover.runs`)."""
-        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the environment imports the executors
-        from agent_runner.handover import runs as handed_runs  # noqa: PLC0415
-        from agent_runner.handover.objects import Owner  # noqa: PLC0415
-
-        contexts = contexts_for(ctx.context)
-        if contexts is None:
-            raise OperationFailed("workvm_unavailable", message="This device keeps no context objects.")
-        session = ctx.session
-        owner = Owner(session.org_id, session.wg_id, session.task_id, session.id)
-        return await handed_runs.fetch_export(contexts, owner, object_id, exported)
-
-    async def export(
-        self, env: Any, session: LocalSession, exported: Path, *, exclude: Mapping[str, Any] | None = None
-    ) -> None:
-        """The session's workspace as a run gets it (every file with its content and execute bit); for a handed-over
-        run, whose copy goes into the hub's storage, without what the hub's rule `exclude` names (ADR-072 addendum
-        2026-12-12)."""
+    async def export(self, env: Any, session: LocalSession, exported: Path) -> None:
+        """The session's workspace as a run gets it (every file with its content and execute bit)."""
         try:
-            await export_workspace(env, session, exported, exclude=exclude)
+            await export_workspace(env, session, exported)
         except CallFailed as failed:
             raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
 
-    async def choose(self, exported: Path, params: Mapping[str, Any], size: str) -> Choice:
-        """The run's size (ADR-390), as `execute` chooses it."""
-        return await self._choice(exported, params, size)
-
-    @staticmethod
-    def memory_mib(size: str) -> int:
-        """The RAM of a run VM of `size`."""
-        return int(SIZES[size][1])
-
-    async def _execute(self, ctx: OperationContext, exported: Path, *, exported_already: bool) -> dict[str, Any]:
+    async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
-        size = str(params.get("size", "standard"))
-        await self.workvms.check_new(session, size=size)
+        requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
+        # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
+        await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS)
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
-            if not exported_already:
-                await self.export(ctx.env, session, exported)
+            await self.export(ctx.env, session, exported)
             manifest = (await bulkio.run(sync.read_export, exported)).manifest
             # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
             digest = hashlib.sha256(
@@ -396,13 +349,13 @@ class TestRuns:
                     {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
                 ).encode()
             ).hexdigest()
-            choice = await self._choice(exported, params, size)
+            choice = await self._choice(exported, params, requested)
             key = (
                 session.id,
                 str(params["kind"]),
                 str(params["command"]),
                 str(params.get("cwd", WORKSPACE)),
-                size,
+                str(requested),
                 str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
                 digest,
                 json.dumps(params.get("vault", []), sort_keys=True),
@@ -416,11 +369,8 @@ class TestRuns:
                     task_id=session.task_id,
                     org_id=session.org_id,
                     result=asyncio.get_running_loop().create_future(),
-                    operations={ctx.operation.id},
                 )
                 self.active[active.run_id] = active
-            else:
-                joined.operations.add(ctx.operation.id)
         if joined is not None:
             self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
             return await asyncio.shield(joined.result)
@@ -435,10 +385,11 @@ class TestRuns:
         active.result.set_result(result)
         return result
 
-    async def _choice(self, exported: Path, params: Mapping[str, Any], size: str) -> Choice:
-        """The size of the run (ADR-390): the requested `size`, enlarged to what the resource declaration of the
-        command's script in the exported workspace needs; an invalid declaration is `params_invalid`, one the device
-        cannot give `limit_exceeded`."""
+    async def _choice(self, exported: Path, params: Mapping[str, Any], requested: int | None) -> Choice:
+        """The cores of the run (ADR-390): the `requested` cores and what the resource declaration of the command's
+        script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither
+        is `vm_size_invalid` (no default size), an invalid declaration `params_invalid` (`vm_size_invalid` for cores or
+        RAM that are no package), more cores than the device gives `limit_exceeded`."""
 
         async def read(paths: Sequence[str]) -> Mapping[str, bytes]:
             wanted = [path for path in paths if sync.valid_path(path)]
@@ -447,25 +398,25 @@ class TestRuns:
         try:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
-            raise OperationFailed("params_invalid", message=resources.printable(str(error))) from None
-        choice = self.workvms.size_for(need, floor=size)
-        if "size" in params and resources.larger(choice.size, size, SIZE_ORDER):
-            choice = resources.enlarged(choice, size)  # the size asked for was smaller than the declaration
+            raise OperationFailed(error.code, message=resources.printable(str(error))) from None
+        choice = self.workvms.size_for(need, requested)
+        if choice is None:
+            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
         return choice
 
     async def _run(
         self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice
     ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
-        size = choice.size
+        cpus = choice.cpus
         vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
         if vault:
             await self._vault_precheck(ctx, vault)
         begun = self.clock()
-        vm = await self.workvms.obtain(session, scope=RUN_SCOPE, size=size, triggered_by=ctx.operation.actor_id)
+        vm = await self.workvms.obtain(session, scope=RUN_SCOPE, cpus=cpus, triggered_by=ctx.operation.actor_id)
         ready_ms = int((self.clock() - begun) * 1000)
         self.store.log(
-            f"runner.testrun sized run_id={active.run_id} size={size} reason={choice.reason}"
+            f"runner.testrun sized run_id={active.run_id} cpus={cpus} reason={choice.reason}"
             f" declared={json.dumps(None if choice.need is None else choice.need.text())}"
         )
         run = Run(
@@ -475,7 +426,7 @@ class TestRuns:
             kind=str(params["kind"]),
             command=str(params["command"]),
             cwd=str(params.get("cwd", WORKSPACE)),
-            size=size,
+            cpus=cpus,
             timeout=int(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
             started_at=self.store.now(),
             ready_ms=ready_ms,
@@ -667,8 +618,9 @@ class TestRuns:
         return "credit_exhausted" if self.workvms.deps.exhausted(active.org_id) else None
 
     async def _keep(self, vm: WorkVm, run: Run, outcome: Outcome, job_id: str) -> tuple[str, dict[str, Any] | None]:
-        """The tail and the stored log of the run's job (no log without output or when every capture fails): from the
-        host mirror when it holds the whole output, else from the VM, and from the mirror when the VM cannot."""
+        """The tail of the run's job - from the VM when the host mirror does not hold the whole output, else (or when
+        the VM cannot answer) from the mirror - and its log reference (`log_reference`, kept nowhere: the VM goes with
+        the run, ADR-080 addendum of 2026-12-12; none without output)."""
         spool = outcome.spool
         tail = ""
         if spool is None or spool.end < outcome.output_bytes or outcome.silent:
@@ -691,24 +643,17 @@ class TestRuns:
                 outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)
         if not tail and spool is not None:
             tail = jobs.text(spool.last(TAIL_CHARS * 4))[-TAIL_CHARS:]
-        mirror = spool if spool is not None and spool.end > spool.start and self.capture_spool is not None else None
-        if outcome.output_bytes == 0 and mirror is None:
-            return tail, None
-        if mirror is not None and mirror.end >= outcome.output_bytes:
-            return tail, await self._capture(run, self._from_spool(run, mirror))
-        log = await self._capture(run, lambda: self.capture(vm, run.identity, job_id, outcome.output_bytes, run.run_id))
-        if log is None and mirror is not None:
-            log = await self._capture(run, self._from_spool(run, mirror))  # the VM could not deliver: what came over
-        return tail, log
+        mirrored = 0 if spool is None else spool.end
+        return tail, log_reference(max(outcome.output_bytes, mirrored), NOWHERE)
 
     async def _remember(
         self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime, *, silent: bool
     ) -> None:
         """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
         runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
-        and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
-        moves the timeline. A VM whose alarm is raised, or that did not answer the last call for the job (`silent`,
-        `Outcome.unanswered`: a poll, the kill or `_keep`'s read of the job's end), is not asked (HOT-45, like
+        and `ended`, taken before the tail is read - neither the VM's start nor that read moves the timeline. A VM
+        whose alarm is raised, or that did not answer the last call for the job (`silent`, `Outcome.unanswered`: a
+        poll, the kill or `_keep`'s read of the job's end), is not asked (HOT-45, like
         `WorkVms._remember`): the run has no timeline, and the log line says why."""
         if silent or vm.id in self.workvms.alerted:
             self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
@@ -725,31 +670,14 @@ class TestRuns:
             ended_at=ended,
         )
 
-    def _from_spool(self, run: Run, spool: Spool) -> Callable[[], Awaitable[dict[str, Any] | None]]:
-        capture = self.capture_spool
-        assert capture is not None
-
-        def store() -> Awaitable[dict[str, Any] | None]:
-            return capture(run.identity, spool, spool.end, run.run_id)
-
-        return store
-
-    async def _capture(self, run: Run, store: Callable[[], Awaitable[dict[str, Any] | None]]) -> dict[str, Any] | None:
-        """One capture within `CAPTURE_TIMEOUT`; a failure is logged and gives no log (the run keeps its tail)."""
-        try:
-            return await asyncio.wait_for(store(), CAPTURE_TIMEOUT)
-        except Exception as error:
-            self.store.log(f"runner.testrun capture_failed run_id={run.run_id} error={type(error).__name__}")
-            return None
-
     async def _finish(self, vm: WorkVm, run: Run, outcome: Outcome, active: Active) -> None:
-        """Keep the log, delete the VM, record the result (runs on every path, module docstring step 5)."""
+        """Take the tail, delete the VM, record the result (runs on every path, module docstring step 5)."""
         if outcome.state is None:
             outcome.end("error", reason="vm_lost")  # the executor was cancelled while the job ran
         tail = outcome.note
         log: dict[str, Any] | None = None
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
-        ended = self.store.now()  # the job's end, before the log capture takes its time
+        ended = self.store.now()  # the job's end, before the tail is read
         try:
             if outcome.job_id is not None:
                 tail, log = await self._keep(vm, run, outcome, outcome.job_id)
@@ -772,7 +700,7 @@ class TestRuns:
         await self._end(run, state)
         self.store.log(
             f"runner.testrun ended run_id={run.run_id} state={state} exit_code={outcome.exit_code}"
-            f" output_bytes={outcome.output_bytes} logged={int(log is not None)}"
+            f" output_bytes={outcome.output_bytes}"
         )
 
     # -- cancellation ----------------------------------------------------------------------------------------------
@@ -783,21 +711,12 @@ class TestRuns:
         reason: str,
         session_id: str | None = None,
         task_id: str | None = None,
-        operation_id: str | None = None,
     ) -> list[str]:
         """Ask the matching runs to end (`cancelled` with `reason`); they end within one poll. The runs of
-        `session_id` or `task_id`, or with `operation_id` the run that operation started or joined - and that run only
-        once each of its operations was asked to end: a run another operation joined keeps running for it (a handed
-        run the hub or the session's device ended, `agent_runner.handover.runs.cancel`)."""
+        `session_id` or `task_id`."""
         found: list[str] = []
         for active in self.active.values():
-            if operation_id is not None:
-                if operation_id not in active.operations:
-                    continue
-                active.dropped.add(operation_id)
-                if not active.operations <= active.dropped:
-                    continue
-            elif not (
+            if not (
                 (session_id is not None and active.session_id == session_id)
                 or (task_id is not None and active.task_id == task_id)
             ):
@@ -826,7 +745,7 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources FROM runner.test_run"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
             rows = [row for row in await cursor.fetchall() if row[0] not in self.active]
@@ -841,7 +760,9 @@ class TestRuns:
                 kind=kind,
                 command=command,
                 cwd=cwd,
-                size=size,
+                # a run of an older runner names only its size: the cores its VM really had (standard 4, large 8,
+                # xlarge 16; `vm_size.history_cpus`), never a size of today
+                cpus=row[14] if row[14] is not None else vm_size.history_cpus(size),
                 timeout=timeout,
                 started_at=at,
                 ready_ms=0,
@@ -867,18 +788,16 @@ class TestRuns:
             if run.resources is not None:
                 run.result["resources"] = run.resources
             await self._end(run, "error")
-            self.store.log(
-                f"runner.testrun ended run_id={run_id} state=error reason=restart logged={int(log is not None)}"
-            )
+            self.store.log(f"runner.testrun ended run_id={run_id} state=error reason=restart")
         return None if held else len(rows)
 
     async def _salvage(
         self, workvm_id: str | None, run: Run, outcome: Outcome
     ) -> tuple[str, dict[str, Any] | None] | None:
-        """The output of a run whose VM outlived the restart, then that VM goes (module docstring). None (held, the
+        """The tail of a run whose VM outlived the restart, then that VM goes (module docstring). None (held, the
         run and its VM stay): its job list could not be read and a fresh look does not find the volume of the slot
         homes in place, or a look found it away since the list was asked for (`WorkVms.volume_gone`, HOT-25) - without
-        the slot homes the list fails, the run's log would be lost and the deletion of its VM count as done while its
+        the slot homes the list fails, the run's tail would be lost and the deletion of its VM count as done while its
         disk stays. A look that raised holds this run only (its evidence is its own). When the look lets it go, the job
         list is asked again (`_job_again`) before the VM goes, and held too when that list fails again while the volume
         went again meanwhile."""
@@ -901,7 +820,7 @@ class TestRuns:
                 await self.workvms.deps.shell_for(vm)(
                     jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096
                 )
-            ended = self.store.now()  # killed just now; the capture below may take minutes
+            ended = self.store.now()  # killed just now, before the tail is read
             kept = await self._keep(vm, run, outcome, job_id)
             await self._remember(vm, run, job_id, None, ended, silent=outcome.unanswered)
             return kept
@@ -941,7 +860,7 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, workvm_id,"
-                " kind, command, cwd, size, timeout_seconds, digest, state, started_at, resources)"
+                " kind, command, cwd, cpus, timeout_seconds, digest, state, started_at, resources)"
                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running', %s, %s::jsonb)",
                 (
                     run.run_id,
@@ -954,7 +873,7 @@ class TestRuns:
                     run.kind,
                     run.command,
                     run.cwd,
-                    run.size,
+                    run.cpus,
                     run.timeout,
                     digest,
                     run.started_at,
@@ -985,7 +904,7 @@ class TestRuns:
             "kind": run.kind,
             **contentfree.run_command(run.command),
             "cwd": run.cwd[:RUN_COMMAND_LIMIT],
-            "size": run.size,
+            "cpus": run.cpus,
             "state": state,
             "exit_code": result.get("exit_code"),
             "started_at": _iso(run.started_at),
@@ -1012,13 +931,15 @@ class Run:
     kind: str
     command: str
     cwd: str
-    size: str
+    cpus: int
+    """The cores of the run's VM (`vm_size`); a row of an older runner names a size, read as the cores its VM really had
+    (`vm_size.history_cpus`: xlarge 16)."""
     timeout: int
     started_at: datetime
     ready_ms: int
     result: dict[str, Any] = field(default_factory=dict)
     resources: dict[str, Any] | None = None
-    """The declared need, the size and the reason (`resources.Choice.body`, ADR-390)."""
+    """The declared need, the cores and the reason (`resources.Choice.body`, ADR-390)."""
 
 
 @dataclass(frozen=True)
@@ -1063,32 +984,11 @@ def _final(outcome: Outcome, piece: jobs.Piece) -> None:
 
 
 def _result_reason(reason: str | None) -> str | None:
-    """The contract's reason (`test_run_reason`): a session end, a task close or the end of a handed run's operation
-    by another party (`operation_ended`) is `cancelled`."""
-    if reason in ("session_ended", "task_closed", "operation_ended"):
+    """The contract's reason (`test_run_reason`): a session end or a task close is `cancelled`."""
+    if reason in ("session_ended", "task_closed"):
         return "cancelled"
     return reason
 
 
 def _iso(value: datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
-
-
-async def read_output(shell: jobs.Shell, job_id: str, *, total: int, keep: int) -> AsyncIterator[bytes]:
-    """The last `keep` bytes of a job's `total` output, in pieces of at most `PIECE_BYTES` (raw bytes)."""
-    offset = max(0, total - keep)
-    while offset < total:
-        limit = min(PIECE_BYTES, total - offset)
-        piece = jobs.parse_piece(
-            await shell(
-                jobs.wait_argv(job_id, offset, limit, 0),
-                stdin=None,
-                timeout=60.0,
-                limit=jobs.HEADER_LIMIT + limit + 1,
-            ),
-            limit=limit,
-        )
-        if not piece.body:
-            return
-        offset += len(piece.body)
-        yield piece.body

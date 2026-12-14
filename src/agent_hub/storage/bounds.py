@@ -48,18 +48,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- what grows with time: removed by a rule (ADR-111) ---
         "event": (
             "retention",
-            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
-            " (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
-            " production by --phase browser on 2026-12-12);"
+            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
+            " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
+            " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
-            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
-            " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
-            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire);"
+            " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
             " live rows move to context_object_removed",
         ),
         "context_chunk": (
@@ -184,6 +183,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " adds, kept by decision (E-66); grows with the hours sessions work, and every read is bounded by"
             " (org_id, hour) and a span of at most 92 days",
         ),
+        "unheld_cost_hour": (
+            "record",
+            "the computed consumption per UTC hour, device, bearer, VM, resource and price of the VMs no session held"
+            " (ADR-1085 D15): an update only adds, kept by decision (E-66); grows with the hours such VMs run, and"
+            " every read is bounded by a span of hours, the first column of its key",
+        ),
         "user_settings": ("latest", "one row per user"),
         "push_key": ("latest", "one row: the hub's push key (ADR-456)"),
         "push_subscription": (
@@ -256,11 +261,26 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
         "repo_item": ("record", "one per changed version of a pull request of a watched repository (ADR-1035)"),
         "repo_change": ("record", "one per change of the repository overview, append-only (E-66, ADR-1035)"),
+        # the pull requests of the core repositories (ADR-1137 section 4): bound by the list of docs/a38.md and by
+        # what GitHub holds; an unlisted repository or branch is kept (E-66)
+        "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
+        "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
+        "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
+        "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
+        "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
+        "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
+        "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
         ),
         "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
+        "work_log": (
+            "entity",
+            "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
+        ),
         # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
         "milestone": (
             "entity",
@@ -289,6 +309,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "mac_booking": (
+            "entity",
+            "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
+            " kept (ADR-1106, E-66)",
+        ),
+        "mac_booking_holder": (
+            "entity",
+            "one per assignment of a booked Mac to a session, at most one open per booking; past ones kept (ADR-1106,"
+            " E-66)",
+        ),
         "operation": ("entity", "one per operation of a session"),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
@@ -384,7 +414,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "GitHub's webhook deliveries, routed fields only, about one row per CI job (ADR-798 addendum 1, E-66)",
         ),
-        "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
+        "github_delivery_count": (
+            "record",
+            "GitHub's deliveries per UTC day: received by event, refused by reason, stored ones whose hand-off failed"
+            " by event (handoff_failed)",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
@@ -451,8 +485,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_handover": (
             "record",
-            "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
-            " after it ended (KONZEPT E-66; the writer has no DELETE)",
+            "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
+            " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
@@ -460,6 +494,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fx_rate": ("record", "the exchange rates (append-only)"),
         "credit_entry": ("record", "the credit bookings (append-only)"),
         "charge": ("record", "the charges (append-only)"),
+        "referral": ("entity", "one per private organization created through a platform invitation (ADR-1104)"),
+        "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
+        "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
+        "referral_paid": ("record", "one per purchase that paid earning runtime deficit (append-only, ADR-1104)"),
+        "referral_earning": (
+            "record",
+            "one per referrer, invitation and UTC day: the summed earnings and their booking (ADR-1104); every read is"
+            " bounded by a partial index of the rows not yet booked or of one entry",
+        ),
         "charge_daily": ("record", "charges per org and day"),
         "charge_person_daily": ("record", "charges per person and day"),
     }

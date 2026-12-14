@@ -2,11 +2,12 @@
 
 `bookings(connection, first, last, org)` lists every booking whose day in Europe/Zurich lies in `first`..`last`
 (optionally of one organization), oldest first: the charges (`tokens`, `runtime`) and the credit history entries
-(`start`, `grant`, `set`, `manual`). Each row carries the time, the organization (cost bearer), the kind, the amount in
-USD, the rate, the rate's day, the CHF equivalent booked with it and the reference (charge ID with workgroup, task and
-session - or with the per-device DFX key for a share no session reported, ADR-081 section 7 - or the number of the
-credit entry). Amounts are micro-units; the CHF column is the equivalent stored with
-the booking (never recomputed), so the sum of the column is the CHF total of the period. No content of tasks.
+(`start`, `grant`, `set`, `manual`, `purchase`, `referral`; the last two ADR-1104). Each row carries the time, the
+organization (cost bearer), the kind, the amount in USD, the rate, the rate's day, the CHF equivalent booked with it
+and the reference (charge ID with workgroup, task and session - or with the per-device DFX key for a share no
+session reported, ADR-081 section 7 - or the number of the credit entry). Amounts are micro-units; the CHF column is
+the equivalent stored with the booking (never recomputed), so the sum of the column is the CHF total of the period.
+No content of tasks.
 
 The operator command `agent-hub billing export` writes it as JSON lines (default) or CSV; the export is audited
 (`billing.export` with the period, the organization and the number of rows).

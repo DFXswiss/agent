@@ -94,11 +94,11 @@ Check every step first, then install:
 ```sh
 sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json install \
   --source <release commit> \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard' \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>' \
   --task-url 'https://agent.dfx.swiss/o/<org id>/t/{task_id}' --poll-seconds 60 --dry-run
 sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json install \
   --source <release commit> \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard' \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>' \
   --task-url 'https://agent.dfx.swiss/o/<org id>/t/{task_id}' --poll-seconds 60
 sudo launchctl kickstart -k system/swiss.dfx.agent-runner
 ```
@@ -145,6 +145,28 @@ The same holds for
 another runner home as `runner_home_changed`, with another program directory as `program_dir_changed`; to move one,
 uninstall first, then install.
 
+### VM sizes of the checks and builds
+
+A VM size is the number of CPU cores, a size of the table of the class of the device that runs the check; the sizes
+with their RAM and disk are those of the package catalogue `contracts/vm/packages.json` (spec 16 §7.2), which the
+runner reads through `src/agent_runner/vm_size.py`.
+The configuration names no size for the checks: every check of the repository's `.agent/ci.json` names its own `cpus`.
+The controller and the merge gate take a size of any class; the runner that starts the check refuses one its device's
+class does not offer.
+During the transition (ADR-1085 D10) a check may still name a former size `size` alone: the runner reads it by the
+`legacy_names` of its device's class (on M5 `xlarge` is 16 cores, on M6 12), and the controller logs
+`ci.definition_deprecated` for it.
+A check without either, with `size` next to `cpus` or with another name fails with `vm_size_invalid` on `agent/ci`.
+This repository's checks name `cpus` (pull request #1173): `platform` 8, `legacy` 8, `static` 4, `web` 8 - sizes every
+class offers, so every check fits every device class (KONZEPT E-78).
+The former option `size=` of `--repository` is refused with `vm_size_invalid`.
+A configuration written by an earlier install keeps running: the controller ignores an entry's `size` and reads a
+`build_size` as the cores the catalogue gives its old name, and logs `agent-ci: warning: configuration ...` for
+each at its start.
+A second install with `--repository` writes the entry anew without them (`build_cpus=` for the build rules).
+Update the runner before the controller: the runner's CI area reads the size names of a controller not updated yet as
+cores, while a runner of an earlier version refuses the controller's `cpus`.
+
 ### Release rule (the release pull request and its CI)
 
 Without a rule a release pull request `develop` → `main` that a person opened on GitHub is not checked (it was created
@@ -156,7 +178,7 @@ of the pair from the repository's own branch is checked:
 
 ```sh
 sudo <program> --config /var/agent-ci/config.json install \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>main' \
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,release=develop>main' \
   --start
 ```
 
@@ -168,7 +190,7 @@ steps:
 
 ```sh
 sudo <program> --config /var/agent-ci/config.json install \
-  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>staging,release=staging>main'
+  --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,release=develop>staging,release=staging>main'
 ```
 
 In the configuration this is `"releases": [{"head": "develop", "base": "staging"}, {"head": "staging", "base":
@@ -254,16 +276,19 @@ Do not put it on any device.
 
    ```sh
    sudo <program> --config /var/agent-ci/config.json install \
-     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,size=standard,release=develop>staging,release=staging>main,build=develop><namespace>/<image>:beta,build=staging><namespace>/<image>:stg'
+     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,release=develop>staging,release=staging>main,build=develop><namespace>/<image>:beta,build=staging><namespace>/<image>:stg,build_cpus=8'
    ```
+
+   `build_cpus=` is required with `build=`: the CPU cores of the build's VM, a size of the package catalogue;
+   without it install refuses with `vm_size_invalid`.
 
    Install adds `images/` (the runner's, group of the controller, 0770) and `registry/` (the controller's, 0700) below
    `/var/agent-ci`, `images` to the runner's `area.json` (restart the runner: `sudo launchctl kickstart -k
    system/swiss.dfx.agent-runner`) and the entry `registries.registry-1.docker.io` (`credential_file`
    `/var/agent-ci/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`) to the configuration.
    Optional
-   keys of the repository's entry in the configuration, set by hand: `build_size` (default `large`),
-   `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600).
+   keys of the repository's entry in the configuration, set by hand: `build_max_bytes` (default 8 GiB) and
+   `build_timeout_seconds` (default 3600).
 3. **Write the token** for the controller, from standard input (never as an argument, so it is in no shell history or
    process list):
 
@@ -434,9 +459,11 @@ account owns.
 Every check of a head the controller accepts is reported on agent.dfx.swiss: the task's tab **CI** lists the heads
 (runs) of its pull requests, and `<task_url>?tab=ci&run=<run>` shows one head alone - per check of `.agent/ci.json`
 its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out, cancelled, error, superseded),
-start, duration, exit code and test counts, and "Open log" once it ended.
-The log comes only after the end; there is
-no live log.
+start, duration, exit code, test counts and the size of the output once it ended.
+The hub stores no full log (ADR-080, addendum of 2026-12-12):
+the page says "Full log not kept by the hub" for a check since then;
+the complete output goes with the check's VM.
+A log stored before still opens with "Open log"; there is no live log.
 Who may read the task reads the page; nobody else.
 
 - **Deploy order: the hub before the runners**, as for every contract change.
@@ -449,9 +476,10 @@ Who may read the task reads the page; nobody else.
 - **Verify:** for an accepted head the runner's log shows `runner.ci reported run=<run> state=held` (or `queued`), then
   `state=running` and the final state per check, each followed by an outbox push; the task's tab **CI** shows the head
   within a few seconds.
-  An ended check with output shows "Open log".
-- **No log on the page:** the runner's log shows `runner.ci capture_failed check_id=<id>` (the log could not be
-  stored) or the hub refused the upload; the state, duration and exit code are still shown.
+  An ended check with output shows the size of its output and "Full log not kept by the hub".
+- **No full log on the page:** expected since the ADR-080 addendum of 2026-12-12 - no output of a check is kept.
+  To see a failure in full, run the command of the check again in a work VM of the task (`workvm_exec`) or as a
+  `test.run`, whose tail the result keeps.
 - **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
   that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
   and only into a run it wrote first.
@@ -614,9 +642,9 @@ Preconditions before any repository is switched to `aggregate`:
   task, not to the page; this is the order of that release - the release of the opaque audit target updates the
   controller before the hub, "Update to the next release" above).
   Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
-  checks and, after the end, "Open log".
-  Until then a failed check shows only its name in the description of
-  `agent/ci`, with no log behind it.
+  checks and, after the end, their counts and the size of their output (no full log, ADR-080 addendum of
+  2026-12-12).
+  Until then a failed check shows only its name in the description of `agent/ci`.
 - The merge gate accepts `agent/ci`: for every light check of `.agent/ci.json` on the base branch and every heavy one
   that ran for the head (ADR-889) it needs the app's newest `agent/<name>` `success` under the digest of that file, or
   the app's `agent/ci` `success` under that digest, which stands for every required check (spec 16 §18.1 step 7).
@@ -659,7 +687,7 @@ After that decision:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
    `checks`) and the release rules of the repository:
-   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`.
+   `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,statuses=aggregate,release=develop>staging,release=staging>main`.
 2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
    `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
    Review 1 comment, and the page of the head shows their logs.
@@ -723,7 +751,45 @@ comments are ignored.
 The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again).
+(push a new commit to run it again) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
+a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
+number=<n> check=<name>`).
+A light check that ended `failure` or `success` is never run again by a command, also after
+a restart of the controller; a heavy one neither within one run of the controller, but after a restart a new command
+runs a heavy check again whatever its end (below).
+Nothing runs again by itself except a light check by the hub's retry schedule.
+
+**Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
+device state (`ci_retry`: 3 runs, 60 s and then 300 s, the closed reasons such as `workvm_unavailable`, `vm_lost`,
+`upstream_error`); the controller carries it out for light checks only - a heavy check that ended `error` runs again
+only by a new command (ADR-902).
+Such a check's status reads `pending` "retry 2/3 after vm_lost"
+(log `ci.check_again number=<n> check=<name> run=<k> reason=<reason> wait_s=<s>`), and after the last run `error`
+"... after 3 attempts"; a restart of the controller keeps the count, the rest of the wait (at most 3600 s) and the
+status.
+Without the hub's field (an older hub or runner) nothing runs again by itself.
+
+**`ci.check_unjudged number=<n> check=<name>`**: a light check ended `error` while the runner had no device state yet
+(right after its start, `retry` answered `not_ready`), so whether the hub runs it again is not known.
+The end is audited and counted at once; only the retry decision waits: the status reads `pending` "ended (vm_lost),
+waiting for the retry schedule" (the reason of the end in the brackets), and `agent/ci` stays `pending`.
+Once the runner has its device state the decision follows the hub's schedule; after 300 s without one
+(`UNJUDGED_KEEP_S`, log `ci.check_unjudged_ended number=<n> check=<name>`) it is judged as without a schedule and stays
+`error` - a runner that has no device state that long is not reaching the hub (check its log and the hub), and a new
+command runs the check again.
+A new command that names the check meanwhile does not wait: the check runs again under its next key
+(`ci.check_ordered_again`).
+A newer head or a closed pull request drops the waiting decision and cancels nothing (the check had ended); a newer
+head posts `error` "superseded by a newer head" on the old head's statuses.
+A draft without `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts nothing.
+A restart of the controller keeps the waiting decision in the ledger (`ended` with `pending`) and judges it for the
+rest of its 300 s - it never starts the check afresh.
+It follows the pull request for that also when it is a draft without `ci` now, but only for a decision of the base's
+current definition, the only one it can restore; when the pull request has a newer head now, the old head gets `error`
+"superseded by a newer head", and a closed one gets no further status.
+A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
+definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now with
+`error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 
@@ -751,13 +817,21 @@ One that had
 ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
 light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
 digest.
+A light check that ended under a later key than its first (a run again after an infrastructure fault) - a
+`success`, a `failure` or a final `error` - is restored from the ledger's `ended` as ended with its status and starts
+nothing, also when the runner no longer keeps its key: a success after a retry stays a success.
+A new command runs such a light check again only after an `error`, as within one run of the controller.
 The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.
 A repository that
 requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
 `github.merge` holds it.
-To run the heavy check again, post the command again.
+To run the heavy check again, post the command again: after a restart a new command runs it again whatever its end
+(the escape hatch of #889 - its red status otherwise keeps blocking the merge), under its next key (the ledger's
+`ended` keeps the key and end of every run of a heavy or ordered check), so the runner never joins the old end.
+Without a new command nothing runs again: a light check that ended for good (a success after a retry, a final `error`) is
+restored as ended with its status.
 A command for another head applies once
 that head is the head again, as above.
 A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled

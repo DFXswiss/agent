@@ -64,8 +64,13 @@ export const LIST_IDS = [
   // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
   // every one, never cut (ADR-788 section 2 l)
   'subscriptions.shared',
+  // the full list of the subscriptions waiting for a login or a check of their owner, `/subscriptions/all?waiting=1`
+  // (ADR-796 C3: the landing page shows three of them and ten more behind a closed line)
+  'subscriptions.waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the full list of the page "Monitors" (ADR-940 P4, at most 100)
+  'monitors',
   // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period
   'costs.people',
   'costs.person.tasks',

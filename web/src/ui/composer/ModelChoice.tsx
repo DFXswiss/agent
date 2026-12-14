@@ -114,8 +114,9 @@ export function ModelChoice({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly disabled?: boolean;
-  /** The line below the default entry for a task that exists (`TaskModel`); absent: that of a new task. */
-  readonly defaultOrder?: string | null;
+  /** The line below the default entry: that of a new task (`Composer`, which names what the hub applies to the chosen
+   *  agent) or of a task that exists (`TaskModel`); null: none. */
+  readonly defaultOrder: string | null;
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
@@ -123,7 +124,6 @@ export function ModelChoice({
   const now = useNow(false);
   const text = useModelText();
   const fallback = useDefaultModel();
-  const order = defaultOrder === undefined ? fallback.order : defaultOrder;
   const chosen = list.models.find((item) => item.modelId === value);
   const state = chosen === undefined ? null : modelState(chosen);
   return (
@@ -167,9 +167,9 @@ export function ModelChoice({
           </optgroup>
         )}
       </select>
-      {value === DEFAULT_MODEL && order !== null && (
+      {value === DEFAULT_MODEL && defaultOrder !== null && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.default-order`}>
-          {order}
+          {defaultOrder}
         </p>
       )}
       {state?.kind === 'quota_used_up' && (

@@ -1,0 +1,10 @@
+{
+  "worklog_id": "01930032-0000-7000-8000-000000000032",
+  "user_id": "01930011-0000-7000-8000-000000000011",
+  "started_at": "2026-12-14T08:00:00.000Z",
+  "seconds": 5400,
+  "remaining_before": null,
+  "remaining_after": null,
+  "replaces_id": "01930031-0000-7000-8000-000000000031",
+  "replaced_seconds": 3600
+}

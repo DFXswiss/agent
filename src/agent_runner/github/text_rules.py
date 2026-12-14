@@ -29,6 +29,34 @@ belongs to, `_block`) or HTML (`section_unknown`) - and no `EN:` / `DE:` label (
 after a closed `<details>` belongs to the summary, as before. Before the first section everything is the summary, as
 before; a section before the summary is refused (`summary_missing`). A comment has no sections.
 
+**Required parts** (owner decision of 2026-12-14, ADR-702 as amended; `pull_request`, `title_of`, `required`): a
+repository whose `CONTRIBUTING.md` also states the line `Title: the first eight characters of the session id, then
+` - `, then the title.` requires that title (`TITLE`: eight lower-case hexadecimal characters, ` - `, the title;
+`title_prefix`), and one that states the line `Required sections: `Production impact` and `Depends on` ...` requires
+the sections: a pull request that changes more than Markdown files shows both, each with text (`section_missing`, also
+for a heading without text) and not the docs-only impact (`docs_only_impact`); a Markdown-only pull request (every
+changed file ends with `.md`, `pull_text.markdown_only`) shows `Production impact: none - docs only` (`DOCS_ONLY`, also
+with an en or em dash) and may show `Depends on` (`docs_only_impact` otherwise). A release pull request of the release
+automation (`pull_text.release_of`) is exempt from every rule. A repository without these lines requires neither, as
+before.
+
+**Required lines** (owner decision of 2026-12-14 on #1184, ADR-702 second amendment; `lines_of`, `unanswered`): a
+repository whose `CONTRIBUTING.md` also states the lines `Lines of `Production impact`: `<name>`, ...` and `Lines of
+`Depends on`: `<name>`, ...` (`_LINES_RULE`, the names of its pull request template) requires each named line in its
+section: a list item `- <name>: <answer>` (`-`, `*` or `+`; the name may be in bold or in `_..._`), shown exactly once
+in that section (`section_line_missing`, `section_line_repeated`), with an answer after the colon on the same line -
+or, when nothing follows the colon, the item's continuation: its indented sub-items or lazy lines up to the next item at
+the same level (`_continuation`) - that is no placeholder - nothing, an HTML comment (the template's own), only
+punctuation, `TODO`, `TBD`, `TBA` or `n/a`, while an autolink (`<https://...>`) is an answer (`section_line_empty`,
+`_PLACEHOLDER`, `_AUTOLINK`) - and an answer that starts with a bare negative, also behind punctuation or emphasis
+(`none`, `nope`, `no`, `nothing`, `nobody`, `not applicable`, `not needed`, `nein`, `kein`, `keine`, `keiner`,
+`nichts`; `(none)`, `_none_`, `- none`; `_NONE`), gives its reason in at least `NONE_REASON` more words
+(`section_line_none_reason`, `none - no process reads the table`); an answer that is only inline code is judged on its
+text (`` `none` ``). A section that is missing or empty is `section_missing` alone. A Markdown-only pull request
+needs no `Production impact` lines (its docs-only line stands for them), and a `Production impact` that is the
+docs-only line is judged by `docs_only_impact` alone; a `Depends on` a Markdown-only pull request shows answers its
+lines. Each refusal names every line it concerns, as `<section> / <name>`.
+
 **Kinds of text** (`kind`, read from the raw text as the guard reads a comment: a marker inside code counts too,
 KONZEPT E-80): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged by the
 guard's own parser when it is posted (`github.a38`), in every repository, adopter of A38 or not; an A38 local CI
@@ -66,6 +94,13 @@ CODES = (
     "section_unknown",
     "section_repeated",
     "section_too_long",
+    "section_missing",
+    "section_line_missing",
+    "section_line_repeated",
+    "section_line_empty",
+    "section_line_none_reason",
+    "docs_only_impact",
+    "title_prefix",
     "review_mixed",
     "review_unmarked",
     "local_ci_report_invalid",
@@ -114,7 +149,11 @@ _LABELED = re.compile(r"^(EN|DE):")
 SECTION_LIMIT = 6
 """The most sentences or lines one section of a pull request text may show (ADR-702): the longest section of the
 template, `Production impact`, has five bullets of one sentence each; one more leaves room for a `none` with its
-reason, and more belongs into `<details>` like a long summary."""
+reason, and more belongs into `<details>` like a long summary. The required lines (module docstring "Required lines")
+fit: five of `Production impact` and three of `Depends on`, each one sentence, with room for one more sentence or line;
+the limit stays the same for both sections. A list item that is a required line of its section with nothing after its
+colon (`- Running processes:`, `_labelled_item`) counts nothing: the sub-items that answer it count instead. Every
+other list item that ends in a colon counts as before."""
 PRODUCTION_IMPACT = "Production impact"
 DEPENDS_ON = "Depends on"
 _SECTION = re.compile(
@@ -203,12 +242,19 @@ GUARD_BOTH_RUNS = "review runs must be separate comments"
 @dataclass(frozen=True)
 class Rule:
     """A visible-summary rule: at most `en` English and `de` German sentences; `labels`: `EN:` / `DE:` required for
-    more than one sentence; `source`: where it is written, for the refusal."""
+    more than one sentence; `source`: where it is written, for the refusal; `title_prefix`: the title starts with the
+    first eight characters of the session id and ` - ` (the `Title:` line); `sections`: a pull request text shows the
+    sections `Production impact` and `Depends on`, a Markdown-only one `Production impact: none - docs only` (the
+    `Required sections:` line, module docstring "Required parts"); `lines`: the lines each section must answer, per
+    section (the `Lines of` lines, module docstring "Required lines")."""
 
     en: int
     de: int
     labels: bool
     source: str
+    title_prefix: bool = False
+    sections: bool = False
+    lines: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentence visible)")
@@ -235,14 +281,60 @@ def _number(word: str | None) -> int | None:
 
 
 def repo_rule(contributing: str, source: str) -> Rule | None:
-    """The rule the `Visible summary:` line of a `CONTRIBUTING.md` states, None when it states none."""
+    """The rule the `Visible summary:` line of a `CONTRIBUTING.md` states, None when it states none; with its `Title:`
+    and `Required sections:` lines (`_TITLE_RULE`, `_SECTIONS_RULE`) the title prefix and the sections are required, and
+    with the sections the lines its `Lines of` lines name (`lines_of`)."""
     match = _REPO_RULE.search(contributing)
     if match is None:
         return None
     en, de = _number(match.group("en")), _number(match.group("de"))
     if not en or de is None:
         return None
-    return Rule(en=en, de=de, labels=True, source=source)
+    sections = _SECTIONS_RULE.search(contributing) is not None
+    return Rule(
+        en=en,
+        de=de,
+        labels=True,
+        source=source,
+        title_prefix=_TITLE_RULE.search(contributing) is not None,
+        sections=sections,
+        lines=lines_of(contributing) if sections else (),
+    )
+
+
+_LINES_RULE = re.compile(
+    r"^Lines of `(?P<section>Production impact|Depends on)`: (?P<names>`[^`\n]+`(?:, `[^`\n]+`)*)\.[ \t]*$",
+    re.MULTILINE,
+)
+"""A line of a `CONTRIBUTING.md` that names the lines a section must answer (module docstring "Required lines"):
+``Lines of `Depends on`: `Companion PRs`, `Merge order`.``"""
+_NAME = re.compile(r"`([^`\n]+)`")
+
+
+def lines_of(contributing: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The required lines per section that the `Lines of` lines of a `CONTRIBUTING.md` name (`_LINES_RULE`), in the
+    order `PRODUCTION_IMPACT`, `DEPENDS_ON`; a section without such a line requires none, and a second line of the same
+    section adds its names (each name once)."""
+    found: dict[str, list[str]] = {}
+    for match in _LINES_RULE.finditer(contributing):
+        names = found.setdefault(match.group("section"), [])
+        for name in _NAME.findall(match.group("names")):
+            if name.strip() and name.strip() not in names:
+                names.append(name.strip())
+    return tuple((name, tuple(found[name])) for name in (PRODUCTION_IMPACT, DEPENDS_ON) if found.get(name))
+
+
+_TITLE_RULE = re.compile(
+    r"^Title: the first eight characters of the session id, then ` - `, then the title\.", re.MULTILINE
+)
+"""The line of a `CONTRIBUTING.md` that requires the title prefix (`TITLE`)."""
+_SECTIONS_RULE = re.compile(r"^Required sections: `Production impact` and `Depends on`", re.MULTILINE)
+"""The line of a `CONTRIBUTING.md` that requires the sections of a pull request text (module docstring)."""
+TITLE = re.compile(r"^[0-9a-f]{8} - \S")
+"""A title as the rule writes it: eight lower-case hexadecimal characters (the start of a session id), ` - `, the
+title. Which session's id is not checked: a subagent may open the pull request of its main session's task."""
+DOCS_ONLY = re.compile(r"^none\s*[-\u2013\u2014]+\s*docs\s+only\.?$", re.IGNORECASE)
+"""The production impact of a Markdown-only pull request: `none - docs only` (also with an en or em dash)."""
 
 
 _RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review\s+with\b|(?:Erster|Zweiter) Review\s+mit\b)")
@@ -274,12 +366,23 @@ def kind(body: str, *, a38_review: bool) -> str:
     return TEXT
 
 
-def without_code(body: str, *, inline: bool = True) -> str:
+CODE_LT = chr(0x2039)
+"""A single left-pointing angle quotation mark: what `without_code(..., escaped=True)` writes for a `<` inside inline
+code. No regex of this module reads it as the start of a tag or comment, so a tag in code cannot make `visible` fail or
+break a line; unlike `\\<`, `_text` does not strip what follows it, so a tag in code stays an answer."""
+
+
+def _escaped(span: re.Match[str]) -> str:
+    return span.group(0).replace("<", CODE_LT)
+
+
+def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> str:
     """`body` with every line of a code block replaced by a line `code` and every inline code span by the word `code`:
     code is text, not markup, and a visible block counts with every line it shows. Code blocks as GitHub renders
     them: a fence of three or more backticks or tildes, closed by a fence of the same character at least as long or
     else open to the end of the text, and an indented block (four spaces or a tab) after a blank line. `inline` false
-    keeps inline code: the lane lines of an A38 review comment quote their lane id that way."""
+    keeps inline code: the lane lines of an A38 review comment quote their lane id that way; with `escaped` every `<`
+    inside it becomes `CODE_LT`, so its text stays text (`visible`, `required`)."""
     out: list[str] = []
     fence: str | None = None
     indented = False
@@ -303,7 +406,12 @@ def without_code(body: str, *, inline: bool = True) -> str:
             continue
         indented = _INDENTED.match(line) is not None and (blank or indented)
         blank = False
-        out.append("code" if indented else _INLINE_CODE.sub("code", line) if inline else line)
+        if indented:
+            out.append("code")
+        elif inline:
+            out.append(_INLINE_CODE.sub("code", line))
+        else:
+            out.append(_INLINE_CODE.sub(_escaped, line) if escaped else line)
     return "\n".join(out)
 
 
@@ -314,13 +422,14 @@ def plain(line: str) -> str:
     return _EMPHASIS.sub("", text).strip()
 
 
-def visible(body: str, *, hidden: str | None = None) -> str | None:
+def visible(body: str, *, hidden: str | None = None, inline: bool = True) -> str | None:
     """What GitHub shows of `body` unfolded; None when a `<details>` tag has no partner. Hidden: HTML comments and the
     content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
     shown `<details>` (as its own line, `_label`); `<details>`, `<summary>`, `<br>` and `<p>` break the line. Code is
     text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a closed `<details>` outside any
-    other starts."""
-    text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body)))
+    other starts. `inline` false keeps the text of inline code with its tags escaped (`without_code`, `CODE_LT`), so the
+    lines are those of the first reading (`required`: an answer that is only inline code)."""
+    text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body, inline=inline, escaped=not inline)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
     start = 0
@@ -525,7 +634,15 @@ def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
 def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
     """The non-blank stripped summary lines of a pull request text's visible `lines` (`_HIDDEN` where a closed
     `<details>` outside any other starts) and the broken rules of its sections (module docstring, ADR-702)."""
+    summary_lines, found, _texts = _scan(lines, rule)
+    return summary_lines, found
+
+
+def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
+    """`sections`, and the visible lines of each section that is shown (the text after the `:` of its heading line
+    first, when there is one)."""
     summary_lines: list[str] = []
+    texts: dict[str, list[str]] = {}
     counted: dict[str, int] = {}
     found: list[Broken] = []
     current: str | None = None
@@ -552,6 +669,7 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
                 found.append(_repeated(name))
             rest = (start.group("rest") or "").strip()
             counted[name] = counted.get(name, 0) + (sentences([rest]) if rest else 0)
+            texts.setdefault(name, []).extend([rest] if rest else [])
             current = name
             if not (_HEADING.match(line) or _HTML_HEADING.match(line)):
                 block = _START
@@ -562,13 +680,15 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
         elif counted and _heading(raw, line_above, block_above):
             found.append(_underlined(_text(line_above)) if _UNDERLINE.match(line) else _unknown(_text(line)))
         elif current is not None:
-            counted[current] += sentences([line])
+            labelled = _labelled_item(line, dict(rule.lines).get(current, ()))
+            counted[current] += 0 if labelled else sentences([line])
+            texts[current].append(raw.rstrip())  # with its indent: a required line's answer may be its sub-item
         else:
             summary_lines.append(line)
     if early and summary_lines:
         found.append(_after_sections(rule))
     found += [_section_too_long(name, count) for name, count in counted.items() if count > SECTION_LIMIT]
-    return summary_lines, found
+    return summary_lines, found, texts
 
 
 def _text(line: str) -> str:
@@ -745,10 +865,268 @@ def exempt(body: str, *, a38_review: bool) -> bool:
     return kind(body, a38_review=a38_review) != TEXT
 
 
-def message(broken: list[Broken]) -> str:
-    """The refusal: `comment_rules=<codes>`, then each sentence; printable ASCII, at most `MESSAGE_LIMIT`."""
+def title_of(title: str, rule: Rule) -> list[Broken]:
+    """`title_prefix` for a title without the prefix the rule requires (`TITLE`), empty otherwise."""
+    if not rule.title_prefix or TITLE.match(title):
+        return []
+    return [
+        Broken(
+            "title_prefix",
+            f"The title does not start with the first eight characters of the session id and ` - `, but {rule.source}"
+            " asks for it; write the title as `<first eight characters of the session id> - <title>`.",
+        )
+    ]
+
+
+def _section_missing(name: str, rule: Rule, *, empty: bool) -> Broken:
+    what = "is empty" if empty else "is not visible"
+    named = dict(rule.lines).get(name)
+    fill = (
+        f"its lines {', '.join(named)} from .github/PULL_REQUEST_TEMPLATE.md, each answered"
+        if named
+        else "at most six sentences or lines"
+    )
+    return Broken(
+        "section_missing",
+        f"The section {name} {what}, but {rule.source} requires the sections {PRODUCTION_IMPACT} and {DEPENDS_ON}"
+        f" after the summary of every pull request that changes more than Markdown files; add `## {name}` with {fill}"
+        " (`none` and its reason when there is nothing to say).",
+    )
+
+
+MANY_FILES = 500
+"""The guard's ceiling of a file list it trusts (`agent_cli.readme_only.MAX_FILES`): a pull request with this many
+changed files or more is not Markdown-only (CONTRIBUTING.md "Pull request text")."""
+
+
+def _docs_only(rule: Rule, *, markdown_only: bool, many: bool = False) -> Broken:
+    if many:
+        text = (
+            f"The production impact says `none - docs only`, but this pull request changes {MANY_FILES} or more files,"
+            f" and {rule.source} counts such a pull request as not Markdown-only whatever its files are: it shows both"
+            " sections; state its real production impact."
+        )
+    elif markdown_only:
+        text = (
+            f"This pull request changes only Markdown files, and {rule.source} asks it to show the line"
+            " `Production impact: none - docs only`; write that line after the summary."
+        )
+    else:
+        text = (
+            f"The production impact says `none - docs only`, but this pull request changes files other than Markdown"
+            f" ({rule.source}); state its real production impact."
+        )
+    return Broken("docs_only_impact", text)
+
+
+def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) -> list[Broken]:
+    """The broken required parts of a pull request text's sections (module docstring, "Required parts"): a pull
+    request that changes more than Markdown files shows both sections, each with text, and no `none - docs only`
+    impact; a Markdown-only one shows `Production impact: none - docs only` (and may show `Depends on`). `many`: the
+    pull request changes `MANY_FILES` or more files, so it is not Markdown-only (its own refusal of the docs-only
+    impact)."""
+    if not rule.sections:
+        return []
+    shown = visible(body, hidden=_HIDDEN)
+    if shown is None:
+        return []  # `details_unclosed` (`summary`)
+    _lines, _found, texts = _scan(shown.splitlines(), rule)
+    impact = texts.get(PRODUCTION_IMPACT)
+    docs = impact is not None and len(impact) == 1 and DOCS_ONLY.match(_text(impact[0])) is not None
+    # the lines of the shown sections; the docs-only line stands for the lines of `Production impact`, and a
+    # Markdown-only pull request is judged there by `docs_only_impact` alone
+    answered = {
+        name: lines
+        for name, lines in texts.items()
+        if lines and not (name == PRODUCTION_IMPACT and (docs or markdown_only))
+    }
+    # the same sections with the text of inline code kept and its tags escaped (`CODE_LT`): an answer that is only
+    # inline code is judged on its text, and a tag in code anywhere cannot make this reading fail or shift its lines
+    coded = visible(body, hidden=_HIDDEN, inline=False)
+    raw = _scan(coded.splitlines(), rule)[2] if coded is not None else {}
+    if markdown_only:
+        return [*([] if docs else [_docs_only(rule, markdown_only=True)]), *unanswered(answered, rule, raw)]
+    found: list[Broken] = []
+    for name in (PRODUCTION_IMPACT, DEPENDS_ON):
+        if name not in texts or not texts[name]:
+            found.append(_section_missing(name, rule, empty=name in texts))
+    if docs:
+        found.append(_docs_only(rule, markdown_only=False, many=many))
+    return [*found, *unanswered(answered, rule, raw)]
+
+
+_BULLET = re.compile(r"^[-*+][ \t]+")
+"""The marker of a list item that may hold a required line (module docstring "Required lines")."""
+_PLACEHOLDER = re.compile(r"^(?:[\W_]*|todo|tbd|tba|n/?a)[\W_]*$", re.IGNORECASE)
+"""An answer that is no answer: nothing (also what is left of an HTML comment, the template's placeholder), only
+punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`."""
+_NONE = re.compile(
+    r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
+    re.IGNORECASE,
+)
+"""A bare negative at the start of an answer, also behind punctuation or emphasis (`(none)`, `_none_`, `- none`), which
+needs its reason (`NONE_REASON`); it ends before any character that is no letter or digit (`_` included)."""
+_WORD = re.compile(r"[^\W_]+")
+NONE_REASON = 3
+"""The fewest words of the reason after an answer's bare negative (`none - no process reads the table`)."""
+_AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>")
+"""An autolink (`<https://github.com/o/r/pull/12>`, `<a@b.c>`): a link GitHub shows, no tag, so an answer keeps it."""
+_CODE_ONLY = re.compile(r"^code(?:\W+code)*\W*$")
+"""An answer that `without_code` made only the word `code`: it is judged on its raw text (`_answers`)."""
+
+
+def _answer_text(text: str) -> str:
+    """A part of a visible line as a person reads it (`_text`), with the target of an autolink kept."""
+    return _text(_AUTOLINK.sub(r"\1", text))
+
+
+def _name_pattern(name: str) -> re.Pattern[str]:
+    """A required line's name (also in bold or in `_..._`), its colon and the answer after it."""
+    named = r"\s+".join(map(re.escape, name.split()))
+    return re.compile(rf"^_?{named}_?\s*:_?(.*)$", re.IGNORECASE)
+
+
+def _labelled_item(line: str, names: tuple[str, ...]) -> bool:
+    """True for a stripped visible list item that is a required line of its section (`names`) with nothing after its
+    colon: it counts no sentence of its section (`SECTION_LIMIT`), since its sub-items or continuation lines answer it
+    and count instead. Every other item that ends in a colon counts as before."""
+    if _LIST_ITEM.match(line) is None:
+        return False
+    text = _item_text(line)
+    return any((found := _name_pattern(name).match(text)) and not found.group(1).strip() for name in names)
+
+
+def _indent(raw: str) -> int:
+    return len(raw.expandtabs(4)) - len(raw.expandtabs(4).lstrip())
+
+
+def _item_text(raw: str) -> str:
+    """A visible line as a person reads it, without its list marker, with the target of an autolink kept."""
+    line = raw.strip()
+    item = _LIST_ITEM.match(line)
+    return _answer_text(line[item.end() :] if item else line)
+
+
+def _continuation(lines: list[str], at: int) -> str:
+    """The text of the list item `lines[at]`'s continuation: its indented sub-items and lazy lines, up to the next item
+    at the same level or above (the answer of a required line whose colon has nothing after it)."""
+    level = _indent(lines[at])
+    found: list[str] = []
+    for raw in lines[at + 1 :]:
+        if _LIST_ITEM.match(raw.strip()) and _indent(raw) <= level:
+            break
+        found.append(_item_text(raw))
+    return " ".join(part for part in found if part)
+
+
+def _answer_at(lines: list[str], at: int, pattern: re.Pattern[str]) -> str | None:
+    """The answer of the list item `lines[at]` when it is the line `pattern` names: the text after its colon, else
+    the item's continuation (`_continuation`); None for any other line."""
+    raw = lines[at]
+    bullet = _BULLET.match(raw.strip())
+    matched = pattern.match(_answer_text(raw.strip()[bullet.end() :])) if bullet else None
+    if matched is None:
+        return None
+    answer = matched.group(1).strip()
+    return answer if answer else _continuation(lines, at)
+
+
+def _answers(
+    texts: Mapping[str, list[str]], section: str, name: str, raw: Mapping[str, list[str]] | None = None
+) -> list[str]:
+    """The answers of the shown line `name` of `section`, once per list item that holds it (`_answer_at`). The name may
+    be in bold or in `_..._`. An answer that is only inline code (`without_code` made it the word `code`) is read from
+    the same line of `raw`, the sections read with their inline code kept, without its backticks."""
+    pattern = _name_pattern(name)
+    lines = texts.get(section, [])
+    kept = (raw or {}).get(section, [])
+    found: list[str] = []
+    for at in range(len(lines)):
+        answer = _answer_at(lines, at, pattern)
+        if answer is None:
+            continue
+        if _CODE_ONLY.match(answer) and len(kept) == len(lines):
+            # the raw line holds the same item; a raw line read otherwise (no answer there) keeps `code`
+            answer = (_answer_at(kept, at, pattern) or answer).replace("`", "").strip()
+        found.append(answer)
+    return found
+
+
+def _bare_negative(answer: str) -> bool:
+    """True for an answer that starts with a bare negative (`_NONE`) and gives fewer than `NONE_REASON` words after
+    it."""
+    negative = _NONE.match(answer)
+    return negative is not None and len(_WORD.findall(answer[negative.end() :])) < NONE_REASON
+
+
+def unanswered(texts: Mapping[str, list[str]], rule: Rule, raw: Mapping[str, list[str]] | None = None) -> list[Broken]:
+    """The broken required lines of the shown sections `texts` (module docstring "Required lines"), one refusal per
+    code that names every line it concerns; `raw`: the same sections read with their inline code kept (`_answers`)."""
+    by_code: dict[str, list[str]] = {}
+    for section, names in rule.lines:
+        if section not in texts:
+            continue  # a missing or empty section is `section_missing` alone
+        for name in names:
+            answers = _answers(texts, section, name, raw)
+            if not answers:
+                code = "section_line_missing"
+            elif len(answers) > 1:
+                code = "section_line_repeated"
+            elif _PLACEHOLDER.match(answers[0]):
+                code = "section_line_empty"
+            elif _bare_negative(answers[0]):
+                code = "section_line_none_reason"
+            else:
+                continue
+            by_code.setdefault(code, []).append(f"{section} / {name}")
+    return [
+        Broken(code, _LINE_TEXTS[code].format(lines="; ".join(named), source=rule.source))
+        for code, named in by_code.items()
+    ]
+
+
+_LINE_FORM = (
+    "; write each line of the pull request template (.github/PULL_REQUEST_TEMPLATE.md) as the list item `- <name>:"
+    " <answer>` in its section, as {source} requires."
+)
+_LINE_TEXTS = {
+    "section_line_missing": "These lines are not shown in their section: {lines}" + _LINE_FORM,
+    "section_line_repeated": "These lines are shown more than once in their section: {lines}" + _LINE_FORM,
+    "section_line_empty": (
+        "These lines have no answer after the colon (nothing, the template's comment, `TODO` or the like): {lines}"
+        + _LINE_FORM
+    ),
+    "section_line_none_reason": (
+        f"These lines answer `none`, `no`, `nobody` or the like without a reason of at least {NONE_REASON} words:"
+        " {lines}; write `none - <the reason>`, as {source} requires."
+    ),
+}
+"""The sentence of each refusal of a required line (`unanswered`)."""
+
+
+def pull_request(
+    title: str, body: str, rule: Rule, *, markdown_only: bool, release: bool, many: bool = False
+) -> list[Broken]:
+    """Every broken rule of a pull request's title and text as a whole (CONTRIBUTING.md "Pull request text"): what the
+    gate judges part by part on a create or update, the merge, auto-merge and the watch judge at once. A release pull
+    request of the release automation is exempt (`pull_text.release_of`)."""
+    if release:
+        return []
+    shaped = pull_shape(title) + pull_shape(body)
+    if shaped:
+        return _once(shaped)
+    found = title_of(title, rule)
+    if not body.strip():
+        return _once([*found, MISSING])
+    return _once(
+        [*found, *summary(body, rule, pull=True), *required(body, rule, markdown_only=markdown_only, many=many)]
+    )
+
+
+def message(broken: list[Broken], *, lead: str = "") -> str:
+    """The refusal: `comment_rules=<codes>`, then `lead` and each sentence; printable ASCII, at most `MESSAGE_LIMIT`."""
     codes = sorted({item.code for item in broken}, key=CODES.index)
-    text = f"comment_rules={','.join(codes)}: " + " ".join(item.text for item in broken)
+    text = f"comment_rules={','.join(codes)}: {lead}" + " ".join(item.text for item in broken)
     text = "".join(char if " " <= char <= "~" else "?" for char in text)
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 3] + "..."
 

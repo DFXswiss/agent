@@ -113,9 +113,12 @@ describe('creating a workgroup', () => {
         name: ' Research ',
         grants: { [a.cy!.id]: 'write', [a.bob!.id]: 'read', [a.ada!.id]: 'read' },
         devices: [a.pdev!.id, a.dev2!.id],
+        sessionVmCpus: 8,
       },
       w.context.now,
     );
+    // ADR-1085 D5: the batch carries the size of the session VM the admin chose
+    expect(plan(w.world.log!, a.ada!.id)?.extra).toEqual({ session_vm_cpus: 8 });
     const { built } = await submitBatch(w.context, w.org, plan);
     expect(built!.body.entries.map((e) => e.body.type)).toEqual([
       'wg_create',
@@ -147,9 +150,16 @@ describe('creating a workgroup', () => {
   it('refuses members, empty names and a missing org key', async () => {
     const { w, a } = await setup();
     const wg = await idOf('wg new');
-    const plan = (name: string) => createWorkgroupPlan({ wg, name, grants: {}, devices: [] }, w.context.now);
+    const plan = (name: string, sessionVmCpus = 4) =>
+      createWorkgroupPlan({ wg, name, grants: {}, devices: [], sessionVmCpus }, w.context.now);
     expect(() => plan('X')(w.world.log!, a.bob!.id)).toThrow(expect.objectContaining({ code: 'forbidden' }));
     expect(() => plan(' ')(w.world.log!, a.ada!.id)).toThrow(expect.objectContaining({ code: 'params_invalid' }));
+    // a session VM size that is not on offer is refused before anything is built (ADR-1085 D5)
+    for (const cpus of [0, 3, 13])
+      expect(() => plan('X', cpus)(w.world.log!, a.ada!.id)).toThrow(
+        expect.objectContaining({ code: 'vm_size_invalid' }),
+      );
+    expect(plan('X', 12)(w.world.log!, a.ada!.id)?.extra).toEqual({ session_vm_cpus: 12 });
     (orgEntry(w.store.getState().orgs, w.org).keys as Map<string, unknown>).delete(
       `org ${w.org} ${w.world.state.epoch(ORG, w.org)}`,
     );

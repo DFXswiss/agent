@@ -283,7 +283,7 @@ def test_a_task_with_a_model_moves_only_to_a_device_that_runs_it(desk: Desk) -> 
     """A move off a failed device (`failover.sweep.target`, ADR-087) or off a device short of room
     (`capacity.room.plan`, ADR-631) offers a device that has not announced `task.model` as no candidate for a task with
     a model, and as a candidate once the model is cleared. `load.elsewhere` judges the model only when its caller
-    places a session (`model`): a handed test run or CI check (`agent_hub.handover.target`) never runs it."""
+    places a session (`model`): a placement that runs no session never runs it."""
     writer, current, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
     _announce(desk, current)
     desk.online(current)

@@ -17,7 +17,12 @@ False. No fixed number bounds the workgroup's VMs (ADR-075 addendum 2): the devi
 device that joined the org by itself (ADR-471, `agent_hub.platformjoin.sql.self_joined`) is no candidate while the
 org has no platform access: every verifier excludes it then (`PlatformState.excluded`). A device a central certificate
 names (`hub.central_certificate`, rule E-62, ADR-538 section 1) is never a candidate: a central executor runs no session
-VM.
+VM. A device is a candidate only when its stored class (`agent_hub.vm_size.class_sql`, ADR-1085 D15) offers the
+workgroup's session VM size, and a device without a class is none (`SIZE_ALLOWS`); while the switch `vm_classes` is on,
+a device of class M5 is moreover a candidate only for a workgroup of the organization that owns it (`CLASS_ALLOWS`,
+`class_allows`). Every
+path that places work on a device - a session, a subagent, a move, a handed test run or CI check - takes its candidates
+here.
 
 Refusals for lack of capacity (KOR-14, ADR-049, ADR-819 section 5 point 7; a session the device ended `failed` with
 `capacity_exhausted`). Both rules hold until the device's next heartbeat after the refusal; then the device is judged
@@ -41,8 +46,12 @@ reads no history. A device list serves it as `load` (`load_json`, with the two f
 
 A chosen device (`Pin`, ADR-075 section 6, placed by a platform operator, rule E-78 point 6) is a preference among the
 candidates while it is one (`Inputs.preferred`, `agent_hub.scheduler.core.choose`), never the only candidate; a chosen
-VM that is no longer a live VM there counts as not chosen. Without any candidate the decision is `no_device`, or
-`platform_access_required` when the org has no access to the operator's devices and no device of its own.
+VM that is no longer a live VM there counts as not chosen. Without a chosen device and while the switch `mac_booking` is
+on (the switches a caller passes, else those the app bound, `bind`), the device that steers the workgroup's booked
+dedicated Mac (ADR-1106, `agent_hub.macbooking.store.device_of_live`) is that preference, so the workgroup's sessions
+start where every one of them can take the Mac. Without any candidate the decision is
+`no_device`, or `platform_access_required` when the org has no access to the operator's devices and no device of its
+own.
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
@@ -74,11 +83,13 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import vm_size
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import TASK_MODEL, outdated_devices
-from agent_hub.features import MULTI_AGENT
+from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
+from agent_hub.macbooking import store as mac_store
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import (
@@ -97,6 +108,18 @@ from agent_hub.scheduler.core import (
 )
 
 Connection = psycopg.Connection[Any]
+_bound: dict[str, bool] = {"mac_booking": False, "vm_classes": False}
+
+
+def bind(switches: Switches) -> None:
+    """Keep whether this hub process serves the booking of a dedicated Mac (ADR-1106): only then is the device of a
+    workgroup's live booking the preference of `inputs`; and whether it places by device class (`class_allows`,
+    ADR-1085 D15). The app binds its switches when it is built (`agent_hub.app.create_app`); code that runs without an
+    app places as a hub with both switches off."""
+    _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
+    _bound["vm_classes"] = switches.enabled(VM_CLASSES)
+
+
 OCCUPYING = (
     "requested",
     "vm_assigning",
@@ -110,6 +133,30 @@ OCCUPYING = (
     "stopping",
 )
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
+_SOLD_CLASSES = ", ".join(f"'{name}'" for name, found in vm_size.CLASSES.items() if found.sold)
+SIZE_ALLOWS = vm_size.offered_sql("d", "w.session_vm_cpus")
+"""SQL over a device `d` and the workgroup `w` of the work, whatever the switch `vm_classes`: the stored class of the
+device offers the size of the workgroup's session VM (`session_vm_cpus`: 12 cores only on M6, 16 only on M5); a device
+without a class offers none and takes nothing (`agent_hub.vm_size.class_sql`). It moves no organization."""
+CLASS_ALLOWS = (
+    f"({vm_size.class_sql('d')} IN ({_SOLD_CLASSES}) OR (d.kind = 'org' AND d.owner_org = w.org_id)) AND {SIZE_ALLOWS}"
+)
+"""`SIZE_ALLOWS`, and while the switch `vm_classes` is on also the organization rule of the classes (ADR-1085 D15): a
+device of a class sold (M6) takes every workgroup assigned to it; a device of a class that is not sold (M5) - the
+operator's own workspace device - only a workgroup of the organization that owns it, so a workgroup of another
+organization never gets an M5 VM, whatever is assigned; a platform device of such a class belongs to no organization
+and takes none (fail closed). The assignments are never touched."""
+
+
+def class_allows(switches: Switches | None = None) -> str:
+    """The SQL condition of the device class of every placement (`CLASS_ALLOWS` while the switch `vm_classes` is on,
+    else `SIZE_ALLOWS`); `switches` the hub's feature switches (absent: those the app bound, `bind`). Moving the other
+    organizations off the devices of class M5 is the owner's step on the live hub; until the switch is on, an M5 device
+    serves every workgroup assigned to it as before (ADR-1085 D12, D15)."""
+    on = _bound["vm_classes"] if switches is None else switches.enabled(VM_CLASSES)
+    return CLASS_ALLOWS if on else SIZE_ALLOWS
+
+
 LOAD_COLUMNS = (
     "d.load_score, d.load_measured_at,"
     " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at),"
@@ -227,6 +274,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         f" AND {self_joined('w.org_id', 'd.id')})"
         # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
         " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
+        # the device classes (ADR-1085 D15, switch `vm_classes`): an M5 device serves only its own organization, the
+        # class offers the session VM's size, a device without a class takes nothing
+        f" AND {class_allows()}"
         " ORDER BY d.id",
         (online_after(now, online_seconds), online_seconds, online_seconds, list(OCCUPYING), wg_id),
     ).fetchall()
@@ -359,14 +409,22 @@ def inputs(
     owner: UUID | str | None = None,
     task: UUID | str | None = None,
     runtime: str | None = None,
+    switches: Switches | None = None,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
-    devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet)."""
+    devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet);
+    `switches` the hub's feature switches (absent: those the app bound, `bind`)."""
     found = with_owner(connection, candidates(connection, wg_id, now, online_seconds), owner)
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
         return Inputs([], None, needed)
+    booking_on = _bound["mac_booking"] if switches is None else switches.enabled(MAC_BOOKING)
+    if pin is None and booking_on:
+        # ADR-1106: while the workgroup books a dedicated Mac, its sessions start on the device that steers the box,
+        # so every agent of the workgroup can take the Mac (a preference like a chosen device, never the only one)
+        booked = mac_store.device_of_live(connection, wg_id, now)
+        pin = None if booked is None else Pin(booked, None)
     kept, preferred = pinned(kept, pin)
     return Inputs(kept, preferred)
 
@@ -398,11 +456,11 @@ def elsewhere(
     device short of room (ADR-631 section 1). A task chosen onto the source moves as well (rule E-78 point 6).
     `session`: the candidates take a session of the task, so only the devices that run its program count (`runtime_of`;
     without a candidate left `Inputs.runtime` names the feature of a task that needs one: no other device runs its
-    program, which the failover sweep reports); false for a test run or CI check handed off the device
-    (`agent_hub.handover.target`), which runs no agent program.
+    program, which the failover sweep reports); false for a placement that runs no agent program (the test runs and
+    CI checks once handed off the device; none is handed since the ADR-631 addendum of 2026-12-12).
     `model`: a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the
-    test runs and CI checks handed to another device (`agent_hub.handover.target`), which never run the task's
-    model."""
+    test runs and CI checks once handed to another device, which never ran the task's model (no run is handed since
+    the ADR-631 addendum of 2026-12-12)."""
     found = for_model(
         connection,
         inputs(

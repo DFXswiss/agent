@@ -135,7 +135,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   restart the daemon (HOT-59), with one exception: the watchdog of the task `metrics` (08-monitoring.md section 2)
   asks the same check for a restart (reasons `metrics_stuck`: a sampling round that did not end 10 s after its cancel;
   `metrics_stalled`: three rounds in a row cut after 60 s, whose worker threads may still hold the shared executor),
-  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes); it
+  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes), and
+  so does the task `vm-class` (reason `vm_class`: the hub named another class of the device, §1.3 `VM_POOL_CPUS`); it
   takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
   per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s).
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
@@ -149,7 +150,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   The start reconciliation runs once per daemon, not again after a restart of the task; a
   leftover whose step failed is tried again in the next round.
   SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
-  within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
+  within 10 s. The start after it ends no VM and no session, also when `VM_POOL_CPUS` changed in between
   (§3.3.2; test `tests/platform/runner/vm/test_placement.py::test_a_restart_of_the_runner_ends_no_session`).
 
 ### 1.2 CLI
@@ -229,11 +230,25 @@ CPU and disk.
 - Name: `PLATFORM_ROOT_KEY`
   - Default: required
   - Notes: b64u Ed25519 public key
-- Name: `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB`
-  - Default: 4 / 8192 / 20
-  - Notes: the size of a new workgroup VM until the customer orders it (rule E-79, §3.3.2: an open deviation); a change applies to new VMs only, a running VM keeps its size and its sessions.
-    The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB);
-    the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value
+- Name: `VM_POOL_CPUS`
+  - Default: 4
+  - Notes: the cores of the session-VM warm pool and of the golden image, 1-16, with the RAM and disk of that size in the table of the device's class (the sizes in cores, `agent_runner.vm_size`).
+    The class is no setting: the hub keeps it per device - derived once from the chip of the device's hardware name, set by a platform operator - and names it in the device state (`vm_class`: `M6` or `M5`, each with its size table in the catalogue).
+    An older hub names none, which means `M6`; a device without a class gets null: the hub places no new VM there and the runner keeps its class (`runner.vm_class unknown`).
+    The runner keeps the named class in the file `vm_class` of its home, reads it at the start (`Config.vm_class`, `vm.device_class`) and sizes every VM it creates with it; when the hub names another class, the task `vm-class` writes it and the daemon restarts itself (`runner.vm_class changed`, self-restart reason `vm_class`, bounded like every self-restart).
+    VMs that exist keep their size; the warm pools replace their VMs of the other class.
+    The size of a new workgroup VM is the hub's `vm_cpus` of its placement (the workgroup's `session_vm_cpus`, §3.3.2); a placement of another size than the pool's clones a fresh VM.
+    It replaces the former `VM_CPUS` / `VM_MEMORY_MIB`: set in an older device configuration, they are taken as `VM_POOL_CPUS` with the warning `runner.config_translated` when cores and RAM are one row of a class table.
+    Otherwise (for example 12 cores with 8 GiB) the runner still starts: the pool has 4 cores (`config.POOL_CPUS_FALLBACK`), and the daemon warns at every start with `runner.config_size_replaced name=VM_CPUS to=VM_POOL_CPUS cpus=4` until the device configuration names `VM_POOL_CPUS` (ADR-1085 D6).
+- Name: `WORKVM_MAX_CPUS`
+  - Default: 8
+  - Notes: the cores of the largest work VM of the device, 1-16 (a size above it, or one the device's class does not offer, is no work VM of the device); more is `limit_exceeded`.
+    It replaces the former `WORKVM_MAX_SIZE`, which is translated by its name (`standard` 4, `large` 8, `xlarge` 12) with the warning `runner.config_translated`; another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`.
+- Name: `VM_DISK_GIB`
+  - Default: retired
+  - Notes: no longer read: the disk of every VM is 15 GiB per core (ADR-1085 D3), so a workgroup VM of 4 cores has 60 GiB.
+    A golden is built with the disk of one package (15 GiB) and each clone grows it to the disk of its cores (`--set .disk`); a golden built before with a larger disk cannot give a VM of fewer packages than its disk holds, until it is built again.
+    A left-over setting is accepted and reported once at the start (`runner.config_ignored name=VM_DISK_GIB`); the billing of a VM's disk (`billing.meter`) names 15 GiB per core.
 - Name: `VM_DISK_FREE_MIN_MIB`
   - Default: 5120
   - Notes: a running workgroup VM takes a new session or a resume that may go elsewhere only while its guest's root file system has at least this free; below it the placement passes it over as `disk` and the alert `vm_disk_low` fires (§3.3.1, ADR-539; 256-1048576).
@@ -295,7 +310,7 @@ CPU and disk.
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
 - Name: `LOG_MAX_MIB`
   - Default: 256
-  - Notes: KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3)
+  - Notes: KOR-43: the bound of the host mirror of one test run's output, its last part (1–1000000; 13-work-vm.md §12.3); nothing of it is uploaded since the ADR-080 addendum of 2026-12-12
 - Name: `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS`
   - Default: 600 / 86400
   - Notes: work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md
@@ -804,9 +819,8 @@ point 9).
   2026-11-26).
 - Refill: asynchronous after every assignment and every 60 s, back up to 1 pool VM, only while capacity allows (§3.4).
   A refill clone never delays a hot-path request.
-  The pool follows the current size (§3.3.2): a pool VM of another
-  size than `VM_CPUS` / `VM_MEMORY_MIB` is never assigned and is deleted at the next refill (it is free by
-  definition), then replaced at the current size.
+  The pool follows `VM_POOL_CPUS` (§3.3.2): a pool VM of another size is never assigned and is deleted at the next refill (it is free by definition), then replaced at the pool's size.
+  A placement takes a pool VM only when its `vm_cpus` are the pool's; another size is cloned fresh.
 - Fallback when the pool is empty: clone + start on the hot path (Spike A: 4.3–6.0 s incl. load with 100 VMs).
   Restart of a stopped workgroup VM: `limactl start` (Spike A: 4.1–5.9 s).
   Cold boot from the cloud image is
@@ -853,6 +867,7 @@ point 9).
   impossible - the reasons `memory`, `turn`, `disk` and `macos` of §3.8, a VM that cannot be cloned or booted - with
   `capacity_exhausted` (`runner.vm.slot_refused`), and the hub then leaves the device out for one heartbeat interval
   (`03-api.md` §4.6.2).
+  The size of a new VM is the placement's: the hub sends `vm_cpus` (the workgroup's `session_vm_cpus`, 1-12, required) with every session, and a new VM has N = `vm_cpus` cores and `2048 * N` MiB RAM (`agent_runner.vm_size`); "the current size" below is that size, and a VM of another size keeps its sessions (a shared VM is never resized).
   Order (deterministic): (1) the VM the hub names
   (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
@@ -1109,25 +1124,19 @@ measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
 
-**The customer orders the CPU cores and the RAM of a VM** (rule [E-79](../KONZEPT.md#e-79)); there is no uniform size.
-Not built yet, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)) and no permission: today a new VM - pool
-fill, clone, replacement - takes the device's settings `VM_CPUS` / `VM_MEMORY_MIB` (§1.3).
-More need than one VM holds
-means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
+**A VM is sized in CPU cores by the table of its device's class** (ADR-1085, `contracts/vm/packages.json`, `agent_runner.vm_size`): class M6 offers 1, 2, 4, 8 and 12 cores, class M5 1, 2, 4, 8 and 16; each row names the RAM and the disk of that size.
+The hub owns the size of a workgroup's VMs: its workgroup field `session_vm_cpus`, sent with every session of the device state as `vm_cpus` (required; an entry without it or with no size of any class fails the list, `sessions.desired`), and with the registration answer of a child as `child_vm_cpus` (to a runner that announced `vm.cpus`).
+A new VM of a placement - clone or replacement - has N = `vm_cpus` cores with the RAM and disk of that row of the device's class (a size the class lacks is refused `vm_start_failed` `vm_size_invalid`); a pool VM has the device's `VM_POOL_CPUS` and is taken only by a placement of that size.
+A session whose size the hub named nowhere (not listed, no `child_vm_cpus`) gets only its own or its parent's VM and no new VM (`vm_start_failed` `vm_size_invalid`, logged `vm.placement`).
+A new VM made without a placement (the golden switch, the rebuild of a lost VM) keeps the cores of the VM it replaces when the device's class offers them, else it gets the device's `VM_POOL_CPUS` (`VmManager._kept_cpus`: a VM of a size the class no longer offers, for example 12 cores after the class became M5).
+More need than one VM holds means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
 
-A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the
-start, ADR-075 addendum 3).
-After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes
-effect with its restart, which itself ends no VM and no session (§1.1) -:
+A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the start, ADR-075 addendum 3).
+When the workgroup's `session_vm_cpus` changes:
 
-- a running VM of an older size keeps its sessions and the preferences of resumes and main sessions (not of a new
-  subagent, ADR-075 addendum 9), takes no new session (`passed_over=…:size`)
-  and is stopped as soon as it has no session left that has not ended - neither active nor suspended -
-  (`runner.vm.resized_stopped`, the `vm-idle` pass, at most a minute later);
-- a stopped VM of an older size is replaced by a new VM of the current size when its sessions may move (§3.6 rule),
-  else kept for them;
-- pool VMs of an older size take no session and are deleted at the next refill (`vm.pool_resized`), then refilled at
-  the current size (§3.2).
+- a running VM of another size keeps its sessions and the preferences of resumes and main sessions (not of a new subagent, ADR-075 addendum 9), takes no new task (`passed_over=…:size`) and stops by the idle rule like any other;
+- a stopped VM of another size is replaced by a new VM of the placement's size when its sessions may move (§3.6 rule), else kept for them;
+- pool VMs of another size than `VM_POOL_CPUS` take no session and are deleted at the next refill (`vm.pool_resized`), then refilled at the pool's size (§3.2).
 
 This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on it, new work goes to the new VM.
 
@@ -1149,6 +1158,14 @@ high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
 `vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
 the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8).
+**Disk (ADR-1085 D3, not overbooked on the sold class):** on a device of the sold class (`M6`) the disks of every VM of the device that is not deleted plus the disk of a new VM stay within the size of the VM volume less `HOST_DISK_RESERVE_GIB` = 40 GiB (`vm.capacity.disk_room_gib`).
+On a device of a class that is not sold (`M5`, the operator's own) there is no such bound and the disk checks of before stay: a clone needs the former 20 GiB of free disk, and the work VM quota counts the former disks (`vm_size.former_disk_gib`), so such a device holds at least as many VMs at once as before the packages (owner rule of 2026-12-14).
+Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stopped, work, test, browser, login and CI VMs and work VM pool entries, each with 15 GiB per core; a workgroup VM row from before the packages counts with its former 20 GiB (`LEGACY_VM_DISK_GIB`).
+Clones and pool VMs in flight count until their row exists.
+The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
+The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
+With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB, enough for 36 cores even at 24 GiB per core (864 GiB; the ratio of M5 is open, for the time being the one of M6).
+A clone that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_gib= need_gib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
 A session needing a
 new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
 it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used
@@ -1426,7 +1443,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them).
   A workgroup VM start (§3.4
-  `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for `VM_MEMORY_MIB`
+  `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for the RAM of a pool VM (`VM_POOL_CPUS`)
   (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries (not while the volume of
   the slot homes is away: they stay then, 13-work-vm.md §6.1, HOT-25), then stops idle work
   VMs (no job and no call in progress, and either not used for `WORKVM_IDLE_SECONDS` or without a working session
@@ -2537,11 +2554,19 @@ Deltas of different subscriptions are not merged.
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
   `stopped` or `failed` (observer `contexts.checkpoint`), every `CONTEXT_INTERVAL_SECONDS` (600) while it is
-  `working`, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
+  `working` - counted from the start of the turn (the guest's `prompt_accepted` after the turn before ended,
+  `store.turn_ended`; not a prompt typed into an open turn, not a guest `working`) when the checkpoint before was
+  taken (`store.working_since`), so the idle time before a turn never makes a second checkpoint of it -, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
+  Every mark of a request numbers it (`runner.context_session.due_seq`).
+  A take reads the request again under the session's lock right before the export (`store.current`; one taken or
+  dropped meanwhile ends it, `settled`), so a request marked until then is coalesced into it; a take or drop clears
+  only the request it read, so a request marked during its export (the end of a turn during a periodic export) stays
+  due and is taken next, and a hash forgotten by such a request (an upload the hub expired) stays forgotten, so it is
+  taken as a new object.
   Export: guest `POST /v1/sessions/{id}/context/export` (workspace limit `CONTEXT_WORKSPACE_MIB`, transcript limit
   `CONTEXT_TRANSCRIPT_MIB`, 4096 each; for a guest with `CONTEXT-NO-WORKSPACE` the `trees` of `gittree.tips`) into
   the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links only inside `work/`; transcript lines are not
@@ -2575,8 +2600,9 @@ Deltas of different subscriptions are not merged.
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
-  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
-  handed test run or CI check, ADR-631 §8, is uploaded with the hub's object kind `workspace`, 13-work-vm.md §12.2a), `runner.test_run` (one row
+  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
+  addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
+  `runner.test_run` (one row
   per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
@@ -3131,6 +3157,7 @@ the feature `model.access_order`.
 - **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
+  A record the gateway answered itself (`gateway_refusal`, §10.2) is no observation and goes to the hub as no `access_observation`.
 - **Moves, waits and their reports** (ADR-818 §6, step 4): the hub decides them and writes the session's wait and
   the audit `session.model_switched` itself.
   The runner sends no model-quota `session_wait` and no
@@ -3251,8 +3278,9 @@ What stays on the runner is execution, its own check, measurement and reporting:
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
   the deferral of 300 s for new placements only; ADR-818 §6).
   A `429` carries the provider's `Retry-After` of the
-  record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
+  record (`retry_after`) to a hub with `model_fallback.api` ≥ 4: a wait longer than the hub's streak window marks the
   access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11).
+  A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as no `access_observation`.
   The runner moves no session to another file; the
   session's next order does.
 - No credential (it is memory only in `agent-guest-api`; a restart loses it): journal `guest.error
@@ -3286,6 +3314,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   error answer with a provider's `Retry-After` of whole seconds adds them as `retry_after` (FIX-02 amendment
   2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
   (`model.retry`, the section on model rate limits below).
+  A request the gateway answered itself - a missing credential (`503`), the turn gate (`403`), a model outside the allow-list (`400`), the daily budget (`429`), a provider it could not reach (`502`) - adds `gateway_refusal: true` (guest change `OWN-REFUSAL`).
+  Its status is no answer of the provider: the runner sends no `access_observation` for it and brings no quota read forward (`model.orders.observation`, `model.usage`).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
@@ -3574,6 +3604,11 @@ what the runner does: it carries the order out and reports facts.
   `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
   send their readings.
+  A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`, §10.2) is no answer of the provider and goes to the hub as no `access_observation`.
+  A `401`, `403` or `402` of a further subscription also names the record version the session's gateway held when the guest journaled the answer (`record_version`, only to a hub with `model_fallback.api` ≥ 5; ADR-818 §6 amendment 2026-12-14).
+  The runner keeps per session the version of the record its gateway was provisioned with, the wall time of that provisioning and the version of the same record before it (`model.orders.provisioned`, `version_at`); an answer journaled before the provisioning of the current version names the former one.
+  The guest's journal time and the host's provisioning time are two clocks, and a request sent with the former token just before the provisioning and answered after it names the new version: the version is a measurement, not a proof.
+  The runner measures and judges nothing: the hub decides what a refusal of each version means (ADR-818 §6: a refusal of the current version within 180 s of the record's write blocks nothing).
   The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
   deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
   6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
@@ -3589,6 +3624,7 @@ what the runner does: it carries the order out and reports facts.
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
   900 s passed since the `429` (log `runner.quota read_after_limit key=…`).
+  The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 - **Wait.**
   An order with `wait {until, dfx_choice}`: a new main session starts on the access the order names and is
   suspended before its first prompt (`runner.model_pause`, kind `wait`, with the hub's `until` and `dfx_choice`); a
@@ -3687,7 +3723,7 @@ what the runner does: it carries the order out and reports facts.
   idle session as interrupted, so it continues the turn with its own sentence when the pause ends (and marks the
   retry handed over, so the turn is not continued twice; the same after a renewal sentence); after a credit pause the
   retry continues the session itself.
-  Towards a hub with `model_fallback.api` 4 the retry reports its time as the
+  Towards a hub with `model_fallback.api` ≥ 4 the retry reports its time as the
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
   dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).
@@ -4761,7 +4797,12 @@ Pipeline for every `request_operation`:
     an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused;
     a pull request text with a review block, a review record's title or review results is refused with `review_unmarked`, one with a local CI report marker with `local_ci_report_invalid` (`text_rules.pull_shape`, KONZEPT E-80) before its visible rule, and a given `title` of `github.create_pull_request` or `github.update_pull_request` is judged by `pull_shape` as well (pointer `/params/title`);
     after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702:
-    `section_unknown`, `section_repeated`, `section_too_long`).
+    `section_unknown`, `section_repeated`, `section_too_long`);
+    where the repository's `CONTRIBUTING.md` requires them (its `Title:` and `Required sections:` lines, ADR-702 amendment of 2026-12-14, `pull_text`) a title the operation sets needs the prefix `<8 hex> - ` (`title_prefix`, pointer `/params/title`)
+    and a text it sets both sections with text, or `Production impact: none — docs only` for a Markdown-only pull request (`section_missing`, `docs_only_impact`),
+    and, where its `Lines of` lines name them (ADR-702 second amendment of 2026-12-14, `text_rules.lines_of`), each line of a shown section once as `- <name>: <answer>` with an answer and a `none` with its reason (`section_line_missing`, `section_line_repeated`, `section_line_empty`, `section_line_none_reason`),
+    Markdown-only read from `GET /repos/{r}/compare/{base}...{head}` (new) or `GET /repos/{r}/pulls/{n}/files` (existing; 500 or more changed files are not Markdown-only);
+    a release pull request of the release automation is exempt; the same check runs in `github.merge` (`rights_denied`), in auto-merge (`criteria` false, attempt `refused`) and in the central watch (`text` of the report).
     Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error`
 - Type: `github.comment`
   - Steps: `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`:

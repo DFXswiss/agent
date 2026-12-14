@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -234,14 +235,20 @@ class PluginManager:
 
 
 @pytest.mark.parametrize(
-    ("report", "worker", "registered"), [("", False, 0), ("r.json", True, 0), ("r.json", False, 1)]
+    ("report", "worker", "registered", "value"),
+    [("", False, 0, "3/12"), ("r.json", True, 0, "3/12"), ("r.json", False, 1, "3/12"), ("r.json", False, 1, "")],
 )
 def test_only_the_controlling_process_reports(
-    monkeypatch: pytest.MonkeyPatch, report: str, worker: bool, registered: int
+    monkeypatch: pytest.MonkeyPatch, report: str, worker: bool, registered: int, value: str
 ) -> None:
     monkeypatch.setenv(shard.REPORT_VARIABLE, report)
-    monkeypatch.setenv(shard.VARIABLE, "3/12")
-    config = SimpleNamespace(pluginmanager=PluginManager())
+    # without the shard variable nothing is listed and the report names no shard
+    if value:
+        monkeypatch.setenv(shard.VARIABLE, value)
+    else:
+        monkeypatch.delenv(shard.VARIABLE, raising=False)
+    # a rootdir without the table: nothing is listed before collection
+    config = SimpleNamespace(pluginmanager=PluginManager(), rootpath=ROOT)
     if worker:
         config.workerinput = {}
     shard.pytest_configure(config)
@@ -250,4 +257,163 @@ def test_only_the_controlling_process_reports(
         plugin, name = config.pluginmanager.registered[0]
         assert name == "pytest_shard_report"
         assert isinstance(plugin, shard.Report)
-        assert plugin.shard == "3/12"
+        assert plugin.shard == value
+    assert not hasattr(config, shard.LISTED)
+
+
+class SuiteConfig:
+    """The parts of a pytest config the listing reads, for a suite whose table lies in its rootdir."""
+
+    def __init__(self, root: Path, args: list[str], invoked: Path | None = None) -> None:
+        self.rootpath = root
+        self.args = args
+        self.invocation_params = SimpleNamespace(dir=invoked or root)
+        self.pluginmanager = PluginManager()
+        self.deselected: list[Any] = []
+        self.hook = SimpleNamespace(pytest_deselected=lambda *, items: self.deselected.extend(items))
+
+    def getini(self, name: str) -> list[str]:
+        assert name == "python_files"
+        return ["test_*.py", "*_test.py"]
+
+
+SUITE = ["a/test_one.py", "a/deep/test_two.py", "a/deep/three_test.py", "b/test_four.py", "b/test_five.py"]
+
+
+@pytest.fixture
+def suite(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A suite in `tmp_path` whose table (`SECONDS_FILE`) lies in its rootdir, as `tests/platform` with its table."""
+    root = tmp_path / "suite"
+    for name in [*SUITE, "a/helper.py", "a/conftest.py"]:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("", encoding="utf-8")
+    (tmp_path / "test_outside.py").write_text("", encoding="utf-8")
+    table = root / "seconds.json"
+    table.write_text(json.dumps({"files": {"a/test_one.py": 30, "b/test_four.py": 20}}), encoding="utf-8")
+    monkeypatch.setattr(shard, "SECONDS_FILE", table)
+    monkeypatch.delenv(shard.REPORT_VARIABLE, raising=False)
+    return root
+
+
+def test_the_listing_names_the_test_files_below_the_arguments(suite: Path) -> None:
+    # directories, a file with a test id, a file outside the rootdir and a path that does not exist
+    config = SuiteConfig(suite, ["a", "b/test_four.py::test_x", "../test_outside.py", "missing.py", "a/helper.py"])
+    assert shard.listed_files(config) == [
+        "a/deep/test_two.py",
+        "a/deep/three_test.py",
+        "a/test_one.py",
+        "b/test_four.py",
+    ]
+    # relative to the directory pytest was started in, named relative to the rootdir
+    assert shard.listed_files(SuiteConfig(suite, ["b"], invoked=suite / "a")) == []
+    assert shard.listed_files(SuiteConfig(suite, ["../b"], invoked=suite / "a")) == ["b/test_five.py", "b/test_four.py"]
+    assert shard.listed_files(SuiteConfig(suite, [str(suite)])) == sorted(SUITE)
+
+
+def test_a_suite_whose_table_lies_elsewhere_lists_nothing(suite: Path, tmp_path: Path) -> None:
+    assert shard.listed_files(SuiteConfig(tmp_path, ["suite"])) is None
+
+
+def collect(config: SuiteConfig, paths: list[Path]) -> list[Any]:
+    """What pytest would collect of `paths`: three tests of every file `pytest_ignore_collect` leaves."""
+    found = [path for path in paths if not shard.pytest_ignore_collect(path, config)]
+    return [
+        SimpleNamespace(nodeid=f"{path.relative_to(config.rootpath).as_posix()}::test_{n}")
+        for path in found
+        for n in range(3)
+    ]
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 7])
+def test_a_shard_collects_only_its_listed_files_and_the_shards_stay_the_whole_suite(
+    monkeypatch: pytest.MonkeyPatch, suite: Path, count: int
+) -> None:
+    # `extra/test_new.py` was not listed (an argument outside the listing, for example), so every shard collects it
+    (suite / "extra").mkdir()
+    (suite / "extra" / "test_new.py").write_text("", encoding="utf-8")
+    paths = [suite / name for name in [*SUITE, "extra/test_new.py"]]
+    expected = shard.assign(SUITE, count, shard.load_seconds(shard.SECONDS_FILE))
+    seen: list[str] = []
+    for index in range(1, count + 1):
+        monkeypatch.setenv(shard.VARIABLE, f"{index}/{count}")
+        config = SuiteConfig(suite, ["a", "b"])
+        shard.pytest_configure(config)
+        assert getattr(config, shard.LISTED) == (index, expected)
+        found = collect(config, paths)
+        # nothing of another shard's listed files is collected, so nothing of them is deselected either
+        assert {item.nodeid.split("::")[0] for item in found} == {
+            name for name, number in expected.items() if number == index
+        } | {"extra/test_new.py"}
+        shard.pytest_collection_modifyitems(config, found)
+        seen.extend(item.nodeid for item in found)
+        assert {item.nodeid.split("::")[0] for item in config.deselected} <= {"extra/test_new.py"}
+    # disjoint and together the whole suite, the unlisted file on exactly one shard
+    assert sorted(seen) == sorted(f"{name}::test_{n}" for name in [*SUITE, "extra/test_new.py"] for n in range(3))
+
+
+def test_the_platform_listing_is_the_list_the_plan_counts_the_shards_of() -> None:
+    """`scripts/affected_tests.py` computes the shard count of the whole suite from its own list of the test files of
+    `tests/platform`; the plugin deals out exactly those files, so each shard holds the seconds the plan computed."""
+    spec = importlib.util.spec_from_file_location("affected_tests_for_shard", ROOT / "scripts" / "affected_tests.py")
+    assert spec is not None
+    assert spec.loader is not None
+    affected = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = affected
+    spec.loader.exec_module(affected)
+    platform = ROOT / "tests" / "platform"
+    listed = shard.listed_files(SuiteConfig(platform, ["tests/platform"], invoked=ROOT))
+    assert listed is not None
+    assert len(listed) > 1000
+    assert listed == sorted(affected._test_files(ROOT, ["tests/platform"]))
+
+
+def test_ignore_collect_leaves_everything_else_to_pytest(suite: Path, tmp_path: Path) -> None:
+    config = SuiteConfig(suite, ["a", "b"])
+    # without a listing (no shard, or a suite whose table lies elsewhere) nothing is skipped
+    assert shard.pytest_ignore_collect(suite / "a" / "test_one.py", config) is None
+    setattr(config, shard.LISTED, (1, {"a/test_one.py": 1, "b/test_four.py": 2}))
+    assert shard.pytest_ignore_collect(suite / "a" / "test_one.py", config) is None  # its own file
+    assert shard.pytest_ignore_collect(suite / "b" / "test_four.py", config) is True  # another shard's file
+    assert shard.pytest_ignore_collect(suite / "b", config) is None  # a directory: its conftest still loads
+    assert shard.pytest_ignore_collect(suite / "b" / "test_five.py", config) is None  # not listed
+    assert shard.pytest_ignore_collect(tmp_path / "test_outside.py", config) is None  # outside the rootdir
+
+
+RELEASE = ROOT / "tests" / "platform" / "release"
+
+
+def test_the_platform_shards_do_not_collect_each_others_files() -> None:
+    """The real plugin in a real pytest run of a directory of `tests/platform` with two test files and two shards: each
+    shard collects only its own file, so its summary names no deselected test, and both shards hold both files."""
+    files = sorted(path.relative_to(ROOT / "tests" / "platform").as_posix() for path in RELEASE.rglob("test_*.py"))
+    assert len(files) == 2
+    found: dict[str, set[str]] = {}
+    for index in (1, 2):
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-c",
+                "tests/platform/pytest.ini",
+                "--confcutdir=tests/platform",
+                "--import-mode=importlib",
+                "-p",
+                "pytest_shard",
+                "-p",
+                "no:cacheprovider",
+                "--collect-only",
+                "-q",
+                RELEASE.relative_to(ROOT).as_posix(),
+            ],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": "scripts", shard.VARIABLE: f"{index}/2", shard.REPORT_VARIABLE: ""},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert "deselected" not in done.stdout
+        found[str(index)] = {line.split("::")[0] for line in done.stdout.splitlines() if "::" in line}
+    assert found["1"].isdisjoint(found["2"])
+    assert found["1"] | found["2"] == set(files)

@@ -3,6 +3,7 @@
 // run, the truncated output, the runtime sum of a session and a task (a stopped VM ends its running time), its h/min/s
 // text, the memoized selectors and the panel phases (also an implicit start and a stopped VM).
 import { describe, expect, it } from 'vitest';
+import { isStoredLog } from '../../../src/core/chat/shape';
 import {
   formatRuntime,
   latestRuns,
@@ -69,7 +70,20 @@ describe('parseWorkvmRun', () => {
     expect(parseWorkvmRun({ ...run(), log: null })).not.toBeNull();
   });
 
+  it('accepts the log reference since the ADR-080 addendum: the size and where the output stays', () => {
+    for (const kept of ['machine', 'nowhere']) {
+      expect(parseWorkvmRun({ ...run(), log: { bytes: 70_000, kept } })).not.toBeNull();
+    }
+    const stored = { object_id: OBJECT, bytes: 1, stored_bytes: 1, truncated: false };
+    expect(isStoredLog(stored)).toBe(true);
+    expect(isStoredLog({ bytes: 1, kept: 'nowhere' })).toBe(false);
+  });
+
   it.each([
+    ['kept at the hub', { bytes: 1, kept: 'hub' }],
+    ['without its place', { bytes: 1 }],
+    ['with negative bytes', { bytes: -1, kept: 'nowhere' }],
+    ['with a stored size beside its place', { bytes: 1, kept: 'machine', stored_bytes: 1 }],
     ['not an object', 'x'],
     ['a missing field', { object_id: OBJECT, bytes: 1, stored_bytes: 1 }],
     ['an extra field', { object_id: OBJECT, bytes: 1, stored_bytes: 1, truncated: false, more: 1 }],

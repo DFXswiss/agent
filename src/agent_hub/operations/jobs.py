@@ -12,6 +12,12 @@ writes the audit row `operation.expired` (actor: the hub), refreshes the task's 
 signal `operation.finished`. A later `operation_transition` of the runner for such an operation is answered by the
 outbox's state rules (`expired` again changes nothing; any other step is refused as `rejected`).
 
+After the expiries every pass voids each `pending` Mac booking whose creating `mac.request` ended `expired` or `failed`
+(`void_bookings`, ADR-1106: no Mac was booked), so the workgroup can book anew at once and is not blocked until the
+booking's end. The sweep reads the state of the operations, so it is idempotent and catches up after a crash or a
+failed pass; it runs after the expiries' commit and their frames and signals, without the audit lock
+(`agent_hub.macbooking.outbox` voids the booking of a request the runner ends, in the same outbox item).
+
 The job takes the global audit lock **before** it locks operation rows and skips operation rows another transaction
 holds (`FOR UPDATE SKIP LOCKED`), so it never waits for an operation row. The slot of an operation it locked can only
 be held by a transaction that holds the audit lock (a registration claiming the slot) or that operation's row (the
@@ -27,8 +33,8 @@ from typing import Any
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.handover import runs
 from agent_hub.jobs import Job
+from agent_hub.macbooking import store as mac_store
 from agent_hub.operations import dedupe
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
@@ -39,6 +45,25 @@ RECEIVED_LIMIT = timedelta(minutes=10)
 ACCEPTED_LIMIT = timedelta(minutes=30)
 BATCH = 100
 CODES = {"received": "hub_unreachable", "accepted": "timeout"}
+
+
+def void_bookings(context: Any) -> int:
+    """Void every `pending` booking whose creating `mac.request` ended `expired` or `failed` (module docstring); how
+    many. A transaction of its own without the audit lock, as the booking routes lock a booking row before the audit
+    lock; booking rows another transaction holds are skipped and found by the next pass."""
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        rows = connection.execute(
+            "SELECT b.id FROM hub.mac_booking b JOIN hub.operation o ON o.id = b.operation_id"
+            " WHERE b.state = 'pending' AND o.state IN ('expired', 'failed')"
+            " ORDER BY b.created_at, b.id LIMIT %s FOR UPDATE OF b SKIP LOCKED",
+            (BATCH,),
+        ).fetchall()
+        for (booking_id,) in rows:
+            booking = mac_store.by_id(connection, booking_id)
+            assert booking is not None  # locked above; rows are never deleted
+            mac_store.void(connection, booking, now)
+    return len(rows)
 
 
 def _expire_batch(context: Any) -> int:
@@ -62,7 +87,6 @@ def _expire_batch(context: Any) -> int:
             )
             add_transition(connection, ref.id, "expired", code, at=now, by_id=None)
             dedupe.release(connection, ref.id)
-            runs.ended(connection, ref.id, now)  # ADR-631 section 8: the workspace copy of a handed run is released
             audit_step(connection, ref, "expired", now, actor_kind="hub", actor_id=None, error_code=code)
             effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
             attention.refresh(connection, ref.task_id, now, effects)
@@ -79,13 +103,17 @@ def _expire_batch(context: Any) -> int:
 
 
 def expire(context: Any) -> int:
-    """Expire every overdue operation (module docstring); how many expired."""
+    """Expire every overdue operation, then void the bookings of the ended `mac.request`s (module docstring); how many
+    operations expired."""
     total = 0
     while True:
         count = _expire_batch(context)
         total += count
         if count < BATCH:
-            return total
+            break
+    while void_bookings(context) == BATCH:
+        pass
+    return total
 
 
 JOBS = (Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),)

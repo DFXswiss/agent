@@ -1774,6 +1774,91 @@ What it settled beyond the decision above:
 - **Not built here, with the owner named by the package list:** the action of a rule that adds a watcher is WM-14's,
   which calls `agent_hub.watchers.store.add` with the source `rule`.
 
+#### Built by WM-16b
+
+Work package WM-16b built time logging and estimates - the hub with its contracts, its migration and the agent tool's
+side.
+The contracts are `contracts/changes/WM-16b.md`; the routes and rules are 03-api.md §4.6 (the three routes) and
+§4.6.10; the tables 02-data-model.md §2.4.8.
+What it settled beyond the decision above:
+
+- **Work logs** (`hub.work_log`, `agent_hub.worklogs.store`).
+  Routes: `GET /v1/tasks/{task}/worklogs` (`task:read`,
+  every log, live and voided, newest first, paged, with the task's `time`), `POST /v1/tasks/{task}/worklogs`
+  (`task:write`, a log with a client-chosen ID, a repetition changes nothing) and `POST …/worklogs/{worklog}/void`
+  (`task:write`).
+  A log is 60 to 604800 seconds and starts in the years 1900 to 2999.
+  **A log is never changed and
+  never deleted:** a void sets `voided_at` and `voided_by` once, and an edit is a new log that names the log it
+  replaces (`replaces_id`), which the same transaction voids; a log is replaced at most once, and a voided log is
+  neither voided nor replaced again (`409 conflict`, `voided`).
+  The trigger `work_log_kept` refuses every other change
+  for every writer, also with the switch off (invariant 10).
+  At most 2000 live logs per task (`413 quota_exceeded`,
+  scope `task`); an edit adds none.
+- **The time spent** is the sum of a task's live logs, computed when it is read: a voided or replaced log counts
+  nowhere.
+  `task_row.time {original, remaining, spent}`; the hub sends the task's frame after every log, edit and
+  void.
+  A log is no activity of the task: `last_activity_at` stays (the one rule of the Context).
+- **Estimates** are `task.estimate_seconds` and `task.remaining_seconds`, 0 to 999999999 seconds or null
+  (`agent_hub.worklogs.store.ESTIMATE_MAX`, one value in the CHECKs, the contract `estimate_seconds`, the fields route
+  and the agent tool; a test compares them), written by the fields route as they are - the original estimate does not
+  set the remaining one.
+  **The remaining estimate follows a log** (`adjust`): `auto` lowers it by the logged seconds,
+  not below zero, from the remaining estimate or, while the task has none, from the original one, and not at all while
+  it has neither; an edit moves it by the difference between the new and the replaced log, never above the bound;
+  `set` sets it; `leave` leaves it.
+  A void leaves it unless it names `remaining_seconds` (the working draft's rule, built
+  as written; the difference rule of an edit keeps an edit from lowering it twice).
+  *Why the bound:* nine digits stay
+  within a 32-bit integer for every client and the database, and with the bounds of a log and of the live logs every sum
+  stays below 2^53, so no sum overflows (a task's time spent is at most 1209600000, the sums over the 500 children of a
+  parent below 6.1 × 10^11).
+- **Who** (open decision D-906-2, built by its recommendation: what is more than one's own is an admin's): a person who
+  may write the task logs their own work and corrects and voids their own logs; logging for another person and
+  correcting or voiding another person's log need an admin of the organization who may write the task (`403
+  forbidden`).
+  The person of a log is an active member with access to the task's workgroup (`400 request_invalid` at
+  `/user_id` for anybody else): a support person logs nothing and is logged for by nobody (invariant 16).
+  An edit that names no person keeps the person of the log it replaces: an admin who corrects another person's log
+  never moves that work to the admin.
+- **Sums of the children** stand in the per-reader object (section 11): `time_children {original, remaining, spent}`
+  over the direct children, as the progress `children` of WM-03 counts them - the estimates summed over the children
+  that hold one (null when none does), the time spent over their live logs -, and `time_total`, the task's own figures
+  plus those, so no client adds them up (invariant 7).
+  The sums join only children of the parent's own workgroup.
+- **Concurrency.**
+  Every write of the time takes the task's row lock first, after the right is checked without a lock
+  (step 3 of the one order of `agent_hub.workitems.store.LOCK_ORDER`), and the audit lock last; WM-16b adds no lock.
+  Logs, edits, voids and the fields route's write of the estimates of one task therefore run one after the other
+  (`tests/platform/hub/worklogs/test_concurrency.py`: two voids, two edits, a void beside an edit, two logs that lower
+  the remaining estimate, a log beside the fields route).
+  A deadlock or serialization failure the database still chooses such a transaction for (the previous hub code during a rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, the answer of `agent_hub.workitems.store.concurrent`, never a `5xx`; the request may be sent again.
+  The ID of a log is unique over every task, and the insert takes a conflict as an answer (`ON CONFLICT DO NOTHING`): an ID or a replacement that a writer outside the task's row lock committed meanwhile is answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
+- **Audit and history** (invariant 5): `task.worklog {worklog_id, user_id, started_at, seconds, replaces_id?,
+  replaced_seconds?, remaining_before, remaining_after}` and `task.worklog_void {worklog_id, user_id, seconds,
+  remaining_before, remaining_after}`; `task.fields` names the two estimates; the history trigger `task_history_time`
+  keeps every overwritten estimate, whichever writer overwrites it.
+- **Watchers** (section 9's "watchers are notified of the task's changes", WM-16a's mechanism): the two estimate
+  fields are `notifies` without a `notify_kind` (`task.changed` with the field's name); a log, an edit and a void tell
+  the watchers `task.changed` with the field names `worklogs`, and `remaining_seconds` when the remaining estimate
+  changed.
+  No kind is added.
+- **The note** is the sealed workgroup event `task.worklog` `{note}` (1 to 500 characters; header `task` the task,
+  `ref` the log's ID; written by a person with write access to the workgroup), entered in every list of kinds and at
+  the switch gate (`KIND_FEATURES`).
+  The newest verified event of a ref is the note; the hub never sees it.
+- **The query** (section 6): the hub fields `original_estimate`, `remaining_estimate` (the list is ordered by both) and
+  `time_spent` (derived from the live logs, no order), each a number of seconds; the rows carry all three.
+  A client
+  turns a written unit into seconds before it sends a tree (units are presentation).
+- **The agent tool** (`agent_platform.worklogs`): `task log-work`, `task worklogs [--void]`, `task estimate`; it reads
+  and writes `2w 3d 4h 30m` with a day of 8 hours and a week of 5 days and seals the note on its computer.
+- **Not built here, with the owner named by the package list:** time tracking and estimates on the task page (WM-17),
+  the unit `time` of a board (WM-07, which reads the remaining estimate, else the original one), the reports in time
+  (WM-12), the table columns, groups and import columns of the fields (WM-25).
+
 ### 10. Navigation and visual design
 
 **Decision.**
@@ -1808,7 +1893,8 @@ are not used.
   A status is a lozenge in the colour of its category, built on the existing state
   label.
   Type and priority icons continue the client's own pattern of icon path data, with path data from an open
-  icon set under a free licence that is named in the client's third-party notices; no icon package is added.
+  icon set under a free licence whose licence text stands beside the drawings (`web/src/ui/work/LICENSE-Lucide.txt`);
+  no icon package is added.
   The
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
   test, so a new code is added in both places in one pull request.
@@ -1966,6 +2052,67 @@ bounds, pages and their routes, commands and options, tests.
 - *Design acceptance.*
   The pictures – light and dark, desktop and phone – are
   [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-06: the shared parts** (pull request #1078; the specification is 06-web.md §12.3a, "The shared parts
+of work management").
+
+- *What it is.*
+  `web/src/core/work/` (the shared read of the per-reader object `reader.ts` with `refresh.ts`, the
+  sealed names `names.ts`, what each reader sees `naming.ts` and `label.ts`, keys in text `keys.ts`, the closed
+  codes `codes.ts`, the own types `types.ts`, the state of a move `dnd.ts`) and `web/src/ui/work/` (lozenge, type
+  and priority icons, avatar, progress, epic badge, the part that names a task, the key link, the ticket parts of the
+  existing row and card, drag and drop with "Move to …").
+  No page, route, navigation entry, hub route, table or event
+  kind is added; the client newly calls `GET /v1/orgs/{org}/issue-types` (the icons of own types) and
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (the key link) of WM-03 (agent-parity.md, row `work-parts`).
+- *Where it is used now.*
+  The rows and board cards of every task list, the key before the title at every kind of
+  place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
+  and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
+  WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
+- *Settled here because the design left it open.* (1) A place that names a task by its ID only - a notification in
+  the center and in a toast, an audit row, a monitoring row, a session of "Who used how much" - has the row of a task
+  the store does not hold read (`GET /v1/tasks/{task}` once per task and sign-in, through the client's one throttle,
+  at most 50 a round), as the epic badge reads its epic, and shows the key once the row is there; until then, and for
+  a task the reader cannot read, the title as the hub answers it, no key and no error.
+  A place that holds the row (a list, a pull request's task) reads nothing. (2) The epic badge reads an epic the store does not hold once per
+  sign-in. (3) A reader without the
+  organization key sees an own type by the icon of its level: the own type's icon is a hub code (invariant 16), but
+  the route that answers it is org:member, which such a reader is not. (4) No drag-and-drop library was added
+  (the working draft named one): pointer events, the keyboard and a menu cover pointer, touch and keyboard in about
+  400 lines, so `CONTRIBUTING.md`'s rule against a dependency where something fits holds. (5) Where the handle
+  `#<number>` stands before a title, the agent's label beside it leaves its own handle out (E-70). (6) The keyboard
+  focus stays with a moved item - the control the move came from, at the item's new place, after every step of the
+  move; while a move waits the controls stay focusable and ignore activation; where the new place hides its items (a
+  collapsed group) its own control (the header, which names the waiting item) takes the focus and keeps it after the
+  hub accepted; the dismissal of a refusal the place kept while the person was away gives the focus to the item's
+  handle where it is mounted, else to the place's named element (the task's row link, else the list itself with
+  `tabindex=-1`), never to the page's body; a refusal brings itself into view, above a phone's bottom navigation -
+  and this rule is the shared behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
+  the fields it reads and keeps every other field as it came: the object is an extension point, and a closed check
+  would drop every reader (and read it again in each round) as soon as the hub answers a later package's field.
+  The
+  contract's `task_reader` stays closed (`additionalProperties: false`); each package that adds a field adds it there.
+  (8) A place that names a task in a text through the store pulls the names and the rows of (1) itself
+  (`useWorkTasksOf`) and keys its cached texts by the switch and the logs. (9) The progress bar fills only with the completed share; a begun share drawn into it made
+  "0 of 1 children completed" look done.
+  (10) A key link keeps the focus while it resolves and after every answer but the opened task (marked unavailable,
+  not disabled), says a miss in parentheses inside the reader's sentence, and is one component in Markdown, so a
+  re-read of the names keeps it; a key inside an address (path, query, fragment) is no link.
+  (11) A move that waits or that the hub refused is kept in the store under its place (`useDragDrop`, `place`): a
+  refusal that arrives after the person left the list is shown when the list is shown again, in whatever grouping it
+  opens, and said once it is shown; a sign-out lets it go.
+  A collapsed group names a row that waits there below its header.
+  (12) The history names a move into an own status by that status's name through `statusLabel` (the category for a
+  reader without the names).
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no part renders, nothing is read and every
+  existing place renders as before.
+- *Calm pages* (invariant 13).
+  No new page; no entry of the calm guard's allow-list; the one-place check needs no
+  entry, because no new view or page exists.
+- *Design acceptance.* [design-acceptance/WM-06](../design-acceptance/WM-06/README.md).
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
@@ -2247,7 +2394,7 @@ later reader looks for when lines have moved.
   - Place: `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`)
   - Built on by: every change; a rule as an actor (§8); the report projections (§7)
 - Existing element: the storage classes of the deletion ban
-  - Place: `src/agent_hub/storage/history.py:182` (`HISTORY`), `:359` (`CLASSES`)
+  - Place: `src/agent_hub/storage/history.py:194` (`HISTORY`), `:521` (`CLASSES`)
   - Built on by: every new table (§12, invariant 5)
 - Existing element: hub jobs
   - Place: `src/agent_hub/jobs/runner.py:28` (`Job`)

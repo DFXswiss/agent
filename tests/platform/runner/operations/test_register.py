@@ -185,6 +185,7 @@ def test_an_unknown_type_with_a_well_formed_name_is_sent_as_is() -> None:
 
 
 UUID = "01930005-0000-7000-8000-000000000001"
+BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_hours": 24, "holder_seq": 1}
 
 
 @pytest.mark.parametrize(
@@ -208,6 +209,24 @@ UUID = "01930005-0000-7000-8000-000000000001"
         # a code of a newer hub this runner does not know: still the hub's refusal (the incident of 2026-12-14)
         ({"state": "rejected", "error_code": "code_of_a_newer_hub"}, Decision("rejected", error_code="upstream_error")),
         ({"state": "denied", "error_code": "code_of_a_newer_hub"}, Decision("denied", error_code="upstream_error")),
+        # ADR-1106: the booking order of mac.request and of the holder's mac.release
+        (
+            {"state": "accepted", "mac_booking": BOOKED},
+            Decision("accepted", mac_booking=BOOKED),
+        ),
+        (
+            {"state": "accepted", "mac_booking": {"booking_id": UUID}},
+            Decision("accepted", mac_booking={"booking_id": UUID}),
+        ),
+        # ADR-1085: the size of a new VM of the child (`child_vm_cpus`, Review 2 of #1085), of any class
+        (
+            {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 8},
+            Decision("accepted", child_session_id=UUID, child_vm_cpus=8),
+        ),
+        (
+            {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 16},
+            Decision("accepted", child_session_id=UUID, child_vm_cpus=16),
+        ),
     ],
 )
 def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
@@ -234,6 +253,21 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "denied", "error_code": 7},
         {"state": "rejected", "error_code": "x" * 65},
         {"state": "rejected", "error_code": "x", "duplicate_of": UUID},
+        {"state": "accepted", "mac_booking": "x"},
+        {"state": "accepted", "mac_booking": {"booking_id": 1}},
+        {"state": "accepted", "mac_booking": {"booking_id": "nope"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "more": 1}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "ends_at": 1}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "ends_at": "tomorrow"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": 23}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": True}},
+        {"state": "accepted", "mac_booking": {key: value for key, value in BOOKED.items() if key != "holder_seq"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": 0}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": True}},
+        {"state": "accepted", "child_vm_cpus": 4},  # only with the child
+        {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 3},  # no size of any class
+        {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": True},
+        {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": "4"},
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:
@@ -243,6 +277,15 @@ def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> Non
 
 def test_refused_is_its_own_decision_state() -> None:
     assert register.REFUSED not in register.STATES
+
+
+def test_the_hub_books_macs_only_with_its_section() -> None:
+    """ADR-1106: the runner names the duration of a mac.request only towards a hub whose desired state carries
+    `mac_bookings` (the switch `mac_booking` is on there)."""
+    assert register.hub_books_macs({"mac_bookings": []})
+    assert not register.hub_books_macs({"mac_bookings": None})
+    assert not register.hub_books_macs({})
+    assert not register.hub_books_macs(None)
 
 
 def test_a_stored_registration_is_sent_again_after_a_restart(rig: Rig) -> None:

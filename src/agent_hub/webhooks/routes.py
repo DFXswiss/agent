@@ -21,8 +21,11 @@ failure is refused, counted per reason (`store.count`, outcome `refused`) and no
    kept is a replay as well: the hub has it already).
 
 An event the platform does not subscribe to is answered `{status: "ignored"}` and not stored. Every other one is
-stored (`store.record`, its routed fields only) and counted, and after the commit every active platform device gets
-the content-free hint `github_events`; it reads the feed. The answer is `{status: "stored", seq}`; GitHub only looks at
+stored (`store.record`, its routed fields only) and counted. In the same transaction a delivery of a listed core
+repository is handed to the hub's pull reader in memory (`agent_hub.pulls.handoff`, ADR-1137 section 3): what its
+payload carries is written into the core pull tables at once, and after the commit the reads it needs go into the
+reader's dirty queue; the stored delivery stays sealed. After the commit every active platform device gets the
+content-free hint `github_events`; it reads the feed. The answer is `{status: "stored", seq}`; GitHub only looks at
 the status code.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
@@ -57,6 +60,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
 from agent_hub.models.dfx import platform_device
 from agent_hub.platform.fleet import is_admin, require_admin
+from agent_hub.pulls import handoff
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
 
@@ -152,22 +156,30 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
         return {"status": "ignored"}
     found = deliveries.extract(event, payload)
 
-    def work(connection: Any) -> tuple[int | None, list[UUID]]:
+    def work(connection: Any) -> tuple[int | None, list[UUID], list[handoff.Read]]:
         seq = store.record(connection, delivery_id, hook.id, found, now)
         if seq is None:
-            return None, []
+            return None, [], []
         store.count(connection, "received", found.event, now)
-        return seq, _platform_devices(connection)
+        reads = handoff.hand_off_safely(connection, event, payload, seq, now)
+        return seq, _platform_devices(connection), reads
 
-    seq, devices = await _in_transaction(context, work)
+    seq, devices, reads = await _in_transaction(context, work)
     if seq is None:
         raise await _refuse(context, "replay")
+    handoff.enqueue(reads)
     for device in devices:
         hint(device, HINT)
     return {"status": "stored", "seq": seq}
 
 
-@router.get("/v1/device/github-events", auth="device", right="device", read_resource="device.github_events")
+@router.get(
+    "/v1/device/github-events",
+    auth="device",
+    right="device",
+    read_resource="device.github_events",
+    read_cursor=("after",),
+)
 async def get_events(
     context: Context,
     principal: ActiveDevice,

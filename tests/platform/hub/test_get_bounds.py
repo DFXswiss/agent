@@ -72,6 +72,13 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
     "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
+    # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
+    # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
+    # pull request with the checks of one head and its review comments
+    "/v1/orgs/{org}/pulls/summary": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    "/v1/orgs/{org}/pulls": "capped:1000",
+    "/v1/orgs/{org}/pulls/changes": "capped:1000",
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -109,6 +116,11 @@ BOUNDS: dict[str, str] = {
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
+    # ADR-1085: the public price list - one offer per size of the class sold (`vm_size.SOLD`, `maxItems` 5 of the
+    # contract) and one estimate for at most `AGENTS_MAX` agents (`agent_hub.offers.routes`)
+    "/v1/public/vm-offers": (
+        "structural: one offer per VM size of the class sold (closed list, at most 5) and one estimate"
+    ),
     "/v1/workgroups/{wg}/agent-profiles": (
         "structural: the built-in roles and the own profiles of one organization and workgroup, each created by an"
         " explicit change of a writer or an admin (administrative set)"
@@ -183,6 +195,7 @@ BOUNDS: dict[str, str] = {
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
     "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
+    "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
@@ -217,6 +230,8 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
+    # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/worklogs": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
@@ -259,6 +274,9 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
     "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
+    # ADR-1106: the one live booking (`hub.mac_booking_live`) with its newest HOLDERS_MAX (100) holders and at most 200
+    # agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
+    "/v1/workgroups/{wg}/mac-booking": "capped:200",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag

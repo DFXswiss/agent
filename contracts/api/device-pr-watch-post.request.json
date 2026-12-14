@@ -65,6 +65,17 @@
           "auto_merge": {
             "$ref": "objects.json#/$defs/auto_merge_report"
           },
+          "text": {
+            "description": "the device's judgement of the pull request's title and text under the binding rule of its repository (CONTRIBUTING.md \"Pull request text\"): the codes they break, empty when they keep it; null or absent: not judged this round (not read, or the rule or the changed files did not read)",
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/pr_text_codes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason": {
             "description": "ADR-608 (amendment of 2026-12-12): only with checking or conflict - why the device did not read the link (pending, unopened, owner_gone, no_owner, identity, not_connected, repo_not_allowed, quota, github, failed) or did not tell its conflict (handed, waiting, in_turn, keeper); null or absent: none given",
             "anyOf": [

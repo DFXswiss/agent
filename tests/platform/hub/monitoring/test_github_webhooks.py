@@ -26,6 +26,7 @@ from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.stream import publish
 from agent_hub.webhooks import deliveries, store
+from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.orgs.support import Actor
@@ -348,6 +349,17 @@ def test_only_platform_devices_read_the_feed(watch: Watch) -> None:
     assert bad.status_code == 400
 
 
+def test_polls_of_the_feed_with_a_moving_after_are_one_read(watch: Watch) -> None:
+    """ADR-063 section 3, addendum of 2026-12-14: `after` is the device's position in the feed, not a new read - its
+    polls are one row and a counted repeat per window, not a row per poll."""
+    create(admin(watch), watch=watch)
+    platform = watch.world.device("platform")
+    reader = watch.fleet.client(platform)
+    for after in ("0", "1", "2"):
+        assert reader.get("/v1/device/github-events", params={"after": after}).status_code == 200
+    assert feed_reads(watch.hub, platform.id, "read.device.github_events") == (1, [2])
+
+
 def test_the_feed_reads_one_delivery_per_hook_not_the_whole_history(watch: Watch) -> None:
     # every device reads the feed after each hint: the hooks' last deliveries come from the index
     # `github_delivery_hook`, one row per hook (a `Limit` over it), never from an aggregate over every past delivery
@@ -447,6 +459,22 @@ def test_the_textfile_shows_deliveries_refusals_and_lag(watch: Watch) -> None:
     assert 'agent_hub_github_deliveries_refused_total{reason="signature"} 1' in text
     assert f"agent_hub_github_delivery_lag_seconds_max {round(found.lag_max, 3)}" in text
     assert "agent_hub_github_delivery" not in textfile.render(Sizes(1, ()), 1, 0.0)
+    # every event the hand-off takes has its line of failed hand-offs from the start (ADR-1137)
+    assert found.handoff_failed == ()
+    assert 'agent_hub_github_handoff_failures_total{event="push"} 0' in text
+
+
+def test_the_textfile_shows_the_failed_hand_offs(watch: Watch) -> None:
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        store.count(connection, store.HANDOFF_FAILED, "push", watch.now())
+        store.count(connection, store.HANDOFF_FAILED, "push", watch.now())
+    with watch.hub.pool.connection() as connection:
+        found = store.measure(connection, watch.now())
+    assert (found.received, found.refused, found.handoff_failed) == ((), (), (("push", 2),))
+    text = textfile.render(Sizes(1, ()), 1, 0.0, found)
+    assert "# TYPE agent_hub_github_handoff_failures_total counter" in text
+    assert 'agent_hub_github_handoff_failures_total{event="push"} 2' in text
+    assert 'agent_hub_github_handoff_failures_total{event="check_run"} 0' in text
 
 
 def test_webhooks_have_a_rate_class_of_their_own() -> None:

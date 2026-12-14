@@ -347,8 +347,8 @@ In this order, the first failure refused and counted by reason
    hub kept is answered the same way; the hub has it already.
 
 Section 6 names the events: `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`,
-`pull_request_review`, `issue_comment`, `push`, and `ping` (GitHub's test of a new hook); any other is answered
-`ignored`.
+`pull_request_review`, `pull_request_review_comment` (ADR-1137 section 3), `issue_comment`, `push`, `issues`
+(ADR-1137 section 3), and `ping` (GitHub's test of a new hook); any other is answered `ignored`.
 A delivery is stored with its event, action and the time the payload names, never the payload
 (`hub.github_delivery`, append-only, rule E-66), and every active platform device gets the content-free hint
 `github_events`.
@@ -561,3 +561,13 @@ The `operation.result` event of
 `github.get_pull_request` with `brief: false` keeps every changed file's path, status, additions and deletions, never
 its `patch`: the session gets the patches with its answer, and git holds the code - `github.checkout` or
 `github.bundle` of the head show it again at any time.
+
+## Addendum 2026-12-14: the hub reads the deliveries of the core repositories itself
+
+The owner's decision of 2026-12-14 (rule [E-83](../KONZEPT.md#e-83), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the hub keeps the current state of every pull request of the core repositories of `docs/a38.md` itself.
+For a delivery of such a repository, `POST /v1/github/webhooks` hands its routed fields in memory to the hub's own reader after the checks of A1.1, besides storing it sealed and hinting the platform devices as before.
+The reader writes what it then reads at GitHub in the clear into the tables of ADR-1137 section 4; the stored delivery stays sealed (A1.3a), and option A of 2026-12-09 stays for every other repository.
+The event `pull_request_review_comment` is added to the subscribed events (A1.7).
+The webhook of the hub's read-only GitHub App uses the same endpoint; its secret is a new hook of the owner `dfxswiss` (A1.2), a rotation.
+Within the day the older secret stays valid, every webhook of DFXswiss signed with it gets the new secret or is removed at GitHub: the organization webhook of A1.7 step 2, where it still exists, and the webhook of the DFX GitHub App of ADR-681, where A1.7 step 4 was carried out.
+A webhook missed there is refused (`401 signature_invalid`) once the older secret ended; the runbook `hub-operation.md` section 2.1 names the steps of every later rotation.

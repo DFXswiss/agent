@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-worklog-void.request.json",
+  "title": "POST /v1/tasks/{task}/worklogs/{worklog}/void request",
+  "description": "The void of a live work log of the task (ADR-906 section 9): the row stays with voided_at and voided_by; the remaining estimate is left as it is unless remaining_seconds names it.",
+  "type": "object",
+  "properties": {
+    "remaining_seconds": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

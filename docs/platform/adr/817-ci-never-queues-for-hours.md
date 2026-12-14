@@ -9,7 +9,9 @@ runs its suites on GitHub only with the label `CI` (section 2, point 4), and `pl
 light check without a gate like `platform-static`, so it is not delegated and its job `web` always runs its steps
 (point 4); amended by [ADR-889](889-one-ci-start-rule.md) (2026-12-10): the checks of `.agent/ci.json` name their
 kind, the controller starts only light ones by itself (`static`; `platform`, `legacy` and `web` are heavy and start on
-a person's command `/agent-ci run <head sha>`), and within a rank the head accepted first takes the room first
+a person's command `/agent-ci run <head sha>`), and within a rank the head accepted first takes the room first.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84, D10): a check of `.agent/ci.json` names `cpus`, a size of the class of the device that runs the CI; during the transition a former size name is read by that class's `legacy_names` with the notice `ci.definition_deprecated`.
+This repository keeps its size names in pull request #1085; pull request #1173 names `platform` 8, `legacy` 8, `static` 4, `web` 8, sizes every class offers, because runner devices are interchangeable and every check must run on any of them ([E-78](../KONZEPT.md#e-78)); the controller's keys are `cpus` and `build_cpus`.
 
 - [KONZEPT](../KONZEPT.md): [E-34](../KONZEPT.md#e-34), [E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36), [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -101,6 +103,7 @@ same 20.
 1. **`.agent/ci.json`** (read by the controller on the base branch, so it takes effect once merged): four checks, each
    `python3 -I scripts/agent_ci_check.py <suite>` - `platform` (size `xlarge`, 16 CPUs: the shards, the Linux guest
    tests and `combine` with the coverage gate in one VM), `legacy` (`large`), `static` and `web`.
+   Note of 2026-12-14: since #1173 the checks name `cpus` (`platform` 8, `legacy` 8, `static` 4, `web` 8; E-78).
 2. **`scripts/agent_ci_check.py`** runs each suite with the steps, options and gates of its workflow, in the CI VM as
    root with the head's archive and no credential (the repository is public): it rebuilds the git history the archive
    leaves out (a partial fetch of the head and the base branch from the public repository, `git reset` of the index
@@ -264,8 +267,9 @@ on, in this order:
 
 1. The app "agent CI" (spec 16 section 17.9) is installed on `DFXswiss/agent` with its permissions of section 18.4.
 2. The controller of one pool device serves the repository:
-   `agent-ci install --repository repo=DFXswiss/agent,org=<org>,wg=<workgroup>,task=<fixed task>,session=<its session>,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`
+   `agent-ci install --repository repo=DFXswiss/agent,org=<org>,wg=<workgroup>,task=<fixed task>,session=<its session>,statuses=aggregate,release=develop>staging,release=staging>main`
    (runbook `ci-controller.md` section 9; `statuses` `aggregate` or `both`, so `agent/ci` exists).
+   Until #1085 the entry also named `size=xlarge`; since ADR-1085 that option is refused with `vm_size_invalid`, and each check names its own `cpus` in `.agent/ci.json` (the option `build_cpus=` is only for `build=`).
 3. A reviewed one-line change sets `CONFIG.platform_ci = ("<slug>[bot]",)` in `scripts/review_hold.py` with the slug
    the app's setup recorded; it acts once merged into `develop`.
    The owner's decision is recorded as a rule next to
@@ -286,11 +290,13 @@ needs a new push).
   The room is the pool's: one `platform` check takes 16 CPUs and 32 GiB,
   so ten at once need the pool, not one device; the admission queues the rest and the alert of section 5 names a wait
   over 15 minutes.
+  Note of 2026-12-14: since #1173 one `platform` check takes 8 CPUs and 16 GiB (E-78).
   The platform's own start queue counts as well: on 2026-12-08 at 19:37 a work VM of this task waited
   at place 9 of its device's start queue (40 starts in the 21 minutes before, about five minutes of wait).
   How long
   the platform suite takes in a 16-CPU CI VM, and how long its checks wait for a VM, is to be measured on the first
   real runs.
+  Note of 2026-12-14: since #1173 that time is to be measured on 8 CPUs (E-78).
 - Fork pull requests keep running on GitHub-hosted runners with the read-only token, after the guard's approval of
   held runs, and are never delegated.
   A pull request a person opens - from a fork or from a branch of this repository -

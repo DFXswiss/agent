@@ -57,7 +57,7 @@ from agent_hub.auth.keys import AGENT_PREFIX, ANONYMOUS, DEVICE_PREFIX, SESSION_
 from agent_hub.clock import epoch_seconds
 from agent_hub.errors import INTERNAL_ERROR, HubError, error_bytes
 from agent_hub.features import OFF, Switches
-from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, SIGNED_KEY, HubContext
+from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, ROUTE_AUTH_KEY, SIGNED_KEY, HubContext
 from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
 from agent_hub.http.readlog import query_key, read_row
@@ -336,6 +336,8 @@ class HubPipeline:
         resolve_source(context, scope)
         match = match_route(self.hub.router.routes, scope)
         spec = match.spec or UNROUTED
+        if match.route is not None:
+            scope[ROUTE_AUTH_KEY] = spec.auth
         write = match.route is not None and scope.get("method") in WRITE_METHODS
         try:
             signed = signed_headers(scope)
@@ -501,7 +503,8 @@ class HubPipeline:
                 query=single_query(scope),
                 at=context.clock(),
             )
-            await asyncio.to_thread(context.read_log.admit, row, query_key(scope.get("query_string", b"")))
+            query = query_key(scope.get("query_string", b""), spec.read_cursor)
+            await asyncio.to_thread(context.read_log.admit, row, query)
         except Exception as exc:
             raise ReadNotRecorded from exc
 

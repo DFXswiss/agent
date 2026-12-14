@@ -16,9 +16,10 @@ outside `TEST_MODE` by the configuration).
 The lease of the tools with internet egress (`Deps.hub_lease`, ADR-087 section 4) is `sync.lease.held` over the
 daemon's hub client and the last desired state.
 
-Test runs (`testruns_for`, KOR-43): the daemon's `testrun.TestRuns` over the same work VMs; logs of runs and of long
-jobs are sealed into the context object cache (`agent_runner.contexts.logs`), at most `LOG_MAX_MIB` per log. On a
-platform device an exhausted organization (`billing.state.exhausted` of the last desired state) gets no new VM.
+Test runs (`testruns_for`, KOR-43): the daemon's `testrun.TestRuns` over the same work VMs; the host mirror of a run's
+output keeps at most `LOG_MAX_MIB` (its last part, for the tail). No log leaves the device: the hub stores no full log
+(ADR-080, addendum of 2026-12-12). On a platform device an exhausted organization (`billing.state.exhausted` of the
+last desired state) gets no new VM.
 
 The platform browser (`browsers_for`, KOR-44): the daemon's `browser.Browsers` over the same work VMs with
 `BROWSER_IDLE_SECONDS` and `BROWSER_SEARCH_URL`, and its live picture (`browser_live.LiveStreams`, capped by
@@ -38,30 +39,40 @@ import math
 import pwd
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import admission, spawner
+from agent_runner import admission, spawner, vm_size
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
+from agent_runner.metrics.device import lima_home
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical_memory_mib
+from agent_runner.vm.capacity import (
+    Usage,
+    compute,
+    disk_room_gib,
+    disk_total_gib,
+    measured_used_mib,
+    physical_memory_mib,
+)
+from agent_runner.vm.lima import blocking
 from agent_runner.workvm import accounts, firewall, image, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import POOL_CPUS, VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import port_free as manager_port_free
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
-from agent_runner.workvm.testrun import Spool, Store, TestRuns, read_output
+from agent_runner.workvm.testrun import Store, TestRuns
 
 ATTRIBUTE = "_workvms"
 ABSENT_ATTRIBUTE = "_workvms_absent"
@@ -103,12 +114,9 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
     if isinstance(found, TestRuns):
         return found
     deps = workvms.deps
-    capturer = Capturer(context, deps.shell_for)
     runs = TestRuns(
         workvms=workvms,
         store=Store(db=deps.db, emit=deps.emit, now=deps.now, log=deps.log),
-        capture=capturer,
-        capture_spool=capturer.spooled,
         spool_keep=int(context.config.log_max_mib) * MIB,
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
@@ -170,40 +178,6 @@ class HubLink:
         env = self._env()
         async with env.sessions.transaction() as conn:
             return await current_key(conn, env.sessions.storage_key, wg_id)
-
-
-class Capturer:
-    """Stores the output of a job as an encrypted log (`agent_runner.contexts.logs.store_log`)."""
-
-    def __init__(self, context: Any, shell_for: Callable[[WorkVm], Any]) -> None:
-        self.context = context
-        self.shell_for = shell_for
-
-    async def __call__(
-        self, vm: WorkVm, identity: Identity, job_id: str, output_bytes: int, ref: str | None = None
-    ) -> dict[str, Any] | None:
-        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the sessions
-        from agent_runner.contexts.logs import Owner, store_log  # noqa: PLC0415
-
-        env = contexts_for(self.context)
-        if env is None:
-            return None
-        owner = Owner(identity.org_id, identity.wg_id, identity.task_id, identity.session_id)
-        pieces = read_output(
-            self.shell_for(vm), job_id, total=output_bytes, keep=int(self.context.config.log_max_mib) * MIB
-        )
-        return await store_log(env, owner, ref=ref or job_id, total=output_bytes, pieces=pieces)
-
-    async def spooled(self, identity: Identity, spool: Spool, output_bytes: int, ref: str) -> dict[str, Any] | None:
-        """Stores the host mirror of a test run's output (HOT-45: the log no longer needs the VM)."""
-        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the sessions
-        from agent_runner.contexts.logs import Owner, store_log  # noqa: PLC0415
-
-        env = contexts_for(self.context)
-        if env is None:
-            return None
-        owner = Owner(identity.org_id, identity.wg_id, identity.task_id, identity.session_id)
-        return await store_log(env, owner, ref=ref, total=output_bytes, pieces=spool.pieces())
 
 
 async def audit_alert(context: Any, target: str, alert: str, seconds: int) -> None:
@@ -462,7 +436,7 @@ class Bases:
             return image
         lima = self.command.lima(slot, self.prefix)
         name = lima.name(base_suffix(image))
-        if await asyncio.to_thread(lima.get, name) is None:
+        if await blocking(lima.get, name) is None:  # before every clone: never in the default pool (`lima.blocking`)
             disk = image_disk(image, self.images)
             if not disk.is_file():
                 self.log(f"runner.workvm.base.failed slot={slot} path={disk}")
@@ -471,7 +445,7 @@ class Bases:
             if not path.exists():
                 path.write_text(base_template(self.template.read_text(encoding="utf-8"), disk))
                 path.chmod(0o644)
-            await asyncio.to_thread(lima.create, name, str(path))
+            await blocking(lima.create, name, str(path))
         return name
 
 
@@ -653,6 +627,24 @@ class VolumeCheck:
             self.log("runner.workvm volume_restored")
 
 
+def disk_room_of(vm_class: str, db: Any, home: Callable[[], str]) -> Callable[[], Awaitable[int | None]]:
+    """`Deps.disk_room_gib` of the device: the disk a new VM may still be promised (ADR-1085 D3,
+    `vm.capacity.disk_room_gib`) - the volume of the workgroup VMs `home()` (its APFS container, which the volume of the
+    slot homes shares) less the host reserve, less the disks of every workgroup VM, work VM and pool entry that is not
+    deleted, also of a stopped one. None (no bound) on a device of a class that is not sold (M5): only the sold class
+    never overbooks the disk, so such a device holds as many VMs as before the packages."""
+
+    async def disk_room_gib_now() -> int | None:
+        if vm_size.overcommit(vm_class):
+            return None
+        total = await asyncio.to_thread(disk_total_gib, home())
+        pool_disk = vm_size.disk_gib(POOL_CPUS, vm_class)
+        promised = await vm_records.disk_promised(db) + await records.disk_in_use(db, pool_disk)
+        return disk_room_gib(total, promised)
+
+    return disk_room_gib_now
+
+
 def workvms_for(context: Any) -> WorkVms | None:
     """The daemon's work VMs; None on a device without slots or before enrollment."""
     found = existing(context)
@@ -689,19 +681,21 @@ def workvms_for(context: Any) -> WorkVms | None:
         found = compute(
             physical_mib=int(physical_memory_mib()),
             reserve_mib=config.memory_reserve_mib,
-            vm_memory_mib=config.vm_memory_mib,
+            vm_memory_mib=config.vm_pool_memory_mib,
             vms=await vm_records.slot_rows(db),
             other=Usage(vms=count, memory_mib=await records.memory_in_use(db)),
             measured_used_mib=await asyncio.to_thread(measured_used_mib),
         )
         return found.balance_mib - device_admission.pending()
 
+    device_disk_room_gib = disk_room_of(config.vm_class, db, lambda: str(lima_home(context.host.env)))
+
     def shell_for(vm: WorkVm) -> VmShell:
         return VmShell(command, vm.slot, vm.lima_name)
 
     settings = Settings(
         slots=count,
-        max_size=config.workvm_max_size,
+        max_cpus=config.workvm_max_cpus,
         idle_seconds=config.workvm_idle_seconds,
         queue_seconds=config.workvm_queue_seconds,
         ssh_port_base=config.workvm_ssh_port_base,
@@ -709,6 +703,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         pool_size=config.workvm_pool_size,
         disk_quota_gib=config.workvm_disk_quota_gib,
         keep_stopped_seconds=config.workvm_keep_stopped_seconds,
+        vm_class=config.vm_class,
         retired=frozenset()
         if config.workvm_slots_self
         else retired_slots(config.vm_prefix, count, config.workvm_ssh_port_base),
@@ -767,6 +762,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         boundary_ok=boundary,
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
+        disk_room_gib=device_disk_room_gib,
         admission=device_admission,
         log=_logger(context),
         emit=emit,
@@ -775,7 +771,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         exhausted=lambda org_id: (
             service.env.device_kind == "platform" and billing_state.exhausted(service.env.desired, org_id)
         ),
-        capture=Capturer(context, shell_for),
         report_memory=report_memory,
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=volume_check,
@@ -788,6 +783,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         device_name=DeviceName(context),
         spawn=spawn,
         audit=audit,
+        port_free=manager_port_free,
     )
     return install(context, WorkVms(deps))
 

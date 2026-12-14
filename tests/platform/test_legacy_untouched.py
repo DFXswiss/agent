@@ -22,7 +22,9 @@ and the legacy files whose statements about when CI runs the order of 9 December
 ADR-854), the A38 guard's code the order of 11 December changed so that the platform judges A38 itself
 (`ORDERED_A38_INLINE_FILES`, ADR-871), and the guard's configuration reader that the acceptance of ADR-695 on
 11 December extended by the key `auto_merge` with the documents whose rule that a person merges ADR-695 changed,
-`AGENTS.md` included, whose sentence the owner removed that day (`ORDERED_AUTO_MERGE_FILES`).
+`AGENTS.md` included, whose sentence the owner removed that day (`ORDERED_AUTO_MERGE_FILES`), and the guard's
+classifier of a later head with the toolbox command of the reduced review that the order of 14 December added
+(`ORDERED_REDUCED_REVIEW_FILES`, ADR-1193).
 """
 
 from __future__ import annotations
@@ -244,6 +246,17 @@ ORDERED_AUTO_MERGE_FILES = frozenset(
 # against the current base (ADR-871 section 7, addendum of 2026-12-11): the snapshot's further report and review bases
 # and the base whose REVIEW.md binds the review prompt. These may change as well.
 ORDERED_A38_INLINE_FILES = frozenset({"src/agent_cli/a38_guard.py", "src/agent_cli/a38_review.py"})
+# The A38 guard's classifier of a later head and the toolbox command that writes the reduced review's start text, which
+# the owner's order of 14 December added (ADR-1193: a head that only merges the base or only changes Markdown gets one
+# reduced review), with their tests. These may change as well.
+ORDERED_REDUCED_REVIEW_FILES = frozenset(
+    {
+        "src/agent_cli/a38.py",
+        "src/agent_cli/a38_head_class.py",
+        "tests/test_a38_head_class.py",
+        "tests/test_a38_review.py",
+    }
+)
 REQUIREMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -463,6 +476,7 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
             | ORDERED_LEAN_CI_FILES
             | ORDERED_A38_INLINE_FILES
             | ORDERED_AUTO_MERGE_FILES
+            | ORDERED_REDUCED_REVIEW_FILES
         ):
             continue
         if path in agent_paths and path in core_paths:

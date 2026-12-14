@@ -65,7 +65,9 @@ comment and two guard runs of the light completions.
    by `if: false`.
    The light workflows' jobs give a push to `develop`, `staging` or `main` a group of its own
    (`<name>-none-<run id>`), so they never cancel the push runs of these branches, which are the light checks and the
-   release pull requests' results; the heavy suites' jobs cancel there as well, as before.
+   release pull requests' results.
+   The heavy suites' jobs do the same (addendum below), so a suite a person started on one of these branches runs to
+   its end and reports on the commit it started on.
 4. **Why not `concurrency` inside the targets.**
    A target workflow with its own `push` and `closed` triggers would
    create a run with skipped jobs on every push, and a skipped job's check run carries the job's name (`static`,
@@ -117,9 +119,9 @@ Only after such a repair of `staging` does the merged
 tree differ from the head, and then lint, types and the JSON check run on it with the push run of `staging` right after
 the merge, before the next release pull request `staging` -> `main` can pass.
 - **The cancel rule stays.**
-  Each target keeps exactly its group, keyed as before, one per target: a heavy suite a
-  person started is cancelled only by a newer commit or the close of its branch's pull request, or by a newer manual run
-  of the same suite on that branch, never by the start of another suite or of a light check.
+  Each target keeps exactly its group, one per target: a heavy suite a person started is cancelled only by a newer
+  commit of its feature branch or the close of that branch's pull request, or by a newer manual run of the same suite
+  on that branch, never by the start of another suite or of a light check.
 
 ## Consequences
 
@@ -159,3 +161,19 @@ Points 1, 3 and 4 stand unchanged.
 The consumer example
 `examples/a38-guard.yml`, which the other repositories of the rule install, keeps taking the signal's `pull_request`
 run alone and has no `branches-ignore`; an adopter that wants point 2 adapts its own copy.
+
+## Addendum: a push to develop, staging or main spares the heavy suites
+
+The heavy suites' canceller jobs (`test`, `platform-runner`, `platform-web`, `platform-web-e2e`) take the key of the
+light jobs: a push to `develop`, `staging` or `main` gives them a group of their own (`<name>-none-<run id>`).
+A heavy suite a person started by hand on one of these branches was cancelled by the next commit of that branch, since
+the canceller of that push joined the suite's workflow-level group `<suite>-<ref>`.
+On `develop` the hand-started `test`, `platform-runner`, `platform-web` and `platform-web-e2e` of `3acbeaef` ended
+cancelled when `b6033432` was pushed minutes later, while `platform-guest-linux`, which has no canceller job, passed.
+Many tasks merge into `develop`, so a suite there rarely outlived the next merge.
+Now such a run goes on to its end and reports on the commit it started on; the push made it stale, and the new head
+needs its own run.
+A push of a feature branch and the close of a pull request cancel as before, and a newer manual run of the same suite
+on the same branch still cancels the older one through the suite's own group with `cancel-in-progress: true`.
+No gate becomes weaker: the release gate reads only the runs of the head's commit (`head_sha`), so a stale run never
+counts for a newer head.

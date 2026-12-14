@@ -286,9 +286,23 @@ RULES: tuple[TableRule, ...] = (
     TableRule("repo_snapshot", ORG_ROWS),
     TableRule("repo_item", ORG_ROWS),
     TableRule("repo_change", ORG_ROWS, append_only=True),
+    # the pull requests of the core repositories the hub reads itself (ADR-1137 section 4): the repository first, its
+    # branches, pull requests, checks, review comments, changes and task links after it (foreign keys)
+    TableRule("core_repo", ORG_ROWS),
+    TableRule("core_branch", ORG_ROWS),
+    TableRule("core_pull", ORG_ROWS),
+    TableRule("core_check", ORG_ROWS),
+    TableRule("core_review", ORG_ROWS),
+    TableRule("core_pull_change", ORG_ROWS, append_only=True),
+    TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the stages of a merged core pull request and its revert (TASK-GLANCE), after the repository (foreign key)
+    TableRule("core_pull_stage", ORG_ROWS),
+    TableRule("core_pull_revert", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
+    # the work logs of the org's tasks, live, voided and replaced (ADR-906 section 9)
+    TableRule("work_log", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -299,6 +313,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
     # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
     TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
+    # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
+    # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
+    # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
+    TableRule("mac_booking", ORG_ROWS),
+    TableRule("mac_booking_holder", TASK_ROWS),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -378,6 +397,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
     TableRule("cost_hour", SESSION_ROWS),
+    # the computed consumption of the org's VMs no session held per UTC hour (ADR-1085 D15): the rows of its
+    # workgroups; a pool VM or a Mac between tasks names no organization and is no org's row
+    TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
@@ -422,6 +444,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("charge", ORG_ROWS, append_only=True),
     TableRule("charge_pending", ORG_ROWS),
     TableRule("charge_daily", ORG_ROWS),
+    # referral credit (ADR-1104): the relation of a referred org (its own row), its purchased and other credit, the
+    # cover of its charges, its purchases that paid earning deficit and the day rows of what it earned as referrer
+    TableRule("referral", ORG_ROWS, append_only=True),
+    TableRule("credit_origin", ORG_ROWS),
+    TableRule("charge_cover", ORG_ROWS, append_only=True),
+    TableRule("referral_paid", ORG_ROWS, append_only=True),
+    TableRule("referral_earning", ORG_ROWS),
     # the consumption per person (KOR-46; the nil UUID is the unattributed consumption)
     TableRule("charge_person_daily", ORG_ROWS),
     # The community is hub-wide (ADR-069): every export carries it completely; its user columns have no foreign key.
@@ -500,7 +529,10 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
-    "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
+    "github_delivery_count": (
+        "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
+        " failed by event (handoff_failed): no org's data"
+    ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"

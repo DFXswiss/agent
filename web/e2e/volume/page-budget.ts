@@ -1,0 +1,134 @@
+// The page budget of 06-web.md section 12.2a in the volume gate: a page held to it (`HELD`) is opened, after its
+// measurement by its route, a second time inside the app – from a light page of the shell (`awayOf`) through the app's
+// router, as a link or back and forward do – and timed in the page until its content (`HELD`'s selector) is shown, to
+// the frame (`requestAnimationFrame`). It fails when the visit takes longer than the bound (100 ms on the desktop,
+// 400 ms on the phone with its CPU ×4) or when a request the page waited for took longer than 50 ms at the hub
+// (`Server-Timing: hub`), both scaled by the slowdown of the test device calibrated in the tab (`speed.ts`), like every
+// time bound of the gate, or when the visit read nothing from the hub or a request names no hub time.
+import { expect, type Page, type TestInfo } from '@playwright/test';
+import { slowdown } from './speed.ts';
+
+/** The bound of an in-app visit on the desktop profile (06-web.md section 12.2a). */
+export const PAGE_BUDGET_MS = 100;
+/** The bound of the hub's time of every request a page waits for (06-web.md section 12.2a). */
+export const HUB_BUDGET_MS = 50;
+/** The CPU throttling of the phone profile (`budget.ts`): its page bound is the desktop's times this. */
+export const PHONE_FACTOR = 4;
+
+/** The pages held to the bound, by their measured id, each with the CSS selector of its content: a page enters with the
+ *  pull request that brings it under the bound (CONTRIBUTING.md, "Every page within 100 ms"), with its numbers before
+ *  and after, and reads what it shows from the hub at the visit; none ever leaves. /community counts until the read of
+ *  the visit is back (`data-read`). */
+export const HELD: ReadonlyMap<string, string> = new Map([
+  [
+    'route:/community',
+    '[data-testid="community.screen"][data-read="true"] [data-testid="community.message"][data-status="verified"]',
+  ],
+]);
+
+/** The light page of the shell an in-app visit starts from (never the measured page itself). */
+export const awayOf = (path: string): string => (path.startsWith('/settings') ? '/notifications' : '/settings');
+
+const phone = (info: { readonly project: { readonly name: string } }): boolean => info.project.name.endsWith('-mobile');
+
+/** The page bound of a project in ms, before the slowdown. */
+export const boundOf = (info: { readonly project: { readonly name: string } }): number =>
+  phone(info) ? PAGE_BUDGET_MS * PHONE_FACTOR : PAGE_BUDGET_MS;
+
+/** One request of a visit: its address and the hub's time (null: the answer named none). */
+export interface Waited {
+  readonly name: string;
+  readonly hubMs: number | null;
+}
+
+/** What a visit broke: its time over `bound` (null: the content did not show), a request over `hubBound` at the hub,
+ *  a request that names no hub time (the check would be blind to it), and a visit that read nothing from the hub (a held
+ *  page reads what it shows at every visit). */
+export function violations(ms: number | null, waited: readonly Waited[], bound: number, hubBound: number): string[] {
+  const found: string[] = [];
+  if (ms === null) found.push('the content did not show');
+  else if (ms > bound) found.push(`in-app visit ${ms} ms > ${bound} ms`);
+  if (ms !== null && waited.length === 0) found.push('the visit read nothing from the hub');
+  for (const request of waited)
+    if (request.hubMs === null) found.push(`${request.name} names no hub time`);
+    else if (request.hubMs > hubBound) found.push(`${request.name} ${request.hubMs} ms at the hub > ${hubBound} ms`);
+  return found;
+}
+
+/** Opens `to` through the app's router (the history and its `popstate`, as back and forward do); the page's clock at
+ *  that moment. */
+const route = (page: Page, to: string): Promise<number> =>
+  page.evaluate((target) => {
+    const at = performance.now();
+    history.pushState({}, '', target);
+    dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    return at;
+  }, to);
+
+/** The visit of `path` from `awayOf(path)`: its time in ms until `selector` is visible (null: not within `waitMs`) and
+ *  the API requests that started and ended within it. */
+export async function inAppVisit(
+  page: Page,
+  path: string,
+  selector: string,
+  waitMs: number,
+): Promise<{ ms: number | null; waited: Waited[] }> {
+  await route(page, awayOf(path));
+  // the start page settles first: its own reads are not the measured page's (`__pending` of `instrumentation`)
+  await page
+    .waitForFunction(() => (window as unknown as { __pending?: number }).__pending === 0, null, { timeout: 10_000 })
+    .catch(() => undefined);
+  await page.waitForTimeout(300);
+  // a full buffer of resource timings would drop the visit's requests
+  await page.evaluate(() => performance.clearResourceTimings());
+  const since = await route(page, path);
+  const shown = await page
+    .waitForFunction(
+      (css) => {
+        const found = [...document.querySelectorAll(css)].at(-1);
+        return found !== undefined && found.getBoundingClientRect().height > 0 ? performance.now() : null;
+      },
+      selector,
+      { polling: 'raf', timeout: waitMs },
+    )
+    .then((handle) => handle.jsonValue() as Promise<number>)
+    .catch(() => null);
+  const until = shown ?? Infinity;
+  const waited = await page.evaluate(
+    ({ from, to }) =>
+      performance
+        .getEntriesByType('resource')
+        .filter(
+          (entry) =>
+            entry.name.includes('/v1/') &&
+            !entry.name.includes('/v1/stream') &&
+            entry.startTime >= from &&
+            (entry as PerformanceResourceTiming).responseEnd <= to,
+        )
+        .map((entry) => {
+          const hub = (entry as PerformanceResourceTiming).serverTiming.find((timing) => timing.name === 'hub');
+          return { name: new URL(entry.name).pathname, hubMs: hub === undefined ? null : Math.round(hub.duration) };
+        }),
+    { from: since, to: until },
+  );
+  return { ms: shown === null ? null : Math.round(shown - since), waited };
+}
+
+/** Checks the page `id` at `path` against the budget when it is held (`HELD`); prints the visit. Returns whether the
+ *  page shows its content after the visit (false: the caller opens it again). */
+export async function checkPageBudget(page: Page, info: TestInfo, id: string, path: string): Promise<boolean> {
+  const selector = HELD.get(id);
+  if (selector === undefined) return true;
+  const factor = await slowdown(page, phone(info) ? PHONE_FACTOR : 1);
+  const bound = Math.round(boundOf(info) * factor);
+  const hubBound = Math.round(HUB_BUDGET_MS * factor);
+  const { ms, waited } = await inAppVisit(page, path, selector, Math.max(10_000, bound * 20));
+  const found = violations(ms, waited, bound, hubBound);
+  const hub = waited.map((request) => `${request.name} ${request.hubMs ?? '-'} ms`).join(', ');
+  console.log(
+    `PAGE-BUDGET ${info.project.name} ${id}: in-app ${ms === null ? 'not shown' : `${ms} ms`} (bound ${bound} ms), hub [${hub}]` +
+      `${found.length > 0 ? ` – over budget: ${found.join('; ')}` : ''}`,
+  );
+  expect.soft(found, `06-web.md section 12.2a: page budget of ${id}`).toEqual([]);
+  return ms !== null;
+}

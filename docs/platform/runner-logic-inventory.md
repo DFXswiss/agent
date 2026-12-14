@@ -75,11 +75,14 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 80 | 194 |
-| total | 433 | 54 | 97 | 584 |
+| medium | 197 | 24 | 13 | 234 |
+| low | 91 | 23 | 80 | 194 |
+| total | 430 | 57 | 97 | 584 |
 
-584 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
+584 items in 855 modules; 377 modules decide nothing (their line in the module table names why).
+The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
+the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
+Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
 
 ## The five highest risks
 
@@ -465,7 +468,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, local-state, schedule
-  - Where: `src/agent_runner/model/gateways.py` `misbound` (518), `_ended_misbound` (531), `check_binding` (547), `refresh` (555), `refresh_all` (596, 600), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (182), `REFUSED_MODEL` (178); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
   - Decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
   - Package: WP-21
 - ID: EB-01
@@ -726,7 +729,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: estimate, measure-decide, admit, local-state
-  - Where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (762), `_drain` (983)
+  - Where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (774), `_drain` (1001)
   - Decides: whether the organization's daily budget is used up (`429 budget_exceeded`), from `spent_usd` of the last provisioning plus the cost this API process observed since, with a carry rule across renewals; and that an abandoned platform answer is read to its end so its cost counts.
   - Package: WP-21
 - ID: GU-24
@@ -742,6 +745,8 @@ covers that.
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/config.py` `_INTEGERS` (142-144), `load_config` (444-446); used in `vm/pool.py` (199-201), `vm/cli.py` (151-153), `vm/capacity.py` (162-177), `billing/meter.py` (99-116), `enroll/org.py` (332), `enroll/platform.py` (152)
   - Decides: The CPUs, memory and disk of every new workgroup VM (`VM_CPUS` 4, `VM_MEMORY_MIB` 8192, `VM_DISK_GIB` 20, or whatever the device's `runner.env` says).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`; `child_vm_cpus` for a child not listed yet), memory and disk are those of that row of the device's class table (`contracts/vm/packages.json`, in place of `VM_DISK_GIB`),
+    and the device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair, or a `VM_POOL_CPUS`, that is no size of the device's class gives the pool 4 cores with a warning at every start (`runner.config_size_replaced`), never a refused start.
   - Package: WP-00
 - ID: MI-02
   - Risk: high
@@ -763,6 +768,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/config.py` `_workvm` (542-544), `WORKVM_SIZES` (193), `_INTEGERS` `WORKVM_DISK_QUOTA_GIB` (155); used in `workvm/service.py` (706, 712)
   - Decides: Which work VM sizes the device accepts (`standard`, `large`, `xlarge`; default up to `large`) and how much disk all work VMs may hold together (0 = no quota).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D7) the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
   - Package: WP-00
 - ID: MI-07
   - Risk: high
@@ -933,19 +939,22 @@ covers that.
   - Kind: measure-decide, threshold, local-state
   - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
   - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
+    A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as no `access_observation`.
+    A `401`, `403` or `402` of a further subscription also names the record version the gateway held (`record_version`, `src/agent_runner/model/orders.py` `provisioned` (491), `version_at` (510)): a measurement, and the hub judges what it means (ADR-818 §6, amendment 2026-12-14).
   - Package: WP-21
 - ID: MQ-28
   - Risk: high
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
-  - Where: `src/agent_runner/quota/after_limit.py` `observe` (87), `schedule` (98), `measure` (148), `recheck` (163), `CHECK_S`, `REPEAT_S`; `src/agent_runner/model/limits.py` `PROBE_S`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.answer`
+  - Where: `src/agent_runner/quota/after_limit.py` `observe` (88), `schedule` (99), `measure` (149), `recheck` (164), `CHECK_S`, `REPEAT_S`; `src/agent_runner/model/limits.py` `PROBE_S`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.answer`
   - Decides: whether an access is exhausted is decided by the hub (`agent_hub.models.limits`); the device reads the quota of a subscription at once after a `429`, at most once per `CHECK_S` per access, and asks again until an answer or `REPEAT_S` after the first `429` - its own timing of a measurement.
+    The gateway's own `429` of the daily budget (`gateway_refusal`, guest change OWN-REFUSAL) is no limit of the provider and starts no quota read.
   - Package: WP-21
 - ID: MQ-29
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, estimate
-  - Where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352); `src/agent_runner/model/gateways.py` `required_week` (157)
+  - Where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352)
   - Decides: a session with a required model skips or leaves a subscription whose `weekly:<family>` window is full; a window without reset counts for `fetched_at + 900 s`.
   - Package: WP-21
 - ID: MQ-30
@@ -959,14 +968,14 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: estimate
-  - Where: `src/agent_runner/model/usage.py` `usage_item` (151), `COST_BASIS` (82); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+  - Where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
   - Decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
   - Package: WP-21
 - ID: MQ-33
   - Risk: high
   - Verdict: moves
   - Kind: choose, schedule, admit
-  - Where: `src/agent_runner/model/ordered.py` `attempt` (251), `resolve` (297), `_waits` (335), `TRIES`, `NEXT_S`, `POLL_S`; `src/agent_runner/model/session_request.py` `amend` (22)
+  - Where: `src/agent_runner/model/ordered.py` `attempt` (305), `resolve` (351), `_waits` (394), `TRIES`, `NEXT_S`, `POLL_S`; `src/agent_runner/model/session_request.py` `amend` (22)
   - Decides: the access and the wait of a start are the hub's order (ADR-818); the device's own rules left: after its check refused an order it takes the hub's next order for up to `NEXT_S`, fails the session after `TRIES` refused orders, and polls for the next order every `POLL_S`; the first prompt of a waiting main session is held back.
   - Package: WP-SUB
 - ID: MQ-34
@@ -980,7 +989,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, estimate, local-state
-  - Where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (424)
+  - Where: `src/agent_runner/model/provision.py` `platform_budget` (78), `budget_exhausted` (168); `src/agent_runner/model/access.py` `_platform_step` (434), `platform_body` (261); `src/agent_runner/model/uncounted.py` `budget` (124), `uncounted_micro` (95), `Marks.keep` (55); `src/agent_runner/model/gateways.py` `platform_budget_spent` (732)
   - Decides: refuses a platform session or subagent when the day's budget is spent; adds its own not yet counted cost to the hub's amount and never lets the amount fall within a day; a malformed budget counts as spent.
   - Package: WP-21
 - ID: MQ-42
@@ -1008,7 +1017,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (406)
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (220), `Renewer._exchange` (258), `flush` (155), `_rebase` (188), `Renewer._refused` (308), `_fields` (346); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (714)
   - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
   - Package: WP-24
 - ID: RV-02
@@ -1186,6 +1195,7 @@ covers that.
   - Kind: choose, local-state, threshold
   - Where: `src/agent_runner/vm/pool.py` `VmSettings` (182), `VmSettings.current_size` (208), `Provisioner._provision` (577); `src/agent_runner/vm/lifecycle.py` `idle_pass` (1647), `_from_stopped_or_new` (869)
   - Decides: CPUs, memory and disk of every new VM (`AGENT_RUNNER_VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB`), and that a VM of another size takes no new session, is replaced or is stopped once empty.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the cores of a new session VM come from the hub with each placement (`vm_cpus`); the device setting is only `VM_POOL_CPUS` for the pool and the golden image.
   - Package: WP-01
 - ID: VM-17
   - Risk: high
@@ -1256,6 +1266,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.check_new` (1200), `WorkVms.size_for` (1126), `sizes_fit` (4389); `service.py` `workvms_for` (706)
   - Decides: refuses (`limit_exceeded` / `params_invalid`) every VM above the device's configured largest size.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) the largest size is a number of cores (`WORKVM_MAX_CPUS`, default 8), and a size that is not in the table of the device's class is refused with `vm_size_invalid`.
   - Package: WP-03
 - ID: WV-06
   - Risk: high
@@ -1396,7 +1407,7 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: choose, fallback, schedule, admit
-  - Where: `src/agent_runner/model/gateways.py` `refresh_all` (356), `refresh` (316), `target` (114), `owner_target` (137), `operator_target` (175), `withdraw` (255), `_moved` (278), `on_purge` (380); `src/agent_runner/model/tasks.py` `tick` (37)
+  - Where: `src/agent_runner/model/gateways.py` `refresh_all` (663), `refresh` (621), `target` (169), `owner_target` (419), `withdraw` (527), `on_purge` (688); `src/agent_runner/model/tasks.py` `tick` (37)
   - Decides: every 2 s and on every desired state: keep, re-provision, move the session to another pool entry, or take the access away and fail the session with `model_access_unavailable`.
   - Package: WP-21
 - ID: CR-49
@@ -1572,7 +1583,8 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
-  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600), and that an orchestrator session or an "impossible" session is never due.
+  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
+    Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
@@ -1716,7 +1728,7 @@ covers that.
   - Package: WP-29
 - ID: EA-01
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, choose
   - Where: `src/agent_runner/handover/runs.py` `copy_for` (131), `_copy` (152-166); `src/agent_runner/operations/pipeline.py` `Pipeline._copy` (967), the registration (`workspace_copy`, 950-953)
   - Decides: that a `test.run` that passed its checks is offered for handover only while the hub sends `capacity_move` and the device's own admission (`WorkVms.can_start`, WV-10) would not start the VM now at the size the device chose (`TestRuns.choose`, WV-03); otherwise, or on any failure of export, pack, key or upload, the run stays here;
@@ -1724,7 +1736,7 @@ covers that.
   - Package: WP-08
 - ID: EA-03
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, threshold, local-state, choose
   - Where: `src/agent_runner/ci/area.py` `DEFERRED` (161), `DEFER_S` (163), `Area._held` (487), `Area._check` (550), `Area._hand` (579-635), `Area._resume` (637), `Area.result` (644-663), `Area.cancel` (665); `src/agent_runner/ci/controller.py` (946-948)
   - Decides: that a check is handed only when `can_start` says no for its size and the hub sends `capacity_move`, never when its owner's session is not in this device's `runner.session`; that after the hub refuses, the size counts as not fitting for 300 s unless the hint `handover_room` comes on again;
@@ -2088,8 +2100,11 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, fallback, admit
-  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `contributing` (85-173)
-  - Decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:` line at the base branch (three paths in order), else the team rule; an unreadable rule is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80).
+  - Where: `src/agent_runner/github/text_gate.py` `checked`, `judge`, `binding_rule`, `base_ref`, `read_facts`, `_judge_pull` (85-173); `src/agent_runner/github/pull_text.py` `rule_at`, `markdown_only`, `compared`, `release_of`, `facts_of`, `written`, `judged`, `broken_of`
+  - Decides: whether a comment or pull request text is refused (`params_invalid`), and which rule judges it: the repository's `Visible summary:`, `Title:` and `Required sections:` lines at the base branch (three paths in order), else the team rule;
+    an unreadable rule or changed-file list is `upstream_error`; a pull request title is judged by `text_rules.pull_shape` like its text (no A38 marker, no review record's title, no review result; KONZEPT E-80);
+    whether a pull request is Markdown-only (its changed files, or GitHub's compare for a new one; 500 or more changed files are not) and a release pull request of the release automation (exempt);
+    the same judgement of an existing pull request for `github.merge`, auto-merge's facts and the watch's report (only where the repository states its rule; ADR-702 amendment of 2026-12-14).
   - Package: WP-29
 - ID: GB-42
   - Risk: medium
@@ -2151,14 +2166,14 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/gateway.py` `refusal_of` (232), `UsageMeter.finish` (388)
+  - Where: `src/agent_guest/gateway.py` `refusal_of` (237), `UsageMeter.finish` (393)
   - Decides: that a provider error whose message contains one of five phrases means the subscription does not cover the model (not a used-up quota).
   - Package: WP-21
 - ID: GU-12
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/gateway.py` `Gateway._call` (662), `Gateway._send` (776); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (49)
+  - Where: `src/agent_guest/gateway.py` `Gateway._call` (674), `Gateway._send` (788); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (49)
   - Decides: which body fields and query parameters a session may not send (provider routing), which headers are removed, that a subscription gets an extra beta header, and that `count_tokens` writes no usage.
   - Package: WP-21
 - ID: GU-15
@@ -2314,7 +2329,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, retry-policy
   - Where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
-  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart every check is gone and ends `error runner_restarted`, never repeated.
+  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart every check is gone and ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command.
   - Package: WP-20
 - ID: MQ-12
   - Risk: medium
@@ -2364,7 +2379,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: estimate, fallback
-  - Where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (195-246)
+  - Where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (198-256)
   - Decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
   - Package: WP-21
 - ID: MQ-47
@@ -2738,6 +2753,8 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/workvm/manager.py` module constants (144-152), `WorkVms.request` (1075), `WorkVms._row` (1786), `WorkVms._sets` (1818); `testrun.py` `TestRuns.execute` (268); `browser.py` `Browsers._create` (580)
   - Decides: what `standard`, `large` and `xlarge` mean in CPU, RAM and disk, and that a request without `size`, every browser VM, every login VM and every implicit VM is `standard`.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores from the table of the device's class (M6: 1, 2, 4, 8, 12 with 2 GiB and 15 GiB disk per core, 12 cores with all the device's VM memory; M5: 1, 2, 4, 8, 16),
+    every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
   - Package: WP-03
 - ID: WV-03
   - Risk: medium
@@ -2745,6 +2762,7 @@ covers that.
   - Kind: choose, policy-check
   - Where: `src/agent_runner/workvm/resources.py` `declared` (916), `_Resolver` (616), `choose` (934), `smallest` (925); `manager.py` `WorkVms._declared` (1167), `WorkVms._call` (3385); `testrun.py` `TestRuns._choice` (320)
   - Decides: which script a command runs, what it declares and the smallest size that gives it; an invalid declaration refuses the call.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D8) a declaration names `cpus=N` (memory, if named, exactly 2·N GiB), the larger of the declared and the requested cores counts, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
   - Package: WP-19
 - ID: WV-04
   - Risk: medium
@@ -3297,7 +3315,7 @@ covers that.
   - Package: WP-07
 - ID: EA-02
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: threshold, schedule
   - Where: `src/agent_runner/operations/pipeline.py` `REMOTE_PULL_S` (220), `HUB_ENDED` (222), `Pipeline._remote` (1313-1369), the branch in `_advance` (504); `src/agent_runner/handover/runs.py` `REMOTE_SLACK_S` (47), `LOST` (50), `wait_limit` (91)
   - Decides: that a handed run waits for the target's `operation.result` for its time limit plus 7200 s and then ends `failed` (`timeout`, retryable) with `LOST`; that the device pulls the inbox at most every 30 s meanwhile; and that a run the hub lists as ended without a result is mapped to `timeout` or the hub's code with this device's message.
@@ -3467,7 +3485,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: retry-policy, threshold
-  - Where: `src/agent_guest/gateway.py` `Gateway._await_credential` (803), `Gateway._take_over` (827)
+  - Where: `src/agent_guest/gateway.py` `Gateway._await_credential` (815), `Gateway._take_over` (839)
   - Decides: how long a model request is held without a credential (22 s), how often `credential_missing` is reported (every 10.5 s) and how many requests may wait (4) before `503`.
   - Package: WP-21
 - ID: GU-25
@@ -3847,7 +3865,7 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/model/gateways.py` `credential_missing` (456), `reprovision` (477)
+  - Where: `src/agent_runner/model/gateways.py` `credential_missing` (764), `reprovision` (785)
   - Decides: a gateway that lost its credential gets it again at once, at most every 10 s.
   - Package: WP-21
 - ID: RV-06
@@ -4037,7 +4055,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: admit
-  - Where: `src/agent_guest/gateway.py` `Gateway._admit` (762), `Gateway._turn` (685), `Gateway._gate` (696), `Gateway._window_answer` (712), `UsageMeter._window_event` (429), `window_body` (526), `can_act` (536); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
+  - Where: `src/agent_guest/gateway.py` `Gateway._admit` (774), `Gateway._turn` (697), `Gateway._gate` (708), `Gateway._window_answer` (724), `UsageMeter._window_event` (434), `window_body` (531), `can_act` (541); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
   - Decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed;
     no new decision).
     The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`).
@@ -4046,7 +4064,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, admit
-  - Where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (600); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
+  - Where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (605); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
   - Decides: how many connections, handlers, model requests and large parses the process takes; beyond them a request gets `529` or the closed hook answer.
   - Package: -
 - ID: GU-17
@@ -4832,6 +4850,8 @@ covers that.
   - Items: EC-01, EC-02
 - Module: `src/agent_guest/transcript.py`
   - Items: AG-04, GU-26
+- Module: `src/agent_guest/vmsize.py`
+  - Items: none - checks the cores a tool call names against the package catalogue (rule E-84)
 - Module: `src/agent_guest/waiting.py`
   - Items: GU-23
 - Module: `src/agent_guest/wires.py`
@@ -4954,8 +4974,6 @@ covers that.
   - Items: CT-24
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
-- Module: `src/agent_runner/contexts/logs.py`
-  - Items: CT-10, CT-11
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/outcomes.py`
@@ -5278,6 +5296,8 @@ covers that.
   - Items: GB-17
 - Module: `src/agent_runner/github/pull_status.py`
   - Items: GB-04, GB-21, GB-22
+- Module: `src/agent_runner/github/pull_text.py`
+  - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
   - Items: none - carries out parameters
 - Module: `src/agent_runner/github/pullbatch.py`
@@ -5330,16 +5350,6 @@ covers that.
   - Items: none - error classes only
 - Module: `src/agent_runner/guestlink/reader.py`
   - Items: none - transport loop only
-- Module: `src/agent_runner/handover/__init__.py`
-  - Items: none - package docstring only
-- Module: `src/agent_runner/handover/ci.py`
-  - Items: EA-04
-- Module: `src/agent_runner/handover/objects.py`
-  - Items: none - packs, seals and verifies the handed object (format, crypto)
-- Module: `src/agent_runner/handover/reconcile.py`
-  - Items: none - routes the hub's `handed_runs` and `ci_handovers` to the take and the CI handover; a device without a CI area reports `gone` (physics)
-- Module: `src/agent_runner/handover/runs.py`
-  - Items: EA-01, EA-02, SE-45
 - Module: `src/agent_runner/hardware.py`
   - Items: none - reports name proposal
 - Module: `src/agent_runner/host.py`
@@ -6207,6 +6217,8 @@ covers that.
   - Items: VM-15
 - Module: `src/agent_runner/vm/demand.py`
   - Items: VM-31
+- Module: `src/agent_runner/vm/device_class.py`
+  - Items: none - keeps the class the hub names for the device and restarts the daemon to size every VM with it
 - Module: `src/agent_runner/vm/extensions.py`
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
@@ -6239,6 +6251,8 @@ covers that.
   - Items: VM-24, VM-25, VM-31, VM-37
 - Module: `src/agent_runner/vm/uninstall.py`
   - Items: none - operator removes instances
+- Module: `src/agent_runner/vm_size.py`
+  - Items: none - the copy of the package catalogue and its device classes (rule E-84)
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/vnc/requests.py`

@@ -114,7 +114,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # became of the pull requests of a task; E-50: a platform device joins every organization by itself; ADR-470: the
     # platform key; ADR-478: the personal rules of a workgroup; ADR-544: the device's end of a terminal tunnel; CI-02:
     # one pull-request link of an assigned workgroup for the CI controller; ADR-608: the central conflict watch;
-    # ADR-631: the handover of a CI check to a device with room; ADR-650: every operation that touched a pull
+    # ADR-650: every operation that touched a pull
     # request; ADR-706: the state of the owner's Telegram bot; ADR-695: the settled auto-merge attempts of a device)
     owners = (
         "KOR-33",
@@ -133,7 +133,6 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-544",
         "CI-02",
         "ADR-608",
-        "ADR-631",
         "ADR-650",
         "ADR-706",
         "ADR-798",  # addendum 1: the feed of GitHub's webhook deliveries for the platform devices
@@ -254,6 +253,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # ADR-1049 section 2: no device reads a milestone
             "milestone.profile",
             "milestone.item",
+            # the note of a work log (ADR-906 section 9)
+            "task.worklog",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"

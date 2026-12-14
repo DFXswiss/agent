@@ -83,14 +83,22 @@ describe('org billing', () => {
   });
 
   it("shows the hub's customer prices, without rows of another form", () => {
-    expect(customerPrices(null)).toEqual({ tokenPrices: [], hourly: [] });
-    expect(customerPrices({ tokens: {}, hourly: 1 })).toEqual({ tokenPrices: [], hourly: [] });
+    const none = { tokenPrices: [], packageUsdPerHour: null, macUsdPerHour: null, macPackages: null, hourly: [] };
+    expect(customerPrices(null)).toEqual(none);
+    expect(customerPrices({ tokens: {}, hourly: 1 })).toEqual(none);
+    expect(customerPrices({ per_package_hour: '1.5', mac_usd_per_hour: 'x', mac_packages: 2.5 })).toEqual(none);
+    expect(customerPrices({ mac_packages: 0 })).toEqual(none);
     expect(
       customerPrices({
         tokens: [{ model: 'm', input_usd_per_million: 1, output_usd_per_million: 'x' }],
         hourly: [{ size: 's', usd_per_hour: 'x' }],
       }),
-    ).toEqual({ tokenPrices: [], hourly: [] });
+    ).toEqual(none);
+    // the price list of the VM packages (owner rules of 2026-12-14): one price per package and hour and the hour of a
+    // dedicated Mac as the price of a number of packages - the hub's figures, shown unchanged (rule E-58)
+    expect(
+      customerPrices({ tokens: [], per_package_hour: 1.25, mac_usd_per_hour: 8.75, mac_packages: 7, hourly: [] }),
+    ).toEqual({ tokenPrices: [], packageUsdPerHour: 1.25, macUsdPerHour: 8.75, macPackages: 7, hourly: [] });
     // the document of the list is not read: only the hub computes the customer prices
     expect(orgBilling({ ...BILLING, price_list: { ...BILLING.price_list, customer: undefined } })).toMatchObject({
       version: 1,
