@@ -440,6 +440,28 @@ def test_the_two_hour_rollups_give_exactly_the_figures_of_the_5_minute_rollups(w
     assert [(person["sessions"], person["workvms"]) for person in fine[("runner-usage", "90d")]["people"]] == [(1, 1)]
 
 
+def test_a_step_read_as_one_row_equals_the_same_step_summed_from_parts(watch: Watch) -> None:
+    """Where one source holds the window in buckets of the step (`24h` from the 5-minute rollups, `30d` from the
+    two-hour rollups), every row is read as its step without a grouping; split into two parts, the same window is
+    grouped - both give exactly the same figures."""
+    fill_history(watch, [("device", watch.own.id), ("device", watch.shared.id)], 31)
+    back_fill(watch)
+    ids = [watch.own.id, watch.shared.id]
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        for range_id, source in (("24h", "fine"), ("30d", "coarse")):
+            found = window(watch, range_id)
+            whole = capacity.Plan((found.start, found.end), (), None)
+            middle = found.start + timedelta(seconds=found.step * 7)
+            split = capacity.Plan((found.start, middle), ((middle, found.end),), None)
+            if source == "fine":
+                whole = capacity.Plan(None, ((found.start, found.end),), None)
+                split = capacity.Plan(None, ((found.start, middle), (middle, found.end)), None)
+            one = capacity.device_steps(connection, ids, found, whole)
+            parts = capacity.device_steps(connection, ids, found, split)
+            assert one == parts
+            assert sum(len(steps) for steps in one.values()) > found.points
+
+
 # --- errors, rights and the switch ---
 
 

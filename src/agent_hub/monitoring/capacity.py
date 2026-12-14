@@ -231,27 +231,40 @@ def _percent(value: float | None) -> float | None:
 
 
 _TABLES = {"coarse": "hub.metric_rollup_2h", "fine": "hub.metric_rollup", "raw": "hub.metric_sample"}
-_STEP = "floor(extract(epoch FROM ts - %(start)s) / %(step)s)::bigint"
+_SOURCE_SECONDS = {"coarse": COARSE_SECONDS, "fine": BUCKET_SECONDS}
+"""The bucket of a rolled-up source: a row of it lies in one step, and in exactly one when the step is its bucket."""
+_BIN = "date_bin(make_interval(secs => %(step)s), {ts}, %(start)s)"
+"""The start of the step that holds `{ts}` (whole microseconds, no rounding)."""
+_INDEX = "floor(extract(epoch FROM {start} - %(start)s) / %(step)s)::bigint"
+"""The index of the step that starts at `{start}`."""
+WORK_MEM = "32MB"
+"""The memory of the grouping of these reads: their numeric sums of up to some 20 000 steps of 50 devices fit, so the
+grouping does not spill to disk (measured: the default of 4 MB doubled the time of a 90-day read)."""
 
 
 def device_steps(
     connection: Connection, ids: Sequence[str], window: Window, plan: Plan
-) -> dict[tuple[str, int], tuple[Any, ...]]:
-    """`(device, step index) -> (cpu_ratio, mem_used_bytes, mem_limit_bytes)`, averaged over the step, for every step in
+) -> dict[str, dict[int, tuple[Any, ...]]]:
+    """`device -> step index -> (cpu_ratio, mem_used_bytes, mem_limit_bytes)`, averaged over the step, for every step in
     which the device sent a sample: a raw plan averages the raw samples (`read.aggregate`); a rolled-up one sums the
-    terms of `COARSE_TERMS` from the two-hour and the 5-minute rollups alike, so both give the same figures."""
+    terms of `COARSE_TERMS` from the two-hour and the 5-minute rollups alike, so both give the same figures. Where one
+    source holds the whole window in buckets of the step, every row is a step of its own and is read without a
+    grouping, by the same arithmetic (a sum of one term is the term)."""
     if not ids:
         return {}
     params: dict[str, Any] = {"ids": list(ids), "start": window.start, "end": window.end, "step": window.step}
     if plan.raw is not None:
         values = ", ".join(read.aggregate(name, False) for name in ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes"))
+        bucket = _BIN.format(ts="ts")
         query = (
-            f"SELECT entity_id, {_STEP} AS bucket, {values} FROM hub.metric_sample WHERE entity_kind = 'device'"
-            " AND entity_id = ANY(%(ids)s::text[]) AND ts >= %(start)s AND ts < %(end)s GROUP BY entity_id, bucket"
+            f"SELECT entity_id, {_INDEX.format(start=bucket)}, {values} FROM hub.metric_sample"
+            " WHERE entity_kind = 'device' AND entity_id = ANY(%(ids)s::text[]) AND ts >= %(start)s AND ts < %(end)s"
+            f" GROUP BY entity_id, {bucket}"
         )
     else:
         parts, bounds = _parts(plan)
         params.update(bounds)
+        single = len(parts) == 1 and _SOURCE_SECONDS[parts[0][0]] == window.step
         units = " UNION ALL ".join(
             "SELECT r.entity_id, r.ts, "
             + ", ".join(f"{f'r.{name}' if source == 'coarse' else _TERMS[name]} AS {name}" for name in _DEVICE_UNITS)
@@ -259,10 +272,21 @@ def device_steps(
             f" AND {condition}"
             for source, condition, _ in parts
         )
-        values = ", ".join(f"(sum({total}) / NULLIF(sum({count}), 0))::float8" for total, count in _GAUGES)
-        query = f"SELECT entity_id, {_STEP} AS bucket, {values} FROM ({units}) u GROUP BY entity_id, bucket"
-    rows = connection.execute(query, params).fetchall()
-    return {(str(row[0]), int(row[1])): tuple(row[2:]) for row in rows}
+        if single:
+            values = ", ".join(f"({total} / NULLIF({count}, 0))::float8" for total, count in _GAUGES)
+            query = f"SELECT entity_id, {_INDEX.format(start='ts')}, {values} FROM ({units}) u"
+        else:
+            values = ", ".join(f"(sum({total}) / NULLIF(sum({count}), 0))::float8" for total, count in _GAUGES)
+            bucket = _BIN.format(ts="ts")
+            query = (
+                f"SELECT entity_id, {_INDEX.format(start=bucket)}, {values} FROM ({units}) u"
+                f" GROUP BY entity_id, {bucket}"
+            )
+    connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
+    found: dict[str, dict[int, tuple[Any, ...]]] = {}
+    for row in connection.execute(query, params).fetchall():
+        found.setdefault(row[0], {})[row[1]] = row[2:]
+    return found
 
 
 def capacity(
@@ -281,13 +305,12 @@ def capacity(
     free: list[list[float | None]] = [[] for _ in moments]
     for device in devices:
         cpus = device["capacity"].get("cpus")
-        points = []
-        for index, moment in enumerate(moments):
-            values = found.get((device["device_id"], index))
-            value = None if values is None else device_free(values[0], cpus, values[1], values[2])
-            if values is not None:
-                free[index].append(value)
-            points.append([moment, _percent(value)])
+        points: list[list[Any]] = [[moment, None] for moment in moments]
+        # only the steps the device sent samples in; each step's list keeps the order of the devices
+        for index, values in found.get(device["device_id"], {}).items():
+            value = device_free(values[0], cpus, values[1], values[2])
+            free[index].append(value)
+            points[index][1] = _percent(value)
         name = {"name_hint": device["name_hint"]} if "name_hint" in device else {}
         shown.append({"device_id": device["device_id"], **name, "cpus": cpus, "points": points})
     return {
