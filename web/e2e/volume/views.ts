@@ -1,7 +1,7 @@
 // Opening and measuring one view of the volume org: a full page load with the passkey unlock, then `measure` (which
 // also checks a view opened by its route as a calm page, ADR-796).
 import type { Locator, Page, TestInfo } from '@playwright/test';
-import { type Measurement, measure } from './budget.ts';
+import { frozenPages, type Measurement, measure } from './budget.ts';
 import type { VolumeUser } from './fixtures.ts';
 import { knownGap } from './gaps.ts';
 import { checkPageBudget } from './page-budget.ts';
@@ -34,9 +34,15 @@ export async function openView(volume: VolumeUser, info: TestInfo, view: ViewSpe
     ...(view.also && { also: view.also }),
     ...(view.live && { live: true }),
   });
-  // the page budget of 06-web.md section 12.2a: the same page opened again inside the app (a signed-in view only)
-  if (!view.anonymous && measured.usableMs !== null)
-    await checkPageBudget(page, info, view.id, view.path, (view.ready ?? view.primary)(page));
+  // the page budget of 06-web.md section 12.2a: a held page opened again inside the app (a signed-in view that
+  // answers); a visit whose content did not show leaves the page as `open` leaves it for what the spec does next
+  if (!view.anonymous && measured.usableMs !== null && !frozenPages.has(page)) {
+    const shown = await checkPageBudget(page, info, view.id, view.path);
+    if (!shown) {
+      await volume.open(view.path);
+      await (view.ready ?? view.primary)(volume.page).waitFor({ timeout: 60_000 });
+    }
+  }
   return measured;
 }
 

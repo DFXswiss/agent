@@ -2,7 +2,7 @@
 // Open the page (here /subscriptions), reload it, wait until it shows its content, then paste this whole file into the
 // developer console. It only reads: the browser's own timings of the load (document, every asset and API request with
 // its start, its duration, the time to its first byte and the hub's own time of `Server-Timing`, and its size), then it
-// opens the home page and the measured page again inside the app three times and times each until `SHOWN` is visible,
+// opens /settings and the measured page again inside the app three times and times each until `SHOWN` is visible,
 // with the requests of each visit. It prints one text block to copy; IDs and times in addresses are replaced by `{id}`
 // and `…`. For another page set `SHOWN` to a selector of its content.
 (async () => {
@@ -53,7 +53,7 @@
   out.push(head, ...performance.getEntriesByType('resource').map((entry) => row(entry, 0)));
   const target = location.pathname + location.search;
   for (let visit = 1; visit <= 3; visit += 1) {
-    go('/');
+    go(target.startsWith('/settings') ? '/notifications' : '/settings');
     await wait(2500);
     performance.clearResourceTimings();
     const origin = performance.now();

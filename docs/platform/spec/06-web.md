@@ -4495,7 +4495,7 @@ well, and the link to it on the sign-in page stays in the first load as the area
 ### 12.2a Page budget: 100 ms
 
 Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
-The budget binds three moments, each measured; a page that exceeds a bound it is held to fails its check.
+The budget has three parts; a page held to it that exceeds a bound fails its check.
 
 1. **In-app visit.**
    The person is signed in and opens a page inside the app (a link, back or forward).
@@ -4510,12 +4510,15 @@ The budget binds three moments, each measured; a page that exceeds a bound it is
    Its bounds are those of section 12.2 (initial JavaScript, time to interactive) and of the volume gate (ADR-086 section 4, `usableMs`).
 
 **The check.**
-The volume gate (`web/e2e/volume/page-budget.ts`) opens every signed-in page it measures a second time inside the app – the home page first, then the page through the app's router – and times it until the page's content is shown, the bound scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
-Every such page is measured and its time printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms`).
-The pages in `HELD` must keep the bound, and a page enters `HELD` with the pull request that brings it under the bound; a page in `HELD` that is slower fails the gate.
+The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, each by the id its spec measures it with in `openView` and a CSS selector of its content.
+After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
+It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
+A held page fails when the visit took longer than its bound or a request took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
+Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
+A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 
 **Measuring production.**
-`docs/platform/performance/measure-page.js`, pasted into the developer console of a signed-in browser, prints the requests of a load and of three in-app visits of the page with their start, duration, time to the first byte, the hub's time and size.
+`docs/platform/performance/measure-page.js`, pasted into the developer console of a signed-in browser, prints the requests of a load and of three in-app visits of the page from `/settings` with their start, duration, time to the first byte, the hub's time and size.
 It only reads.
 
 ### 12.3 Accessibility
