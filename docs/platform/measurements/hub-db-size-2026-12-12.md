@@ -5,8 +5,14 @@ The owner's order of 2026-12-12: the production hub database is 90 GB, which can
 This document is the report the task asked for: per table the bytes, what they are, the classification, the root cause with its evidence and the pull request that fixes it, then the cleanup, the owner's decisions, the figures still missing and the expected size.
 
 Context: [ADR-111](../adr/111-bounded-hub-storage.md) (bounded hub storage, with its addenda), rules [E-46](../KONZEPT.md#e-46), [E-66](../KONZEPT.md#e-66) and [E-67](../KONZEPT.md#e-67), and the [runbook hub storage](../runbooks/hub-storage.md).
-Code references are to `develop` at `bb80f379e` (2026-12-14) unless a commit is named.
-The notes "Update of 2026-12-14" refer to `develop` at `3ce63af79`, after the owner's decision of 2026-12-14 dropped the archives (migration `20261214104832_drop_unneeded_archives`, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+**Status of 2026-12-14 (after the report).**
+The owner decided on 2026-12-14: the six archives of rows nothing reads are dropped (decision k, an amendment of [E-66](../KONZEPT.md#e-66)), which overtook decisions a, b and c, and decision d was taken.
+#1133 (`5f0a51b0a`) recorded the decision and added the migration `20261214104832_drop_unneeded_archives` ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+Merged since: #1128 (decision d), #1144 (follow-up of #1135), #1046 (no workspace or log objects at the hub) and #1133; #1129 (decision a) is closed as superseded.
+Sections 2.1, 2.4, 3, 4, 4a and 6 carry notes "Update of 2026-12-14"; the rest describes the state of 2026-12-12.
+
+Code references with a line number are pinned to `develop` at `bb80f379e`, the code of the state the report describes, unless a commit is named.
+Where develop changed since, the notes "Update of 2026-12-14" and the text name the state of `develop` at `3ce63af79`.
 
 ## 1. Measured
 
@@ -90,7 +96,7 @@ The classes used below:
 ### 2.1 `hub.context_chunk_removed` (29 GB) and `hub.context_chunk` (28 GB): checkpoints (finding A)
 
 **Update of 2026-12-14.**
-The archive `hub.context_chunk_removed` no longer exists: migration `20261214104832_drop_unneeded_archives` drops its trigger, table and function (lines 22-24), on the owner's decision of 2026-12-14 (ADR-111 addendum 2026-12-14).
+The archive `hub.context_chunk_removed` no longer exists: migration `20261214104832_drop_unneeded_archives` drops its trigger, table and function (lines 22-24), on the owner's decision of 2026-12-14, recorded by #1133 (ADR-111 addendum 2026-12-14).
 It held 45 GB (27,488 rows) on 2026-12-14 at 10:05 UTC, measured read-only (same addendum).
 Since then the commit of a checkpoint deletes the superseded one again without a copy; `hub.context_object_removed` keeps the metadata of what existed.
 So decision a is overtaken, #1129 is closed as superseded, and the root cause of the archive below describes the time from 2026-12-10 to 2026-12-14.
@@ -107,7 +113,7 @@ Root cause of the archive, with evidence:
    Until then it held the transcript plus what git did not hold; the bullet "Incremental checkpoints" of ADR-111 section 1 describes only those older checkpoints.
    Every upload is still a full copy of the transcript: each checkpoint is sealed under a key of its own, with no delta to the one before, so finding A stands for the checkpoints of today as well.
 2. The commit of a new checkpoint prunes the previous checkpoint of the task (`AGENT_HUB_CONTEXT_KEEP` 1).
-   Evidence: `src/agent_hub/contexts/store.py:470` (`DELETE FROM hub.context_object ... OFFSET keep`).
+   Evidence: `src/agent_hub/contexts/store.py:470` at `bb80f379e` (`DELETE FROM hub.context_object ... OFFSET keep`); at `3ce63af79` the same delete is at lines 432-436.
 3. From migration `20261210092541_removed_archives` (commit `48d1f22e6`, 2026-12-10, rule E-66) until its drop on 2026-12-14 the trigger `context_chunk_removed` copied every deleted chunk into the archive.
    Evidence: `src/agent_hub/db/migrations/20261210092541_removed_archives.sql:140-159`; dropped by `20261214104832_drop_unneeded_archives.sql:22-24`.
 4. So in that time every superseded checkpoint was kept, although its transcript is a prefix of its successor's in the same session.
@@ -135,6 +141,7 @@ Root cause of the live table, with evidence:
   The check is the file size against `sum(pg_column_size(ct))` of the live chunks (query 2 of the confirmation set on #1016).
 - Old large checkpoints of closed tasks stay live for 30 days after the close (`AGENT_HUB_CONTEXT_CLOSED_DAYS`, ADR-111 section 1); they shrink as tasks take reduced checkpoints or reach the 30 days.
 - At `bb80f379e` workspace copies were never pruned: `src/agent_hub/contexts/store.py:474-475` (`pruned = []` for `WORKSPACE`).
+  That branch no longer exists at `3ce63af79`: the commit prunes checkpoints only (lines 430-436).
   Since #1046 (another task, merged as `c3d31e64a`) the hub takes no object of kind `workspace` or `log` (`src/agent_hub/contexts/store.py:54-59`, ADR-111 addendum of 2026-12-12 "no logs and no workspace copies at the hub").
   The copies and logs stored before stay under E-66.
 
@@ -184,7 +191,8 @@ Fix pull requests: #1041 (merged) for the pictures; f, g and j wait for the owne
 Parts:
 
 1. **Feed polls with a moving position (owner decision d, about 60 % of the rows).**
-   The read key of the 300 s read window holds a fingerprint of the whole query (`src/agent_hub/http/readlog.py:111-113`: "pages, cursors and filters are different reads"; ADR-063 section 3).
+   The read key of the 300 s read window held a fingerprint of the whole query (`src/agent_hub/http/readlog.py:111-113` at `bb80f379e`: "pages, cursors and filters are different reads"; ADR-063 section 3).
+   At `3ce63af79` `query_key` leaves a route's position parameters (`read_cursor`) out of the fingerprint (`readlog.py:113-116`, ADR-063 section 3 addendum of 2026-12-14).
    A feed polled with a moving position (`GET /v1/device/pull?cursor=`, `GET /v1/device/github-events?after=`, `GET /v1/scopes/{id}/events?after=`) never repeats a key, so every poll of every device is one row.
    Measured (section 1.1): `read.scope.events` and `audit.repeat` stay at about 43k rows a day in the workgroup DFX even on the quiet 2026-12-13, when all workgroups wrote only about 0.29 M rows.
    The fix amends ADR-063 section 3: #1128 (branch `fix/hub-audit-feed-position-not-a-read-key`), merged as `835d2cd31` after the owner decided d.
@@ -249,7 +257,7 @@ The two are reconciled as follows:
 - The command of #1127 is no job of the hub: it runs only by hand, by the operator, per named class, after the owner's "ja"; this is the manual cleanup E-67 allows, made reviewable and repeatable.
 - #1129 and decisions b and c are different: they make the hub's code stop archiving rows that leave a live table, a change of what E-66 and E-67 keep.
   They need the owner's explicit exception to E-66 and E-67, which is decision k.
-- Update of 2026-12-14: the owner decided k on 2026-12-14 as an amendment of [E-66](../KONZEPT.md#e-66) ("Ergänzt am 2026-12-14"), not of E-67; migration `20261214104832_drop_unneeded_archives` implements it.
+- Update of 2026-12-14: the owner decided k on 2026-12-14 as an amendment of [E-66](../KONZEPT.md#e-66) ("Ergänzt am 2026-12-14"), not of E-67; #1133 (`5f0a51b0a`) recorded it with the migration `20261214104832_drop_unneeded_archives`.
 
 ## 4. Owner decisions
 
@@ -283,7 +291,7 @@ Update of 2026-12-14: a, b and c were overtaken by the decision of k, which drop
   Proposed: an exception to E-66 and E-67 so that the hub's code stops archiving the rows of a, b and c, recorded in KONZEPT as an addendum.
   Decided on 2026-12-14, wider than proposed, as an amendment of [E-66](../KONZEPT.md#e-66) ("Ergänzt am 2026-12-14 – was nichts liest und nichts braucht, wird gelöscht"; ADR-111 addendum 2026-12-14).
   The owner's words: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
-  Migration `20261214104832_drop_unneeded_archives` drops the six archives of chunks of checkpoints, logs and attachments, receipts, raw samples, rollups and nonces; the audit, the platform log, the events, `hub.row_history` and the metadata of removed objects stay under E-66.
+  #1133 (`5f0a51b0a`) recorded the decision; its migration `20261214104832_drop_unneeded_archives` drops the six archives of chunks of checkpoints, logs and attachments, receipts, raw samples, rollups and nonces; the audit, the platform log, the events, `hub.row_history` and the metadata of removed objects stay under E-66.
 
 ## 4a. Fix pull requests at a glance
 
@@ -296,6 +304,7 @@ Update of 2026-12-14: a, b and c were overtaken by the decision of k, which drop
   - #1128 (feed poll positions are no read keys, decision d; `835d2cd31`)
   - #1135 (the 600 s checkpoint timer counts only working time; merged 2026-12-14)
   - #1144 (its follow-up: a prompt typed into an open turn no longer moves the clock; `3ce63af7`)
+  - #1133 (the decision of 2026-12-14 and the migration that drops the six archives; `5f0a51b0a`)
 - Open: a follow-up pull request for a checkpoint request that arrives during an export.
 - Closed as superseded: #1129 (decision a), by the drop of the archive on 2026-12-14.
 - The cleanup tool: #1127 (branch `feat/hub-storage-cleanup-dry-run`).
@@ -334,7 +343,10 @@ From there, still open and estimated:
 - With in addition the pictures and terminal leftovers removed and `event` reclaimed: about 24.5 to 49 GB (33.5 − 9.1 to 50 − 1.1).
 - What stays is information under E-66: `event` about 12 to 20 GB (21 − 1.1 − 0 to 8), `audit` about 8 GB (9.3 − about 1.1 of index), the live checkpoints from an assumed 3 GB to 19.5 GB, the metadata of removed objects (small) and about 1.5 GB of other tables.
 
-The steps below are the computation of 2026-12-12, before the archives were dropped; decisions a, b and c in them are overtaken, and their rows of archive bytes no longer exist.
+The source of these figures is the ADR-111 addendum 2026-12-14 ("Measured" and "Expected"); the database figure after the release is that addendum's expectation, to be confirmed by the measurement after the release.
+Nothing of the checkpoint archive stays, and no archive grows any more.
+
+The steps below are the state before the decision, the computation of 2026-12-12; decisions a, b and c in them are overtaken, and their rows of archive bytes no longer exist.
 
 Measured are only the table sizes of section 1 and the audit counts of section 1.1; every share, slack and rate below is an estimate.
 
@@ -358,8 +370,8 @@ How the estimates of step 1 are made:
   An entry of `event_received` holds a `timestamptz` (8 B), 8 B of header and 4 B of line pointer, about 20 B; at about 90 % fill (rows arrive in time order) about 22 B a row, × 5.77 M rows = about 0.13 GB.
   Together about 1.1 to 1.3 GB; the real sizes are in `pg_relation_size` of the indexes, part of `--measure`.
 
-Condition: a and c delete rows of an archive, which frees the disk only with a reclaim of that archive (`context_chunk_removed`, `metric_sample_removed`); decision i does not name them, so they have to join the maintenance window (quick, because little remains in them).
-A dropped archive (b) and a dropped index (g) free their files at once.
+Condition, as of 2026-12-12: a and c deleted rows of an archive, which would have freed the disk only with a reclaim of that archive; a dropped archive (b) and a dropped index (g) free their files at once.
+No longer true since 2026-12-14: the archives of a, b and c are dropped whole (`DROP TABLE`), which gives their files back at the commit, without a reclaim (ADR-111 addendum 2026-12-14, "Locks and disk").
 
 **Step 2: what depends on `--measure`.**
 
