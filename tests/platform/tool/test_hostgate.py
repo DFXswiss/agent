@@ -87,6 +87,21 @@ def test_the_credential_stores_are_refused(tmp_path: Path) -> None:
     assert not hostgate.refused_path(tmp_path / "elsewhere" / "other", user, state)
 
 
+def test_the_chrome_profile_and_its_devtools_port_file_are_refused(tmp_path: Path) -> None:
+    """`host.file` never reads `DevToolsActivePort` (the port of the browser's developer endpoint) or anything else of a
+    Chrome profile (its cookies): Review 1 of #1044 at c68142f, defect 1."""
+    user = tmp_path / "user"
+    profile = user / "Library" / "Application Support" / "Google" / "Chrome"
+    for path in (profile / "DevToolsActivePort", profile / "Default" / "Cookies", profile):
+        assert hostgate.refused_path(path, user)
+    assert hostgate.refused_path(user / "Library" / "Application Support" / "Chromium" / "DevToolsActivePort", user)
+    assert not hostgate.refused_path(user / "Library" / "Application Support" / "Notes", user)
+    home_of_x = "/" + "Users" + "/x"  # assembled at run time: `test_hygiene`
+    assert hostgate.refused_script(
+        f'read POSIX file "{home_of_x}/Library/Application Support/Google/Chrome/Default/Cookies"'
+    )
+
+
 def test_the_settings_default_to_a_confirmation_and_live_on_the_laptop(home: Home) -> None:
     assert hostgate.load(home).to_json() == {"confirm": True, "permissions": []}
     settings = hostgate.load(home)

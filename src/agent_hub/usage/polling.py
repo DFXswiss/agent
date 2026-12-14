@@ -10,12 +10,23 @@ the device with the smallest ID polls. The answer is computed on every read, so 
 soon as the polling device's heartbeat is older than the online window, and back when it returns; a device that is not
 online itself polls for nobody. `poll_owners(connection, device, now, window)` gives the owners of one device, sorted.
 
-The same rule decides which `quota` items the hub accepts (`agent_hub.usage.outbox`): only the polling device may
-report an owner's windows.
+**Among central executors only** (rule E-62, ADR-538 section 2 and section 7 step P2; ADR-090 section 4): `central`
+names the central executors that take the measurement (`agent_hub.central.store.measuring`: named in a valid central
+certificate, their runner announced `central.measurement`). For an owner one of them is eligible for - online or not -
+a platform device that is none of them is no candidate any more, so the election runs among the central executors
+(and, as before, the owner's devices of an organization, the recorded exception of ADR-538 section 6 until D-538-1):
+while no central executor of the owner is online, no runner device of the platform takes the duty back, because a
+renewal by two parties loses the provider's refresh token (ADR-092 section 2). An owner no central executor is eligible
+for (its executor has not joined the owner's organization yet) keeps the election of before, and so does every owner
+while `central` is empty: without a central executor nothing changes.
+
+The same rule decides which `quota` items the hub accepts (`agent_hub.usage.outbox`) and which device renews a further
+subscription (`agent_hub.subscriptions.routes`): only the polling device may report an owner's windows.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -26,9 +37,14 @@ Connection = psycopg.Connection[Any]
 SUBSCRIPTION_KIND = "claude_subscription"
 
 # The eligibility rule of agent_hub.credentials.eligibility (_ELIGIBLE) for every owner of a subscription credential,
-# restricted to online devices; a test compares both rules. Device IDs compare as canonical text (= byte order).
-_POLL_OWNERS = (
-    "SELECT e.owner_id FROM (SELECT DISTINCT a.user_id AS owner_id, d.device_id FROM hub.wg_device d"
+# with whether each device is online, a platform device and a central executor that measures; a test compares the
+# rule with `_ELIGIBLE`. Device IDs compare as canonical text (= byte order).
+_ELIGIBLE_OWNERS = (
+    "SELECT DISTINCT a.user_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
+    " EXISTS (SELECT 1 FROM hub.device_presence dp WHERE dp.device_id = d.device_id AND dp.disconnected_at IS NULL"
+    " AND dp.last_heartbeat_at > %(since)s) AS online"
+    " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
     " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
     " JOIN hub.wg_access a ON a.wg_id = d.wg_id AND a.revoked_seq IS NULL AND NOT a.inherited"
@@ -37,26 +53,59 @@ _POLL_OWNERS = (
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
     " JOIN hub.credential c ON c.owner_id = a.user_id AND c.kind = %(kind)s"
-    " JOIN hub.device_presence dp ON dp.device_id = d.device_id AND dp.disconnected_at IS NULL"
-    " AND dp.last_heartbeat_at > %(since)s"
-    " WHERE d.unassigned_seq IS NULL AND (%(owner)s::uuid IS NULL OR a.user_id = %(owner)s::uuid)) e"
-    " GROUP BY e.owner_id HAVING min(e.device_id::text) = %(device)s ORDER BY e.owner_id"
+    " WHERE d.unassigned_seq IS NULL AND (%(owner)s::uuid IS NULL OR a.user_id = %(owner)s::uuid)"
 )
+# Per owner: with an eligible central executor only the online central executors and devices of an organization are
+# candidates, without one every online eligible device; the candidate with the smallest ID polls.
+_POLL_OWNERS = (
+    f"SELECT e.owner_id FROM ({_ELIGIBLE_OWNERS}) e GROUP BY e.owner_id"
+    " HAVING CASE WHEN bool_or(e.central)"
+    " THEN min(e.device_id::text) FILTER (WHERE e.online AND (e.central OR NOT e.platform))"
+    " ELSE min(e.device_id::text) FILTER (WHERE e.online) END = %(device)s ORDER BY e.owner_id"
+)
+_CENTRAL_OWNER = f"SELECT 1 FROM ({_ELIGIBLE_OWNERS}) e WHERE e.central LIMIT 1"
+
+
+def _params(now: datetime, window: int, owner: UUID | str | None, central: Iterable[UUID | str]) -> dict[str, object]:
+    return {
+        "kind": SUBSCRIPTION_KIND,
+        "since": now - timedelta(seconds=window),
+        "owner": None if owner is None else str(owner),
+        "central": sorted({str(UUID(str(item))) for item in central}),
+    }
 
 
 def poll_owners(
-    connection: Connection, device_id: UUID | str, now: datetime, window: int, owner: UUID | str | None = None
+    connection: Connection,
+    device_id: UUID | str,
+    now: datetime,
+    window: int,
+    owner: UUID | str | None = None,
+    *,
+    central: Iterable[UUID | str] = (),
 ) -> list[UUID]:
-    """The owners whose subscription quota the device polls (module docstring), only `owner` when given."""
-    params = {
-        "kind": SUBSCRIPTION_KIND,
-        "since": now - timedelta(seconds=window),
-        "device": str(UUID(str(device_id))),
-        "owner": None if owner is None else str(owner),
-    }
+    """The owners whose subscription quota the device polls (module docstring), only `owner` when given; `central`:
+    the central executors that take the measurement."""
+    params = {**_params(now, window, owner, central), "device": str(UUID(str(device_id)))}
     return [UUID(str(row[0])) for row in connection.execute(_POLL_OWNERS, params).fetchall()]
 
 
-def polls_for(connection: Connection, device_id: UUID | str, owner_id: UUID | str, now: datetime, window: int) -> bool:
+def polls_for(
+    connection: Connection,
+    device_id: UUID | str,
+    owner_id: UUID | str,
+    now: datetime,
+    window: int,
+    *,
+    central: Iterable[UUID | str] = (),
+) -> bool:
     """The device is the one that polls the owner's quota now."""
-    return bool(poll_owners(connection, device_id, now, window, owner_id))
+    return bool(poll_owners(connection, device_id, now, window, owner_id, central=central))
+
+
+def central_for(
+    connection: Connection, owner_id: UUID | str, now: datetime, window: int, central: Iterable[UUID | str]
+) -> bool:
+    """The owner's subscriptions are measured centrally (module docstring): one of the central executors that take
+    the measurement is eligible for the owner, online or not."""
+    return connection.execute(_CENTRAL_OWNER, _params(now, window, owner_id, central)).fetchone() is not None

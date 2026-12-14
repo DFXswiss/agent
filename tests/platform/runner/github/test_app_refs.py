@@ -481,5 +481,8 @@ def test_the_keepers_watch_of_a_pull_request_from_a_fork_reads_with_a_read_only_
     run10(store_dsn, github, tmp_path, body, guest=files)
     assert f"GET /repos/{REPO}/pulls/1" in github.paths()
     assert minted(github)
-    # the pull request (`pull_requests` read) and the base's ref (`contents` read), nothing to write
-    assert all(body["permissions"] == {**app.CONTENTS, "pull_requests": "read"} for body in minted(github))
+    # the pull request (`pull_requests` read) and the base's ref (`contents` read), nothing to write; the reads go with
+    # the repository's read token, which writes nothing either
+    bodies = [body["permissions"] for body in minted(github)]
+    assert {**app.CONTENTS, "pull_requests": "read"} in bodies
+    assert all(set(found.values()) == {"read"} for found in bodies)

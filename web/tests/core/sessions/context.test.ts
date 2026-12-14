@@ -24,6 +24,9 @@ describe('contextResume', () => {
     expect(restored('workspace_omitted')).toEqual({ kind: 'restored', workspace: 'omitted' });
     // the session's VM was switched to the new version while it was paused (ADR-093)
     expect(restored('golden_switch')).toEqual({ kind: 'restored', workspace: 'golden_switch' });
+    // a checkpoint holds no workspace: the code comes back from git, unsaved changes are lost (ADR-072 addendum 2026-12-12)
+    expect(restored('workspace_from_git')).toEqual({ kind: 'restored', workspace: 'from_git' });
+    expect(restored('workspace_unsaved')).toEqual({ kind: 'restored', workspace: 'unsaved' });
     // a reason a restore does not carry, a later code or a malformed value: the conversation is still complete
     for (const reason of ['context_missing', 'workspace_later', 'toString', 7]) {
       expect(restored(reason)).toEqual({ kind: 'restored', workspace: 'full' });

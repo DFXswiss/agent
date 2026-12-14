@@ -18,6 +18,18 @@
         "0193a000-0000-7000-8000-0000000000d2": "ops",
         "0193a000-0000-7000-8000-0000000000d3": "Twin",
         "0193a000-0000-7000-8000-0000000000d4": "twin"
+      },
+      "statuses": {
+        "0193a000-0000-7000-8000-000000000305": "Triage",
+        "0193a000-0000-7000-8000-000000000306": "Rejected"
+      },
+      "resolutions": {
+        "0193a000-0000-7000-8000-000000000311": "Fixed",
+        "0193a000-0000-7000-8000-000000000312": "Duplicate"
+      },
+      "types": {
+        "0193a000-0000-7000-8000-000000000411": "Feature",
+        "0193a000-0000-7000-8000-000000000412": "Theme"
       }
     },
     "fields": {
@@ -1404,7 +1416,7 @@
     {
       "text": "task = ABC-12",
       "error": {
-        "code": "value",
+        "code": "value_unknown",
         "name": "task"
       }
     },
@@ -2106,6 +2118,224 @@
         "value": "J\u00f6rg"
       },
       "client_order": []
+    },
+    {
+      "text": "task IN watchedBy(currentUser())",
+      "resolved": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "watchedBy",
+            "args": [
+              {
+                "fn": "currentUser",
+                "args": []
+              }
+            ]
+          }
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "watchedBy",
+            "args": [
+              {
+                "fn": "currentUser",
+                "args": []
+              }
+            ]
+          }
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "task NOT IN watchedBy(Ada)",
+      "resolved": {
+        "where": {
+          "field": "task",
+          "op": "not_in",
+          "list": {
+            "fn": "watchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-0000000000b1"
+            ]
+          }
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "task",
+          "op": "not_in",
+          "list": {
+            "fn": "watchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-0000000000b1"
+            ]
+          }
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "status = todo AND task IN watchedBy(0193a000-0000-7000-8000-0000000000b2)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "status",
+              "op": "=",
+              "value": "todo"
+            },
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "watchedBy",
+                "args": [
+                  "0193a000-0000-7000-8000-0000000000b2"
+                ]
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "status",
+              "op": "=",
+              "value": "todo"
+            },
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "watchedBy",
+                "args": [
+                  "0193a000-0000-7000-8000-0000000000b2"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "title ~ x AND task NOT IN watchedBy(Bob)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "title",
+              "op": "~",
+              "value": "x"
+            },
+            {
+              "field": "task",
+              "op": "not_in",
+              "list": {
+                "fn": "watchedBy",
+                "args": [
+                  "0193a000-0000-7000-8000-0000000000b2"
+                ]
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "task",
+          "op": "not_in",
+          "list": {
+            "fn": "watchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-0000000000b2"
+            ]
+          }
+        }
+      },
+      "client": {
+        "field": "title",
+        "op": "~",
+        "value": "x"
+      },
+      "client_order": []
+    },
+    {
+      "text": "title ~ x OR task IN watchedBy(currentUser())",
+      "error": {
+        "code": "not_evaluable",
+        "name": "task"
+      }
+    },
+    {
+      "text": "task IN watchedBy(nobody)",
+      "error": {
+        "code": "function_args",
+        "name": "watchedBy"
+      }
+    },
+    {
+      "text": "task IN childrenOf(#12) AND title ~ x",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "childrenOf",
+                "args": [
+                  {
+                    "number": 12
+                  }
+                ]
+              }
+            },
+            {
+              "field": "title",
+              "op": "~",
+              "value": "x"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "childrenOf",
+            "args": [
+              {
+                "number": 12
+              }
+            ]
+          }
+        }
+      },
+      "client": {
+        "field": "title",
+        "op": "~",
+        "value": "x"
+      },
+      "client_order": []
     }
   ],
   "values": [
@@ -2411,7 +2641,7 @@
       "value": "key",
       "text": "task = ABC-12",
       "error": {
-        "code": "value",
+        "code": "value_unknown",
         "name": "task"
       }
     },
@@ -4354,6 +4584,75 @@
       "error": {
         "code": "operator",
         "name": "Active"
+      }
+    },
+    {
+      "place": "task",
+      "value": "in:function_list",
+      "text": "task NOT IN watchedBy(currentUser())",
+      "taken": true
+    },
+    {
+      "place": "user",
+      "value": "in:function_list",
+      "text": "assignee IN watchedBy(Ada)",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "task",
+      "value": "argument:function_user",
+      "text": "task IN watchedBy(currentUser())",
+      "taken": true
+    },
+    {
+      "place": "task",
+      "value": "argument:word",
+      "text": "task IN watchedBy(Ada)",
+      "taken": true
+    },
+    {
+      "place": "task",
+      "value": "argument:id",
+      "text": "task IN watchedBy(0193a000-0000-7000-8000-0000000000b1)",
+      "taken": true
+    },
+    {
+      "place": "task",
+      "value": "argument:handle",
+      "text": "task IN watchedBy(#1)",
+      "error": {
+        "code": "function_args",
+        "name": "watchedBy"
+      }
+    },
+    {
+      "place": "task",
+      "value": "argument:function_time",
+      "text": "task IN watchedBy(now())",
+      "error": {
+        "code": "function_args",
+        "name": "watchedBy"
+      }
+    },
+    {
+      "place": "task",
+      "value": "argument:function_list",
+      "text": "task IN watchedBy(watchedBy(Ada))",
+      "error": {
+        "code": "function_args",
+        "name": "watchedBy"
+      }
+    },
+    {
+      "place": "task",
+      "value": "argument:function_args",
+      "text": "task IN watchedBy(currentUser(1))",
+      "error": {
+        "code": "function_args",
+        "name": "watchedBy"
       }
     }
   ]

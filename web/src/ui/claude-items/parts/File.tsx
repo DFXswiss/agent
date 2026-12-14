@@ -1,9 +1,12 @@
-// A file change as Claude Code draws the call that made it (reference Claude Code 2.1.330): `● Update(path)` with
-// `⎿  Added 1 line, removed 1 line` and the numbered rows of the diff – removed rows on Claude Code's red, added rows on
-// its green, the other rows with a dim number –; a new file `● Write(path)` with `⎿  Wrote 3 lines to path` and its
-// numbered lines; a deleted file `● Delete(path)`. The rows fold after `DIFF_ROWS` (a new file after `WRITE_ROWS`, as
-// Claude Code shows its preview) into "… +N lines (ctrl+o to expand)"; a change without a patch (binary, too large)
-// says only "Updated path". The diff comes from the event's unified patch (`core/chat/claude.ts` `diffRows`).
+// A file change as Claude Code draws the call that made it (reference Claude Code 2.1.330). A new `session.file` event
+// carries no patch (owner decision of 2026-12-12, ADR-025 addendum: the hub stores no copy of code, git holds the
+// change): `● Update(path)` with `⎿  Updated path`, a written file `● Write(path)` with `⎿  Wrote path`, a deleted file
+// `● Delete(path)` with `⎿  Deleted path`. The frontend shows what the database holds: an event stored before that
+// decision that holds a patch is drawn as Claude Code draws it - `⎿  Added 1 line, removed 1 line` and the numbered rows
+// of the diff (removed rows on Claude Code's red, added rows on its green, the other rows with a dim number), a new
+// file `⎿  Wrote 3 lines to path` with its numbered lines; the rows fold after `DIFF_ROWS` (a new file after
+// `WRITE_ROWS`) into "… +N lines (ctrl+o to expand)". The diff comes from the stored patch (`core/chat/claude.ts`
+// `diffRows`).
 import { useState } from 'react';
 import { type DiffRow, diffRows } from '../../../core/chat/claude';
 import { formatNumber } from '../../../core/i18n';
@@ -16,9 +19,15 @@ import { plural } from './common';
 import '../../../core/i18n/lazy/claude';
 
 const OPS = new Set(['write', 'edit', 'delete']);
-/** Rows of a diff and of a new file's preview shown before "… +N lines". */
+/** Rows of a stored diff and of a stored new file's preview shown before "… +N lines". */
 export const DIFF_ROWS = 50;
 export const WRITE_ROWS = 10;
+/** The summary below the head of a change without a stored patch, per operation. */
+const SUMMARY: Readonly<Record<string, string>> = {
+  write: 'claude.file.written',
+  edit: 'claude.file.updated',
+  delete: 'claude.file.deleted',
+};
 
 /** Per kind of row: its background, the colour of its number and sign, and the sign. */
 const ROW_STYLE: Readonly<
@@ -50,17 +59,14 @@ function Row({ row, width, signs }: { readonly row: DiffRow; readonly width: num
   );
 }
 
-export function FileChange({ item }: { readonly item: TimelineItem }) {
+/** A change stored with its patch (before 2026-12-12): Claude Code's summary and the numbered rows of the diff. */
+function StoredPatch({ path, op, patch }: { readonly path: string; readonly op: string; readonly patch: string }) {
   const { t, locale } = useI18n();
   const detailed = useDetailed();
   const [open, setOpen] = useState(false);
-  const { body } = item;
-  const path = isRecord(body) && typeof body.path === 'string' ? body.path : '';
-  const op = isRecord(body) && typeof body.op === 'string' && OPS.has(body.op) ? body.op : 'edit';
-  const patch = isRecord(body) && typeof body.patch === 'string' ? body.patch : null;
-  const created = patch !== null && /^--- \/dev\/null$/m.test(patch);
+  const created = /^--- \/dev\/null$/m.test(patch);
   const name = op === 'delete' ? 'delete' : created ? 'write' : 'edit';
-  const diff = patch === null || op === 'delete' ? null : diffRows(patch);
+  const diff = op === 'delete' ? null : diffRows(patch);
   const limit = created ? WRITE_ROWS : DIFF_ROWS;
   const rows = diff === null ? [] : detailed || open ? diff.rows : diff.rows.slice(0, limit);
   const hidden = diff === null ? 0 : diff.rows.length - rows.length;
@@ -115,6 +121,24 @@ export function FileChange({ item }: { readonly item: TimelineItem }) {
           </button>
         </Branch>
       )}
+    </div>
+  );
+}
+
+export function FileChange({ item }: { readonly item: TimelineItem }) {
+  const { t } = useI18n();
+  const { body } = item;
+  const path = isRecord(body) && typeof body.path === 'string' ? body.path : '';
+  const op = isRecord(body) && typeof body.op === 'string' && OPS.has(body.op) ? body.op : 'edit';
+  const patch = isRecord(body) && typeof body.patch === 'string' ? body.patch : null;
+  if (patch !== null) return <StoredPatch path={path} op={op} patch={patch} />;
+  return (
+    <div data-testid="chat.file" data-op={op}>
+      <Bullet color={CLAUDE.success}>
+        <b>{t(`claude.file.${op}`)}</b>
+        <span data-testid="chat.file.path">{`(${path})`}</span>
+      </Bullet>
+      <Branch testId="claude.file.summary">{t(SUMMARY[op]!, { path })}</Branch>
     </div>
   );
 }

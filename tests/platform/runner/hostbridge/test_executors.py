@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from agent_runner.crypto import event as event_format
-from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.hostbridge import answer, executors
@@ -27,10 +27,11 @@ from agent_runner.hostbridge.executors import request
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.book import book_for
 from agent_runner.sessions.records import LocalSession
+from agent_runner.sync.runtime import runtime
 
 from ..credentials.kit import ALICE, Env, kit_env
 from ..loki.kit import ORG, SESSION, TASK, WG, OpEnv
-from ..reconcile.rig import PlatformHub, pid, scope_key
+from ..reconcile.rig import PlatformHub, device_keys, pid, scope_key
 
 Json = dict[str, Any]
 TARGET = "/v1/device/host/request"
@@ -75,8 +76,11 @@ def answering(hub: PlatformHub, found: Any) -> None:
     hub.route = route  # type: ignore[method-assign]
 
 
-def operation(op_type: str = "host.exec", org: str = ORG) -> Any:
-    return SimpleNamespace(id=uuid7(), task_id=TASK, session_id=SESSION, org_id=org, wg_id=WG, type=op_type)
+def operation(op_type: str = "host.exec", org: str = ORG, params: Json | None = None) -> Any:
+    whole = params if params is not None else {"command": "ls"}
+    return SimpleNamespace(
+        id=uuid7(), task_id=TASK, session_id=SESSION, org_id=org, wg_id=WG, type=op_type, params=whole
+    )
 
 
 def context(env: Env, op_env: OpEnv, params: Json, *, op: Any = None, owner: str | None = ALICE) -> OperationContext:
@@ -132,7 +136,7 @@ def test_the_hub_holds_the_request_and_the_bridges_sealed_answer_is_the_result(s
             ("host.exec", EXEC_RESULT, {"command": "ls", "wait_seconds": 30}),
             ("host.file", FILE_RESULT, {"action": "read", "path": "~/notes.txt"}),
         ):
-            op = operation(op_type)
+            op = operation(op_type, params=params)
             envelope = sealed(env, op, result)
             seen = serve(
                 env.hub,
@@ -144,7 +148,21 @@ def test_the_hub_holds_the_request_and_the_bridges_sealed_answer_is_the_result(s
             )
             assert await request(context(env, op_env, params, op=op)) == result
             wait = params.get("wait_seconds", 0)
-            assert seen == [{"operation_id": op.id, "session_id": SESSION, "attempt": 1, "wait_seconds": wait}] * 3
+            asked = {"operation_id": op.id, "session_id": SESSION, "attempt": 1, "wait_seconds": wait}
+            # the first ask carries the whole parameters sealed by this device (the hub holds them in memory only;
+            # the `operation.params` event has their stored form, owner decision of 2026-12-12)
+            first = seen[0].pop("params")
+            assert seen == [asked] * 3
+            header = first["header"]
+            assert (header["kind"], header["ref"], header["session"], header["task"]) == (
+                executors.PARAMS_KIND,
+                op.id,
+                SESSION,
+                TASK,
+            )
+            key = scope_key("wg", WG, header["epoch"])
+            opened = parse_json(event_format.open_event(key, first, b64u_decode(device_keys().sig_public)))
+            assert opened == {"operation_id": op.id, "type": op_type, "params": op.params}
         assert op_env.audits() == []  # the hub audits the use, not the device
         assert "a\nb" not in env.log()
 
@@ -356,8 +374,103 @@ def test_the_result_must_fit_the_contract(op_type: str, result: Any, fits: bool)
     assert answer.fits(op_type, result) is fits
 
 
+PAGE_RESULT: Json = {
+    "ok": True,
+    "url": "https://example.com/",
+    "title": "Example",
+    "snapshot": '- link "More" [ref=e1]',
+    "truncated": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("op_type", "result", "fits"),
+    [
+        # ADR-904 stage S4b: host.applescript answers the result of host.exec, every host.browser.* the page
+        ("host.applescript", EXEC_RESULT, True),
+        ("host.applescript", FILE_RESULT, False),
+        ("host.browser.navigate", PAGE_RESULT, True),
+        ("host.browser.snapshot", {**PAGE_RESULT, "snapshot": None, "truncated": True}, True),
+        ("host.browser.click", {**PAGE_RESULT, "ok": False, "error": "no element of that target"}, True),
+        ("host.browser.evaluate", {**PAGE_RESULT, "value": "3"}, True),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "jpeg", "data": "/9j/4AAQ"}}, True),
+        ("host.browser.navigate", {**PAGE_RESULT, "ok": "yes"}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "truncated": None}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "url": "x" * 4097}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "title": 3}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "snapshot": "x" * 60001}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "error": "x" * 501}, False),
+        ("host.browser.evaluate", {**PAGE_RESULT, "value": 3}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "cookies": []}, False),
+        ("host.browser.navigate", {key: PAGE_RESULT[key] for key in ("ok", "url", "title", "snapshot")}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": None}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "gif", "data": "R0lG"}}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "png", "data": "not base64!"}}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "png", "data": "A" * 160001}}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "png", "data": "AA", "x": 1}}, False),
+        ("host.browser.click", EXEC_RESULT, False),
+    ],
+)
+def test_the_results_of_stage_s4b_must_fit_the_contract(op_type: str, result: Any, fits: bool) -> None:
+    assert answer.fits(op_type, result) is fits
+
+
+def test_an_applescript_and_a_page_come_back_sealed_like_a_command(store_dsn: str) -> None:
+    """Stage S4b adds operations on the same path: the hub holds them, the bridge's sealed answer is opened only as the
+    task owner's answer to this operation and only when it fits the type's result."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        for op_type, result, params in (
+            ("host.applescript", EXEC_RESULT, {"script": "beep", "wait_seconds": 120}),
+            ("host.browser.navigate", PAGE_RESULT, {"url": "https://example.com/"}),
+        ):
+            op = operation(op_type)
+            seen = serve(
+                env.hub, [(200, {"outcome": "pending"}), (200, {"outcome": "ok", "answer": sealed(env, op, result)})]
+            )
+            assert await request(context(env, op_env, params, op=op)) == result
+            assert seen[0]["wait_seconds"] == params.get("wait_seconds", 0)
+        # a page where a command's result belongs (and the other way round) is never opened
+        op = operation("host.browser.snapshot")
+        answering(env.hub, {"outcome": "ok", "answer": sealed(env, op, EXEC_RESULT)})
+        assert (await _fails(context(env, op_env, {}, op=op))).message == answer.BROKEN
+
+    run(store_dsn, body)
+
+
 def test_the_executors_and_their_types() -> None:
-    assert {"host.exec": request, "host.file": request} == executors.EXECUTORS
+    assert dict.fromkeys(executors.TYPES, request) == executors.EXECUTORS
+    assert executors.TYPES[:2] == ("host.exec", "host.file")
+    assert {name for name in executors.TYPES if name.startswith("host.browser.")} == {
+        f"host.browser.{action}" for action in ("navigate", "snapshot", "click", "type", "evaluate", "screenshot")
+    }
     source = inspect.getsource(executors)
-    assert 'params"' not in source  # the parameters never go to the hub
+    # the parameters go to the hub only sealed by the device (owner decision of 2026-12-12), never in plaintext
+    sent = [line.strip() for line in source.splitlines() if 'params"' in line]
+    assert sent == [
+        'PARAMS_KIND = "host.params"',
+        'body={"operation_id": op.id, "type": op.type, "params": dict(op.params)},',
+        '"params": await sealed_params(ctx, sync),',
+        'body.pop("params", None)  # the hub holds them from the first ask on',
+    ]
     assert "retryable=True" not in source
+
+
+def test_without_a_workgroup_key_nothing_is_asked(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parameters cannot be sealed while the device holds no key of the workgroup: the operation fails before the
+    hub is asked (nothing ran)."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        seen = serve(env.hub, [])
+        found = runtime(env.context)
+        assert found is not None
+
+        async def no_key(_conn: Any, _draft: Any, **_kw: Any) -> None:
+            return None
+
+        monkeypatch.setattr(found.pusher.sealer, "seal", no_key)
+        failed = await _fails(context(env, op_env, {"command": "ls"}))
+        assert (failed.code, failed.message) == ("upstream_error", executors.NO_KEY)
+        assert seen == []
+
+    run(store_dsn, body)

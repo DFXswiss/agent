@@ -1,0 +1,9 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d6",
+  "type": "host.browser.type",
+  "params": {
+    "target": "e2",
+    "text": "hello",
+    "clear": false
+  }
+}

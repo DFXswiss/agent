@@ -30,7 +30,13 @@
   and without the field the stored value stays. The settings of `GET /v1/me` carry it only while one is set; the
   answer of the PUT and the audit row also whenever the request named the field (then `null` for a cleared one). So
   the answers and rows of a person who never set it are those of before. It changes no live session: the hub reads
-  it when it creates a child (`agent_hub.operations.children`).
+  it when it creates a child (`agent_hub.operations.children`). While the feature `work_management` is on (ADR-906
+  sections 9 and 11, work package WM-16a), the settings also carry `work_notifications`, the person's preference per
+  notification kind of work management (a key per kind, true unless switched off), and the PUT takes it optionally:
+  the named keys are set, the others stay; a key the hub does not know and an empty object are
+  `400 request_invalid` at `/work_notifications` (`agent_hub.notifications.preferences`). A changed key is part of
+  the audit row (`notify_<key>`). While the feature is off the field is no field of the body: it is refused exactly
+  like a field the hub does not take (`Settings`), and `GET /v1/me` does not carry it.
 The read log of the GETs is written by the pipeline (`read_resource`).
 """
 
@@ -43,7 +49,7 @@ from typing import Any, Literal, cast
 
 import psycopg
 import psycopg.errors
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.agents.notify import account_change
@@ -61,6 +67,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.models import occasions
+from agent_hub.notifications import preferences
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.push.store import unread as unread_count
 from agent_hub.sessions.effects import Effects
@@ -91,6 +98,13 @@ class Fallback(Strict):
     operator_to_platform: bool
 
 
+PREFERENCE_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
+PREFERENCES_MAX = 64
+"""The most preference keys one request names."""
+UNTAKEN = " work_notifications"
+"""The name `work_notifications` takes in a body while the feature is off: no field has it (`Settings`)."""
+
+
 class Settings(Strict):
     model_access: Literal["auto", "subscription", "api_key", "platform"]
     model_id: ModelId | None
@@ -100,6 +114,33 @@ class Settings(Strict):
     subagent_model_id: ModelId | None = None
     """The model of the person's subagents (ADR-1032): a model sets it, `null` clears it ("like the main agent"),
     and a body without the field keeps the stored one (`model_fields_set` tells the last two apart)."""
+    work_notifications: dict[str, Any] | None = None
+    """The person's notification preferences per kind of work management (ADR-906 section 9): the named keys are
+    set, the others stay (`agent_hub.notifications.preferences`)."""
+
+    @field_validator("work_notifications")
+    @classmethod
+    def _preferences(cls, value: dict[str, Any] | None) -> dict[str, bool] | None:
+        """At most `PREFERENCES_MAX` keys of the form of a preference key, each with a boolean; anything else is
+        refused at `/work_notifications` itself - a key is request text and is never repeated in a pointer -, and so is
+        an explicit `null` (a default is not validated, so only a given `null` reaches here)."""
+        if (
+            value is None
+            or len(value) > PREFERENCES_MAX
+            or not all(PREFERENCE_KEY.fullmatch(key) and isinstance(switch, bool) for key, switch in value.items())
+        ):
+            raise ValueError("work_notifications holds a key or a value out of form")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _switched_off(cls, data: Any) -> Any:
+        """While the feature is off, `work_notifications` is no field of the body (ADR-906 section 11): it is renamed
+        to a name no field has, so the check of the body refuses it exactly as it refuses a field the hub does not
+        take - the same status, body and pointers, whatever else the body holds."""
+        if isinstance(data, dict) and preferences.FIELD in data and not preferences.taken():
+            return {(UNTAKEN if key == preferences.FIELD else key): value for key, value in data.items()}
+        return data
 
     @model_validator(mode="after")
     def _optional_not_null(self) -> Settings:
@@ -170,10 +211,12 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
             (user_id,),
         ).fetchall()
         holders = cred_holders(connection, user_id)
+        # the notification preferences of work management, read by name and only while the feature is on
+        notified = preferences.answer(connection, user_id, context.config.features)
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},
-        "settings": settings_body(identity[2:], context.config.features),
+        "settings": settings_body(identity[2:], context.config.features) | notified,
         "orgs": [
             {
                 "org_id": str(org_id),
@@ -328,6 +371,8 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         # a field of a feature that is off here is refused like a field the hub does not take (ADR-906 section 11)
         raise HubError("request_invalid", detail={"pointers": ["/theme"]})
     check_model(context.config, settings)
+    if settings.work_notifications is not None:
+        preferences.check(settings.work_notifications, switches)
     now = context.clock()
     fallback = settings.fallback
     own, operator = (None, None) if fallback is None else (fallback.own_to_dfx, fallback.operator_to_platform)
@@ -375,6 +420,9 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         if subagents:
             # the answer echoes the field the request named, also `null` for a cleared one
             body["subagent_model_id"] = cast(tuple[Any, ...], row)[6]
+        # the named notification preferences are set, the others stay; a changed one is part of the audit row
+        notified = preferences.put(connection, user_id, settings.work_notifications, switches)
+        body |= notified.answer
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
         if former != (*after, body["model_access"], body["model_id"]):
@@ -409,6 +457,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                     **({"theme": body["theme"]} if "theme" in body else {}),
                     # the subagents' model while one is set, and whenever the request named the field (ADR-1032)
                     **({"subagent_model_id": body["subagent_model_id"]} if "subagent_model_id" in body else {}),
+                    **notified.audit,
                 },
             ),
         )

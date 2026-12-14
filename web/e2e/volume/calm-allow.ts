@@ -19,7 +19,6 @@ export interface Allowed {
   readonly reason: string;
 }
 
-const HOME: Allowed = { wp: 'WP-1', reason: 'home, task overview and task list are not converted yet' };
 const TASK: Allowed = { wp: 'WP-2', reason: 'the task and session pages are not converted yet' };
 const ORG: Allowed = { wp: 'WP-3', reason: 'the administration pages of an organization are not converted yet' };
 const WATCH: Allowed = { wp: 'WP-4', reason: 'monitoring and audit are not converted yet' };
@@ -35,12 +34,10 @@ const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are 
  * pass under the volume data set today and must keep passing: `*`, `/app`, `/login`, `/invite`, `/recover`,
  * `/connect` (WP-7), `/o/:org/workgroups` and `/o/:org/skills` (WP-3; the organization skills came with ADR-433),
  * `/o/:org/monitoring` (WP-4; it passes since ADR-760 moved the devices to their own page), `/settings/preferences`
- * and `/settings/connections` (WP-5).
+ * and `/settings/connections` (WP-5), and the converted task pages `/o/:org`, `/o/:org/tasks` and `/o/:org/w/:wg`
+ * (WP-1; their sub-pages are full lists).
  */
 export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
-  'route:/o/:org': HOME,
-  'route:/o/:org/tasks': HOME,
-  'route:/o/:org/w/:wg': HOME,
   'route:/o/:org/t/:task': TASK,
   'route:/o/:org/s/:session': TASK,
   // "Who started whom" (ADR-715): the start tree of the sessions goes with the session pages (WP-2)

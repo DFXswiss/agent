@@ -102,11 +102,13 @@ GOLDEN_IMAGES = (
     "images/mcp-orchestrator.json",
     "images/versions.json",
     "images/no-auto-updates-check.sh",
+    "images/atk-gate.json",
 )
 """The part of the bundle's `images/` the golden is made of: its template, what its provisioning reads
-(`images/provision/install.sh`: `$IMAGES/...`; the test pins every path the script names into this list) and the
-check its builder runs in the built image (`vm/golden.py` `NO_AUTO_UPDATES_CHECK`). The bundle carries all of
-`images/`, but the work image's files, the Mac files and the README change no golden."""
+(`images/provision/install.sh`: `$IMAGES/...`; the test pins every path the script names into this list), the
+check its builder runs in the built image (`vm/golden.py` `NO_AUTO_UPDATES_CHECK`) and the attack-suite gate record
+its builder writes into `build.json` (`vm/golden.py` `ATK_GATE_FILE`, ADR-021: a passed gate is a new golden). The
+bundle carries all of `images/`, but the work image's files, the Mac files and the README change no golden."""
 WORKVM_IMAGES = ("images/workvm.yaml", "images/workvm", "images/versions.json", "images/no-auto-updates-check.sh")
 """The part of `images/` the work image is made of: its template and what its provisioning reads
 (`images/workvm/provision.sh`; pinned by the test the same way)."""

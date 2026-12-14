@@ -11,9 +11,9 @@
 //   checked `pull_state` and the local time of the read, or `failed` with the code of the whole request. A status that
 //   is not `ready` keeps the last checked state (`last`), so what was learnt from it (the head branch of the fix
 //   feedback) survives a new read.
-// - the live frame `pr_watch` (PR-LIST-OPEN) sets the kept state (`watch`) of a link the browser holds, so its row
-//   changes as a device's watch report arrives at the hub (`frames`); a kept state newer than a device answer wins
-//   over it (`supersede`).
+// - the live frame `pr_watch` (PR-LIST-OPEN) sets the kept state (`watch`) and the `untold` of ADR-608 of a link the
+//   browser holds, or clears either when the frame carries none, so its row changes as a device's watch report or the
+//   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
 //
 // The action functions and selectors live in `core/pulls/state.ts`: slices load with the first screen, the pull-request
 // code only when it is shown (06-web.md section 12.2).
@@ -49,6 +49,62 @@ export interface PullLink {
   /** The merge state the platform keeps for the link (ADR-608, the row's `watch`); absent before the first report
    *  and from a form of the row without it. Shown at once; a device read replaces it when it arrives (PR-LIST-OPEN). */
   readonly watch?: PullWatch;
+  /** The hub's `untold` of the link (ADR-608, amendment of 2026-12-12): since when and why its conflict was not told
+   *  to the task's agent, or nobody read it, past the bound; absent within the bound, when told or settled. */
+  readonly untold?: PullUntold;
+}
+
+/** `pr_untold` of contracts/api/objects.json as a row shows it: the hub's time it counts from, what that time is
+ *  (`basis`: the conflict's first report, the last read, or the link's creation) and its reason (one of
+ *  `UNTOLD_REASONS`, shown in the catalog's words). The client decides none of it (E-58). */
+export interface PullUntold {
+  readonly since: string;
+  readonly basis: 'conflict' | 'read' | 'linked';
+  readonly reason: string;
+}
+
+/** The reasons of `pr_untold` (contracts/api/objects.json): the hub's own first, then the device's. */
+export const UNTOLD_REASONS: readonly string[] = [
+  'unsealed',
+  'no_session',
+  'unplaced',
+  'device_away',
+  'session_ended',
+  'unreported',
+  'untold',
+  'unread',
+  'pending',
+  'unopened',
+  'owner_gone',
+  'no_owner',
+  'identity',
+  'not_connected',
+  'repo_not_allowed',
+  'quota',
+  'github',
+  'failed',
+  'handed',
+  'waiting',
+  'in_turn',
+  'keeper',
+];
+
+const UNTOLD_BASES: readonly unknown[] = ['conflict', 'read', 'linked'];
+
+/** The `untold` of a row or a `pr_watch` frame: null when absent or null (within the bound), the `pr_untold` it
+ *  carries, or undefined for another form (the row or the frame is refused). */
+export function parseUntold(value: unknown): PullUntold | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (
+    !isRecord(value) ||
+    typeof value.since !== 'string' ||
+    !UNTOLD_BASES.includes(value.basis) ||
+    typeof value.reason !== 'string' ||
+    !UNTOLD_REASONS.includes(value.reason)
+  ) {
+    return undefined;
+  }
+  return { since: value.since, basis: value.basis as PullUntold['basis'], reason: value.reason };
 }
 
 /** `pr_watch` of contracts/api/objects.json as a row shows it: the kept state, the hub's time of the read, and the
@@ -139,8 +195,10 @@ function watchOf(value: unknown): PullWatch | null | undefined {
 }
 
 /**
- * The frame `pr_watch` `{wg_id, epoch, tag, watch}` (PR-LIST-OPEN): a device's watch report changed the kept state of
- * a link; a link the browser holds takes it at once, so its row shows the new state live (`core/pulls/view.ts`). The
+ * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` (PR-LIST-OPEN, ADR-608): a device's watch report or the
+ * hub's pass over the bound changed the kept state of a link or its `untold`; a link the browser holds takes both at
+ * once - an absent or null `untold` clears the one it held, so the line never mixes a new state with an old reason -
+ * and its row shows them live (`core/pulls/view.ts`, `ui/screens/home/PullLine.tsx`). The
  * key is `linkId` of `core/pulls/state.ts` (kept out of this module: slices load with the first screen). A frame of
  * another form, or of a link the browser does not hold, changes nothing.
  */
@@ -148,13 +206,18 @@ function applyWatch(store: Store, data: unknown): void {
   if (!isRecord(data) || typeof data.wg_id !== 'string' || typeof data.tag !== 'string') return;
   if (!Number.isSafeInteger(data.epoch)) return;
   const watch = watchOf(data.watch);
-  if (watch === undefined) return;
+  const untold = parseUntold(data.untold);
+  if (watch === undefined || untold === undefined) return;
   const id = `${data.wg_id} ${data.epoch as number} ${data.tag}`;
   store.update('pulls', (state) => {
     const link = state.links[id];
     if (link === undefined) return state;
-    const { watch: _old, ...rest } = link;
-    const changed: PullLink = watch === null ? rest : { ...rest, watch };
+    const { watch: _old, untold: _oldUntold, ...rest } = link;
+    const changed: PullLink = {
+      ...rest,
+      ...(watch === null ? {} : { watch }),
+      ...(untold === null ? {} : { untold }),
+    };
     return { ...state, links: { ...state.links, [id]: changed }, status: supersede(state.status, link, changed) };
   });
 }

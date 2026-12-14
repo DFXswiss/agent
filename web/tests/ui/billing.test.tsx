@@ -5,6 +5,7 @@ import { marketPrices } from '../../src/core/consumption/prices';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { routes as billingRoutes } from '../../src/ui/screens/billing/routes';
+import { MARKET_ANCHOR } from '../../src/ui/settings/pages';
 import { BillingSection, section } from '../../src/ui/settings/sections/billing';
 import { CreditBadge, headerItem, REFRESH_MS } from '../../src/ui/shell/header/billing';
 import { ChargesTab } from '../../src/ui/task-tabs/charges/ChargesTab';
@@ -138,6 +139,8 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     setActiveOrg(t.store, t.org);
     mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
     const list = await screen.findByTestId('billing.market.prices');
+    // the anchor the info sheets of the cost monitoring link to (`MARKET_ANCHOR`): the one place of the list
+    expect(screen.getByTestId('billing.market')).toHaveAttribute('id', MARKET_ANCHOR);
     expect(list).toHaveTextContent(
       'vCPU: 0.02290217 USD per vCPU-hour – Google Cloud, Compute Engine E2 custom machine type, on-demand, Iowa' +
         ' (us-central1), read on 2026-12-02',

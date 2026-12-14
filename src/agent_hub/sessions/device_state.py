@@ -24,8 +24,11 @@
   keeps that model as a required model on its device, which drops a listed binding
   (`agent_runner.prompts.resume.requested`, also after a resume). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
-    was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused
-    for lack of capacity before it ever worked ran no agent and is skipped: the session before it counts (KOR-14);
+    was created, **on any device** (a session still `stopping` is never resumed from); a session that ended before
+    it ever worked with a reason meaning no agent ran in it - refused for lack of capacity (KOR-14), ended for the
+    task's chosen model (`model_outdated`, ADR-641 section 2 as amended) or moved off a failed device while it still
+    started (`device_failed`) - is skipped: the session before it counts, none for a new task
+    (`agent_hub.sessions.derive.ran_no_agent_sql`, also `agent_hub.contexts.start_failures.refused`);
   - `context`: the newest complete context checkpoint of the task's main sessions `{object_id, session_id,
     created_at, size}` (`agent_hub.contexts.store.newest`) - for the successor of a session lost with its device the
     checkpoint the hub pinned at the move while it is complete (`session.restore_object`, ADR-087 section 3) -, from
@@ -50,6 +53,14 @@
   finished (`hub.log_query`, outcome `ok` or none yet; ADR-775 section 3): the runner never starts, resumes or moves a
   session of that task outside Anthropic. The record is never deleted (rule E-66), so the mark outlives the task's
   close, the runner's wipe of a closed task and a move to another device.
+  `agent_program` while the session's task is pinned to a combination (`hub.task_combination`, ADR-1027 owner decision
+  6): every session of the task - a start, a resume, a restart, a failover successor, a subagent - names that program,
+  and the runner names it to the guest, which runs exactly it or refuses (`agent_runner.sessions.desired`).
+  `program` with it for a further program (`agent_hub.agents.programs.state_entry`, rule E-76): the model the session
+  runs (`model_id`, the family's named default for a task without a model, `programs.session_model`; null only for a
+  family without one; `model_id_pref` and `model_required` follow it, never the
+  owner's default of the first program), the family's allow-list (`models_allowed`) and the tool lists
+  (`permitted_kinds`, `disabled_tools`) - the runner carries them to the relay form and the guest's start.
   `vm_new_allowed` is no longer sent: no fixed number of VMs per workgroup exists (ADR-075 addendum 2; absent means
   true). `vm_dedicated: true` for every session of a test workgroup (`hub.wg_vm_policy.vm_per_task`, ADR-112: the
   runner runs the task in a fresh VM of its own and deletes it after the task) - such a session gets no `vm_id_pref`
@@ -89,8 +100,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.agents import hosted
+from agent_hub.agents import hosted, programs
 from agent_hub.capacity import marks
+from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
@@ -98,7 +110,7 @@ from agent_hub.models import access
 from agent_hub.operations import remote
 from agent_hub.scheduler import load
 from agent_hub.sessions import controls, prompts
-from agent_hub.sessions.derive import STOPPING
+from agent_hub.sessions.derive import STOPPING, ran_no_agent_sql
 
 LOGS_READ_OUTCOME = "ok"
 """The outcome of a `hub.log_query` attempt whose lines reached the session; an attempt without an outcome yet (it runs,
@@ -132,8 +144,7 @@ def _resume_from(request: StateRequest, task_id: str, session_id: str) -> str | 
         "SELECT p.id, p.ended_at IS NOT NULL AND p.ended_at <= s.created_at"
         " FROM hub.session s JOIN hub.session p ON p.task_id = s.task_id AND p.depth = 0"
         " AND (p.created_at, p.id) < (s.created_at, s.id) WHERE s.id = %s AND s.task_id = %s"
-        " AND (p.first_working_at IS NOT NULL OR p.state <> 'failed' OR p.state_reason <> 'capacity_exhausted')"
-        " ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
+        f" AND NOT {ran_no_agent_sql('p')} ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
         (session_id, task_id),
     ).fetchone()
     return str(row[0]) if row is not None and row[1] else None
@@ -152,9 +163,19 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     """`access` of each session the hub decided the model access of (module docstring)."""
     found = access.orders(request.connection, [item["session_id"] for item in sessions])
+    # the sealed grant of the central model relay for the boot key the device reported last (ADR-538 section 3a)
+    grants = relay.grants_for(
+        request.connection,
+        request.device_id,
+        [item["session_id"] for item in sessions],
+        request.config.platform_root_key,
+        relay.Online(request.now, request.config.device_online_seconds),
+    )
     for item in sessions:
         if item["session_id"] in found:
             item["access"] = found[item["session_id"]]
+        if item["session_id"] in grants:
+            item["relay"] = grants[item["session_id"]]
 
 
 def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
@@ -183,6 +204,18 @@ def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]
     return marks.held(request.connection, ids, gate=request.config.capacity_move)
+
+
+def _program(item: dict[str, Any], program: str | None, family: str | None, model: str | None) -> None:
+    """`program` of a session of a further agent program (module docstring; `agents.programs`, rule E-76): the hub's
+    model - `model_id_pref` and `model_required` follow it -, the family's allow-list and the tool lists."""
+    if program is None or family is None or program not in programs.PROGRAM_TOOLS:
+        return
+    item["program"] = programs.state_entry(program, family, model)
+    item["model_id_pref"] = item["program"]["model_id"]
+    item.pop("model_required", None)
+    if item["model_id_pref"] is not None:
+        item["model_required"] = True
 
 
 def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
@@ -218,6 +251,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         item["task_closed"] = True
     if row[22]:
         item["logs_read"] = True  # the task's production logs stay with Anthropic (ADR-775 section 3)
+    # the program the task is pinned to (ADR-1027 owner decision 6), left out for a task without a pin
+    item.update({} if row[23] is None else {"agent_program": row[23]})
+    _program(item, row[23], row[24], row[25])
     if row[6] == 0:
         if hosted.keeps_on_suspend(request.connection, row[0]):
             # a suspend keeps its orchestrator (ADR-320 section 4): the golden switch may pause it to move its VM
@@ -249,7 +285,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
         f" {SETTING_MODEL} IS NOT NULL OR t.model_id IS NOT NULL,"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
-        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
+        " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s)),"
+        " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id),"
+        " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id), t.model_id"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
         " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

@@ -39,6 +39,26 @@
         }
       ],
       "description": "ADR-1032: optional; a model sets the model of the person's subagents (checked like model_id of the same request: 400 params_invalid at /subagent_model_id), null clears it (like the main agent), and without the field the stored value stays"
+    },
+    "work_notifications": {
+      "type": "object",
+      "description": "WM-16a (ADR-906 section 9): optional; the named preference keys are set, the others stay. A key the hub does not know, and the field itself while the feature work_management is off, is 400 request_invalid at /work_notifications",
+      "properties": {
+        "assigned": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "mentioned": {
+          "type": "boolean"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
     }
   },
   "required": [

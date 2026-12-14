@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-resolutions.response.json",
+  "title": "GET /v1/orgs/{org}/resolutions response",
+  "description": "The live resolutions of the organization, with archived=true the archived ones as well, by position, then resolution_id; at most 100, the stored bound, so the answer is whole. The built-in resolution has no row.",
+  "type": "object",
+  "properties": {
+    "resolutions": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/resolution"
+      },
+      "minItems": 0,
+      "maxItems": 100
+    }
+  },
+  "required": [
+    "resolutions"
+  ],
+  "additionalProperties": false
+}

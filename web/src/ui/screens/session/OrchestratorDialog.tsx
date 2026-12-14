@@ -9,10 +9,14 @@
 // connected agent (`preparePairing`, `confirmPairing`: certificate, one batch per organization `alongside`,
 // credential-key wraps) and then sends the signed handover (`handOver`). It waits for the session's claim by reading
 // the agent list every `CLAIM_POLL_MS` (connected / failed). `pairing_gesture_required` and a cancelled ceremony offer
-// the gesture again with the same confirmation values.
+// the gesture again with the same confirmation values. A wait that ended without what it waited for (`stopOf`, e.g.
+// `keys`: the session's VM registered no keys within `WAIT_MS`) says exactly that with the words of the page
+// "Orchestrator" (`hosted.stop.*`) and offers "Try again", which asks the runner for keys again; never "the platform is
+// not reachable", which stays for requests without an answer.
 import { useEffect, useRef, useState } from 'react';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { signIn } from '../../../core/account/login';
+import { type Stop, stopOf } from '../../../core/agents/hosted';
 import { loadAgents } from '../../../core/agents/list';
 import {
   checkSessionPairing,
@@ -40,6 +44,7 @@ import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { Dialog } from '../members/Dialog';
 import { useDeviceNames } from '../devices/labels';
+import '../../../core/i18n/lazy/hosted';
 
 /** How often the dialog reads the agent list while the session claims. */
 export const CLAIM_POLL_MS = 3_000;
@@ -50,10 +55,12 @@ type Status =
   | { readonly step: 'preparing' }
   | { readonly step: 'ready'; readonly notice: string | null }
   | { readonly step: 'working' }
-  | { readonly step: 'error'; readonly code: string }
+  | { readonly step: 'error'; readonly code: string; readonly stop: Stop | null }
   | { readonly step: 'handover'; readonly outcome: 'waiting' | 'connected' | 'failed' };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** The error step of a refusal, with the `Stop` of a wait that ended without what it waited for. */
+const failed = (caught: unknown): Status => ({ step: 'error', code: errorCode(caught), stop: stopOf(caught) });
 
 export default function OrchestratorDialog({
   entry,
@@ -71,6 +78,8 @@ export default function OrchestratorDialog({
   const pairing = useRef<Pairing | null>(null);
   const prepared = useRef<PreparedPairing | null>(null);
   const live = useRef(true);
+  // counts the requests for keys: "Try again" after a stop asks again
+  const [attempt, setAttempt] = useState(0);
   const waiting = status.step === 'handover' && status.outcome === 'waiting';
 
   // ask the runner for keys and check them (module comment)
@@ -84,12 +93,18 @@ export default function OrchestratorDialog({
     };
     prepare().then(
       () => live.current && setStatus({ step: 'ready', notice: null }),
-      (caught: unknown) => live.current && setStatus({ step: 'error', code: errorCode(caught) }),
+      (caught: unknown) => live.current && setStatus(failed(caught)),
     );
     return () => {
       live.current = false;
     };
-  }, [app, session, org]);
+  }, [app, session, org, attempt]);
+
+  // a new request for keys (a stop comes only from it, before any confirmation was prepared)
+  const retry = () => {
+    setStatus({ step: 'preparing' });
+    setAttempt((count) => count + 1);
+  };
 
   // the session claims with the handover; the agent list says when it did
   useEffect(() => {
@@ -109,7 +124,7 @@ export default function OrchestratorDialog({
     if (code === 'pairing_gesture_required') setStatus({ step: 'ready', notice: t('session.orchestrator.again') });
     else if (caught instanceof CeremonyCancelled)
       setStatus({ step: 'ready', notice: t('session.orchestrator.cancelled') });
-    else setStatus({ step: 'error', code });
+    else setStatus(failed(caught));
   };
 
   const unlocked = async (): Promise<Identity> => {
@@ -167,11 +182,23 @@ export default function OrchestratorDialog({
           {t('session.orchestrator.preparing')}
         </p>
       )}
-      {status.step === 'error' && (
+      {status.step === 'error' && status.stop === null && (
         <div role="alert" className="flex flex-col gap-1" data-testid="orchestrator.error" data-code={status.code}>
           <p className="font-semibold">{error(status.code).title}</p>
           <p>{error(status.code).body}</p>
           <p>{error(status.code).action}</p>
+        </div>
+      )}
+      {status.step === 'error' && status.stop !== null && (
+        <div
+          role="status"
+          className="flex flex-col gap-1"
+          data-testid="orchestrator.error"
+          data-code={status.code}
+          data-stop={status.stop}
+        >
+          <p className="font-semibold">{t(`hosted.stop.${status.stop}.title`)}</p>
+          <p>{t(`hosted.stop.${status.stop}.body`)}</p>
         </div>
       )}
       {status.step === 'ready' && status.notice !== null && (
@@ -194,6 +221,11 @@ export default function OrchestratorDialog({
             data-testid="orchestrator.confirm"
           >
             {busy ? t('session.orchestrator.working') : t('session.orchestrator.confirm')}
+          </button>
+        )}
+        {status.step === 'error' && status.stop !== null && (
+          <button type="button" className={BUTTON} onClick={retry} data-testid="orchestrator.retry">
+            {t('hosted.retry')}
           </button>
         )}
         <button type="button" className={SECONDARY} onClick={onClose} disabled={busy} data-testid="orchestrator.close">
