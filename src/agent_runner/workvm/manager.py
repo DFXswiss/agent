@@ -134,6 +134,7 @@ import json
 import math
 import re
 import secrets
+import socket
 import tempfile
 import time
 import unicodedata
@@ -654,6 +655,8 @@ class Deps:
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
     """Writes one runner audit row through the outbox (`vault.ssh`); None: none."""
+    port_free: Callable[[int], bool] = field(default_factory=lambda: _port_free_always)
+    """Nobody holds the local port now (`port_free` in production, `service.py`); default: always free."""
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -844,6 +847,22 @@ def _never_away() -> float:
     return -math.inf
 
 
+def _port_free_always(_port: int) -> bool:
+    return True
+
+
+def port_free(port: int) -> bool:
+    """Nobody listens on `127.0.0.1:port` now: a probe binds it as Lima's host agent will (`SO_REUSEADDR`, as Go's
+    listeners set it, so a connection in `TIME_WAIT` does not count) and closes it at once."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
 def _always() -> bool:
     return True
 
@@ -908,7 +927,7 @@ class WorkVms:
     reconcile_held = False
     """The start reconciliation is held for the same reason (`reconcile`, logged once)."""
 
-    def __init__(self, deps: Deps) -> None:
+    def __init__(self, deps: Deps) -> None:  # noqa: PLR0915 - one statement per piece of the manager's state
         self.deps = deps
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
@@ -966,6 +985,8 @@ class WorkVms:
         """The test runs of the old daemon were ended (`tasks.run_workvm`, once per daemon)."""
         self.reconciled = False
         """The start reconciliation ran to its end in this daemon (`reconcile`; the daemon task does not repeat it)."""
+        self.busy_port_slots: set[int] = set()
+        """The slots whose SSH port was found taken (`_slot_port_free`): logged once each until the port is free."""
         self._count_in_admission()
 
     def _count_in_admission(self) -> None:
@@ -1962,11 +1983,32 @@ class WorkVms:
         return verdict.admitted, room
 
     async def _free_slot(self) -> int | None:
-        """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can)."""
+        """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can), among the
+        slots whose local SSH port (`ssh_port_base + slot`, the instance's `.ssh.localPort`) nobody holds now
+        (`Deps.port_free`).
+
+        Each slot has one fixed port, and the lowest free slot is taken first, so a slot is given again seconds after
+        its VM went. On 2026-12-14 from about 11 UTC half of the starts on the platform device failed: the host agent of
+        the new instance found its port still bound (`listen tcp 127.0.0.1:47237: bind: address already in use`, Lima
+        then reports the start `Exiting:true`) - by the previous instance of the slot that was still exiting or by an
+        instance the runner no longer tracks. A slot whose port is taken is skipped (`runner.workvm slot_port_busy`,
+        once per slot until its port is free again); it is free again as soon as the port is."""
         used = await records.used_slots(self.deps.db)
         parked = await records.parked(self.deps.db)
-        free = [slot for slot in range(self.deps.settings.slots) if slot not in used]
+        free = [slot for slot in range(self.deps.settings.slots) if slot not in used and self._slot_port_free(slot)]
         return min(free, key=lambda slot: (parked.get(slot, 0), slot)) if free else None
+
+    def _slot_port_free(self, slot: int) -> bool:
+        """Nobody holds the slot's SSH port now (`Deps.port_free`); a taken one is logged once until it is free again
+        (`runner.workvm slot_port_busy`). Also the resume of a stopped VM in its own slot asks it (`_resume_queued`)."""
+        port = self.deps.settings.ssh_port_base + slot
+        if not self.deps.port_free(port):
+            if slot not in self.busy_port_slots:
+                self.busy_port_slots.add(slot)
+                self.deps.log(f"runner.workvm slot_port_busy slot={slot} port={port}")
+            return False
+        self.busy_port_slots.discard(slot)
+        return True
 
     async def slot_state(self) -> SlotState:
         """The slots now: held (a VM that is not stopped, a pool entry), free, the stopped VMs and the waiting
@@ -2853,7 +2895,13 @@ class WorkVms:
             while True:
                 async with self.slot_lock:
                     enough, free = await self._fits(vm.memory_mib, waiter.admit)
-                    fits = enough and vm.slot not in await records.used_slots(self.deps.db)
+                    # its own slot, and that slot's SSH port free: right after `_drop_pooled_in` or `_free_a_slot` the
+                    # instance that went may still hold it (`_free_slot`, #1220)
+                    fits = (
+                        enough
+                        and vm.slot not in await records.used_slots(self.deps.db)
+                        and self._slot_port_free(vm.slot)
+                    )
                     # one conditional update: `starting` when it fits, else unchanged; no row: it is not stopped now
                     current = await records.update(
                         self.deps.db, vm.id, expect=("stopped",), state="starting" if fits else "stopped"
