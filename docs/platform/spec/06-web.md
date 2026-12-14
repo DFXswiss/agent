@@ -2073,13 +2073,14 @@ It is read when the page opens, when the task or its main session changes state 
 after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
 
 Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments) in one line (`ui/screens/task/UrgencyHoldLine.tsx`, catalog `model`, keys `urgency.hold*`):
-"Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05), below the threshold of 6%." /
-"Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05), unter der Schwelle von 6 %."
-A second sentence follows on the same line: "It continues by itself once the figure is back at 6% or above; raising the urgency lifts the pause." /
-"Die Aufgabe geht von selbst weiter, sobald der Wert wieder bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause auf."
+"Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of this urgency is 6%." /
+"Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05); die Schwelle dieser Dringlichkeit ist 6 %."
+A second sentence follows on the same line: "It continues by itself once the figure is at 6% or above; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does." /
+"Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer."
 The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
+The hub's urgency and threshold are the task's current ones, the threshold that decides the release, also after the urgency was lowered or raised during the hold; the line never says that the figure is below the threshold, because a hold stands for its minimum time also at the threshold or above.
 The words of the quota follow the variant of the hold: "free subscription quota" / "freie Abo-Kontingent" for `general`, the catalog's word of the other variant (`urgency.quota.fable`) for it.
-Without a figure the first sentence reads "Paused by its urgency “Normal”: the organization's free subscription quota is not measured right now; the threshold is 6%." / "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle ist 6 %."
+Without a figure the first sentence reads "Paused by its urgency “Normal”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 6%." / "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %."
 Without a hold, and while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is off and the field is absent, nothing is shown.
 
 ### 5.1d Monitors (`/monitors`, `/monitors/all`, [ADR-940](../adr/940-monitor-mode.md) §8)

@@ -5,9 +5,11 @@ The hub holds a task's main session while the net free figure of the subscriptio
 use is below the threshold of the task's urgency, and releases it by itself; raising the urgency lifts the hold at once
 when the figure reaches the new threshold, and always with `urgent`. The tool shows the hub's figures as they are and
 computes none: the threshold, the variant and the figure come from the hub's answer (`urgency_hold` of `GET
-/v1/tasks/{task}`, `urgency_holds` of `GET /v1/me/subscriptions/summary`). A hub with the switch `urgency_quota_pause`
-off, or of an older release, names neither field, and a malformed value counts as missing: the tool then prints
-nothing of it.
+/v1/tasks/{task}`, whose urgency and threshold are the task's current ones, the threshold that decides the release;
+`urgency_holds` of `GET /v1/me/subscriptions/summary`). The sentence of a hold never says that the figure is below
+the threshold: a hold stands for its minimum time also while the figure is at the threshold or above. A hub with the
+switch `urgency_quota_pause` off, or of an older release, names neither field, and a malformed value counts as
+missing: the tool then prints nothing of it.
 """
 
 from __future__ import annotations
@@ -70,10 +72,10 @@ def task_hold(answer: dict[str, Any]) -> dict[str, Any]:
     now = figure(found.get("figure"))
     command = RAISE.format(task=answer["task"]["task_id"])
     text = (
-        f"Paused by its urgency ({urgency}) since {since}: the free subscription quota{VARIANTS[variant]} of its"
-        f" organization is below its threshold of {percent(threshold)}; {_now(now)}."
-        f" It continues by itself once the figure is back at {percent(threshold)}; raising the urgency lifts the pause"
-        f" at once when the figure reaches the new threshold, and always with urgent ({command})."
+        f"Paused by its urgency ({urgency}) since {since}: the threshold of this urgency for the free subscription"
+        f" quota{VARIANTS[variant]} of its organization is {percent(threshold)}; {_now(now)}."
+        f" It continues by itself once the figure is at {percent(threshold)} or above; raising the urgency lifts the"
+        f" pause at once when the figure reaches the new threshold, and always with urgent ({command})."
     )
     return {
         "urgency_hold": {

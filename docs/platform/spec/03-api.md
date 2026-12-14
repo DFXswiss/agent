@@ -1048,7 +1048,8 @@ lifetimes from `created_at`.
 of the task with `at`, `session_id` and its detail, null without one), `GET /v1/sessions/{session}` adds
 `device_online` (the hub's presence of the session's device, null without one).
 While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), `GET /v1/tasks/{task}` also adds `urgency_hold`, the newest open hold of a live session of the task by the urgency rule (ADR-1148 §7), null without one.
-It is `{session_id, urgency, threshold, variant, held_since, figure}`: the urgency and the threshold the session was held at, and `figure` `{free_percent, measured_at}` of the organization's figure now in the variant of the hold, null while the organization has none (`agent_hub.urgency.store.task_hold`).
+It is `{session_id, urgency, threshold, variant, held_since, figure}`: the task's current urgency and its threshold, and `figure` `{free_percent, measured_at}` of the organization's figure now in the variant of the hold, null while the organization has none (`agent_hub.urgency.store.task_hold`).
+The threshold is the one that decides the release, also after the urgency changed during the hold; the urgency and the threshold the session was held at stay in the row and the audit, and a task that is `urgent` now names no hold.
 While the switch is off the field is absent.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's

@@ -43,17 +43,23 @@ describe('the line of the task page', () => {
     mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t');
     const line = screen.getByTestId('task.urgency-hold');
     expect(line).toHaveTextContent(
-      `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}), ` +
-        'below the threshold of 6%. It continues by itself once the figure is back at 6% or above; raising the ' +
-        'urgency lifts the pause.',
+      `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}); ` +
+        'the threshold of this urgency is 6%. It continues by itself once the figure is at 6% or above; a higher ' +
+        'urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does.',
     );
     expect(line).toHaveAttribute('data-urgency', 'normal');
     expect(line).toHaveAttribute('data-variant', 'general');
     expect(line).toHaveAttribute('data-measured', 'true');
+    // the hub names the task's current urgency and its threshold, also when it changed during the hold: the line
+    // states the threshold and never calls the figure "below" it (a hold stands for its minimum time also above it)
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'low', threshold: 10 })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above;/,
+    );
     // without a measured figure it says so; a session on Fable is held by the Fable quota
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, urgency: 'low', threshold: 10 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Paused by its urgency “Low”: the organization's free subscription quota is not measured right now; the threshold is 10%\. It continues by itself once the figure is back at 10% or above/,
+      /^Paused by its urgency “Low”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above/,
     );
     expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-measured', 'false');
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'fable', urgency: 'high', threshold: 3 })));
@@ -74,7 +80,7 @@ describe('the line of the task page', () => {
     putUrgencyHold(t.store, row.task_id, servedHold({ figure: null }));
     mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t', 'de');
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert wieder bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause auf\.$/,
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer\.$/,
     );
   });
 

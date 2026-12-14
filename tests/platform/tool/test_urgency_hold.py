@@ -64,10 +64,10 @@ def test_task_show_names_the_hold_with_the_figure_and_the_command(tool: Tool, hu
         "figure": {"free_percent": 4.25, "measured_at": MEASURED},
         "raise": command,
         "text": (
-            f"Paused by its urgency (normal) since {SINCE}: the free subscription quota of its organization is below"
-            f" its threshold of 6%; now net 4.3% free (measured {MEASURED}). It continues by itself once the figure"
-            " is back at 6%; raising the urgency lifts the pause at once when the figure reaches the new threshold,"
-            f" and always with urgent ({command})."
+            f"Paused by its urgency (normal) since {SINCE}: the threshold of this urgency for the free subscription"
+            f" quota of its organization is 6%; now net 4.3% free (measured {MEASURED}). It continues by itself once"
+            " the figure is at 6% or above; raising the urgency lifts the pause at once when the figure reaches the"
+            f" new threshold, and always with urgent ({command})."
         ),
     }
 
@@ -78,7 +78,9 @@ def test_task_show_says_when_no_figure_is_measured(tool: Tool, hub: HubFake, acc
     shown = _show(tool, hub, account, _hold(figure=figure, variant="fable", urgency="low", threshold=10.5))
     hold = shown["urgency_hold"]
     assert hold["figure"] is None
-    assert "the free subscription quota for Fable of its organization is below its threshold of 10.5%;" in hold["text"]
+    fable = "the threshold of this urgency for the free subscription quota for Fable of its organization is 10.5%;"
+    assert fable in hold["text"]
+    assert "below" not in hold["text"]  # a hold stands for its minimum time also at the threshold or above
     assert "no figure is measured now." in hold["text"]
     assert "Paused by its urgency (low)" in hold["text"]
 
@@ -110,8 +112,8 @@ def test_task_show_shows_the_holds_of_the_contract(tool: Tool, hub: HubFake, acc
     """The answers of the shared contract fixtures (`task-get.response`): a hold with a figure, one without."""
     held = _show(tool, hub, account, _fixture("task-get.response", "urgency-hold")["urgency_hold"])
     assert held["urgency_hold"]["text"].endswith(
-        "now net 4.3% free (measured 2026-11-21T11:58:30.000Z). It continues by itself once the figure is back at 6%;"
-        " raising the urgency lifts the pause at once when the figure reaches the new threshold, and always with"
+        "now net 4.3% free (measured 2026-11-21T11:58:30.000Z). It continues by itself once the figure is at 6% or"
+        " above; raising the urgency lifts the pause at once when the figure reaches the new threshold, and always with"
         f" urgent (agent-platform task edit --task {held['task_id']} --urgency urgent)."
     )
     bare = _fixture("task-get.response", "urgency-hold-no-figure")["urgency_hold"]

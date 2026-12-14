@@ -195,10 +195,10 @@ def test_the_task_answer_names_the_threshold_of_the_current_urgency(keys: Keys) 
         [MODEL_ACCESS_ORDER],
         session,
     )
-    for urgency, threshold in (("low", 10.0), ("high", 3.0)):
-        _put(keys, task, urgency=urgency)
+    for changed, threshold in (("low", 10.0), ("high", 3.0)):
+        _put(keys, task, urgency=changed)
         found = _task(keys, task)["urgency_hold"]
-        assert (found["session_id"], found["urgency"], found["threshold"]) == (session, urgency, threshold)
+        assert (found["session_id"], found["urgency"], found["threshold"]) == (session, changed, threshold)
         assert found["figure"]["free_percent"] == pytest.approx(2.0)
         assert [(row[0], row[1], row[5]) for row in holds(keys, session)] == [("normal", 6.0, None)]
     _put(keys, task, urgency="urgent")

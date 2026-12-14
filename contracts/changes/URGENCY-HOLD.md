@@ -12,7 +12,7 @@ Producer: the hub; consumers: the web client and the agent tool.
 
 - `api/config.response.json`: `features.urgency_quota_pause` (boolean, optional: absent from a hub before it, which a client reads as off).
 - `api/objects.json#/$defs/urgency_hold` (new): `{session_id, urgency, threshold, variant, held_since, figure}`.
-  `urgency` is `low`, `normal` or `high` (an `urgent` task is never held); `variant` is `general` or `fable`; `figure` is `{free_percent, measured_at}` of that variant now, or null when the organization has no figure.
+  `urgency` is the task's current urgency, `low`, `normal` or `high` (an `urgent` task is never held), and `threshold` its threshold, the one that decides the release, also after the urgency changed during the hold; `variant` is `general` or `fable`; `figure` is `{free_percent, measured_at}` of that variant now, or null when the organization has no figure.
   No field names a time the task continues: it continues by itself once the figure is at the threshold, or when the urgency is raised.
 - `api/objects.json#/$defs/urgency_percent` (new): a percentage from 0 to 100.
 - `api/task-get.response.json`: optional `urgency_hold`, the open hold of the task's main session or null.

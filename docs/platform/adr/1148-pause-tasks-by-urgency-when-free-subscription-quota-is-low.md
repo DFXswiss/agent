@@ -68,6 +68,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    - the walk gives it a wait of its own, a used-up access of ADR-081 §4 point 3 (cause `quota_wait`).
 4. A raise to an urgency whose threshold the figure is still below leaves the hold as it is: the row keeps the urgency and the threshold it was held at, and the hold ends by the figure, at the threshold of the task's current urgency, or by a later raise.
    A lowered urgency ends no hold by itself; the figure must then reach the higher threshold of the lower urgency.
+   Whatever the row keeps, the task page and the agent tool name the task's current urgency and its threshold (§7 point 2), the one that decides the release; the urgency and the threshold the session was held at stay in the row and in the audit `session.urgency_held`.
 5. **Without a figure the rule holds nothing (fail open).**
    No figure means no subscription of the organization has a reading with a figure (`org_figure` is None), and a measurement gap must never stop the platform.
    The pauses of ADR-081 still act at the real exhaustion of a subscription.
@@ -119,8 +120,10 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    The hold is read for the record only while the switch is on.
    A change to the record is an occasion of ADR-076 §5 like every `blocked` record.
    By the owner's decision that existing notification of the attention record stays, and the rule has no notification of its own.
-2. **Task page**: `GET /v1/tasks/{task}` names the open hold of a live session of the task (`urgency_hold`: the session, the urgency and the threshold it was held at, the variant, since when, and the organization's figure now in that variant `{free_percent, measured_at}`, null without one).
-   The page shows one line beside the line of a model switch: paused because its organization's free subscription quota is below its threshold, the figure now, and that it continues by itself or when the urgency is raised.
+2. **Task page**: `GET /v1/tasks/{task}` names the open hold of a live session of the task (`urgency_hold`: the session, the task's current urgency and its threshold, the variant, since when, and the organization's figure now in that variant `{free_percent, measured_at}`, null without one).
+   The urgency and the threshold are those that decide the release (§3 points 2 and 4), also after the urgency was lowered or raised during the hold; the ones the session was held at stay in the row and the audit only, and a task that is `urgent` now names no hold (the next decision ends it).
+   The page shows one line beside the line of a model switch: paused by its urgency, the figure now, the threshold of the current urgency, and that it continues by itself once the figure is at that threshold or above, at once with a higher urgency whose threshold the figure reaches, and always with `urgent`.
+   The line never says that the figure is below the threshold: a hold stands for its minimum time also at the threshold or above.
 3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization the caller is an active member of, how many tasks the rule holds now (live sessions with an open hold) and the figure of each variant as a plain number from 0 to 100, null without one (`urgency_holds`), with the thresholds.
    The page shows one line with the count per organization, each a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`, rule E-61: the list stays in its one place), and the thresholds; it shows no total over the organizations.
    By the owner's decision every member of the organization sees its figure, also one without the platform role `operator` whose figure includes the operator's token files: it is one percentage per variant, with no subscription, name or count of files in it.

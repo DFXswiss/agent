@@ -1,7 +1,10 @@
 // The line of a task held by its urgency (ADR-1148 section 7.2), beside the line of a model switch (`ModelSwitchLine`):
-// "Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05), below the
-// threshold of 6%. It continues by itself once the figure is back at 6% or above; raising the urgency lifts the
-// pause." Without a measured figure it says so. The hub names the hold with the task (`urgency_hold` of
+// "Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of
+// this urgency is 6%. It continues by itself once the figure is at 6% or above; a higher urgency lifts the pause at
+// once when the figure reaches its threshold, and “Urgent” always does." The urgency and the threshold are the task's
+// current ones, which decide the release (also after the urgency changed during the hold); the line never says that
+// the figure is below the threshold, as a hold stands for its minimum time also above it (ADR-1148 section 3). Without
+// a measured figure it says so. The hub names the hold with the task (`urgency_hold` of
 // `GET /v1/tasks/{task}`, kept in the store by `loadTask`, `core/urgency/hold.ts`), read again with the task whenever
 // the page reads it (`ModelSwitchLine` reads it on every change of state; a hold pauses and resumes the session).
 // Every number is the hub's; nothing is shown without a hold or while the feature `urgency_quota_pause` is off.
@@ -46,7 +49,7 @@ export function UrgencyHoldLine({ row }: { readonly row: TaskRow }) {
       data-variant={hold.variant}
       data-measured={figure !== null}
     >
-      {paused} {t('model.urgency.hold.continue', { threshold })}
+      {paused} {t('model.urgency.hold.continue', { threshold, urgent: t('tickets.urgency.urgent') })}
     </p>
   );
 }
