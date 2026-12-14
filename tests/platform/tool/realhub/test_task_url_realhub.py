@@ -17,7 +17,7 @@ def test_every_result_that_names_a_task_carries_its_link(real: RealHub) -> None:
     org = str(
         run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
     )
-    wg = str(run_ok(tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    wg = str(run_ok(tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
 
     def link(task: str) -> str:
         return f"{real.origin}/o/{org}/t/{task}"
@@ -64,7 +64,7 @@ def test_the_other_commands_about_one_task_carry_its_link_too(real: RealHub) -> 
     org = str(
         run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
     )
-    wg = str(run_ok(tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    wg = str(run_ok(tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
 
     def link(task: str) -> str:
         return f"{real.origin}/o/{org}/t/{task}"
