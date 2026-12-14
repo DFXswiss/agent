@@ -42,10 +42,11 @@ export function HomeNetFreeScreen() {
   useChartCode();
   // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
   // sub-page, the view "By person" to every person (C6: a deep link keeps opening its target)
-  const base = `/o/${encodeURIComponent(org)}`;
+  // (literal paths, so the one-place check sees these links: `web/tests/ui/one-place.test.tsx`)
   const show = search.get('show');
-  if (show !== null) return <Navigate to={`${base}/situation?show=${encodeURIComponent(show)}`} replace />;
-  if (search.get('by') === 'person') return <Navigate to={`${base}/people`} replace />;
+  if (show !== null)
+    return <Navigate to={`/o/${encodeURIComponent(org)}/situation?show=${encodeURIComponent(show)}`} replace />;
+  if (search.get('by') === 'person') return <Navigate to={`/o/${encodeURIComponent(org)}/people`} replace />;
   // "New task" (`?new=1`) opens the composer of the workgroup the start page's composer preselected (`newTaskTarget`)
   // once the organization is read; one who may write none stays here
   const target = search.get('new') === '1' ? newTaskTarget(org, view.state, view.userId) : null;

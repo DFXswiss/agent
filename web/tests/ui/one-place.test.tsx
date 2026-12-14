@@ -409,6 +409,23 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
+  // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
+  // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
+  // (ADR-1189), whose page lists no task, the situation links of the landing page of the tasks and the start page's
+  // redirect of an address of before (`?show=`)
+  '/o/:org/situation': [
+    'src/ui/screens/home/HomeScreen.tsx',
+    'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/tasks/TasksLandingScreen.tsx',
+  ],
+  // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
+  // the start page of net free is on (ADR-1189), the link "By person" of the landing page of the tasks and the start
+  // page's redirect of `?by=person`
+  '/o/:org/people': [
+    'src/ui/screens/home/HomeScreen.tsx',
+    'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/tasks/TasksLandingScreen.tsx',
+  ],
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -476,12 +493,15 @@ const SUB_PAGES: Readonly<
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',
-    // every task of one situation of the start page: the attention list with its window, searched and ordered
+    // every task of one situation of the start page: the attention list with its window, searched and ordered. While
+    // the start page of net free is on (ADR-1189) its landing page shows no situation: the landing page of the tasks
+    // links it and its way back leads there (`useSituationBack`; `LINKS` names every place that links it)
     module: 'src/ui/screens/home/HomeScreen.tsx',
   },
   '/o/:org/people': {
     landing: '/o/:org',
-    // every person with open main agents: the rows of the start page's view "By person", searched and ordered
+    // every person with open main agents: the rows of the start page's view "By person", searched and ordered. While
+    // the start page of net free is on (ADR-1189) the landing page of the tasks links it and its way back leads there
     module: 'src/ui/screens/home/people/PeopleScreen.tsx',
   },
   '/o/:org/tasks/all': {

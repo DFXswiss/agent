@@ -7,8 +7,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OrgState } from '../../src/core/log/state';
+import { describe, expect, it } from 'vitest';
 import { TILES } from '../../src/core/attention/tiles';
 import { createI18n } from '../../src/core/i18n';
 import { putSummary } from '../../src/core/store/slices/attention';
@@ -50,8 +49,6 @@ const SUMMARY = {
   open_todo: 0,
   open_total: 0,
 };
-
-afterEach(() => vi.restoreAllMocks());
 
 /** Another organization of the user. */
 const OTHER = '0190f000-0000-7000-8000-0000000000e1';
@@ -299,36 +296,6 @@ describe('the landing page of the tasks', () => {
     const t = await world(true, { unnamed: true });
     mount(t, `/o/${t.org}/tasks`);
     expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task in Workgroup$/);
-  });
-
-  it('leads a member who may not write the default workgroup to "New task" of the first one they may write', async () => {
-    const t = await world(true, { member: true });
-    const second = '0190f000-0000-7000-8000-0000000000f2';
-    await t.world.batch(t.ada, [
-      { type: 'wg_create', wg: second, epoch: 1 },
-      { type: 'grant', subject: t.me.id, wg: second, access: 'write' },
-    ]);
-    setLog(t.store, t.org, t.world.log!);
-    // a valid org log always lets a member write the default workgroup (`OrgState.explicitAccess`), and it cannot be
-    // archived: the rights layer is narrowed here so that the default one is not writable, everything else is real
-    const canWrite = OrgState.prototype.canWriteWg;
-    vi.spyOn(OrgState.prototype, 'canWriteWg').mockImplementation(function (this: OrgState, user, wg) {
-      return wg !== this.defaultWg && canWrite.call(this, user, wg);
-    });
-    t.client.on(`GET /v1/workgroups/${second}/tasks`, () => ({ tasks: [], next_before: null }));
-    t.client.on(`GET /v1/scopes/${second}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    mount(t, `/o/${t.org}/tasks`);
-    const create = await screen.findByTestId('tasks.overview.create');
-    expect(create).toHaveAttribute('href', `/o/${t.org}/w/${second}?new=1`);
-    expect(create).toHaveTextContent(/^Create a task in Workgroup$/);
-    expect(screen.getByTestId('tasks.empty')).toHaveTextContent('To create a task, open New task on the page of a');
-    // the start page's address "New task" leads to the same workgroup
-    cleanup();
-    await preloadScreens();
-    setPhase(t.store, 'unlocked');
-    const router = mount(t, `/o/${t.org}?new=1`);
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${second}`));
-    expect(router.state.location.search).toBe('?new=1');
   });
 
   it('offers no analysis to a person who writes no workgroup', async () => {

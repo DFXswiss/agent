@@ -7,8 +7,8 @@
 // - `useFreeFigure`: the figure "Net free (DFX Workspace)", the headline of the hub's total of that category in the
 //   percentage of the locale, '–' without one;
 // - `NetFreeChart`: the course of net free over time (`FreeChart`, ADR-091 section 3c) below the one row with the range
-//   and the preview (`ChartControls`, section 3d), in a named section; the page may add a chart on the same time axis
-//   below it (the token use per hour of "My subscriptions").
+//   and the preview (`ChartControls`, section 3d, its state kept by the page); the page may add a chart on the same
+//   time axis below it (the token use per hour of "My subscriptions"), and the section of both then has a name.
 import { type ReactNode, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { formatPercent } from '../../core/monitoring/units';

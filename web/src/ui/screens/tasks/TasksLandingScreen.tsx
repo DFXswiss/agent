@@ -16,9 +16,12 @@
 // An address that names a saved view or the grouping by responsible person (`?view=`, `?group=person`) names the
 // full list: it opens there, so links and bookmarks from before keep working (C6).
 // While the hub has the start page of net free on (ADR-1189), whose page shows no task, the page also keeps what only
-// the start page offered: its lists by situation and by person (links to their sub-pages, the situations behind one
-// closed control) and "Process analysis" of the organization (`StartViews`); its "Create the first task" leads to
-// "New task" of the default workgroup.
+// the start page offered (`StartViews`): its lists by situation and by person (links to their sub-pages, the
+// situations with the hub's numbers of their tiles and the open total behind one closed control), "Process analysis"
+// of the organization for a user who may write a workgroup and the start page's read-only note for one who may write
+// none. Its empty state then leads with "Create a task in <workgroup>" to "New task" of the workgroup
+// `newTaskTarget` names (the default one first, else the first one the user may write), and offers nothing to create
+// for a user who may write none.
 import { useMemo } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -230,7 +233,6 @@ function StartViews(props: {
   const across = useAcross();
   const counts = across?.total ?? null;
   const requests = across?.subscription_requests ?? 0;
-  const base = `/o/${encodeURIComponent(org)}`;
   return (
     <div className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1" data-testid="tasks.start-views">
       <Disclosure summary={t('mainagent.switch.situation')} inline testId="tasks.situations">
@@ -248,7 +250,7 @@ function StartViews(props: {
               <li key={tile}>
                 <Link
                   className={TEXT_LINK}
-                  to={`${base}/situation?show=${tile}`}
+                  to={`/o/${encodeURIComponent(org)}/situation?show=${tile}`}
                   data-testid="tasks.situation.link"
                   data-tile={tile}
                   data-count={count ?? ''}
@@ -260,7 +262,7 @@ function StartViews(props: {
           })}
         </ul>
       </Disclosure>
-      <Link className={TEXT_LINK} to={`${base}/people`} data-testid="tasks.people">
+      <Link className={TEXT_LINK} to={`/o/${encodeURIComponent(org)}/people`} data-testid="tasks.people">
         {t('mainagent.switch.person')}
       </Link>
       {writable.length > 0 ? (
