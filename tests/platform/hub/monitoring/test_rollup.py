@@ -123,8 +123,11 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
     now = clock()
     young, old = RAW_RETENTION - timedelta(hours=1), RAW_RETENTION + timedelta(seconds=1)
     assert timedelta(hours=7) == RAW_RETENTION  # HOT-37: only the rollups are kept for longer
+    # received before the pass's late-commit window (`rollup.TAKEN_IN_THROUGH`): a sample received within it counts as
+    # not taken in until a later pass, and this pass prunes three of them at once
+    received = datetime.now(UTC) - timedelta(minutes=10)
     for age in (young, old, timedelta(days=89), timedelta(days=91)):
-        insert_sample(hub, "device", DEVICE, now - age, DEVICE)
+        insert_sample(hub, "device", DEVICE, now - age, DEVICE, received_at=received)
     result = run(hub)
     assert result.samples_pruned == 3
     assert result.rollups_pruned == 1
@@ -158,7 +161,9 @@ def test_the_archives_keep_the_cpu_health_and_the_memory_series(hub: HubHarness,
         "load1": 1.5,
         "cpu_probe": "ok",
     }
-    insert_sample(hub, "vm", "vm-0a1b2c3d", at, DEVICE, **health)
+    # received before the pass's late-commit window (`rollup.TAKEN_IN_THROUGH`), so its rollup took it in
+    received = datetime.now(UTC) - timedelta(minutes=10)
+    insert_sample(hub, "vm", "vm-0a1b2c3d", at, DEVICE, received_at=received, **health)
     insert_sample(hub, "workvm", "wvm-0a1b2c3d", at, DEVICE, session_id=new_id(), state="stopped", **health)
     result = run(hub)
     assert (result.samples_pruned, result.rollups_pruned) == (2, 1)
