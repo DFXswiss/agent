@@ -422,7 +422,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   Timed as well is every command psycopg sends on a pooled connection itself (its class `TimedConnection`), each under a fixed name (`agent_hub.http.timing.COMMANDS`, any other `OTHER COMMAND`):
   `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT`, the `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` of a server-side cursor, `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
   The `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that statement's time.
-  Not timed are the `DECLARE` of a server-side cursor, which runs its query on the server (its `FETCH`es are timed), the data of a `COPY` (`agent-hub restore`), `migrate`, which connects outside the pool, and the listening connection of the live bus.
+  Not timed are the `DECLARE` of a server-side cursor, which runs its query on the server (its `FETCH`es are timed), a `COPY` (`agent-hub restore`: neither its statement nor its data; only the `BEGIN` psycopg sends before it outside a transaction is timed, as a command), `migrate`, which connects outside the pool, and the listening connection of the live bus.
   A statement belongs to the request whose clock runs in its context; once the request's line is written, it is named `(open)` or `(late)`.
   Other statements belong to their owner where the work leaves a request's context:
   - the periodic job (`job <name>`);
@@ -433,12 +433,14 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 
   `(unattributed)` is a statement none of these claims; the running hub has none.
   Its shape is its SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex, national and Unicode strings, decimal, hex, octal, binary, exponent and underscore numbers - named by a 12-digit hash; a composed query keeps its SQL and identifiers, its literals become `?`.
+  A comment inside a statement (`--`, `/* */`) is part of its shape, as static text of the code.
   A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (the check of a lent connection by psycopg_pool 3.3 and later) is `(empty statement)`.
   psycopg_pool 3.2 checks a lent connection with `SELECT 1`, which counts as `SELECT ?`.
 - **Log.**
   One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
   `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<owner>" ms= statement=<hash> sql="<first 80 characters of the shape, or the command's fixed name>"`.
-  `status` is `101` for an accepted WebSocket, `403` for one closed before, and `499` when the client left before an answer.
+  `status` is `101` for an accepted WebSocket, `403` for one closed before, and `499` when no response start was sent: the client left while the hub read the request body, or the request ended without an answer.
+  A client that leaves later is recorded with the status and the full duration of the answer the hub still produced, which the server drops, so `499` does not count every client that left.
 - **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start.
   `_max` is the longest since the copy behind the file written before, so no request or statement falls between two files, also not one that ends while a file is written; a failed write keeps it for the next file.
   The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.

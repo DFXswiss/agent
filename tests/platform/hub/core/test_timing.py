@@ -23,6 +23,7 @@ from fastapi import WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg import sql
 from psycopg_pool import ConnectionPool
+from starlette.types import Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
 from agent_core.record.connection import parse_connection_string
@@ -33,7 +34,7 @@ from agent_hub.db.pool import POOL_OWNER, SESSION, configure
 from agent_hub.device import signals as device_signals
 from agent_hub.errors import HubError
 from agent_hub.hostbridge import routes as hostbridge_routes
-from agent_hub.http import timing
+from agent_hub.http import headers, timing
 from agent_hub.http.context import Context
 from agent_hub.http.pipeline import route_kind
 from agent_hub.http.readlog import ReadLog
@@ -402,6 +403,43 @@ def test_a_request_without_an_answer_and_a_measurement_that_fails(
         timing.route_found("/v1/x", "plain")
         assert owner.route == "some.job"
     assert figures.snapshot().routes[0].route == timing.UNMATCHED
+
+
+def test_a_client_that_leaves_after_its_body_is_recorded_with_the_answer(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server neither cancels the application nor fails `send` when a client leaves: a client gone after its body
+    was read is recorded once, with the status and the full duration of the answer the hub still produced (not 499)."""
+    now = [10.0]
+    clock = SimpleNamespace(perf_counter=lambda: now[0])
+    monkeypatch.setattr(headers, "time", clock)
+    monkeypatch.setattr(timing, "time", clock)
+    incoming: list[Message] = [
+        {"type": "http.request", "body": b"{}", "more_body": False},
+        {"type": "http.disconnect"},
+    ]
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return incoming.pop(0)
+
+    async def send(message: Message) -> None:
+        sent.append(message)  # the server drops it: the client is gone
+
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        assert (await receive())["type"] == "http.request"
+        assert (await receive())["type"] == "http.disconnect"
+        now[0] += 0.5  # the hub still works on the request to its end
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    scope = {"type": "http", "method": "POST", "path": "/v1/test/timing/gone", "headers": []}
+    asyncio.run(headers.SecurityHeaders(app)(scope, receive, send))
+    assert [message["type"] for message in sent] == ["http.response.start", "http.response.body"]
+    [line] = request_lines(lines)
+    assert (fields(line)["status"], fields(line)["ms"], fields(line)["budget"]) == ("200", "500.0", "over")
+    [found] = figures.snapshot().routes
+    assert (found.count, found.over, found.seconds) == (1, 1, 0.5)
 
 
 # --- the measurement never breaks the work ---------------------------------------------------------------------------

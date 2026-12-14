@@ -8,6 +8,9 @@ request pipeline names the route as the router matched it (`route_found`): the r
 (`/v1/tasks/{task}`), never the concrete path, never a query string; a request no route serves is `UNMATCHED`, and a
 method outside `METHODS` is `OTHER`. Every request then writes one line `hub.request` on the logger `LOGGER` (INFO,
 enabled by the hub's log configuration, `agent_hub.cli.log_config`) and adds to the figures of its route in `TIMINGS`.
+A request for which no response start was sent is written with the status `CLIENT_GONE` (499) when it ends; a client
+that leaves after its request body was read is written with the status and the full duration of the answer the hub
+still produced.
 
 **Statements.** Timed on every connection of the hub's pool (`agent_hub.db.pool.open_pool`): `execute` and
 `executemany` of a client-side cursor (`TimedCursor`, installed by `agent_hub.db.pool.configure`), from the call
@@ -27,12 +30,14 @@ new connection, and the `ROLLBACK` and reset of a returned one, which the pool r
 `agent_hub.db.pool.HubPool`), `task lifespan` (`agent_hub.app`), `task read_log` (`agent_hub.http.readlog`) and `task
 live.leases` (`agent_hub.stream.service`). `UNATTRIBUTED` is a statement none of them claims: the running hub has
 none. Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (the cursor sends it
-itself; its `FETCH`es, which return the rows, are timed), the data of a `COPY` (`agent-hub restore`), `migrate`, which
+itself; its `FETCH`es, which return the rows, are timed), a `COPY` (`agent-hub restore`: neither its statement nor
+its data; only the `BEGIN` psycopg sends before it outside a transaction is timed, as a command), `migrate`, which
 connects outside the pool, and the listening connection of the live bus. A command of the command line that opens a
 pool times its statements in its own process. A statement over `BUDGET_SECONDS` writes one line `hub.statement`
 (WARNING). The shape is the SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex,
 national and Unicode strings, and decimal, hex, octal, binary, exponent and underscore numbers - and the whitespace
-folded, so it names placeholders as the code wrote them and never a value; a statement holding a constant the pattern
+folded, so it names placeholders as the code wrote them and never a value; a comment inside a statement (`--`,
+`/* */`) is part of its shape, as static text of the code; a statement holding a constant the pattern
 does not know is named by its hash alone, and a composed query (`psycopg.sql`) keeps its SQL parts and identifiers,
 its literals become `?` (`shape_of`).
 
@@ -89,7 +94,10 @@ KINDS = ("plain", "stream", "long_poll", "websocket")
 """`plain`: timed until the response is fully sent; the others until the response starts (a WebSocket: accepted or
 closed)."""
 CLIENT_GONE = 499
-"""The status of a request whose client left before an answer started (nothing was sent)."""
+"""The status of a request for which no response start was sent: its client left while the hub read the request body
+(`agent_hub.http.pipeline.ClientGone`), or the request ended without an answer. A client that leaves later is recorded
+with the status and the full duration of the answer the hub still produced, which the server drops (it neither cancels
+the application nor fails `send`), so 499 does not count every client that left."""
 MAX_STATEMENT_KEYS = 20_000
 """Statement figures kept at most (shape and owner); beyond, a new pair counts under the shape `OVERFLOW`."""
 MAX_SHAPES = 4096
