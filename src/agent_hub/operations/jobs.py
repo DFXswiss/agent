@@ -9,7 +9,9 @@
 Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot,
 writes the audit row `operation.expired` (actor: the hub), refreshes the task's attention record
 (`agent_hub.attention.store`, ADR-076) and, after the commit, sends the `operation` frame and the
-signal `operation.finished`. A later `operation_transition` of the runner for such an operation is answered by the
+signal `operation.finished`. An expired `mac.request` that created a booking still `pending` voids it (ADR-1106: no Mac
+was booked), in a transaction of its own after the expiry's, so the workgroup can book anew at once and is not blocked
+until the booking's end (`agent_hub.macbooking.outbox` does the same for a request the runner ends). A later `operation_transition` of the runner for such an operation is answered by the
 outbox's state rules (`expired` again changes nothing; any other step is refused as `rejected`).
 
 The job takes the global audit lock **before** it locks operation rows and skips operation rows another transaction
@@ -22,12 +24,15 @@ repeats until none is left.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.jobs import Job
+from agent_hub.macbooking import registration as mac_registration
+from agent_hub.macbooking import store as mac_store
 from agent_hub.operations import dedupe
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
@@ -40,9 +45,20 @@ BATCH = 100
 CODES = {"received": "hub_unreachable", "accepted": "timeout"}
 
 
+def _void_bookings(context: Any, requests: list[UUID], now: datetime) -> None:
+    """Void the pending booking each expired `mac.request` created (module docstring), each in its own transaction
+    after the expiry's: a booking row is locked only without the audit lock, as the booking routes lock it before."""
+    for operation in requests:
+        with context.pool.connection() as connection, connection.transaction():
+            booking = mac_store.by_operation(connection, operation)
+            if booking is not None and booking.state == "pending":
+                mac_store.void(connection, booking, now)
+
+
 def _expire_batch(context: Any) -> int:
     now = context.clock()
     effects = Effects()
+    requests: list[UUID] = []
     with context.pool.connection() as connection, connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         found = connection.execute(
@@ -61,6 +77,8 @@ def _expire_batch(context: Any) -> int:
             )
             add_transition(connection, ref.id, "expired", code, at=now, by_id=None)
             dedupe.release(connection, ref.id)
+            if ref.type == mac_registration.REQUEST:
+                requests.append(ref.id)
             audit_step(connection, ref, "expired", now, actor_kind="hub", actor_id=None, error_code=code)
             effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
             attention.refresh(connection, ref.task_id, now, effects)
@@ -72,6 +90,7 @@ def _expire_batch(context: Any) -> int:
                 org_id=ref.org_id,
                 state="expired",
             )
+    _void_bookings(context, requests, now)
     effects.flush()
     return len(found)
 

@@ -19,6 +19,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.features import MAC_BOOKING, Switches
 from agent_hub.macbooking import device_state, registration, store
+from agent_hub.operations import jobs
 from agent_hub.scheduler import load
 from tests.platform.hub.billing.support import Bill, price_list
 from tests.platform.hub.events.support import Json
@@ -449,6 +450,46 @@ def test_the_device_state_lists_the_live_bookings_of_its_stock(bill: Bill, ops: 
             connection=connection, device_id=UUID(bill.device.id), view=view, now=bill.hub.clock(), config=off
         )
         assert device_state.provide(request) == {"mac_bookings": OMIT}
+
+
+def test_the_device_state_leaves_out_a_booking_pending_on_its_request(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, answer = ask(ops, session)
+    # its own request books the box in the runner's queue; the device books none for it beside the queue
+    assert bill.meter.state(bill.device)["mac_bookings"] == []
+    ops.finish(operation)
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert listed["booking_id"] == answer["mac_booking"]["booking_id"]
+
+
+def test_the_requested_duration_counts_from_the_start(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, answer = ask(ops, session, 1800)
+    bill.hub.clock.advance(2 * 3600)  # the request waited two hours for a box
+    ops.finish(operation)
+    [(started, minimum_until, ends)] = bill.rows("SELECT started_at, minimum_until, ends_at FROM hub.mac_booking")
+    assert (minimum_until - started, ends - started) == (timedelta(hours=24), timedelta(minutes=1800))
+    assert format_time(ends) > answer["mac_booking"]["ends_at"]
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert listed["ends_at"] == format_time(ends)
+
+
+def test_the_hubs_expiry_of_the_creating_request_voids_the_booking(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, first = bill.meter.session()
+    _task_b, second = bill.meter.session()
+    ask(ops, first)
+    assert refused(ops, second)["error_code"] == registration.PENDING
+    bill.hub.clock.advance(30 * 60)  # accepted, never executing: the hub expires it
+    assert jobs.expire(ops.hub.app.state.hub) >= 1
+    assert bookings(bill) == [("void", 24, False, False, None)]
+    assert holders(bill) == [(1, first, False, "ended")]
+    # the workgroup books anew at once instead of waiting for the end of the void booking
+    _again, anew = ask(ops, second)
+    assert anew["state"] == "accepted"
+    assert [row[0] for row in bookings(bill)] == ["void", "pending"]
 
 
 def test_the_view_of_a_booking(bill: Bill, ops: Ops) -> None:

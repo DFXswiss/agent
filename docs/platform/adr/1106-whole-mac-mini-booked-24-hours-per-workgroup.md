@@ -51,10 +51,11 @@ Reason: on the platform, members, rights, devices and bookings of capacity are o
 - A member with write access books one in the web client or with `agent-platform wg mac-booking --book` for an agent of the workgroup, for 24 to 168 hours (`POST /v1/workgroups/{wg}/mac-booking`, `booked_by`); the agent's device books a box at its next desired state, and the booking starts with the first metered runtime of that Mac.
   Reason: the owner wants the workspace to book the Mac, not only an agent; an agent's `mac.request` stays the other way in.
 - The booking ends at `ends_at`: the request's duration from its start, never before the minimum period ends; a later `mac.request` of the workgroup extends it to its own duration from now.
+  When the booking starts, the hub moves `ends_at` by the time the booking waited for its box, so it is at least the start plus the requested duration (`store.activate`).
 - A member with write access ends it earlier, but only once the minimum period passed (`POST /v1/workgroups/{wg}/mac-booking/end`, `409 conflict` with `minimum_not_passed` before).
   The hub answers whether that is possible now (`can_end` of the read), and the web client offers the end only then, as the destructive action of its action group behind a confirmation; it computes nothing itself.
 - `mac.release` never ends a booking: it only lets the agent's hold go (section 3).
-- A request that failed or expired leaves the booking `void`; nothing is charged.
+- A request that failed or expired leaves the booking `void`, also one the hub's own expiry job ended (`operations.expire`); nothing is charged.
 
 Reason for "only a member ends it, only after the minimum": an agent's release must not end what the workgroup paid for, and an end before 24 hours would break clause (ii).
 
@@ -68,6 +69,7 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
 - **A pending booking:** while a booking waits for the `mac.request` that created it, another session's `mac.request` is `rejected` with the retryable `workvm_unavailable` and a member's assignment is `409 conflict` `booking_pending`; when that request ends, the booking is `active` (the next request takes it) or `void` (the next request books anew).
   Reason: otherwise a second session could hold a booking whose creator then fails, the booking is voided and the runner keeps a box for nobody; the existing retryable code keeps the closed list of error codes unchanged.
 - **Order of assignments:** every hold has the next number (`seq`); the hub names it as `holder_seq` in the order of a `mac.request` and in the device state, and the runner carries out only a number above the one it carried out last.
+  A `mac.request` order whose number is not above it never takes the Mac from another session: it fails retryable, and the agent's next request gets a new number.
   Reason: a member's assignment reaches the runner with the next desired state and an agent's request with its registration; the number keeps a late message from moving the Mac back.
 - **What a move does to the Mac:** the running jobs of the previous holder are ended (TERM, then recorded; a job that does not end is `lost`), and the previous holder no longer reaches the Mac.
   The box is **not** erased: its account, its files and `/workspace` stay.
@@ -108,7 +110,8 @@ Following [E-76](../KONZEPT.md#e-76) and [ADR-820](820-a-device-decides-nothing.
 
 - the runner names the request's duration in plaintext in the registration (`mac_booking.duration_minutes`), because the hub never sees the parameters;
 - the hub answers the order (`mac_booking`: `booking_id`, `ends_at`, `minimum_hours`, `holder_seq`; for a release only `booking_id`), which the runner carries out;
-- the device state lists the live bookings of the device's stock (`mac_bookings`, with the holder and its number); the runner books a box for a member's booking that has none, gives the Mac to the holder a member assigned, and ends a booked Mac at `ends_at` there, never before its minimum period.
+- the device state lists the live bookings of the device's stock (`mac_bookings`, with the holder and its number), but not a booking still pending on the `mac.request` that created it; the runner books a box for a member's booking that has none while no `mac.request` waits for a box and its end has not passed, gives the Mac to the holder a member assigned, and keeps a booked Mac until `ends_at` there (earlier or later than its own end), never shorter than its minimum period.
+- a box that replaces a lost box of the booking starts no new minimum period: it takes over the booking's and never lasts past `ends_at`.
 
 A guest from before this change knows no scope `workgroup` of a Mac; the runner answers it the scope `task` in `workvm_status` (`guest_features.MAC_BOOKING`), so its answer stays readable.
 

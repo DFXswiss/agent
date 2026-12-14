@@ -8,7 +8,8 @@
   (`agent_hub.macbooking.outbox`), on the session's device - the box comes from that device's stock. Its minimum period
   is `minimum_hours` (the price list in force, else the licence minimum of 24 hours,
   `agent_hub.billing.mac.LICENCE_MINIMUM_HOURS`) from now; `ends_at` is the requested duration from now, never
-  before the minimum period ends.
+  before the minimum period ends. Both move to the start when the box is assigned (`activate`): the minimum period
+  and the requested duration count from the start.
 - **Take** (`take`): a `mac.request` of another session of the same workgroup, or a member's assignment, moves the
   booked Mac to that session - no new booking, no new minimum period, `ends_at` only extended to the request's duration
   from now. The previous holder's row ends with reason `moved`. Each assignment has the next `seq`, which the runner
@@ -310,12 +311,14 @@ def release(connection: Connection, booking: Booking, session_id: UUID, operatio
 
 
 def activate(connection: Connection, booking: Booking, now: datetime) -> Booking:
-    """The booking's box is assigned: the booking starts now, its minimum period with it."""
+    """The booking's box is assigned: the booking starts now, its minimum period with it, and its end moves by the time
+    it waited for the box - the requested duration counts from the start (ADR-1106 section 2), so `ends_at` is at least
+    the start plus the requested duration and never before the end of the minimum period."""
     minimum_until = now + timedelta(hours=booking.minimum_hours)
+    ends_at = max(booking.ends_at + max(now - booking.created_at, timedelta(0)), minimum_until)
     connection.execute(
-        "UPDATE hub.mac_booking SET state = 'active', started_at = %s, minimum_until = %s,"
-        " ends_at = GREATEST(ends_at, %s) WHERE id = %s",
-        (now, minimum_until, minimum_until, booking.id),
+        "UPDATE hub.mac_booking SET state = 'active', started_at = %s, minimum_until = %s, ends_at = %s WHERE id = %s",
+        (now, minimum_until, ends_at, booking.id),
     )
     return cast(Booking, by_id(connection, booking.id))
 
