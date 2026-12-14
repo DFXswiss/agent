@@ -1677,6 +1677,38 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("cache_read_tokens", BI),
         ("cache_write_tokens", BI),
     ],
+    # a dedicated Mac booked by a workgroup for at least 24 hours and its holders (ADR-1106, migration
+    # 20261214091252_mac_booking)
+    "mac_booking": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("device_id", U),
+        ("operation_id", U),
+        ("booked_by", U),
+        ("state", T),
+        ("minimum_hours", INT),
+        ("created_at", TS),
+        ("started_at", TS),
+        ("minimum_until", TS),
+        ("ends_at", TS),
+        ("ended_at", TS),
+        ("ended_by", U),
+        ("minimum_charged", BOOL),
+    ],
+    "mac_booking_holder": [
+        ("id", U),
+        ("booking_id", U),
+        ("seq", INT),
+        ("session_id", U),
+        ("task_id", U),
+        ("operation_id", U),
+        ("assigned_by", U),
+        ("assigned_at", TS),
+        ("unassigned_at", TS),
+        ("reason", T),
+        ("release_operation_id", U),
+    ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
     # the owner's settings of the writing mail operations (migration 20261211171931_mailbox_write, ADR-904 stage S2a;
@@ -2990,6 +3022,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_app_word",
             "github_owner_word",
             "direct_message",
+            "mac_booking",
+            "mac_booking_holder",
             "credit_origin",
             "referral_earning",
         ):
@@ -3005,8 +3039,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch, releases and requests (ADR-904
             # stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
             # only added up (ADR-1051, 20261212160512_github_budgets), the direct messages, whose read time is set
-            # once (ADR-1050), the purchased and other credit of an org, which every settle updates, and a referrer's
-            # day rows, which only add until they are booked (ADR-1104): never removed
+            # once (ADR-1050), the purchased and other credit of an org, which every settle updates, a referrer's
+            # day rows, which only add until they are booked (ADR-1104), and the bookings of a dedicated Mac with
+            # their holders, ended once (ADR-1106): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

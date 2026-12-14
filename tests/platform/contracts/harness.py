@@ -29,6 +29,8 @@ from referencing.jsonschema import DRAFT202012
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONTRACTS = REPO_ROOT / "contracts"
+NPM_HINT = "run `npm ci --prefix contracts` first (docs/platform/runbooks/local-development-and-tests.md, section 1)"
+"""The failure of a test of the Ajv harness when `contracts/node_modules` is missing."""
 DRAFT = "https://json-schema.org/draft/2020-12/schema"
 ID_BASE = "https://agent.dfx.swiss/contracts/"
 SKIPPED_DIRS = frozenset({"node_modules", "fixtures", "__pycache__", ".pytest_cache"})
