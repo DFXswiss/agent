@@ -5,6 +5,7 @@
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { keepMove } from '../../../src/core/store/slices/work';
 import { isPending, placeOf } from '../../../src/core/work/dnd';
 import {
   Announcer,
@@ -459,8 +460,11 @@ describe('a move the place keeps while it is not shown (option `place`)', () => 
     dropOnBegun();
     view.unmount();
     act(() => t.store.reset());
+    // the later sign-in made the same move again and waits for its own answer
+    const again = { phase: 'pending', item: 'a', from: 'todo', to: 'inProgress' } as const;
+    act(() => keepMove(t.store, 'list', again));
     await act(async () => answer.refuse(CONDITION));
-    expect(t.store.getState().work.moves).toEqual({});
+    expect(t.store.getState().work.moves).toEqual({ list: again });
   });
 });
 
