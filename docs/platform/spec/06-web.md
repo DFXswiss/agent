@@ -1290,9 +1290,14 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page reads what "My subscriptions" reads, with the same rights, and nothing more (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the window of the range): the components `useSubscriptionsRead`, `useFreeFigure` and `NetFreeChart` of `web/src/ui/subscriptions/NetFree.tsx` are those of "My subscriptions", and nothing is computed in the browser.
   Until the list and its figures are there it says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.netfree.empty`) with the link, and no figure and no chart; a locked session signs in again.
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
+  An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
   `/o/:org?new=1` leads to "New task" of the workgroup the composer of the situation view preselected, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
   What the situation view offered stays reachable (ADR-1189 §5):
   - the situations with their numbers and "By person" on "Tasks" (§5.1a), their sub-pages with the way back "All tasks" to `/o/:org/tasks`;
+  - what each situation means (`attention.overview.hint.<tile>`), beside each situation link on "Tasks" (`tasks.situation.hint`, §5.1a) and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
+  - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
+  - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
   - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
   - the subscriptions that wait for a login on "My subscriptions", and the milestones on their navigation entry "Milestones".
@@ -1591,6 +1596,7 @@ older links keep working.
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar, and none on "Home";
 - below the list, `tasks.start-views`: the closed control "By situation" (`tasks.situations`) with the hub's `open_total` over every organization of the user ("n open", `tasks.situations.total`, `data-count`) and one link per situation of §4.0 (`tasks.situation.link`, `data-tile`, `data-count`) to its sub-page `/o/:org/situation?show=<tile>`;
 - each such link names the number of its tile as the tiles of §4.0 count it: the hub's counter over every organization of the user, "Needs a decision" with the user's subscriptions that need their owner, "–" while the counters are unknown;
+- beside each such link, outside it, stands what the situation means, the text of §4.0 (`tasks.situation.hint`);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);

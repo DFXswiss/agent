@@ -84,6 +84,16 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 - Part: the summary of the open tasks by situation (the six figures, "More situations", "n open", "Finished today")
   - Place: "Tasks" (`/o/:org/tasks`): the closed control "By situation" (`tasks.situations`) with the hub's open total ("n open", `tasks.situations.total`) and one link per situation (`tasks.situation.link`) to its sub-page `/o/:org/situation?show=<situation>`
   - Numbers: each link names the hub's number of its tile, counted over every organization of the user as the tiles were; the control "Situation" of the page lists the first ten tasks of four of them
+- Part: what each situation means (`attention.overview.hint.<situation>`), below the heading of the shown list and beside each situation behind "More situations"
+  - Place: "Tasks", beside each link of "By situation" (`tasks.situation.hint`), and the sub-page `/o/:org/situation?show=<situation>` below its heading (`home.situation.hint`)
+  - Source: the same texts through the same component as on the situation view (`TileHint` and `tileHint` of `web/src/ui/screens/home/Overview.tsx`)
+- Part: the link to the task dashboard in the head of the summary (`home.dashboard`, to `/o/:org/tasks`)
+  - Place: the navigation entry "Tasks" (`shell.nav.work`, in the phone's bottom bar `shell.bottom.tasks`), which opens the same page
+- Part: the link to the open tasks by responsible person in the head of the summary (`home.dashboard.people`, to `/o/:org/tasks/all?group=person`, while work management is on)
+  - Place: the full list `/o/:org/tasks/all`, reached from "Tasks" through the figure of all tasks (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`, offered while work management is on)
+  - Old address: `/o/:org/tasks?group=person` opens the full list with that grouping
+- Part: the name of the organization in the composer's context line (`home.org`)
+  - Place: the organization switcher of the header (`org-switcher.current`): the name from `sm`, on narrower screens its accessible name
 - Part: the first ten tasks of the chosen situation with "Show all {n}"
   - Place: the sub-page `/o/:org/situation?show=<situation>`, unchanged, with every task of the situation
 - Part: "In other organizations"
@@ -109,6 +119,7 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 
 The sub-pages `/o/:org/situation` and `/o/:org/people` stay; their way back reads "All tasks" and leads to `/o/:org/tasks`.
 An address of the situation view (`/o/:org?show=<situation>`, `/o/:org?by=person`) leads to the sub-page of that list, so links and bookmarks keep opening their target (C6).
+An address with both (`/o/:org?show=<situation>&by=person`, which the switch "By situation | By person" of the situation view kept) opens the people view `/o/:org/people`, as "By person" won on the situation view.
 
 ### 6. The badge
 
@@ -135,6 +146,7 @@ So the text is true in both states of the switch, and switching it changes no te
 - A person who looks for the tasks opens "Tasks", where the badge now stands.
 - The situation view's code stays and serves the start page while the switch is off; its sub-pages serve both states.
 - The volume suite also measures `/o/:org` with the switch on (`web/e2e/volume/home.spec.ts`).
+- The browser specs of `web/e2e` and the system end-to-end suite `e2e/platform` run with the switch off unless a spec sets it (`startNetFree` of `web/e2e/fixtures/test.ts`), in every browser context they open (`web/e2e/fixtures/switch.ts`).
 
 ## Open decisions of the owner
 
