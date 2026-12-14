@@ -81,6 +81,23 @@ class Seed:
         values = ", ".join(f"%({name})s" for name in row)
         self.run(f"INSERT INTO hub.{table} ({columns}) VALUES ({values})", row)
 
+    def child(self, task: str, wg: str, owner: str, state: str) -> None:
+        """A subagent session of `task` below its main session, newer than it."""
+        self.run(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
+            " created_at) SELECT %(id)s, %(task)s, %(org)s, %(wg)s, %(owner)s, s.id, 1, %(state)s, %(at)s"
+            " FROM hub.session s WHERE s.task_id = %(task)s AND s.depth = 0",
+            {
+                "id": self.id(),
+                "task": task,
+                "org": self.org,
+                "wg": wg,
+                "owner": owner,
+                "state": state,
+                "at": self.now + timedelta(minutes=1),
+            },
+        )
+
     def task(self, wg: str, owner: str, state: str = "working", session: str | None = "working") -> str:
         task = self.id()
         self.run(

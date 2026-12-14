@@ -56,7 +56,11 @@ def estate(desk: Desk, seed: Seed) -> dict[str, str]:
     api = seed.repo(
         "dfxswiss/invented", alias="api", private=True, open_issues=None, reader="throttled", reader_reset_at=now
     )
-    seed.repo("dfxswiss/gone", unlisted_at=now)
+    # an unlisted repository keeps its rows (E-66): an open, a release and a merged pull request no read may list
+    gone = seed.repo("dfxswiss/gone", unlisted_at=now)
+    seed.pull(gone, 1, title="Stale 1")
+    seed.pull(gone, 2, head="develop", base="staging", counted=False, release=True, **{"class": "release"})
+    seed.pull(gone, 3, state="merged", merged_by="someone", merged_at=now, closed_at=now)
     # another organization's repository with a pull request, its change, a check of its head and a review comment:
     # no read of this organization may name them (the organization boundary of every route)
     other = seed.id()
@@ -323,6 +327,28 @@ def test_the_list_filters(desk: Desk, seed: Seed, params: dict[str, str], number
     assert [item["number"] for item in get(desk, "", 200, **params)["pulls"]] == numbers
 
 
+def test_a_task_lives_by_its_main_session_not_by_a_subagent(desk: Desk, seed: Seed) -> None:
+    """Fails when `living` reads the newest session of any depth (`agent_hub.pulls.read.PULL_COLUMNS`)."""
+    ids = estate(desk, seed)
+    scene = desk.scene
+    task = seed.task(scene.wg, scene.writer.id, state="working", session="stopped")
+    seed.child(task, scene.wg, scene.writer.id, "working")
+    seed.insert(
+        "core_pull_task",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": ids["api"],
+            "number": 1,
+            "task_id": task,
+            "source": "title",
+            "at": seed.now,
+        },
+    )
+    [item] = get(desk, repo="api")["pulls"]
+    assert (item["task"]["id"], item["task"]["state"], item["task"]["living"]) == (task, "working", False)
+
+
 def test_the_list_without_a_task(desk: Desk, seed: Seed) -> None:
     ids = estate(desk, seed)
     task = seed.task(desk.scene.wg, desk.scene.writer.id)
@@ -356,6 +382,30 @@ def test_the_list_pages_after_its_last_pull_request(desk: Desk, seed: Seed, monk
     # an `after` that names no pull request of the organization is refused with its pointer, also one of another
     for unknown in (seed.id(), ids["elsewhere_pull"]):
         assert get(desk, "", 400, after=unknown)["detail"] == {"pointers": ["/after"]}
+
+
+@pytest.mark.parametrize("params", [{}, {"release": "1"}, {"state": "merged"}, {"class": "release"}])
+def test_the_list_leaves_out_an_unlisted_repository(desk: Desk, seed: Seed, params: dict[str, str]) -> None:
+    """Fails when the list leaves out its condition on unlisted repositories (`agent_hub.pulls.read.pulls`)."""
+    estate(desk, seed)
+    listed = get(desk, "", 200, **params)["pulls"]
+    assert listed, params  # the listed repositories answer, so an empty page proves nothing
+    assert "dfxswiss/gone" not in {item["repo"] for item in listed}
+
+
+def test_one_pull_request_is_that_of_the_listed_row_never_the_stale_one(desk: Desk, seed: Seed) -> None:
+    """The unlisted row alone answers 404; once the repository is listed again on a new row, its pull request
+    answers - never the stale one of the unlisted row (`agent_hub.pulls.read.pull`)."""
+    estate(desk, seed)
+    get(desk, "/dfxswiss/gone/1", status=404)
+    again = seed.repo("dfxswiss/gone")
+    fresh = seed.pull(again, 1, title="Listed 1")
+    body = get(desk, "/dfxswiss/gone/1")
+    assert (body["id"], body["title"]) == (fresh, "Listed 1")
+    listed = get(desk, repo="dfxswiss/gone")["pulls"]
+    assert [(item["id"], item["title"]) for item in listed] == [(fresh, "Listed 1")]
+    for path in ("/dfxswiss/gone/2", "/dfxswiss/gone/3"):
+        get(desk, path, status=404)
 
 
 def test_a_member_reads_no_row_of_another_organization(desk: Desk, seed: Seed) -> None:
@@ -440,6 +490,25 @@ def test_one_pull_request_with_its_checks_and_review_comments(desk: Desk, seed: 
             "read_at": now,
         },
     )
+    # review comments of another pull request of the repository and of the same number in another repository: none
+    # of them belongs to pull request 5 of the agent repository
+    for repo, number, comment in ((ids["agent"], 1, 22), (ids["api"], 5, 23)):
+        seed.insert(
+            "core_review",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": repo,
+                "number": number,
+                "comment_id": comment,
+                "run": 2,
+                "result": "no_defect",
+                "defects": 0,
+                "author": "someone",
+                "at": now,
+                "read_at": now,
+            },
+        )
     body = get(desk, "/DFXswiss/Agent/5")
     assert body["id"] == ids["ready"]
     assert body["checks"] == [
@@ -482,6 +551,7 @@ def test_one_pull_request_with_its_checks_and_review_comments(desk: Desk, seed: 
             "read_at": "2026-11-21T12:00:00.123Z",
         }
     ]
+    assert [review["comment_id"] for review in get(desk, "/dfxswiss/agent/1")["reviews"]] == [22]
     # the checks belong to the head: pull request 1 has the same head, the other repository's has none
     assert len(get(desk, "/dfxswiss/agent/1")["checks"]) == 2
     assert get(desk, "/dfxswiss/invented/1")["checks"] == []
