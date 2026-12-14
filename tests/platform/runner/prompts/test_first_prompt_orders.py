@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.contexts import device_state
 from agent_runner.crypto.log.entries import entry_hash
 from agent_runner.inbox.pull import ATTRIBUTE as INBOX_ATTRIBUTE
 from agent_runner.orgs.book import ATTRIBUTE as BOOK_ATTRIBUTE
@@ -37,6 +38,14 @@ from .kit import PKit, PromptGuest, run, setup
 WG2 = WG_OTHER
 TASK2 = "01930004-0000-7000-8000-0000000000b2"
 AT = "2026-11-21T12:00:02.000Z"
+HUB_CONTEXTS = {
+    "api": device_state.API,
+    "max_object_bytes": 32 * 1024 * 1024,
+    "log_max_object_bytes": 8 * 1024**3,
+    "exclude": dict(device_state.EXCLUDE),
+}
+"""The section `contexts` as the hub sends it (`agent_hub.contexts.device_state.provide`): the hub double checks every
+answer against the contract, which requires the limits next to `exclude` (#1041)."""
 
 
 @dataclass
@@ -71,7 +80,8 @@ class Scene:
         return event_id
 
     def state(self) -> dict[str, Any]:
-        return {**FakeHub.active_state(self.env.hub), **deciding(), "pending_prompts": list(self.routed)}
+        decided = deciding({"contexts": dict(HUB_CONTEXTS)})
+        return {**FakeHub.active_state(self.env.hub), **decided, "pending_prompts": list(self.routed)}
 
     def offer_stale_head(self) -> None:
         """The next state answer offers the head of entry n (taken before the browser's request was stored)."""

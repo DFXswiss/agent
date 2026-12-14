@@ -2055,18 +2055,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("xact", BI),
     ],
 }
-ARCHIVED = (
-    "context_object",
-    "context_chunk",
-    "attachment_object",
-    "attachment_chunk",
-    "outbox_receipt",
-    "metric_sample",
-    "metric_rollup",
-    "request_nonce",
-)
-"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives):
-the live columns with their names and types after the order of removal and its time."""
+ARCHIVED = ("context_object", "attachment_object")
+"""The tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives): the
+live columns with their names and types after the order of removal and its time. The archives of the chunks, receipts,
+samples, rollups and nonces are dropped (owner's decision of 2026-12-14, migration
+20261214104832_drop_unneeded_archives): the schema has exactly the tables of `EXPECTED`, so none of them exists."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
@@ -2497,13 +2490,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("row_history", "(table_name, changed_at)"),
         ("row_history", "(sel_kind, sel_id)"),
         ("context_object_removed", "(org_id)"),
-        ("context_chunk_removed", "(object_id)"),
         ("attachment_object_removed", "(org_id)"),
-        ("attachment_chunk_removed", "(object_id)"),
-        ("outbox_receipt_removed", "(device_id)"),
-        ("metric_sample_removed", "(device_id)"),
-        ("metric_rollup_removed", "(device_id)"),
-        ("request_nonce_removed", "(owner_kind, owner_id)"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",

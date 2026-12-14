@@ -33,6 +33,9 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+// | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has reported no run for a while" / "… was paused: too
+//   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
+//   "The monitor of task Y reports") | `{event}` |
 // | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
 //   `{operation}` |
 // | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
@@ -145,6 +148,13 @@ export const REPLY_KIND = 'task.reply';
 /** The organization's skill source could not be used for a session start (ADR-433 section 5); the hub's detail is
  *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
+
+/** A brake of a monitor, a stale monitor or its recovery (ADR-940 section 7); the hub's detail is `{event}` and its
+ *  target the task. */
+export const MONITOR_KIND = 'monitor.alert';
+
+/** The events of a `monitor.alert` (`agent_hub.notifications.view.MONITOR_EVENTS`). */
+export const MONITOR_EVENTS = ['degraded', 'stale', 'wake_cap', 'cost_cap', 'recovered'];
 
 /** A session waits for the owner's laptop bridge (ADR-904 stage S4b); the hub's detail is `{operation}` and its target
  *  the task. */
@@ -263,6 +273,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const key =
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
+    }
+    case MONITOR_KIND: {
+      const event = detailText(row, 'event');
+      const known = MONITOR_EVENTS.includes(event) ? event : 'unknown';
+      return { key: `notifications.text.monitor.${known}`, params: { task, org } };
     }
     case 'milestone.at_risk':
     case 'milestone.overdue':

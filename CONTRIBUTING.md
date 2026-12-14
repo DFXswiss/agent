@@ -42,6 +42,8 @@ The review does not change files.
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.
   Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
+  The one decided exception is the amendment of 2026-12-14 ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), [ADR-111 addendum 2026-12-14](docs/platform/adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)): rows nothing reads and nothing needs are deleted.
+  The retention of the chunks, receipts, samples, rollups and nonces deletes without a copy (`agent_hub.storage.history`, class `deleted`); the audit, the platform log, the events and everything else stay under E-66.
 - **The hub stores no copies of code** ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](docs/platform/adr/072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)): a rule of the owner, in the owner's words: „agent hub soll keine code kopieren speichern, das macht git“.
   Git (GitHub) holds the code.
   Never build anything that makes the hub store a copy of code or of a repository's files in any form, also not encrypted, also not in part:
@@ -319,7 +321,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in twenty-eight shards with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.

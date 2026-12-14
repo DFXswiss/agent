@@ -74,5 +74,11 @@
   "conflict-fix.merge_unsupported": "die Plattform kann die Basis nicht in den Branch mergen",
   "conflict-fix.no_task": "kein offener Task ist zuständig",
   "conflict-fix.wake_failed": "die Session des Tasks liess sich nicht starten",
-  "conflict-fix.undelivered": "die Session des Tasks hat die Anweisung abgelehnt"
+  "conflict-fix.undelivered": "die Session des Tasks hat die Anweisung abgelehnt",
+  "text.monitor.degraded": "Der Monitor von Task „{task}“ ist gestört: seine Prüfung ist fehlgeschlagen",
+  "text.monitor.stale": "Der Monitor von Task „{task}“ hat seit einiger Zeit keinen Lauf gemeldet",
+  "text.monitor.wake_cap": "Der Monitor von Task „{task}“ wurde pausiert: zu viele Weckrufe in einer Stunde",
+  "text.monitor.cost_cap": "Der Monitor von Task „{task}“ wurde pausiert: die Kostengrenze des Tages ist erreicht",
+  "text.monitor.recovered": "Der Monitor von Task „{task}“ läuft wieder",
+  "text.monitor.unknown": "Der Monitor von Task „{task}“ meldet sich"
 }

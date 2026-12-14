@@ -574,7 +574,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.3
   - Ref: [§7 b2](../KONZEPT.md#k-7-b2)
   - Requirement: … and historised.
-  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows kept in their archives ([E-66](../KONZEPT.md#e-66), ADR-111 §7); Prometheus retention as in the existing stack.
+  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows deleted without a copy since 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14; kept in archives from 2026-12-08 until then); Prometheus retention as in the existing stack.
   - Comp: HUB, MON
   - Spec: 02 §2.8
   - Tests: E2E-17

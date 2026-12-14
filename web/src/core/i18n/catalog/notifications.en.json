@@ -74,5 +74,11 @@
   "conflict-fix.merge_unsupported": "the platform cannot merge the base into the branch",
   "conflict-fix.no_task": "no open task is responsible",
   "conflict-fix.wake_failed": "the task's session could not be started",
-  "conflict-fix.undelivered": "the task's session refused the instruction"
+  "conflict-fix.undelivered": "the task's session refused the instruction",
+  "text.monitor.degraded": "The monitor of task “{task}” is degraded: its check failed",
+  "text.monitor.stale": "The monitor of task “{task}” has reported no run for a while",
+  "text.monitor.wake_cap": "The monitor of task “{task}” was paused: too many wake-ups within one hour",
+  "text.monitor.cost_cap": "The monitor of task “{task}” was paused: the daily cost cap is reached",
+  "text.monitor.recovered": "The monitor of task “{task}” runs again",
+  "text.monitor.unknown": "The monitor of task “{task}” reports"
 }

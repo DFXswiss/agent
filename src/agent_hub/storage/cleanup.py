@@ -16,9 +16,9 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
    of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before it.
 
 The checkpoints, outbox receipts and raw metric samples have no phase any more (rule E-66: the hub does not delete):
-their retention jobs move the old rows into archives (`hub.<table>_removed`, migration
-`20261210092541_removed_archives`), which keeps the live tables small for their readers but frees no space, so a
-one-time run of the rules over a backlog would only move it.
+their retention jobs remove the old rows - since the owner's decision of 2026-12-14 the chunks, receipts and samples
+without a copy, a checkpoint's metadata into `hub.context_object_removed` - so a one-time run of the rules over a
+backlog is not needed.
 
 It is measurable: one JSON line per phase on stdout - `{"phase", "removed", "bytes", "seconds"}` (`bytes`: the sealed
 bytes removed) - framed by a `before` and an `after` line with the size of the database and of

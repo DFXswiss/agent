@@ -6,7 +6,10 @@ every failure into `CheckFailed`: a missing or refused connection (`NotConnected
 a `403` of any request in the block what the repository check would answer for it (`reach.forbidden`: the next step
 of an access refusal, the missing permission of a company account's App), any other GitHub failure `upstream_error`
 (a pre-check is not retried; the session may request the operation again; an organisation that requires SSO
-authorisation of the token is named, `ops.SSO_REQUIRED`). `repository(client,
+authorisation of the token is named, `ops.SSO_REQUIRED`). That general sentence names neither the request nor GitHub's
+answer, so a pre-check may name them itself before the block sees the failure: the pre-check of `github.merge_base`
+does for its four requests (`merge_base.request_failed`, as HOT-56 rule 3), and leaves the `403`s `reach.forbidden`
+names, `401`, SSO and `rate_limited` to this block. `repository(client,
 repo)` is `GET /repos/{repo}` with an access refusal -> `repo_not_accessible` with the one next step
 (`reach.refusal`, KOR-65) and returns the answer (default branch, `html_url`), so the pre-checks need no second
 request for it. `writable(client, repo)` adds where a write goes: the repository itself, or the fork of an identity

@@ -34,6 +34,8 @@ export const NOTIFICATION_KINDS = [
   'task.reply',
   // the organization's skill source could not be used for a session start (ADR-433), to the admins
   'skills.failed',
+  // a brake of a monitor, a stale monitor or its recovery (ADR-940 section 7), to the task's owner
+  'monitor.alert',
   // a session waits for the owner's laptop bridge (ADR-904 stage S4b), to the task owner
   'host.waiting',
   // a direct message from another member of the organization (ADR-1050 C5)

@@ -64,8 +64,14 @@ EXCEPTIONS = {
     "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
 # Commands whose example runs for an agent alone, with its one organization and workgroup put in: without `--org` and
-# `--wg` the window commands take the account's only organization, and the account of the other examples is in several.
-ALONE = ("window install", "window new")
+# `--wg` the window commands and the milestone commands that name a milestone take the account's only organization
+# (ADR-1049), and the account of the other examples is in several.
+ALONE = (
+    *("window install", "window new"),
+    *("milestone show", "milestone edit", "milestone close", "milestone link-pr", "milestone unlink-pr"),
+    *("milestone link-task", "milestone unlink-task", "milestone item add", "milestone item done"),
+    "milestone item remove",
+)
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task view delete", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
 # Commands whose example changes what the examples after it name: the example that puts it back, run right after it.
@@ -273,6 +279,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<n>": "7",
         "<owner/name>": "octo-org/demo",  # a repository of the overview (ADR-1035): not watched, refused on the merits
         "<time>": "2026-12-01T00:00:00.000Z",  # `repo overview --since`: the hub's time form
+        "<YYYY-MM-DD>": "2027-03-31",  # `milestone create --target`, `milestone edit --target`: a day (ADR-1049)
         "<seq>": "0",
         "<account_code>": str(run_ok(bob, "status")["account_code"]),
         "<agent_id>": str(uuid7()),
