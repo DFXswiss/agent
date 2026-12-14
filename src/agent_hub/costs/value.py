@@ -103,13 +103,15 @@ _BASE = (
     " width_bucket(extract(epoch FROM c.hour)::float8, %(edges)s::float8[]) - 1 AS b"
     " FROM hub.cost_hour c WHERE c.org_id = %(org)s AND c.hour >= %(start)s AND c.hour < %(end)s"
     " AND c.source = 'tokens'),"
-    f" resp AS (SELECT t.id AS task_id, {RESPONSIBLE} AS user_id FROM hub.task t"
+    f" resp AS MATERIALIZED (SELECT t.id AS task_id, {RESPONSIBLE} AS user_id FROM hub.task t"
     " WHERE t.id IN (SELECT task_id FROM tok)),"
     " tf AS (SELECT tok.task_id, resp.user_id, sum(tok.quantity) AS tokens, sum(tok.value) AS api"
     " FROM tok JOIN resp USING (task_id) GROUP BY tok.task_id, resp.user_id"
     " HAVING sum(tok.quantity) > 0 OR sum(tok.value) > 0)"
 )
-"""The base relations of every token statement (module docstring)."""
+"""The base relations of every token statement (module docstring). `resp` is materialized: the responsible person is
+computed once per task, not once per token row of the join, which also keeps the planner's estimate of a statement
+below the JIT threshold (`jit_above_cost`; JIT compiling took about 30 ms per statement on the volume data set)."""
 _TOTALS = (
     " SELECT coalesce(sum(quantity), 0), coalesce(sum(quantity) FILTER (WHERE spread), 0), coalesce(sum(value), 0),"
     " coalesce(sum(value) FILTER (WHERE spread), 0), (SELECT count(*) FROM tf),"
