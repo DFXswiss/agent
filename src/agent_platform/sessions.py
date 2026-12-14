@@ -77,13 +77,16 @@ def task_row(account: Account, task: str) -> dict[str, Any]:
 
 
 def task_close(account: Account, task: str) -> dict[str, Any]:
-    """`task close`: the hub's row of the closed task (it must name the task and its workgroup, as `task_row`) with
-    its link (`url`), the organization resolved from that workgroup."""
+    """`task close`: the hub's row of the closed task with its link (`url`). The task's row is read and its
+    organization resolved before the close is sent, so a refused read or lookup closes nothing; the answer's row must
+    name the task and the same workgroup."""
+    found = task_row(account, task)
+    wg, org = str(found["wg_id"]), weblinks.org_of(account, found)
     answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", {})
     row = answer.get("task")
-    if not isinstance(row, dict) or row.get("task_id") != task or not isinstance(row.get("wg_id"), str):
+    if not isinstance(row, dict) or row.get("task_id") != task or row.get("wg_id") != wg:
         raise unverified("response_invalid")
-    return {"task": {**row, **weblinks.linked(account, find_org(account, row["wg_id"]), row)}}
+    return {"task": {**row, **weblinks.linked(account, org, row)}}
 
 
 def _operation_events(account: Account, wg: str, operation: str) -> tuple[list[dict[str, Any]], int]:
@@ -112,6 +115,7 @@ def task_operations(account: Account, task: str, before: str | None, operation: 
     following = answer.get("next_before")
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, find_org(account, wg), task),
         "operations": listed,
         "next_before": following if isinstance(following, str) else None,
         "unverified": skipped,
@@ -134,11 +138,13 @@ def _operation(account: Account, task: str, operation: str) -> dict[str, Any]:
     row = answer.get("operation")
     if not isinstance(row, dict) or row.get("operation_id") != operation or row.get("task_id") != task:
         raise unverified("response_invalid")
-    events, skipped = _operation_events(account, str(task_row(account, task)["wg_id"]), operation)
+    wg = str(task_row(account, task)["wg_id"])
+    events, skipped = _operation_events(account, wg, operation)
     found = {**row, "events": events}
     _name_accounts(account, [found])
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, find_org(account, wg), task),
         "operation": found,
         "transitions": rows_of(answer, "transitions"),
         "unverified": skipped,

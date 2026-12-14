@@ -18,7 +18,7 @@ from agent_runner.sync import codes as sync_codes
 
 from .conftest import Tool
 from .hubfake import HubFake, User
-from .seeding import default_wg
+from .seeding import default_wg, linked_task
 
 MODE_ROUTE = r"/v1/tasks/(?P<task>[0-9a-f-]+)/modes/(?P<mode>[a-z0-9_]+)"
 TEST_MODE = {
@@ -130,13 +130,14 @@ def test_names() -> None:
 
 def test_task_mode_on_and_off(tool: Tool, hub: HubFake, account: User) -> None:
     seen = mode_routes(hub, account.id)
-    task = uuid7()
+    task, url = linked_task(tool, hub, account)
     chosen = ("--mode", "test", "--mode", "needy", "--mode", "test")
     code, switched = tool.run("task", "mode", "on", "--task", task, *chosen)
     assert code == 0, switched
     assert switched == {
         "ok": True,
         "task_id": task,
+        "url": url,  # the task's page, read before the first change (`weblinks.of_task`)
         "modes": [task_mode("test", account.id), task_mode("needy", account.id)],
     }
     assert seen == [
@@ -145,7 +146,13 @@ def test_task_mode_on_and_off(tool: Tool, hub: HubFake, account: User) -> None:
     ]
     code, off = tool.run("task", "mode", "off", "--task", task, "--mode", "needy")
     assert code == 0, off
-    assert off == {"ok": True, "task_id": task, "off": ["needy"]}
+    assert off == {"ok": True, "task_id": task, "url": url, "off": ["needy"]}
+    # a task the hub does not name changes nothing: the link is read first
+    unknown = uuid7()
+    document = tool.run("task", "mode", "on", "--task", unknown, "--mode", "test")[1]
+    assert (document["error"], document["reason"]) == ("not_found", "mode_or_task")
+    assert tool.run("task", "mode", "off", "--task", unknown, "--mode", "test")[1]["reason"] == "mode_or_task"
+    assert len(seen) == 3
     assert seen[-1] == ("DELETE", f"/v1/tasks/{task}/modes/needy", None)
 
 
@@ -165,7 +172,7 @@ def test_task_mode_bad_input(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_task_mode_refuses_a_malformed_answer(tool: Tool, hub: HubFake, account: User) -> None:
-    task = uuid7()
+    task, _url = linked_task(tool, hub, account)
     for answer in ({"mode": None}, {"mode": task_mode("other", account.id)}):
 
         def answered(body: Any, request: Any, found: dict[str, Any] = answer) -> tuple[int, dict[str, Any]]:
@@ -178,7 +185,7 @@ def test_task_mode_refuses_a_malformed_answer(tool: Tool, hub: HubFake, account:
 @pytest.mark.usefixtures("mode_codes")
 def test_task_mode_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     mode_routes(hub, account.id)
-    task = uuid7()
+    task, _url = linked_task(tool, hub, account)
     path = f"/v1/tasks/{task}/modes/needy"
     # an agent inside a platform session
     hub.hooks[("PUT", path)] = lambda body, request: (403, {"error": "mode_needs_instruction"})
@@ -286,12 +293,12 @@ def test_create_with_modes_and_show_them(
 
 def test_set_task_mode_through_the_mcp_server(tool: Tool, hub: HubFake, account: User) -> None:
     seen = mode_routes(hub, account.id)
-    task = uuid7()
+    task, url = linked_task(tool, hub, account)
     assert [item["name"] for item in connector.TOOLS] == ["search", "run", "set_task_mode"]
     switched = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": True}, tool.env)
-    assert switched == {"ok": True, "task_id": task, "modes": [task_mode("test", account.id)]}
+    assert switched == {"ok": True, "task_id": task, "url": url, "modes": [task_mode("test", account.id)]}
     off = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": False}, tool.env)
-    assert off == {"ok": True, "task_id": task, "off": ["test"]}
+    assert off == {"ok": True, "task_id": task, "url": url, "off": ["test"]}
     assert [(method, path) for method, path, _body in seen] == [
         ("PUT", f"/v1/tasks/{task}/modes/test"),
         ("DELETE", f"/v1/tasks/{task}/modes/test"),

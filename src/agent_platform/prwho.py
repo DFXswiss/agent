@@ -96,6 +96,7 @@ def _handle(number: object) -> str | None:
 def _task(task: dict[str, Any], keys: Keys) -> dict[str, Any]:
     return {
         "task_id": task["task_id"],
+        **weblinks.linked(keys.account, task.get("org_id"), task),
         "number": task["number"],
         "handle": _handle(task["number"]),
         **keys.of(task.get("org_id"), task),
@@ -206,7 +207,7 @@ def _responsible_task(found: dict[str, Any]) -> str | None:
 
 
 def _linked_task(account: Account, task: dict[str, Any]) -> dict[str, Any]:
-    return {**_task(task, Keys(account)), **weblinks.linked(account, task["org_id"], task)}
+    return _task(task, Keys(account))
 
 
 def _person_text(person: dict[str, Any] | None, error: str | None) -> str:

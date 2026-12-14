@@ -120,7 +120,7 @@ from agent_platform.reader import newest_events, scope_events, scope_pages, scop
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
 from agent_platform.taskkeys import Keys
 from agent_platform.waiting import annotate
-from agent_platform.weblinks import linked, task_url
+from agent_platform.weblinks import linked, of_task, task_url
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.attachment import MAX_ATTACHMENTS
 from agent_runner.crypto.encoding import parse_time
@@ -530,7 +530,11 @@ def task_attachment(account: Account, task: str, object_id: str, output: str) ->
     refs = [ref for event in prompts for ref in event.get("body", {}).get("attachments", [])]
     for ref in refs:
         if ref.get("object") == _id(object_id):
-            return {"task_id": task, **attachments.download(account, (org, wg), ref, output)}
+            return {
+                "task_id": task,
+                "url": task_url(account, org, task),
+                **attachments.download(account, (org, wg), ref, output),
+            }
     raise PlatformError("not_found")
 
 
@@ -654,6 +658,12 @@ def undelivered(value: object) -> dict[str, str] | None:
 
 
 def task_queue(account: Account, task: str) -> dict[str, Any]:
+    """`task queue`: `queued` with the task's link (`weblinks.of_task`)."""
+    queue = queued(account, task)
+    return {"task_id": task, **of_task(account, task), "prompts": queue["prompts"], "withdrawals": queue["withdrawals"]}
+
+
+def queued(account: Account, task: str) -> dict[str, Any]:
     """The task's waiting prompts in delivery order and its withdrawals (module docstring)."""
     answer = account.call("GET", f"/v1/tasks/{segment(_id(task))}/queue")
     if not isinstance(answer.get("prompts"), list):
@@ -1011,7 +1021,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         row = _task_row(account, task)
         pending = False
         if row.get("state") in WAITING_FOR_ANSWER:
-            waiting = bool(task_queue(account, task)["prompts"])
+            waiting = bool(queued(account, task)["prompts"])
             # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
             # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
             row = _task_row(account, task)

@@ -509,12 +509,21 @@ def test_new_with_a_model_creates_the_task_on_it(tool: Tool, hub: HubFake, accou
 SSH = "/usr/bin/ssh"
 DEVICE = "0193a000-0000-7000-8000-0000000000d1"
 KEYS = (b"k" * 32, b"s" * 32)
+ORG = "0193a000-0000-7000-8000-0000000000a1"
+"""The organization the task rows of `answer_of` name, as the hub's rows do (the origin of the task's link)."""
 
 
 def answer_of(task: str, state: str | None, device: str | None = DEVICE, task_state: str = "working") -> dict[str, Any]:
     """`GET /v1/tasks/{task}` as the window reads it: the task and its main session in `state` (none without)."""
     session = "0193a000-0000-7000-8000-0000000000e1"
-    row = {"task_id": task, "wg_id": uuid7(), "state": task_state, "state_reason": None, "main_session_id": None}
+    row = {
+        "task_id": task,
+        "org_id": ORG,
+        "wg_id": uuid7(),
+        "state": task_state,
+        "state_reason": None,
+        "main_session_id": None,
+    }
     sessions: list[dict[str, Any]] = []
     if state is not None:
         row["main_session_id"] = session
@@ -567,6 +576,7 @@ def test_the_window_attaches_as_soon_as_claude_code_runs_and_ends_with_a_detach(
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task) == {
         "task_id": task,
+        "url": link(task),
         "opened": "attached",
         "connections": 1,
     }
@@ -708,7 +718,11 @@ def test_open_outside_a_terminal_opens_terminal_or_names_the_command(
     task = uuid7()
     monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: answer_of(task, None))
     mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT})
-    assert window.window_open(signed_in_stub(), mac.make(), task) == {"task_id": task, "opened": "terminal"}
+    assert window.window_open(signed_in_stub(), mac.make(), task) == {
+        "task_id": task,
+        "url": link(task),
+        "opened": "terminal",
+    }
     assert mac.calls[0][0] == window.OSASCRIPT
     assert f"{PROGRAM} window open {task}" in mac.calls[0][2]
     bare = Mac(tmp_path, tty=False, present=set())
@@ -728,8 +742,17 @@ def test_without_ssh_the_window_says_how_to_get_it(tmp_path: Path, monkeypatch: 
 
 
 def signed_in_stub() -> Any:
-    """An account the window only hands on (the hub's answers come from the test)."""
-    return argparse.Namespace()
+    """An account the window only hands on (the hub's answers come from the test), with the address it signs in with:
+    the origin of the task's link (`agent_platform.weblinks`)."""
+    return argparse.Namespace(origin=STUB_ORIGIN)
+
+
+STUB_ORIGIN = "https://hub.example"
+
+
+def link(task: str) -> str:
+    """The link of a task of `answer_of` for `signed_in_stub` (`agent_platform.weblinks`)."""
+    return f"{STUB_ORIGIN}/o/{ORG}/t/{task}"
 
 
 # --- a session of the task, a subagent's too (E-56, change of 2026-12-04) ---
@@ -780,6 +803,7 @@ def test_open_with_a_session_attaches_to_that_subagent_and_closes_when_it_ends(
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task, CHILD) == {
         "task_id": task,
+        "url": link(task),
         "opened": "ended",
         "connections": 2,
     }
@@ -806,6 +830,7 @@ def test_open_with_a_session_of_an_older_hub_waits_and_says_so(tmp_path: Path, m
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task, CHILD) == {
         "task_id": task,
+        "url": link(task),
         "opened": "attached",
         "connections": 1,
     }
@@ -841,7 +866,11 @@ def test_open_with_a_session_outside_a_terminal_names_the_session(
     monkeypatch.setattr(tasks, "task_answer", lambda _account, _task: answer_of(task, "working"))
     child_rows(monkeypatch, task, ("idle", DEVICE))
     mac = Mac(tmp_path, tty=False, present={window.OSASCRIPT})
-    assert window.window_open(signed_in_stub(), mac.make(), task, CHILD) == {"task_id": task, "opened": "terminal"}
+    assert window.window_open(signed_in_stub(), mac.make(), task, CHILD) == {
+        "task_id": task,
+        "url": link(task),
+        "opened": "terminal",
+    }
     assert f"{PROGRAM} window open {task} --session {CHILD}" in mac.calls[0][2]
 
 

@@ -289,6 +289,7 @@ def agent_rename(account: Account, task: str, name: str | None) -> dict[str, Any
     found = task_names(account, org, wg, task).get(task, AUTOMATIC_EMPTY)
     return {
         "task_id": task,
+        "url": task_url(account, org, task),
         "event_id": event["header"]["id"],  # type: ignore[index]
         "scope_seq": seq,
         "name": found.name,
