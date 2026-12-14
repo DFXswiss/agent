@@ -93,7 +93,12 @@ The variables below exist from the release that carries the App client of ADR-11
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 
 1. **The webhook secret** (platform operator): `agent-platform github webhook create --owner DFXswiss` (or `POST /v1/platform/github-hooks {"owner":"DFXswiss"}`) answers the secret once; keep it only for the next step.
-   A second hook of the same owner is a rotation (ADR-798 A1.2): the older secret ends after one day, so enter the new secret in the organization's own webhook as well within that day, or remove that webhook at GitHub.
+   A second hook of the same owner is a rotation (ADR-798 A1.2): the older secret ends after one day.
+   Within that day, enter the new secret in every webhook of DFXswiss that is signed with the older one, or remove that webhook at GitHub:
+   - the organization webhook (DFXswiss → Settings → Webhooks, ADR-798 A1.7 step 2), where it still exists;
+   - the webhook of the DFX GitHub App of ADR-681 (the App's settings → Webhook), where ADR-798 A1.7 step 4 was carried out.
+
+   Which of them exist and deliver shows `agent-platform github webhook list` (`last_delivery_at` per hook) and GitHub's "Recent Deliveries" of each webhook.
 2. **The App** (an owner of the GitHub organization DFXswiss): Settings → Developer settings → GitHub Apps → New GitHub App.
    - Name: one that says it reads for the hub; homepage: the hub's origin; installable only on this account.
    - Webhook: active, URL `https://agent.dfx.swiss/v1/github/webhooks`, content type JSON, the secret of step 1.
@@ -110,6 +115,15 @@ Without them the reader does not run and every answer of the pull request routes
 
 Rotating the key: generate a new private key on the App's page, replace `AGENT_HUB_GITHUB_APP_KEY`, restart, then delete the old key at GitHub.
 A lost key is revoked by deleting it on the App's page; the App can only read, never write.
+
+Rotating the webhook secret (a platform operator and an owner of DFXswiss together, all within one day):
+
+1. `agent-platform github webhook create --owner DFXswiss` answers the new secret once; the older secret stays valid for one more day.
+2. Enter the new secret in every webhook of DFXswiss that delivers to the hub: the organization webhook (where it exists), the webhook of the DFX GitHub App of ADR-681 (where it exists) and the webhook of this reader App (step 2 above).
+3. In GitHub's "Recent Deliveries" of each of them, redeliver one delivery and check that the hub answers `200`; `agent-platform github webhook list` shows a `last_delivery_at` for the new hook.
+4. The older hook ends by itself after the day, or at once with `agent-platform github webhook retire --id <id>` once step 3 succeeded for every webhook.
+
+A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reason) once the older secret ended; the reconciliation keeps the core repositories at most 60 seconds behind meanwhile, but every other use of the deliveries (ADR-798) waits for its fallback.
 
 ## 3. Database and start
 

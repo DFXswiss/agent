@@ -170,8 +170,11 @@ The class of an open pull request, the first that applies:
 3. `draft`;
 4. `conflict`: GitHub reports `mergeable` `CONFLICTING`;
 5. `red`: the CI rollup of the head is `FAILURE` or `ERROR`;
-6. `ready`: CI `SUCCESS` (or no checks), mergeable, review not `CHANGES_REQUESTED`;
-7. `waiting`: everything else (CI running, mergeable unknown, changes requested).
+6. `merge_ready`: open and not a draft, `mergeable` clean for the current head and base, CI `success` on the head, and Review 1 and Review 2 (or the one-review waiver of `.github/pr-guard.json`) naming the current head without defects.
+   Amended 2026-12-14 by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 5 (the owner's rule): it replaces `ready` (CI `SUCCESS` or no checks, mergeable, review not `CHANGES_REQUESTED`);
+7. `waiting`: everything else (CI running, mergeable unknown, a review missing or with defects).
+
+The count `ready` of this section is the count `merge_ready` since that amendment; GitHub's `reviewDecision` decides no class.
 
 `counted` is true for a pull request that is no release pull request and whose base is `develop`, or the default
 branch in a repository without `develop` (the owner's counting rule).

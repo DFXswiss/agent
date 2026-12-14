@@ -568,4 +568,6 @@ The owner's decision of 2026-12-14 (rule [E-83](../KONZEPT.md#e-83), [ADR-1137](
 For a delivery of such a repository, `POST /v1/github/webhooks` hands its routed fields in memory to the hub's own reader after the checks of A1.1, besides storing it sealed and hinting the platform devices as before.
 The reader writes what it then reads at GitHub in the clear into the tables of ADR-1137 section 4; the stored delivery stays sealed (A1.3a), and option A of 2026-12-09 stays for every other repository.
 The event `pull_request_review_comment` is added to the subscribed events (A1.7).
-The webhook of the hub's read-only GitHub App uses the same endpoint; its secret is a hook of the owner `dfxswiss` (A1.2), so the organization's own hook gets the same new secret within the day of rotation or is removed.
+The webhook of the hub's read-only GitHub App uses the same endpoint; its secret is a new hook of the owner `dfxswiss` (A1.2), a rotation.
+Within the day the older secret stays valid, every webhook of DFXswiss signed with it gets the new secret or is removed at GitHub: the organization webhook of A1.7 step 2, where it still exists, and the webhook of the DFX GitHub App of ADR-681, where A1.7 step 4 was carried out.
+A webhook missed there is refused (`401 signature_invalid`) once the older secret ended; the runbook `hub-operation.md` section 2.1 names the steps of every later rotation.
