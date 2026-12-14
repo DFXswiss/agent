@@ -149,12 +149,27 @@ async def blocking[T](call: Callable[..., T], /, *args: Any, **keywords: Any) ->
     never in the event loop's default pool (`asyncio.to_thread`).
 
     The default pool has at most `min(32, CPUs + 4)` threads - fewer than the starts the gate admits (one per CPU) - and
-    every other blocking step of the runner shares it. On 2026-12-14 the platform device (36 CPUs, 22 free slots) held
-    15 work VMs in `starting` for up to 12 minutes: starts of up to 600 s per attempt, stops and clones under load held
-    every thread, so the clone of the next start, the preparation of every process start and the other blocking steps
-    waited behind them. A cancelled caller stops waiting; a call that already runs ends by its own time limit."""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_calls(), functools.partial(call, *args, **keywords))
+    every other blocking step of the runner shares it, so long starts (up to 600 s per attempt), stops and clones under
+    load could hold every thread while the next clone, the preparation of every process start and the other blocking
+    steps waited behind them. A cancelled caller stops waiting; a call that already runs goes on and is waited for by
+    `drain` before the event loop ends (KOR-03: a deletion behind a cancelled start still happens)."""
+    submitted = _calls().submit(functools.partial(call, *args, **keywords))
+    _in_flight.add(submitted)
+    submitted.add_done_callback(_in_flight.discard)
+    return await asyncio.wrap_future(submitted)
+
+
+_in_flight: set[concurrent.futures.Future[Any]] = set()
+"""The calls `blocking` submitted that have not ended, also those whose caller was cancelled (`drain`)."""
+
+
+async def drain() -> None:
+    """Wait until every call `blocking` submitted has ended - also one whose caller was cancelled, such as the deletion
+    behind a start the daemon's stop abandoned (KOR-03 item 2). The event loop's default pool gave this for free: the
+    end of `asyncio.run` joins its threads. The daemon awaits it before its loop ends, while its exit watchdog is armed
+    (`lifecycle`), so a call that hangs never keeps the process alive."""
+    while pending := [future for future in list(_in_flight) if not future.done()]:
+        await asyncio.wait([asyncio.wrap_future(future) for future in pending])
 
 
 def start_reason(detail: str) -> str | None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import dataclasses
 import threading
 from collections.abc import Awaitable, Callable
@@ -72,6 +73,31 @@ def test_the_base_of_a_clone_is_looked_up_outside_the_default_pool(tmp_path: Pat
     assert name.startswith("wp-t-")
     assert len(calls) == 1
     assert calls[0].split()[-1].startswith("limactl_")
+
+
+def test_drain_waits_for_a_call_whose_caller_was_cancelled() -> None:
+    """The end of the daemon's loop waits for the `limactl` calls still running (`lima.drain`, `lifecycle`), as
+    `asyncio.run` waited for them in the default pool: a deletion behind an abandoned start still happens (KOR-03).
+    The call ends only after its caller was cancelled and the drain began."""
+    order: list[str] = []
+    release = threading.Event()
+
+    def call() -> None:
+        assert release.wait(10)
+        order.append("call-ended")
+
+    async def scenario() -> None:
+        caller = asyncio.ensure_future(lima.blocking(call))
+        await asyncio.sleep(0.05)
+        caller.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await caller
+        threading.Timer(0.05, release.set).start()
+        await lima.drain()
+        order.append("drained")
+
+    asyncio.run(scenario())
+    assert order == ["call-ended", "drained"]
 
 
 def test_workgroup_vms_call_limactl_in_its_own_pool() -> None:

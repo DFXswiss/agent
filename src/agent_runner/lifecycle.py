@@ -24,7 +24,7 @@ import os
 import shutil
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
@@ -40,6 +40,7 @@ from agent_runner.store.cluster import restart_inherited, start_store, stop_stor
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
+from agent_runner.vm import lima
 
 # Runner data below the home that `uninstall` deletes (the identity files are handled separately).
 DATA_ENTRIES = ("pg", "golden", "log", "tmp", "vm", service.PLIST_NAME)
@@ -155,16 +156,18 @@ def run_daemon(
 
             async def serve() -> int:
                 served.append(
-                    await _serve(
-                        config,
-                        identity=identity,
-                        host=host,
-                        dsn=dsn,
-                        specs=specs,
-                        hooks=hooks,
-                        open_files=open_files,
-                        arm_exit=watchdog.arm,
-                        out=out,
+                    await _drained(
+                        _serve(
+                            config,
+                            identity=identity,
+                            host=host,
+                            dsn=dsn,
+                            specs=specs,
+                            hooks=hooks,
+                            open_files=open_files,
+                            arm_exit=watchdog.arm,
+                            out=out,
+                        )
                     )
                 )
                 return served[0]
@@ -192,6 +195,16 @@ def run_daemon(
                     watchdog.cancel()
         finally:
             stop()
+
+
+async def _drained(served: Awaitable[int]) -> int:
+    """The daemon's code; on every path the `limactl` calls still running (a deletion behind a start its stop abandoned,
+    KOR-03) end first (`lima.drain`), before the loop does and while the exit watchdog is armed: their pool is not the
+    default one whose threads `asyncio.run` joins."""
+    try:
+        return await served
+    finally:
+        await lima.drain()
 
 
 def _once(action: Callable[[], None]) -> Callable[[], None]:
