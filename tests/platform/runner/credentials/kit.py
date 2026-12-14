@@ -4,7 +4,8 @@ context whose org logs are verified by the real reconcile steps.
 
 `CredHub` extends the platform hub of the reconcile rig (signature gate, signed answers, contract validation of every
 answer) with `GET /v1/device/requests/{id}`, `POST /v1/device/requests/{id}/responses` (gapless `seq`, identical
-retries, `403 forbidden` once a final response arrived or the request was closed), `GET|PUT
+retries, `403 forbidden` once a final response arrived or the request was closed), `POST
+/v1/device/requests/{id}/picture` (the relayed picture of a check for humans, ADR-100 amendment of 2026-12-12), `GET|PUT
 /v1/device/credentials/{owner}/{kind}` (author signature with the device key, `expected_version`, the current `CK`
 epoch, an active request of the owner) and `requests`/`credentials_changed` in the desired state. Requests, responses
 and records are built and opened with the crypto copy's reference functions and the vector identities, independently
@@ -153,6 +154,8 @@ class Stored:
     envelope: Json
     responses: list[Json] = field(default_factory=list)
     closed: bool = False
+    pictures: list[Json] = field(default_factory=list)
+    """The pictures of a check for humans the device relayed (`POST .../picture`), in order."""
 
 
 class CredHub(PlatformHub):
@@ -199,7 +202,7 @@ class CredHub(PlatformHub):
             self.check("api/device-request-get.response.json", answer)
             return 200, answer
         if parts[:3] == ["v1", "device", "requests"] and len(parts) == 5 and method == "POST":
-            return self.response(parts[3], body)
+            return self.picture(parts[3], body) if parts[4] == "picture" else self.response(parts[3], body)
         if parts[:3] == ["v1", "device", "credentials"] and len(parts) == 5:
             owner, kind = parts[3], parts[4]
             if method == "GET":
@@ -243,6 +246,34 @@ class CredHub(PlatformHub):
                 if other.envelope["header"]["id"] == root or other.envelope["header"]["follows"] == root:
                     other.closed = True
         return 200, {}
+
+    def picture(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
+        """`POST /v1/device/requests/{id}/picture` as the hub answers it (`agent_hub.requests.store.post_picture`):
+        only a `claude.login` root, a response envelope of this device with `seq` = the frame and not final, while the
+        request is open; every picture is kept here in order so a test sees what went to the relay."""
+        self.check("api/device-request-picture.request.json", body)
+        found = self.stored_requests.get(request_id)
+        if found is None:
+            return 404, {"error": "not_found"}
+        if found.envelope["header"]["kind"] != "claude.login" or found.envelope["header"]["follows"]:
+            return 403, {"error": "forbidden"}
+        envelope = body["envelope"]
+        header = request_format.verify_response(envelope, self.device_public)
+        if header["in_reply_to"] != request_id or header["device"] != self.device_id or header["final"] is not False:
+            return 400, {"error": "header_invalid"}
+        if found.closed:
+            return 403, {"error": "forbidden"}
+        found.pictures.append(envelope)
+        return 200, {}
+
+    def pictures(self, request_id: str, user: str = "alice") -> list[tuple[Json, Json]]:
+        """`(header, plaintext)` of every picture relayed for the request, opened as the user."""
+        out: list[tuple[Json, Json]] = []
+        for envelope in self.stored_requests[request_id].pictures:
+            header = request_format.verify_response(envelope, self.device_public)
+            plain = request_format.open_response(v.identity(user).kem, envelope, self.device_public)
+            out.append((header, cast(Json, parse_json(plain))))
+        return out
 
     def put(self, owner: str, kind: str, body: Any) -> tuple[int, dict[str, Any]]:  # noqa: PLR0911
         self.check("api/device-credential-put.request.json", body)

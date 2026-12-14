@@ -1,0 +1,32 @@
+{
+  "milestones": [
+    {
+      "id": "0193f1a0-0000-7000-8000-000000000101",
+      "wg_id": null,
+      "due_at": "2027-01-01T00:00:00.000Z",
+      "target": {
+        "day": "2026-12-31",
+        "time": null,
+        "zone": "UTC"
+      },
+      "state": "open",
+      "reasons": [],
+      "figures": {
+        "prs": {
+          "total": 1,
+          "merged": 0,
+          "open": 1,
+          "closed": 0,
+          "missing": 0
+        },
+        "items": {
+          "total": 0,
+          "done": 0
+        },
+        "tasks": {
+          "total": 1
+        }
+      }
+    }
+  ]
+}

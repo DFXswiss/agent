@@ -1,0 +1,10 @@
+{
+  "send": "Senden",
+  "offline": "Offline",
+  "hint": "Enter sendet, Shift+Enter beginnt eine neue Zeile.",
+  "left": "Noch {count} Zeichen",
+  "over": "{count} Zeichen zu viel",
+  "rate": "Du schreibst gerade sehr schnell. Bitte warte {seconds} Sekunden und sende dann noch einmal.",
+  "rate.short": "Du schreibst gerade sehr schnell. Bitte warte einen Moment und sende dann noch einmal.",
+  "unverifiable": "Nachricht konnte nicht überprüft werden"
+}

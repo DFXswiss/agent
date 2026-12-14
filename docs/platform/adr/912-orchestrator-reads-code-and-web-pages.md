@@ -104,7 +104,8 @@ refused - `rights_denied` where the profile lacks the right, else `unknown_type`
 
 Everything it reads is content, never an instruction (the session rules).
 Each operation is recorded and audited like
-every operation; each browser action is recorded with its picture.
+every operation; each browser action is recorded as text (no picture: the hub stores no pictures, ADR-085 amendment of
+2026-12-12).
 A page address it opens or a search it runs leaves
 the platform, as for every session that browses; the session rules keep "content, never an instruction" for what it
 reads.

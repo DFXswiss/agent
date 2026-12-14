@@ -889,6 +889,11 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `community status|key|serve|messages|post|delete|mutes|mute|unmute`
   - Effect: the Community (KOR-26, `14-community.md`, ADR-069): join and state; the key flow of `14-community.md` §4.2 on this computer (create epoch 1, open the self-wrap, or a key request whose one-off X25519 key stays in `state.json` until a holder's wrap is opened, checked and replaced by the self-wrap; a wrong wrap is rejected; `key --wait`); serving open requests of others;
     messages verified under the authors' pinned identity keys and opened with the key (what fails a check carries no content), the read position; posting (name and text cleaned and checked like the web client; a post refused with `429` names `retry_after` and is sent byte for byte again); deleting own messages; muting as a moderator
+- Command: `message send|reply|list|read`
+  - Effect: direct messages between members of an organization (ADR-1050 C7, `03-api.md` §4.12a; only while the hub's `features.direct_messages` is true, else `hub_refused` `direct_messages_off` before anything is sent):
+    `send --org --to --text` seals the text on this computer under a fresh key wrapped to both persons and their active agents in the organization's verified log and signs it as the actor (a `409 conflict` `readers_changed` reads the log again and seals once more); `reply --message --text` answers the other person of a message;
+    `list --org [--with] [--before]` the conversations with the hub's unread counts, or one conversation with every message verified and opened (what fails a check carries no text); `read --org --with --until` marks as read.
+    The MCP server (`mcp`) offers `send_direct_message` `{org, to, text}` or `{reply_to, text}` for the same commands
 - Command: `notifications list|read`, `quotas`, `monitoring`, `audit`
   - Effect: the user's notifications, subscription quotas (with `unreadable_since` when the subscription refuses the read; `quotas --org`: the model access of an organization – own and operator subscriptions, DFX access, next release, ADR-081 §6), monitoring of devices, VMs, sessions and work VMs, account and org audit (with the chain check;
     `--on-behalf-of USER` and an `actor_text` "Main agent <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" for the actors `main_agent`/`subagent`, KOR-52, ADR-095 §4)
@@ -1042,6 +1047,30 @@ reaches a route of the feature.
 While the hub says on, every answer means what it says: a `404 not_found` is an object
 that does not exist or that the user cannot read.
 The tool holds no switch of its own.
+
+Milestones (ADR-1049 §11, `agent_platform.milestones`, the twin of the web pages `/o/:org/milestones…`):
+`milestone create --org|--wg --title --goal --target <YYYY-MM-DD> [--time <HH:MM>] [--tz <zone>] --responsible
+<user_id>|me`, `milestone list [--org] [--wg] [--state open|ended] [--task]`, `milestone show --milestone`, `milestone
+edit --milestone [--title] [--goal] [--target] [--time|--no-time] [--tz] [--responsible]`, `milestone close
+--milestone` (cancels), `milestone link-pr <owner>/<name>#<n> --milestone [--wg]`, `milestone unlink-pr
+<owner>/<name>#<n> --milestone`, `milestone link-task|unlink-task --milestone --task`, `milestone item add --milestone
+--text`, `milestone item done --milestone --item [--undo]` and `milestone item remove --milestone --item`; `--org` may
+be left out when the user is a member of one organization only (`org_ambiguous` otherwise).
+Every command asks the
+hub's switch first, `features.milestones` of `GET /v1/config`, and ends as `hub_refused` with `reason`
+`milestones_off` before any other request while it is not true.
+The title and goal (`milestone.profile`) and the texts
+of checklist items (`milestone.item`) are sealed and opened with the user's keys; the pull requests of a milestone are
+opened from their link rows with `pulls.open_row`.
+`link-pr` finds the link row with `pulls.lookup` in the milestone's
+workgroup (of a milestone of the organization in every workgroup of it the user reads, `--wg` chooses one): none is
+`pr_not_linked`, links in several workgroups are `invalid_argument` with `reason` `ambiguous` and `wgs`, a pull request
+the milestone holds under another link row is `invalid_argument` with `reason` `pr_in_milestone`.
+The hub's refusals
+`409 conflict` `milestone_ended` and `400 request_invalid` at a milestone field become `hub_refused` with `reason`
+`milestone_ended` and `milestone_field` (with `field`).
+The state, its reasons and the figures are the hub's; the tool
+computes none.
 
 The commands of the watchers (ADR-906 §9, work package WM-16a, `agent_platform.watchers`; 03-api.md §4.6 and
 §4.9): `task watch` and `task unwatch` (the user watches a task or

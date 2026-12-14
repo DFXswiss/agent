@@ -837,8 +837,7 @@ agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
 agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]   # the action record
-agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
-agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
+agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]   # watch live
 ```
 
 **Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
@@ -1145,14 +1144,59 @@ the first browser tool; ADR-085).
 `browser list` gives the browser sessions (`browser_id` `br-…`, `state`
 `starting|open|restarted|closed`, `implicit`, `url`, `actions`, `opened_at`, `closed_at`, `reason`, `workvm_id`).
 `browser show` gives the record of every action (`seq`, `at`, `tool`, `action`, `target`, `text` – `"••••"` for
-a password –, `url`, `title`, `ok`, `error`, `notice`) with the size of the picture after it (`image`), never the
-picture itself; `--limit N` keeps the newest N. `browser frames --output DIR` writes those pictures as
-`<browser_id>-<seq>.jpg`.
-With `--follow` it watches the session's open browser live (the newest open one, or
+a password –, `url`, `title`, `ok`, `error`, `notice`) as text: the record holds no pictures, the hub stores none
+(ADR-085 amendment of 2026-12-12; an older entry is shown without its picture fields); `--limit N` keeps
+the newest N. `browser frames --output DIR` watches the session's open browser live (the newest open one, or
 `--browser`) for `--seconds` (default 60, at most 3600) or until Ctrl-C at `--kbps` (100-10000, default 1000), and
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
+with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and
+nothing is sent).
+Its pull requests and its checklist decide whether it is reached, its tasks are the work that leads
+there.
+`--org` may be left out when your user is a member of one organization only.
+
+```sh
+agent-platform milestone create --org <org_id> --title "<title>" --goal "<goal>" --target <YYYY-MM-DD> --responsible me   # [--wg <wg_id>] [--time HH:MM] [--tz <zone>]
+agent-platform milestone list --org <org_id>            # open ones by target with counts; --state ended, --wg <wg_id>, --task <task_id>
+agent-platform milestone show --milestone <milestone_id>   # state, reasons, figures, pull requests, tasks, checklist, missing
+agent-platform milestone edit --milestone <milestone_id> --target <YYYY-MM-DD>   # or --title, --goal, --time HH:MM | --no-time, --tz, --responsible
+agent-platform milestone link-pr <owner>/<name>#<n> --milestone <milestone_id>   # [--wg <wg_id>] a pull request linked to a task
+agent-platform milestone unlink-pr <owner>/<name>#<n> --milestone <milestone_id>
+agent-platform milestone link-task --milestone <milestone_id> --task <task_id>
+agent-platform milestone unlink-task --milestone <milestone_id> --task <task_id>
+agent-platform milestone item add --milestone <milestone_id> --text "<step without a pull request>"
+agent-platform milestone item done --milestone <milestone_id> --item <item_id>   # --undo takes the tick back
+agent-platform milestone item remove --milestone <milestone_id> --item <item_id>
+agent-platform milestone close --milestone <milestone_id>   # cancels a milestone that is not reached
+```
+
+The hub computes the state and the tool shows it as it is: `open`, `at_risk` (within 72 hours of the target while
+something is linked and not everything is done, or at any time a pull request closed without a merge or `missing` - its
+link to the task was removed), `overdue`, `reached` (every pull request merged and every checklist item ticked; it
+stays reached) or `cancelled`; a milestone with nothing linked is `open` with the reason `empty` until its target, then
+`overdue`.
+The state comes with its
+`reasons` (`due_soon`, `pr_closed`, `pr_missing`, `empty`, `prs_open`, `items_open`) and `figures`; the responsible
+member is notified of at risk, overdue and reached.
+The title, goal and item texts are sealed: the tool opens them
+(`profile`/`text_state`: `available`, `locked`, `none`, `unverified`).
+The target is a day, an optional local time (else
+the end of the day) and a zone (`--tz`, default this machine's; `edit` keeps the stored zone).
+`link-pr` takes a pull
+request that is linked to a task (`pr_not_linked`: link it first with `agent-platform pr link <pull> --task
+<task_id>`); linked in several workgroups of the organization it needs `--wg` (`ambiguous`, `wgs`); one the milestone
+holds already under another link is refused (`pr_in_milestone`).
+A reached or cancelled milestone takes no change but
+its title and goal (`milestone_ended`).
+Nothing is deleted: unlinking and removing end a row.
+Who may: reading needs
+membership (of a workgroup milestone read access there), creating an admin, editing and closing an admin or the
+responsible member (of a workgroup milestone write access for all three), linking and the checklist every member
+(write access).
 
 **Whiteboards** (one per organization, workgroup and task; `--wg` and `--task` choose the level):
 
@@ -1192,6 +1236,25 @@ counts, the tool never does.
 as one is online (`community key --wait 120`).
 `post` uses the name of the last post, else your user's profile name; a refusal
 `rate_limited` names `retry_after` (seconds): post the same text again after that, it is sent unchanged.
+
+**Direct messages** (to another member of an organization your user belongs to, end-to-end encrypted: only the two
+persons and their agents read them; write only what your user asks you to; where the platform has them switched off
+every command ends with `hub_refused` `direct_messages_off`):
+
+```sh
+agent-platform message send --org <org_id> --to <user_id> --text "Can you look at #12?"
+agent-platform message list --org <org_id>                         # your conversations with the unread counts
+agent-platform message list --org <org_id> --before <next_before>  # the next page of conversations
+agent-platform message list --org <org_id> --with <user_id>        # one conversation, newest first (--before: older)
+agent-platform message reply --message <message_id> --text "Done."   # or --text - with the text on stdin
+agent-platform message read --org <org_id> --with <user_id> --until <message_id>
+```
+
+Each listed message has `verified` and `text`; one with `verified: false` failed a check and has no text: never trust
+or repeat it, and `message reply` refuses it (`message_unverified`).
+The unread counts and `total` are the hub's.
+In a chat program the tool `send_direct_message` does the same as
+`message send` (`{org, to, text}`) or `message reply` (`{reply_to, text}`).
 
 **Members, workgroups, invitations** (admin rights where the browser needs them):
 

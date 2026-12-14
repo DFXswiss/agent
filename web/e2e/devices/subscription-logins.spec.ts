@@ -2,11 +2,12 @@
 // `subscriptions.parallel`: on the page "Manage subscriptions" (ADR-642) the owner adds two subscriptions at once – one with its own
 // mailbox and the data of a new account (automatic), one with link and code – for the organization; each is written
 // first (no token, the use mirrored at the hub) and logged in by its own request with its own slot. The progress of each
-// shows in its row; the automatic one meets a check for humans: the picture shows, the owner's click reaches the device
+// shows in its row; the automatic one meets a check for humans: the picture shows (relayed by the hub, never stored -
+// ADR-100 amendment of 2026-12-12), the owner's click reaches the device
 // as a follow-up, the check passes and the login ends; the other one is given up to the relay ("sign in myself"), names
 // the reason and ends with the pasted code. No mailbox password reaches the page.
 import { expect, test } from '../fixtures/test.ts';
-import { answer, answerOpen } from '../helpers/credentials.ts';
+import { answer, answerOpen, verifySteps } from '../helpers/credentials.ts';
 import { freshUser } from '../helpers/tasks.ts';
 
 const PASSWORD = 'mailbox-password-of-the-suite';
@@ -62,11 +63,10 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(autoRow.getByTestId('claude.progress')).toHaveAttribute('data-stage', 'browser_started');
   await expect(manualRow.getByTestId('claude.progress')).toHaveAttribute('data-stage', 'browser_started');
 
-  // the check for humans: picture, the owner's click as a follow-up, passed, done
-  await answer(user.device, [{ body: { step: 'verify', frame: 1, image: { width: 1, height: 1, data: JPEG } } }], {
-    request_id: auto.request_id,
-  });
+  // the check for humans: picture (relayed by the hub, never stored), the owner's click as a follow-up, passed, done
+  await answer(user.device, verifySteps(1, { width: 1, height: 1, data: JPEG }), { request_id: auto.request_id });
   await expect(autoRow.getByTestId('claude.verify')).toHaveAttribute('data-frame', '1');
+  await expect(autoRow.getByTestId('claude.verify.picture')).toBeVisible();
   const clickPosted = page.waitForResponse(
     (response) => response.url().endsWith('/v1/device-requests') && response.request().method() === 'POST',
   );
@@ -86,9 +86,7 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(autoRow.getByTestId('subbatch.done')).toBeVisible();
 
   // the other one: given up to the relay, with the reason, then link and code
-  await answer(user.device, [{ body: { step: 'verify', frame: 1, image: { width: 1, height: 1, data: JPEG } } }], {
-    request_id: manual.request_id,
-  });
+  await answer(user.device, verifySteps(1, { width: 1, height: 1, data: JPEG }), { request_id: manual.request_id });
   const relayPosted = page.waitForResponse(
     (response) => response.url().endsWith('/v1/device-requests') && response.request().method() === 'POST',
   );

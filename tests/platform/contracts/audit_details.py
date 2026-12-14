@@ -124,9 +124,26 @@ def valid_detail(action: str) -> dict[str, Any]:
     return _load(CONTRACTS / "fixtures" / "audit" / action / "valid" / "basic.json")
 
 
+STRING_PART = 80
+"""The longest part of a string literal in the module: a longer string (a pattern of a nullable property, inlined
+several levels deep) is written as parts the parser joins again, so every line stays within the line length."""
+
+
+def _source(value: Any) -> str:
+    """`repr` of a resolved schema, with every string longer than `STRING_PART` as implicitly joined parts."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_source(key)}: {_source(item)}" for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_source(item) for item in value) + "]"
+    if isinstance(value, str) and len(value) > STRING_PART:
+        parts = [value[start : start + STRING_PART] for start in range(0, len(value), STRING_PART)]
+        return "(" + " ".join(repr(part) for part in parts) + ")"
+    return repr(value)
+
+
 def render() -> str:
     """The source text of the module (before `ruff format`)."""
-    return HEADER + repr(resolved()) + "\n"
+    return HEADER + _source(resolved()) + "\n"
 
 
 if __name__ == "__main__":
