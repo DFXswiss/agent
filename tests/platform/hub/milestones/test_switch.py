@@ -1,6 +1,6 @@
-"""The feature switch `milestones` (ADR-1049 section 10, the pattern of ADR-906 section 11): on in the test hub's
-environment (`local`), off in `stg` and `prd`. While it is off the routes do not exist, the sealed kinds are no kinds
-of the hub and the job does nothing; the stored rows stay."""
+"""The feature switch `milestones` (ADR-1049 section 10, the pattern of ADR-906 section 11), in both positions the test
+hub sets itself (`tests/platform/feature_switches.py`, `switched_off`): while it is off the routes do not exist, the
+sealed kinds are no kinds of the hub and the job does nothing; the stored rows stay."""
 
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ ROUTES = [
 ]
 
 
-def test_the_versioned_file_switches_milestones_on_in_dev_and_locally_only() -> None:
+def test_the_switch_milestones_owns_its_sealed_kinds() -> None:
     assert features.MILESTONES == "milestones"
-    assert features.load().switches["milestones"] == {"dev": True, "stg": False, "prd": False, "local": True}
+    assert features.MILESTONES in features.FEATURES
     assert features.KIND_FEATURES["milestone.profile"] == features.MILESTONES
     assert features.KIND_FEATURES["milestone.item"] == features.MILESTONES
     assert {"milestone.profile", "milestone.item"} <= features.Switches("prd").off_kinds()

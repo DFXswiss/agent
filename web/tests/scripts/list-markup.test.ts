@@ -591,10 +591,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
-    count: 2,
+    count: 3,
     reason:
       'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
-      'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
+      'provider (a closed set) – with its three marks (50, 75 and 100 % free), and one sentence per line of the ' +
+      'chart on the subscriptions held out of it (`PreviewHeld`)',
   },
   'src/ui/subscriptions/UsageParts.tsx': {
     count: 1,
@@ -637,6 +638,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/calm/FullListPage.tsx': {
     count: 1,
     reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
+  },
+  'src/ui/composer/AgentChoice.tsx': {
+    count: 2,
+    reason:
+      "native <option>s of the allowed combinations (the hub's one table, at most 64, ADR-1027) and one note per " +
+      'distinct reason a combination is held (a closed list of the hub)',
+  },
+  'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
+    count: 1,
+    reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
+  },
+  'src/ui/screens/repos/ManageScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
+  },
+  'src/ui/screens/repos/parts.tsx': {
+    count: 1,
+    reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
   },
 };
 

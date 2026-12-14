@@ -431,7 +431,7 @@ The decision is now:
    `untold` names its `basis`, what `since` is: `conflict` (the time the
    conflict became untold - its first report, or the first key after one a session of the task was told of),
    `read` (the last report that read the link) or `linked` (no report at all), so a client shows
-   it and decides nothing (KONZEPT E-58).
+   it and decides nothing ([KONZEPT E-58](../KONZEPT.md#e-58)).
    The stream frame `pr_watch` carries `untold` next to `watch`: a report sends
    it when either changes - also a session told or another reason, which leave the kept state as it was - and the job
    sends it for every link it audits, so an open page shows the reason as the bound passes and drops it once the

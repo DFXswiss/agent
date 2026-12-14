@@ -212,12 +212,22 @@ def test_the_guests_cryptography_is_imported_only_when_a_boot_key_is_made() -> N
         for alias in node.names
     }
     assert third_party(top) == set()
-    importers = {
-        module_name(file)
-        for file in files_of("agent_guest")
-        if any(name in ("agent_guest.bootkey", "agent_guest.bootkey.create") for name in imports_of(file))
+
+    def importers_of(*names: str) -> set[str]:
+        return {module_name(file) for file in files_of("agent_guest") if set(names) & imports_of(file)}
+
+    # the control process makes the key (`control`); the session grant of the central model relay is opened with it in
+    # the control process as well (ADR-538 section 3a): `relay_grant` names the key's type and calls its method, and
+    # only the control route that provisions a session imports `relay_grant` - a module of `control_routes`, which
+    # only the control process discovers (`registry.control_routes`) and no other module imports
+    assert importers_of("agent_guest.bootkey", "agent_guest.bootkey.create") == {
+        "agent_guest.control",
+        "agent_guest.relay_grant",
     }
-    assert importers == {"agent_guest.control"}
+    assert importers_of("agent_guest.relay_grant", "agent_guest.relay_grant.open_grant") == {
+        "agent_guest.control_routes.credential"
+    }
+    assert importers_of("agent_guest.control_routes.credential") == set()
 
 
 def test_hub_image_needs_only_its_packages_and_the_hub_extra() -> None:

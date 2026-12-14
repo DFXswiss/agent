@@ -20,6 +20,7 @@ import { GithubAccounts } from './Accounts';
 import { GithubConnect } from './Connect';
 import { GithubRelease } from './Release';
 import { useReason } from './reason';
+import '../../../../core/i18n/lazy/credentials';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 
