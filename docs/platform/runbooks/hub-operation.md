@@ -230,13 +230,14 @@ The figures are those of the one hub process (§1) since its start.
 
 - One log line per request on the logger `agent_hub.timing` (INFO, on the hub's standard error like the placement lines):
   `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
-- `status=499` means that no response start was sent: the client left while the hub read the request body, or the request ended without an answer.
+- `status=499` means that no response start was sent for an HTTP request: the client left while the hub read the request body, or the request ended without an answer.
   A client that leaves later is recorded with the status and the full duration of the answer the hub still produced, which the server drops, so `499` does not count every client that left.
+- A WebSocket has `status=101` when it was accepted, `403` when it was closed before, and `500` when its app failed before it was accepted or closed.
 - One log line per statement over 100 ms on the same logger (WARNING):
   `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
 - The textfile `agent_hub.prom` (job `storage.textfile`, every minute, only with `AGENT_HUB_TEXTFILE_DIR`): per route the histogram `agent_hub_request_duration_seconds`, the counter `agent_hub_requests_over_budget_total` and the longest request of the last interval; per statement shape and owner the count, the time, the count over 100 ms and the longest of the last interval.
 - `route` is the route's template, never the concrete path; `(unmatched)` is a request no route serves, and `OTHER` a method no route has.
-- `kind` is `plain` (timed until the response is fully sent), `stream`, `long_poll` or `websocket` (timed until the response starts, a WebSocket until it is accepted or closed).
+- `kind` is `plain` (timed until the response is fully sent), `stream`, `long_poll` or `websocket` (timed until the response starts, a WebSocket until it is accepted or closed, or until it ends without either).
 - `owner` is what ran the statement:
   - a request, by its route (`GET /v1/tasks/{task}`), until its line is written;
   - after that, `GET /v1/x (open)` for what an open stream, long poll or WebSocket and the tasks it started still run, and `GET /v1/x (late)` for what a task of a plain route runs after the answer;
@@ -250,13 +251,13 @@ The figures are those of the one hub process (§1) since its start.
 - Those commands are `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT` (a `transaction()` block, `commit()`, `rollback()`, the end of a `with connection` block), `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` (a server-side cursor), `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
 - Their `statement` is that fixed name (`agent_hub.http.timing.COMMANDS`), never a savepoint, cursor or transaction name; any other command psycopg might send counts as `OTHER COMMAND`.
 - A `COMMIT` waits for the WAL flush and runs the deferred constraints, so a slow commit shows as a statement `COMMIT` of its owner and in its `db_ms`.
-- Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (`agent-hub export`, `restore` and their digests, `agent-hub storage cleanup`; its `FETCH`es, which return the rows, are timed), a `COPY` (`agent-hub restore`), `migrate`, which connects as the owner outside the pool, and the listening connection of the live bus.
-- Of a `COPY` neither its statement nor its data is timed; only the `BEGIN` psycopg sends before it outside a transaction is timed, as a command.
-- A command of the command line that opens a pool (`export`, `restore`, `audit verify`, `storage cleanup` and others) times its statements in its own process: its figures end with it, and a statement over 100 ms writes its WARNING line there (without a log configuration of the command, Python prints it on standard error).
+- Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (`agent-hub export`, the digests of `agent-hub rebuild-projections`, `agent-hub storage-cleanup`; its `FETCH`es, which return the rows, are timed), and the listening connection of the live bus.
+- Not timed either: `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner outside the pool, with everything they send; the one `COPY` of the hub is that of `restore`.
+- A command of the command line that opens a pool (`agent-hub export`, `rebuild-projections`, `storage-cleanup`, `audit verify`, `billing`, `consumption` and `ui-health`) times its statements in its own process: its figures end with it, and a statement over 100 ms writes its WARNING line there (without a log configuration of the command, Python prints it on standard error).
 - `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
 - A comment inside a statement (`--`, `/* */`) is part of its shape, as static text of the code.
-- A statement whose text holds a constant the hub does not recognise shows only `(statement <hash>)`, and the empty statement psycopg_pool 3.3 and later sends to check a lent connection is `(empty statement)`.
-- psycopg_pool 3.2 checks a lent connection with `SELECT 1`, which counts as `SELECT ?`.
+- A statement whose text holds a constant the hub does not recognise shows only `(statement <hash>)`, and the empty statement psycopg_pool 3.2.2 and later sends to check a lent connection (`execute("")`) is `(empty statement)`.
+- psycopg_pool 3.2.0 and 3.2.1 check a lent connection with `SELECT 1`, which counts as `SELECT ?`.
 - No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
 
 **List the routes over 100 ms.**

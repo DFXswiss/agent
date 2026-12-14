@@ -3,7 +3,9 @@ call answers within 100 ms; 08-monitoring.md section 3.1): the clock of a plain 
 path, a stream, a long poll and a WebSocket; statements attributed to their route, job, signal worker, thread or task,
 and named apart after the answer; what remains unattributed; the slow-statement line; the histogram, the textfile and
 its interval maximum; that no value, path ID or secret reaches a line or a figure; and that a failure of the
-measurement never breaks a request or a statement. No assertion depends on the speed of the machine."""
+measurement never breaks a request or a statement. An assertion that a duration is over the budget rests on a
+server-side sleep longer than it, and one that a duration is at or under it on a duration the test gives; no assertion
+requires another statement to be faster than the budget."""
 
 from __future__ import annotations
 
@@ -226,8 +228,8 @@ def counted(figures: timing.Timings, owner: str) -> dict[str, int]:
 
 def without_the_pool_check(counts: dict[str, int]) -> dict[str, int]:
     """`counts` without the one check psycopg_pool runs on the connection it lends: its shape is that of the text its
-    `check_connection` sends, `(empty statement)` from psycopg_pool 3.3 on (`execute("")`), `SELECT ?` in 3.2
-    (`SELECT 1`). A KeyError when the check was not counted."""
+    `check_connection` sends, `(empty statement)` from psycopg_pool 3.2.2 on (`execute("")`), `SELECT ?` in
+    3.2.0 and 3.2.1 (`SELECT 1`). A KeyError when the check was not counted."""
     sent: list[str] = []
     probe = cast(psycopg.Connection[Any], SimpleNamespace(autocommit=True, execute=sent.append))
     ConnectionPool.check_connection(probe)
@@ -521,19 +523,21 @@ def test_statements_of_a_job_are_attributed_to_it(hub_pool: ConnectionPool[Any],
 def test_a_slow_statement_writes_one_line(
     hub_pool: ConnectionPool[Any], figures: timing.Timings, lines: pytest.LogCaptureFixture
 ) -> None:
-    """The slow statement sleeps longer than the budget on the server, so it is over the budget on any runner; the
-    statements at and under the budget are given their duration, independent of the clock."""
+    """The slow statement sleeps longer than the budget on the server, so it is over the budget on any runner and writes
+    its one line; the statements at and under the budget are given their duration, independent of the clock, and write
+    none. No other statement is required to be fast."""
     with timing.attributed("test.slow"):
         with hub_pool.connection() as connection:
             connection.execute("SELECT pg_sleep(0.12), %s::text", (SECRET,))
-        timing.statement_done("SELECT 1", timing.BUDGET_SECONDS)
-        timing.statement_done("SELECT 2", 0.0)
+        timing.statement_done("SELECT timing_at_budget", timing.BUDGET_SECONDS)
+        timing.statement_done("SELECT timing_under_budget", 0.0)
     slow = [record for record in lines.records if record.getMessage().startswith("hub.statement ")]
-    assert len(slow) == 1
-    assert slow[0].levelno == logging.WARNING
-    text = slow[0].getMessage()
-    assert text.startswith('hub.statement owner="job test.slow" ms=')
-    assert text.endswith('sql="SELECT pg_sleep(?), %s::text"')
+    mine = [record for record in slow if record.getMessage().endswith('sql="SELECT pg_sleep(?), %s::text"')]
+    assert len(mine) == 1
+    assert mine[0].levelno == logging.WARNING
+    assert mine[0].getMessage().startswith('hub.statement owner="job test.slow" ms=')
+    assert not [record for record in slow if "timing_at_budget" in record.getMessage()]
+    assert not [record for record in slow if "timing_under_budget" in record.getMessage()]
     [found] = [item for item in figures.snapshot().statements if item.shape.text.startswith("SELECT pg_sleep")]
     assert (found.count, found.over) == (1, 1)
     assert found.largest >= 0.12
@@ -546,7 +550,8 @@ def test_a_slow_commit_counts_under_the_request_and_writes_its_line(
     commits: HubDatabase, timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture
 ) -> None:
     """The deferred trigger sleeps 0.12 s in the `COMMIT`: the commit is a statement of the request, in its `db_ms`,
-    and writes its `hub.statement` line - independent of the machine's speed."""
+    and writes its `hub.statement` line; the sleep on the server makes it slow on any runner, and no other statement is
+    required to be fast."""
     assert timed.anon.get("/v1/test/timing/commit").json() == {"ok": True}
     [line] = request_lines(lines)
     found = fields(line)
@@ -557,9 +562,9 @@ def test_a_slow_commit_counts_under_the_request_and_writes_its_line(
     [commit] = [item for item in figures.snapshot().statements if item.owner == owner and item.shape.text == "COMMIT"]
     assert (commit.over, commit.largest >= 0.12) == (1, True)
     slow = [record.getMessage() for record in lines.records if record.getMessage().startswith("hub.statement ")]
-    assert slow == [slow[0]]
-    assert slow[0].startswith(f'hub.statement owner="{owner}" ms=')
-    assert slow[0].endswith('sql="COMMIT"')
+    mine = [text for text in slow if text.endswith('sql="COMMIT"')]
+    assert len(mine) == 1
+    assert mine[0].startswith(f'hub.statement owner="{owner}" ms=')
 
 
 def test_a_rollback_on_an_exception_counts_under_the_request(
@@ -593,9 +598,9 @@ def test_every_transaction_command_passes_the_hook(hub_pool: ConnectionPool[Any]
 
 
 def test_a_server_side_cursor_is_timed_by_fixed_names(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
-    """A real server-side cursor (as `agent-hub export`, `restore` and `storage cleanup` use): its `FETCH`, `MOVE`,
-    `CLOSE` and the check `SELECT PG_CURSORS` pass the hook and count under fixed names, never with the cursor's name;
-    its `DECLARE` is sent by the cursor itself and is not timed."""
+    """A real server-side cursor (as `agent-hub export` and `storage-cleanup` use on a pooled connection): its
+    `FETCH`, `MOVE`, `CLOSE` and the check `SELECT PG_CURSORS` pass the hook and count under fixed names, never with
+    the cursor's name; its `DECLARE` is sent by the cursor itself and is not timed."""
     with timing.attributed("cursor", "task"), hub_pool.connection() as connection:
         with connection.cursor(name="timing_rows_7") as cursor:
             cursor.execute("SELECT generate_series(1, 10)")

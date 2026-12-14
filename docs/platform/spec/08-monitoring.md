@@ -418,15 +418,15 @@ Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, serve
 The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule).
 
 - **Request.**
-  The clock starts when the request reaches the outermost hub middleware (`SecurityHeaders`) and stops when the last body message of the response is handed to the server.
-  A `stream`, a `long_poll` (a route declared with `long_poll`) and a `websocket` stop at the response start (a WebSocket when it is accepted or closed); `kind` tells them from a `plain` route.
+  The clock starts when the request reaches the outermost hub middleware (`SecurityHeaders`) and stops when the last body message of the response is handed to the server, or when the request ends without one.
+  A `stream`, a `long_poll` (a route declared with `long_poll`) and a `websocket` stop at the response start (a WebSocket when it is accepted or closed, or when it ends without either); `kind` tells them from a `plain` route.
   The route is the template the router matched, never the concrete path or a query string; a request no route serves is `(unmatched)`, a method no route has `OTHER`.
 - **Statement.**
   Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool` installs the cursor class `TimedCursor`), from the call until the results are transferred.
   Timed as well is every command psycopg sends on a pooled connection itself (its class `TimedConnection`), each under a fixed name (`agent_hub.http.timing.COMMANDS`, any other `OTHER COMMAND`):
   `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT`, the `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` of a server-side cursor, `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
   The `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that statement's time.
-  Not timed are the `DECLARE` of a server-side cursor, which runs its query on the server (its `FETCH`es are timed), a `COPY` (`agent-hub restore`: neither its statement nor its data; only the `BEGIN` psycopg sends before it outside a transaction is timed, as a command), `migrate`, which connects outside the pool, and the listening connection of the live bus.
+  Not timed are the `DECLARE` of a server-side cursor, which runs its query on the server (its `FETCH`es are timed), the commands `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner outside the pool, with everything they send (the one `COPY` of the hub is that of `restore`), and the listening connection of the live bus.
   A statement belongs to the request whose clock runs in its context; once the request's line is written, it is named `(open)` or `(late)`.
   Other statements belong to their owner where the work leaves a request's context:
   - the periodic job (`job <name>`);
@@ -438,19 +438,20 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   `(unattributed)` is a statement none of these claims; the running hub has none.
   Its shape is its SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex, national and Unicode strings, decimal, hex, octal, binary, exponent and underscore numbers - named by a 12-digit hash; a composed query keeps its SQL and identifiers, its literals become `?`.
   A comment inside a statement (`--`, `/* */`) is part of its shape, as static text of the code.
-  A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (the check of a lent connection by psycopg_pool 3.3 and later) is `(empty statement)`.
-  psycopg_pool 3.2 checks a lent connection with `SELECT 1`, which counts as `SELECT ?`.
+  A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (the check of a lent connection by psycopg_pool 3.2.2 and later, `execute("")`) is `(empty statement)`.
+  psycopg_pool 3.2.0 and 3.2.1 check a lent connection with `SELECT 1`, which counts as `SELECT ?`.
 - **Log.**
   One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
   `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<owner>" ms= statement=<hash> sql="<first 80 characters of the shape, or the command's fixed name>"`.
-  `status` is `101` for an accepted WebSocket, `403` for one closed before, and `499` when no response start was sent: the client left while the hub read the request body, or the request ended without an answer.
+  `status` is `101` for an accepted WebSocket, `403` for one closed before, and `500` for a WebSocket whose app failed before it was accepted or closed.
+  An HTTP request has `499` when no response start was sent: the client left while the hub read the request body, or the request ended without an answer.
   A client that leaves later is recorded with the status and the full duration of the answer the hub still produced, which the server drops, so `499` does not count every client that left.
 - **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start.
   `_max` is the longest since the copy behind the file written before, so no request or statement falls between two files, also not one that ends while a file is written; a failed write keeps it for the next file.
   The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.
   The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7, `agent_hub.pulls.metrics`) is a different measure next to it: it times only the read of a core pull request route, the right's check and the statement in their transaction, while `agent_hub_request_duration_seconds` times every request to its last byte, so a call of such a route counts in both.
 - **Not on the request path.**
-  The measurement writes nothing to the database, holds no lock during I/O and never fails a request or a statement: a failure of its own is counted in `agent_hub_timing_failures_total` and logged once per process.
+  The measurement writes nothing to the database, holds none of its locks during I/O and never fails a request or a statement: a failure of its own is counted in `agent_hub_timing_failures_total` and logged once per process.
   No line and no metric carries a value, a body, a header, a token, a path ID, a query string or a client address.
 - **Stored form.**
   The figures are measurement, not an answer of the API: no route reads them, and nothing stores them in the database.
