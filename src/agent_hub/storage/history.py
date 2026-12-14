@@ -596,6 +596,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
         "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),
         "credit_account": ("additive", "the balance; every booking is in credit_entry"),
+        "credit_origin": (
+            "additive",
+            "the purchased and other credit of an org; every change is a credit_entry or a charge_cover (ADR-1104)",
+        ),
+        "referral_earning": (
+            "additive",
+            "a referrer's earnings per invitation and UTC day: an update only adds until the row is booked, then the"
+            " booking is set once; every earning's source is in charge_cover or referral_paid (ADR-1104)",
+        ),
         "ui_health_daily": (
             "additive",
             "anonymous counters, an update only adds; the trigger ui_health_daily_kept refuses every delete",

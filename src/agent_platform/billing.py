@@ -5,7 +5,8 @@
   billing is active (a price list is in force), the customer prices the hub computed for that list
   (`price_list.customer`: per million tokens after the factor of the platform access, per VM hour without the
   `default` size), the credit history and the consumption per day and per workgroup of the last 30 days, each row
-  with the hub's `total_micro_usd`.
+  with the hub's `total_micro_usd`. A credit of kind `referral` (ADR-1104) names the referred customers as
+  `referral_invite_ids`: the platform user invitations the reader's organization created.
 - `task charges --task`: `GET /v1/tasks/{task}/charges`: the charges of the task per session (model tokens and VM
   runtime) and the total.
 
@@ -105,12 +106,15 @@ def customer_prices(customer: object) -> dict[str, list[dict[str, Any]]]:
 def _credit(row: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(row.get("at"), str) or not isinstance(row.get("kind"), str):
         return None
+    invites = _record(row.get("referral")).get("invite_ids")
+    named = [invite for invite in invites if isinstance(invite, str)] if isinstance(invites, list) else []
     return {
         "at": row["at"],
         "kind": row["kind"],
         "amount_micro_usd": number(row.get("amount_micro_usd")),
         "balance_micro_usd": number(row.get("balance_micro_usd")),
         "reason": row["reason"] if isinstance(row.get("reason"), str) else None,
+        **({"referral_invite_ids": named} if named else {}),
     }
 
 

@@ -179,7 +179,13 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     return {"status": "stored", "seq": seq}
 
 
-@router.get("/v1/device/github-events", auth="device", right="device", read_resource="device.github_events")
+@router.get(
+    "/v1/device/github-events",
+    auth="device",
+    right="device",
+    read_resource="device.github_events",
+    read_cursor=("after",),
+)
 async def get_events(
     context: Context,
     principal: ActiveDevice,
