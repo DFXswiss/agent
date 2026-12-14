@@ -198,7 +198,7 @@ Texts:
   Meanwhile every reader and writer of that table waits, each holding a connection of the hub's pool.
   The runbook states that a table of a few GB pauses the hub for minutes, that the copy of `context_chunk` takes 40 minutes or more and its waiting requests can use up the pool and stall the whole hub, and that the copy of `row_history` or `context_chunk_removed` blocks the hub's writes to it.
   Its own bound of 5 s (`DEFAULT_LOCK_TIMEOUT_MS`) bounds only its wait for the lock, during which the requests to that table that come after it wait behind it, not the wait of the hub's requests during the copy.
-- [The runbook of export and restore](../runbooks/export-restore.md) section 4 (`agent-hub rebuild-projections`, `agent_hub.backup.rebuild`, a manual step of the operator while the hub runs): with or without `--check`, its one transaction takes an EXCLUSIVE lock on every table that is not append-only (rebuild.py:118) and holds it for the whole rebuild, the digests of these tables before and after included.
+- [The runbook of export and restore](../runbooks/export-restore.md) section 4 (`agent-hub rebuild-projections`, `agent_hub.backup.rebuild`, a manual step of the operator while the hub runs): also with `--check`, its one transaction takes an EXCLUSIVE lock on every table that is not append-only (rebuild.py:118) for the whole rebuild and both digests.
   Meanwhile every request that writes to one of these tables waits until the transaction ends, without a bound; reads continue.
   Its own bound of 30 s (`LOCK_TIMEOUT_MS`) bounds only its wait for the locks, during which the writers that come after it wait behind it, not the wait of the hub's requests during the rebuild.
 
