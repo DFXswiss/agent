@@ -463,6 +463,47 @@ def test_a_placement_of_other_cores_starts_nothing(harness: Harness, cpus: int) 
     failed = harness.run(body)
     assert (failed.code, failed.name) == ("vm_start_failed", "vm_size_invalid")
     assert harness.live() == []
+    assert placements(harness)[-1]["detail"] == "vm_size_invalid"  # visible in the log, nothing started
+
+
+def test_a_session_whose_size_the_hub_named_nowhere_gets_no_new_vm(harness: Harness) -> None:
+    """Review 2 of #1085: a session the hub does not list and whose size it named nowhere (`size_named` False) never
+    gets a VM of the pool's size: no new VM and no other VM of the workgroup - refused `vm_start_failed`
+    `vm_size_invalid`, logged. The VMs that run go on."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, unnamed = new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        running = await manager.ensure_vm(ORG, WG_A, session_id=first, cpus=4)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=unnamed, size_named=False)
+        return running, caught.value
+
+    running, failed = harness.run(body)
+    assert (failed.code, failed.name) == ("vm_start_failed", "vm_size_invalid")
+    assert [row["id"] for row in harness.live()] == [running.id]
+    assert sessions(harness)[unnamed] == (None, "vm_assigning")
+    assert (placements(harness)[-1]["reason"], placements(harness)[-1]["detail"]) == ("refused", "vm_size_invalid")
+
+
+def test_a_session_whose_size_the_hub_named_nowhere_keeps_its_preferred_vm(harness: Harness) -> None:
+    """Review 2 of #1085: its own or its parent's VM needs no size decision - a resume or a child still goes there."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    parent, child = new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=parent, cpus=4)
+        bond = Bond(child, str(uuid.uuid4()), 1)
+        placed = await manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[vm.id], bond=bond, size_named=False)
+        return vm, placed
+
+    vm, placed = harness.run(body)
+    assert placed.id == vm.id
+    assert placements(harness)[-1]["reason"] == "preferred"
 
 
 def test_after_a_newer_golden_new_tasks_land_in_a_new_vm_and_the_old_one_keeps_its_own(harness: Harness) -> None:

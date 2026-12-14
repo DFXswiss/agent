@@ -426,11 +426,12 @@ class Settings:
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
     vm_class: str = vm_size.DEFAULT_CLASS
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
-    every pool entry gets the RAM and disk per core of it (`sizes`)."""
+    every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:
-        """The 12 sizes of a VM of this device: cores -> `(cores, memory_mib, disk_gib)` of its class."""
+        """The sizes of a VM of this device, the table of its class (M6: 1, 2, 4, 8, 12 cores; M5: 1, 2, 4, 8, 16):
+        cores -> `(cores, memory_mib, disk_gib)` (`contracts/vm/packages.json`)."""
         return vm_size.catalogue(self.vm_class)
 
 

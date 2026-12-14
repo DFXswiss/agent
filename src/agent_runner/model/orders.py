@@ -285,6 +285,8 @@ class Memory:
     reported: dict[str, int] = field(default_factory=dict)
     held: dict[str, int] = field(default_factory=dict)
     refusals: dict[str, Refusal] = field(default_factory=dict)
+    cpus: dict[str, int] = field(default_factory=dict)
+    """The size of a new VM the registration answer named for a child (`child_vm_cpus`, ADR-1085)."""
 
 
 def memory(context: Any) -> Memory:
@@ -313,6 +315,23 @@ def remember(context: Any, session_id: str, order: Order | None, model: ChildMod
         del children[next(iter(children))]
 
 
+def remember_cpus(context: Any, session_id: str, cpus: int) -> None:
+    """Keep the size of a new VM the registration answer named for a child (`child_vm_cpus`, ADR-1085): the child
+    starts before a device state lists it with its `vm_cpus`. Bounded like the orders (`MAX_CHILDREN`)."""
+    if context is None:
+        return
+    found = memory(context).cpus
+    found.pop(session_id, None)
+    found[session_id] = cpus
+    while len(found) > MAX_CHILDREN:
+        del found[next(iter(found))]
+
+
+def remembered_cpus(context: Any, session_id: str) -> int | None:
+    """The size of a new VM a registration answer named for the child, None without one."""
+    return None if context is None else memory(context).cpus.get(session_id)
+
+
 def remembered(context: Any, session_id: str) -> Order | None:
     """The order a registration answer named for the child, None without one."""
     return None if context is None else memory(context).children.get(session_id)
@@ -329,6 +348,7 @@ def drop(context: Any, session_id: str) -> None:
     if context is not None:
         memory(context).children.pop(session_id, None)
         memory(context).models.pop(session_id, None)
+        memory(context).cpus.pop(session_id, None)
 
 
 def _entries(desired: Mapping[str, Any] | None) -> set[str]:

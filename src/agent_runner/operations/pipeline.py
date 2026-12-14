@@ -1098,6 +1098,10 @@ class Pipeline:
                 orders.remember(
                     self.env.context, decision.child_session_id, decision.child_access, decision.child_model
                 )
+            cpus = None if decision.child_elsewhere else decision.child_vm_cpus
+            if decision.child_session_id is not None and cpus is not None:
+                # ADR-1085: the size of a new VM of the child, until a device state lists it with its `vm_cpus`
+                orders.remember_cpus(self.env.context, decision.child_session_id, cpus)
             return await self._reload(op.id)
         if decision.state == "duplicate":
             async with self.env.transaction() as conn:

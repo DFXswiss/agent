@@ -253,7 +253,7 @@ The input stays the same in every class: the number of cores N, a size of the cl
 
 - **Class M6** is everything D1 to D14 say: sizes 1, 2, 4, 8 and 12, 2 GiB RAM per core (the 12-core size gets all the RAM of the device's VM budget, D3), 15 GiB disk per core (15, 30, 60, 120, 180 GiB), 0.072 USD per package and hour.
   It is the only class sold to other teams and the only one on the public route and page, in the offers, the calculator and the price list.
-  It is sold without handing out more cores than a device has.
+  It is to be sold without handing out more cores than a device has; that is decided, not built: the device admission counts RAM and disk, not cores, and this change leaves it as it is ("What stays open").
 - **Class M5** is the operator's own devices: a MacBook Pro M5 Max with 18 cores and about 124 GiB for VMs, and two Mac Studio M5 Ultra with 36 cores each and about 232 and 488 GiB.
   Class M5 is never charged, never offered to another organization, has no customer price and is not on the public route or page.
 
@@ -276,7 +276,7 @@ Each point with its reason:
    Reason: today's 50, 100 and 200 GiB stay; 25 GiB is the smallest disk a VM works with, which is being verified.
 6. Session VMs on M5 have 4 cores and 8 GiB.
    Reason: the same RAM as now; sessions use about 245 of the 49'932 reserved core-hours.
-7. Deliberately different from M6: class M5 is handed out several times over as today, never charged, not offered to others or on the page, and valued at market prices; M6 is sold without handing out more cores than a device has.
+7. Deliberately different from M6: class M5 is handed out several times over as today, never charged, not offered to others or on the page, and valued at market prices; M6 is to be sold without handing out more cores than a device has (decided, not built: "What stays open").
    Reason: the operator's devices must hold no fewer VMs than today (below), and nothing of M5 is sold.
 8. The heavy backend test keeps a place without change: 16 cores on M5; on M6 it runs with 12 cores and 28 GiB.
 
@@ -387,6 +387,11 @@ Not built, each a follow-up:
   The runner creates it with 2 GiB per core (24 GiB) and admits it like every other VM (RAM admission and disk-sum check), so it can start next to other VMs and others can start next to it.
   Giving it the whole VM budget needs an admission of its own - the real-room floor of `vm.capacity` counts the host's measured use and its reserve, so a VM of the whole budget would never be admitted - and a rule that nothing else starts beside it; both change the device's admission, which this change leaves as it is (D7).
   So the public route `GET /v1/public/vm-offers` states 24 GiB (2 GiB per core) for 12 cores, what a VM gets today; the RAM of the device's VM budget for 12 cores (the promise of D3) comes to the route with that follow-up, never before the runner delivers it.
+- **A device of class M6 may still hand out more cores than it has.**
+  D15 decides that M6 is sold without handing out more cores than a device has; the device admission counts RAM (with its reserve) and disk, not cores, and this change leaves it as it is (D7), so the VMs of an M6 device can together have more cores than the device.
+  Holding the cores needs a core count in the admission of every VM kind and its own refusal; that is the follow-up, until then the rule is decided, not built.
+- **A `VM_POOL_CPUS` that is no size of the device's class warns until the operator changes it.**
+  A value within 1 to 16 that no class table holds, or that the device's class lacks (16 on M6, 12 on M5), gives a pool of 4 cores and the warning `runner.config_size_replaced` at every start (D6), as for the former settings below.
 - **The runner itself does not refuse a new VM on a device without a class.**
   The hub names such a device `vm_class` null and places no session on it; the runner keeps the class it had (`runner.vm_class unknown`), so a work VM, test run or CI check that a session already on it asks for, or a CI check of its own controller, is still sized by that class.
 - **The CLI and the web offer only the sizes of the class sold.**
