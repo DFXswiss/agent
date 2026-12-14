@@ -547,7 +547,16 @@ New audit actions: `auth.method_add`,
     `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
     a task's list (`?task=`) also holds the links of closed tasks that the task is the watching task of (ADR-608, adopted links), each with `watching_task_id` = that task; optional: the `link` of the `POST` answer below has none of them; the `link` of `pr-involvement` carries all three); nothing about a pull request is in clear (ADR-084 §1);
     `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time) are what the device that registered the link reported (`POST /v1/device/pr-outcomes`), both null while it is open or nothing was reported and for a person's link: a client shows such a link as it is and asks no device for its state (contracts/changes/PR-LINKS.md, [KONZEPT E-58](../KONZEPT.md#e-58));
-    every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields
+    every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields;
+    every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
+    `stale` says whether the link is still open, as the open list, and older than 24 hours by the hub's clock (`created_at`; the hub decides the age, KONZEPT E-58);
+    both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
+    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every link the hub keeps as open, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows
+- Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
+  - Right: task:write
+  - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
+    The person is an active user member of the organization, as for a task (`400 request_invalid` at `/assignee_id` otherwise); the same value changes nothing.
+    Audit `pr.assignee {epoch, assignee_id}` with the tag as target; an unknown or malformed link `404`
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`

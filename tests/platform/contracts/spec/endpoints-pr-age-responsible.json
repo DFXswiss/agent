@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by PR-AGE-RESPONSIBLE (contracts/changes/PR-AGE-RESPONSIBLE.md): a member sets the responsible person of one pull-request link; 03-api.md section 4.6.",
+  "rights": [
+    "task:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}
