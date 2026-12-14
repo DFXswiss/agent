@@ -4492,6 +4492,32 @@ with develop 9698eee3); the area `recover`, which only the lazily loaded recover
 well, and the link to it on the sign-in page stays in the first load as the area `recover-shell`, which brings it to
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 
+### 12.2a Page budget: 100 ms
+
+Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
+The budget binds three moments, each measured; a page that exceeds a bound it is held to fails its check.
+
+1. **In-app visit.**
+   The person is signed in and opens a page inside the app (a link, back or forward).
+   The page shows its content within **100 ms** of the navigation in the volume gate (the real hub, the volume data set, network time zero) on the desktop profile; the phone profile (CPU ×4) has 400 ms.
+   The page reads everything it shows again at every visit (CONTRIBUTING.md, "The frontend shows what the database holds"), so the 100 ms bind the hub's time and the browser's work together.
+   Every request a page waits for answers within **50 ms** at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
+   On production one network round trip comes on top: 28-41 ms from the platform browser to agent.dfx.swiss on 2026-12-14.
+2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
+3. **Cold load.**
+   A new tab loads the document, the scripts and the fonts and needs the passkey and the verified logs before it shows a page with data.
+   That cannot happen in 100 ms: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).
+   Its bounds are those of section 12.2 (initial JavaScript, time to interactive) and of the volume gate (ADR-086 section 4, `usableMs`).
+
+**The check.**
+The volume gate (`web/e2e/volume/page-budget.ts`) opens every signed-in page it measures a second time inside the app – the home page first, then the page through the app's router – and times it until the page's content is shown, the bound scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
+Every such page is measured and its time printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms`).
+The pages in `HELD` must keep the bound, and a page enters `HELD` with the pull request that brings it under the bound; a page in `HELD` that is slower fails the gate.
+
+**Measuring production.**
+`docs/platform/performance/measure-page.js`, pasted into the developer console of a signed-in browser, prints the requests of a load and of three in-app visits of the page with their start, duration, time to the first byte, the hub's time and size.
+It only reads.
+
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
