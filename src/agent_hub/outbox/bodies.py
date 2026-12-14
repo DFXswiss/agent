@@ -28,9 +28,9 @@ from pydantic import (
     model_validator,
 )
 
+from agent_hub import vm_size
 from agent_hub.auth.fields import ModelId, Strict, Uuid7
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, is_b64u
-from agent_hub import vm_size
 from agent_hub.errors import HubError
 
 MAX_ITEMS = 500
