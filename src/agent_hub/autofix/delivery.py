@@ -138,10 +138,10 @@ def outcome(
 
 
 def _told(connection: store.Connection, order: store.Order, session: UUID, now: datetime) -> None:
-    """A taken order counts as told for ADR-608 (section 6): the conflicts kept for the pull request's links are told to
-    the session that took it, so `untold` and `blocked/conflict_untold` see it."""
-    state = port.bound()
-    links = [] if state is None else state.links_of(connection, [order.pull_id]).get(order.pull_id, [])
+    """A taken order counts as told for ADR-608 (section 6): the conflicts kept for the links the order's task watches
+    (`store.task_links`; ADR-1137 maps no link tag to a pull request, I-3) are told to the session that took it, so
+    `untold` and `blocked/conflict_untold` see it."""
+    links = store.task_links(connection, order.task_id)
     if not links:
         return
     connection.execute(

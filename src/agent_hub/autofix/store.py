@@ -9,12 +9,12 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
 - **Scope**: a pull request is decided only while its repository is `live`; a repository whose reconciliation stopped
   changes nothing (I-7). An ended pull request (`merged`, `closed`) outdates its open orders. A row that is not
   consistent (I-2: `unknown`, or a `base_sha` that is not the base branch's tip) changes nothing at all.
-- **In effect**: the setting is `on` (`hub.pr_fix_setting`, no row: `on`) and at least one link of a task maps to the
-  pull request (I-3); else an order not handed yet is outdated and nothing else happens - a pull request no task ever
-  linked is never ordered and never reported.
-- **The responsible task** (`responsible`): over the pull request's links with the conflict watch's rule, imported and
-  not copied (`contexts.watch.WATCHER`, `WATCHING_TASK`): the link's own task while it is open, else the open task that
-  worked on it last in a working role; several links are read together, the newest link first.
+- **In effect**: the setting is `on` (`hub.pr_fix_setting`, no row: `on`) and the pull request has a task link of the
+  central state (I-3, ADR-1137's `core_pull_task`); else an order not handed yet is outdated and nothing else happens -
+  a pull request no task is linked to is never ordered and never reported.
+- **The responsible task** (`responsible`): over those task links, newest first: the newest open task of a link of the
+  task that created the pull request (role `created`, or a link by the title), else the newest open task of a link in
+  a working role (`contexts.watch.WORKING_ROLES`), else none.
 - **Clean** sets `cleared_at` on every order and outdates an open one. **Conflict**:
   - no responsible task: `blocked/no_task`, bound to the task of the newest link;
   - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
@@ -303,25 +303,35 @@ def block(decision: Decision, pull: port.Pull, task_id: UUID, reason: str) -> No
     notify(decision, row)
 
 
-def responsible(connection: Connection, links: Sequence[port.Link]) -> tuple[UUID | None, UUID | None]:
-    """The responsible task of a pull request over its links and the task of its newest link: the conflict watch's rule
-    (`contexts.watch.WATCHER`, `WATCHING_TASK`, imported), the newest link first; `(None, newest)` without an open
-    one."""
-    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package for its assignment
+def responsible(connection: Connection, tasks: Sequence[port.PullTask]) -> tuple[UUID | None, UUID | None]:
+    """The responsible task of a pull request over its task links (module docstring) and the task of its newest link;
+    `(None, newest)` without an open one, `(None, None)` without a link."""
+    from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports this package
 
-    if not links:
+    if not tasks:
         return None, None
+    newest_first = sorted(tasks, key=lambda link: link.at, reverse=True)
     rows = connection.execute(
-        f"SELECT {watch.WATCHING_TASK}, t.state <> 'closed' OR i.task_id IS NOT NULL, l.task_id"
-        f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{watch.WATCHER}"
-        " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))"
-        " ORDER BY l.created_at DESC, l.epoch DESC, l.tag",
-        ([link[0] for link in links], [link[1] for link in links], [link[2] for link in links]),
+        "SELECT id FROM hub.task WHERE id = ANY(%s) AND state <> 'closed'", ([link.task_id for link in tasks],)
     ).fetchall()
-    if not rows:
-        return None, None
-    chosen = next((cast(UUID, row[0]) for row in rows if row[1]), None)
-    return chosen, cast(UUID, rows[0][2])
+    open_tasks = {cast(UUID, row[0]) for row in rows}
+    own = [link for link in newest_first if link.role == "created" or link.source == "title"]
+    working = [link for link in newest_first if link.role in WORKING_ROLES]
+    chosen = next((link.task_id for link in (*own, *working) if link.task_id in open_tasks), None)
+    return chosen, newest_first[0].task_id
+
+
+def task_links(connection: Connection, task_id: UUID) -> list[port.Link]:
+    """The links (`hub.pr_link`) the task watches: its own, and those of closed tasks it adopted (ADR-608, the watch's
+    rule `contexts.watch.WATCHER`, `WATCHING_TASK`); auto-fix's order of the task stands for its conflict there."""
+    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package
+
+    rows = connection.execute(
+        f"SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{watch.WATCHER}"
+        f" WHERE {watch.WATCHING_TASK} = %s",
+        (task_id,),
+    ).fetchall()
+    return [(cast(UUID, row[0]), cast(int, row[1]), cast(str, row[2])) for row in rows]
 
 
 def _turn_ended(connection: Connection, order: Order) -> bool:
@@ -410,9 +420,11 @@ def hold(connection: Connection, pull_id: UUID, org_id: UUID, now: datetime, *, 
     return row is not None
 
 
-def decide(decision: Decision, pull: port.Pull, links: Sequence[port.Link], *, installed: bool | None = None) -> None:
-    """Decide auto-fix of one pull request of the central state (module docstring). `links` are the links that map to
-    it (I-3); `installed` whether the platform's App is installed on the head's owner (I-6, None: not known)."""
+def decide(
+    decision: Decision, pull: port.Pull, tasks: Sequence[port.PullTask], *, installed: bool | None = None
+) -> None:
+    """Decide auto-fix of one pull request of the central state (module docstring). `tasks` are its task links (I-3);
+    `installed` whether the platform's App is installed on the head's owner (I-6, None: not known)."""
     connection, now = decision.connection, decision.now
     if not hold(connection, pull.id, pull.org_id, now):
         return
@@ -429,7 +441,7 @@ def decide(decision: Decision, pull: port.Pull, links: Sequence[port.Link], *, i
         return
     if not pull.consistent:
         return
-    if setting(connection, pull.id) == OFF or not links:
+    if setting(connection, pull.id) == OFF or not tasks:
         end(decision, found, (ORDERED,), OUTDATED)
         return
     if pull.mergeable == "clean":
@@ -438,16 +450,16 @@ def decide(decision: Decision, pull: port.Pull, links: Sequence[port.Link], *, i
         )
         end(decision, found, OPEN, OUTDATED)
         return
-    _conflict(decision, pull, links, found, installed)
+    _conflict(decision, pull, tasks, found, installed)
 
 
 def _conflict(
-    decision: Decision, pull: port.Pull, links: Sequence[port.Link], found: list[Order], installed: bool | None
+    decision: Decision, pull: port.Pull, tasks: Sequence[port.PullTask], found: list[Order], installed: bool | None
 ) -> None:
     """A consistent conflict of a pull request in effect (module docstring, "Conflict")."""
     connection, now = decision.connection, decision.now
     stale = {o.id for o in found if o.state == ORDERED and (o.head_sha, o.base_sha) != (pull.head_sha, pull.base_sha)}
-    task_id, newest = responsible(connection, links)
+    task_id, newest = responsible(connection, tasks)
     reason = NO_TASK if task_id is None else FORK_UNWRITABLE if pull.head_is_fork and installed is False else None
     if reason is not None:
         end(decision, [o for o in found if o.id in stale], (ORDERED,), OUTDATED)
@@ -488,7 +500,7 @@ def states(connection: Connection, pull_ids: Iterable[UUID]) -> dict[UUID, dict[
         return {}
     state = port.bound()
     known = {} if state is None else state.pulls(connection, wanted)
-    linked = {} if state is None else state.links_of(connection, wanted)
+    linked = {} if state is None else state.tasks_of(connection, wanted)
     settings = dict(
         connection.execute(
             "SELECT pull_id, setting FROM hub.pr_fix_setting WHERE pull_id = ANY(%s)", (wanted,)
@@ -558,16 +570,25 @@ def link_fields(
 
 
 def open_links(connection: Connection, keys: Iterable[port.Link]) -> dict[port.Link, bool]:
-    """`auto_fix.open` of ADR-608's assignment per link: an order of its pull request is open (`ordered`, `handed`), or
-    taken and its turn has not ended (section 6); the device then hands no conflict notice of its own."""
+    """`auto_fix.open` of ADR-608's assignment per link: an order of the task the link is watched for is open
+    (`ordered`, `handed`), or taken and its turn has not ended (section 6); the device then hands no conflict notice of
+    its own. By task, not by pull request: ADR-1137 maps no link tag to a pull request (I-3)."""
+    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package
+
     wanted = list(dict.fromkeys(keys))
     state = port.bound()
     if state is None or not wanted:
         return dict.fromkeys(wanted, False)
-    mapped = state.pull_of_link(connection, wanted)
-    busy: set[UUID] = set()
-    for pull_id in set(mapped.values()):
-        for order in orders(connection, pull_id):
-            if order.state in OPEN or (order.state == TAKEN and not _turn_ended(connection, order)):
-                busy.add(pull_id)
-    return {link: mapped.get(link) in busy for link in wanted}
+    rows = connection.execute(
+        f"SELECT l.wg_id, l.epoch, l.tag, {', '.join('f.' + c.strip() for c in COLUMNS.split(','))}"
+        f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{watch.WATCHER}"
+        f" JOIN hub.pr_fix f ON f.task_id = {watch.WATCHING_TASK} AND f.state IN ('ordered', 'handed', 'taken')"
+        " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))",
+        ([link[0] for link in wanted], [link[1] for link in wanted], [link[2] for link in wanted]),
+    ).fetchall()
+    busy: set[port.Link] = set()
+    for row in rows:
+        order = Order(*row[3:])
+        if order.state in OPEN or not _turn_ended(connection, order):
+            busy.add((cast(UUID, row[0]), cast(int, row[1]), cast(str, row[2])))
+    return {link: link in busy for link in wanted}

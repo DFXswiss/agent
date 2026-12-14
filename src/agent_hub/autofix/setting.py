@@ -31,11 +31,14 @@ def set_setting(
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix` (a person with `wg:write` on the pull request's workgroup): the
     setting replaces the previous one in place; `off` outdates an open order not handed yet, a handed one runs to its
-    end. The same setting changes nothing. A pull request the central state does not know in the organization (or no
-    state bound) is `404`; a session's request `403 forbidden`, audited by the pipeline as refused."""
+    end. The same setting changes nothing. A pull request the central state does not know in the organization, one no
+    task is linked to (its workgroup is that of its newest task link), or no state bound is `404`; a session's request
+    `403 forbidden`, audited by the pipeline as refused."""
     state = port.bound()
     pull = None if state is None else state.pulls(connection, [pull_id]).get(pull_id)
-    if pull is None or pull.org_id != org:
+    if pull is None or pull.org_id != org or pull.wg_id is None:
+        # ADR-1137 keeps no workgroup: the right is that of the workgroup of the pull request's newest task link, and
+        # a pull request no task is linked to is not one auto-fix acts on
         raise HubError("not_found")
     rights.require(connection, user, rights.WG_WRITE, wg_id=pull.wg_id, write=True)
     if session:

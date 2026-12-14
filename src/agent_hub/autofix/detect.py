@@ -1,12 +1,13 @@
 """The decider of auto-fix on the central pull request state (ADR-1088 section 2, I-4, section 11).
 
-- `decide_pulls`: decide the pull requests a change of the central state names (the signal of I-4, which the wiring pull
-  request subscribes, ADR-1088 "How it lands"): for each the current row of the port (`pulls.PullState.pulls`, never
-  the change's values), its links (I-3) and, for a fork, whether the platform's App is installed on its owner (I-6),
+- `decide_pulls`: decide pull requests of the central state: for each its current row (`pulls.PullState.pulls`, never
+  a change's values), its task links (I-3) and, for a fork, whether the platform's App is installed on its owner (I-6),
   then `store.decide`. A pull request the state does not know is skipped.
-- `sweep_pass` (the job `autofix.sweep`): every consistent conflicting pull request of `conflicting()` and every pull
-  request with an order that is not ended, the one decided longest ago first (`hub.pr_fix_state.decided_at`), at most
-  `SWEEP_LIMIT` of each per pass; an order whose pull request the state no longer knows ends `outdated`. A decision
+- `sweep_pass` (the job `autofix.sweep`): first the pull requests the central state's change feed names after their
+  last decision (`_signalled`, I-4: ADR-1137 has no in-process signal, its feed is `hub.core_pull_change`), then every
+  consistent conflicting pull request of `conflicting()` and every pull request with an order that is not ended, the
+  one decided longest ago first (`hub.pr_fix_state.decided_at`), at most `SWEEP_LIMIT` of each per pass; an order whose
+  pull request the state no longer knows ends `outdated`. A decision
   moves `decided_at`, so the next pass takes the next ones: no row starves the others. Then the wakes (section 6a) and
   the refusals of taken orders (section 8). A person is told in the transaction that blocks the order (`store.notify`),
   so nothing is left for a later pass to tell. Every lock is tried and every row taken `SKIP LOCKED`; the pass never
@@ -18,7 +19,7 @@ Nothing runs while the feature is off or no central state is bound (`pulls.bound
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID
 
@@ -31,6 +32,8 @@ from . import pulls as port
 
 SWEEP_LIMIT = 200
 """The pull requests (and, each, the orders to wake, the taken orders and the notices) one pass takes at most."""
+FEED_WINDOW = timedelta(hours=1)
+"""How far back one pass reads the central state's change feed (I-4); a pass runs every minute."""
 
 
 def decide_pulls(
@@ -43,18 +46,32 @@ def decide_pulls(
         return []
     decision = store.Decision(connection, now, switches, effects)
     known = state.pulls(connection, wanted)
-    links = state.links_of(connection, list(known))
+    tasks = state.tasks_of(connection, list(known))
     for pull_id in wanted:
         pull = known.get(pull_id)
         if pull is None:
             continue
-        found = links.get(pull_id, [])
+        found = tasks.get(pull_id, [])
         store.decide(decision, pull, found, installed=blocked.installed(connection, state, pull))
     return decision.events
 
 
-def _candidates(connection: store.Connection, state: port.PullState) -> list[UUID]:
-    """The pull requests of one pass, the one decided longest ago first."""
+def _signalled(connection: store.Connection, state: port.PullState, now: datetime) -> list[UUID]:
+    """The signal of I-4: the pull requests the central state's change feed names after their last decision (or that
+    were never decided), within `FEED_WINDOW`, the oldest change first."""
+    changed = state.changed(connection, since=now - FEED_WINDOW, limit=SWEEP_LIMIT)
+    decided = dict(
+        connection.execute(
+            "SELECT pull_id, decided_at FROM hub.pr_fix_state WHERE pull_id = ANY(%s)", (list(changed),)
+        ).fetchall()
+    )
+    return [pull_id for pull_id, at in changed.items() if pull_id not in decided or decided[pull_id] < at]
+
+
+def _candidates(connection: store.Connection, state: port.PullState, now: datetime) -> list[UUID]:
+    """The pull requests of one pass: those the change feed signals, then the conflicting ones and those with an open
+    order, the one decided longest ago first."""
+    signalled = _signalled(connection, state, now)
     conflicting = [pull.id for pull in state.conflicting(connection, limit=SWEEP_LIMIT)]
     rows = connection.execute(
         "SELECT f.pull_id FROM hub.pr_fix f LEFT JOIN hub.pr_fix_state s ON s.pull_id = f.pull_id"
@@ -68,7 +85,7 @@ def _candidates(connection: store.Connection, state: port.PullState) -> list[UUI
         ).fetchall()
     )
     fresh = sorted(conflicting, key=lambda pull_id: (decided.get(pull_id) is not None, decided.get(pull_id) or 0))
-    return list(dict.fromkeys([*fresh, *(cast(UUID, row[0]) for row in rows)]))
+    return list(dict.fromkeys([*signalled, *fresh, *(cast(UUID, row[0]) for row in rows)]))
 
 
 def _forgotten(decision: store.Decision, known: dict[UUID, port.Pull], wanted: list[UUID]) -> None:
@@ -111,7 +128,7 @@ def sweep_pass(
     taken = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (AUDIT_LOCK,)).fetchone()
     if not cast(tuple[bool], taken)[0]:
         return None
-    wanted = _candidates(connection, state)
+    wanted = _candidates(connection, state, now)
     decision = store.Decision(connection, now, switches, effects)
     known = state.pulls(connection, wanted)
     _forgotten(decision, known, wanted)

@@ -277,8 +277,8 @@ def watched_for(link: str) -> str:
 
 _TASK = "COALESCE(i.task_id, l.task_id)"
 WATCHER, WATCHING_TASK = _WATCHER, _TASK
-"""`_WATCHER` and the watching task `_TASK`, imported by the responsible task of auto-fix (`agent_hub.autofix.store.
-responsible`, ADR-1088 section 3), so auto-fix names the task this watch watches a link for."""
+"""`_WATCHER` and the watching task `_TASK`, imported by auto-fix (`agent_hub.autofix.store.task_links`, `open_links`,
+ADR-1088 section 6), so an order of a task stands for the conflicts of the links this watch watches for that task."""
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task

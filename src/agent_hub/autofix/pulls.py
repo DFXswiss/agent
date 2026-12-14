@@ -1,10 +1,9 @@
 """The port of auto-fix to the hub's central pull request state (ADR-1088, "Interface with the hub's central pull
-request state", I-5; task `01a273cf`, ADR-1137).
+request state", I-1 to I-7; task `01a273cf`, ADR-1137).
 
-The central state is no module of the base yet, and #1088 imports no unmerged module at runtime. So auto-fix reads it
-only through this port: `PullState` is the read side of I-5 as a protocol, `Pull` its row. The wiring pull request
-(ADR-1088 "How it lands", step 2) binds the central state's store with `bind` at the hub's start; the tests bind the
-double `tests/platform/hub/autofix/pulls_double.py`.
+Auto-fix reads the central state only through this port: `PullState` is the read side as a protocol, `Pull` a pull
+request, `PullTask` one task link of it. The hub binds the adapter of ADR-1137's tables, `core_state.CoreState`, by
+default (`bound`); the tests bind the double `tests/platform/hub/autofix/pulls_double.py`, and `bind(None)` unbinds.
 
 While nothing is bound, auto-fix acts on nothing: `bound()` is None, the decider, the sweep and the reads skip, and the
 hub logs once that the feature waits for the central state (`unbound_once`). It never falls back to a device's read
@@ -37,7 +36,8 @@ class Pull:
 
     id: UUID
     org_id: UUID
-    wg_id: UUID
+    wg_id: UUID | None
+    """The workgroup of the pull request's responsible task (ADR-1137 keeps no workgroup); None without a task."""
     repo: str
     repo_id: int
     number: int
@@ -65,6 +65,17 @@ class Pull:
         return self.state == "open" and self.mergeable != "unknown" and self.base_sha == self.base_tip
 
 
+@dataclass(frozen=True)
+class PullTask:
+    """One task link of a pull request (I-3; a row of ADR-1137's `hub.core_pull_task`): the task, the role of the
+    involvement that made it (`created`, `pushed`, ..., None for a link by the title), its source and time."""
+
+    task_id: UUID
+    role: str | None
+    source: str
+    at: datetime
+
+
 class PullState(Protocol):
     """The read functions of I-5; each runs in the caller's connection and transaction and writes nothing."""
 
@@ -72,26 +83,41 @@ class PullState(Protocol):
 
     def conflicting(self, connection: Connection, *, limit: int) -> list[Pull]: ...
 
-    def pull_of_link(self, connection: Connection, links: Iterable[Link]) -> dict[Link, UUID]: ...
+    def changed(self, connection: Connection, *, since: datetime, limit: int) -> dict[UUID, datetime]: ...
 
-    def links_of(self, connection: Connection, ids: Iterable[UUID]) -> dict[UUID, list[Link]]: ...
+    def tasks_of(self, connection: Connection, ids: Iterable[UUID]) -> dict[UUID, list[PullTask]]: ...
+
+    def pull_of_link(self, connection: Connection, links: Iterable[Link]) -> dict[Link, UUID]: ...
 
     def installed(self, connection: Connection, app_slug: str, owner_ids: Iterable[int]) -> dict[int, bool | None]: ...
 
 
 _lock = threading.Lock()
-_state: dict[str, Any] = {"bound": None, "told": False}
+_DEFAULT = object()
+_state: dict[str, Any] = {"bound": _DEFAULT, "told": False}
 
 
 def bind(state: PullState | None) -> None:
-    """Bind the central state's store (None unbinds it)."""
+    """Bind a central state's reads (None unbinds them)."""
     with _lock:
         _state["bound"] = state
         _state["told"] = False
 
 
+def bind_default() -> None:
+    """Bind ADR-1137's tables again, as at the hub's start (`bound`)."""
+    with _lock:
+        _state["bound"] = _DEFAULT
+        _state["told"] = False
+
+
 def bound() -> PullState | None:
-    """The bound central state, None while nothing is bound; the first unbound call logs it once."""
+    """The bound central state - ADR-1137's tables (`core_state.CoreState`) unless another was bound - and None while
+    nothing is bound; the first unbound call logs it once."""
+    if _state["bound"] is _DEFAULT:
+        from .core_state import CoreState  # noqa: PLC0415 - the adapter imports this module
+
+        bind(CoreState())
     found: PullState | None = _state["bound"]
     if found is None:
         unbound_once()

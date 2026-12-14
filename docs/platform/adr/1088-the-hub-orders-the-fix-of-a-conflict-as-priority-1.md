@@ -152,6 +152,36 @@ def subscribe(callback: Callable[[Sequence[UUID]], None]) -> None: ...  # agent_
 - It acts only on a pull request whose repository is `live` (I-1); a repository whose reconciliation stopped makes no new order, clears nothing and changes no open order.
 - When the central state is off or absent in an environment, `auto_fix_conflicts` does nothing there (the hub logs it once at start); it never falls back to a device's read.
 
+### I-8. The mapping onto ADR-1137 as merged
+
+ADR-1137 (task `01a273cf`, migration `20261214110324_core_pulls`) is merged; its module has no read functions, so this side reads its tables in an adapter of its own, `agent_hub.autofix.core_state.CoreState`, and adds nothing to that module.
+The port `agent_hub.autofix.pulls` binds the adapter at the hub's start (`pulls.bound`); I-1 to I-7 above are the proposal, and where ADR-1137 differs, this mapping holds.
+
+- **I-1 fields**: `core_pull` with `core_repo` and the listed `core_branch` of its base.
+  `repo` is `core_repo.full_name`, `repo_id` its `github_id`, `head_ref` `head`, `base_ref` `base`, `version` the row's `read_at` (ADR-1137 keeps no version), `synced_at` `read_at`.
+  `wg_id`: ADR-1137 keeps no workgroup; this side takes the workgroup of the pull request's newest task link (I-3), and a pull request without one has none (its setting is `404`, section 7).
+  Fork, head owner and maintainer edits: not kept; every head counts as no fork.
+- **I-2 mergeable**: ADR-1137 never stores `UNKNOWN`; it keeps the last answer with `mergeable_head_sha`, `mergeable_base_sha` and `mergeable_current` (false while a newer head or base waits for GitHub, also after a push to the base).
+  This side reads `conflict` or `clean` only while `mergeable_current` is true and `mergeable_head_sha` is the current head, else `unknown`; `base_sha` is `mergeable_base_sha`.
+  A commit of 64 characters (a SHA-256 repository) counts as `unknown`, because an order names commits of 40.
+- **I-2 base tip**: the head of the listed `core_branch` of the base; for a base the hub lists no branch of (ADR-1137 lists only the branches of `core_repos.json`), the `mergeable_base_sha` while it is current.
+- **I-7 live**: the repository is listed (`unlisted_at` null), readable (`read_error` null) and its reader is `ok`; `throttled` and `not_configured` are not live.
+- **I-3 tasks**: ADR-1137's `core_pull_task` (task, role, source `operation` or `title`, time) replaces the link mapping `hub.pr_link_pull` for the decision.
+  The responsible task (section 3) is computed over these rows.
+- **I-4 signal**: ADR-1137 has no in-process signal; its change feed is `core_pull_change`.
+  The sweep of section 11 reads it every 60 seconds (`detect._signalled`): a pull request with a change of the kinds `opened`, `merged`, `closed`, `reopened`, `head`, `mergeable` or `task` after its last decision is decided again, before the other candidates.
+- **I-5 reads**: `pulls`, `conflicting` (open, `mergeable` `conflict`, `mergeable_current`), `changed`, `tasks_of`, `pull_of_link`, `installed` (`agent_hub.autofix.pulls.PullState`).
+
+Missing in ADR-1137, kept inert here (acting on nothing, visible as such):
+
+- **Link tag to pull request**: ADR-1137 keeps no `hub.pr_link` tag (its section 6 joins a pull request to tasks, not to links).
+  `pull_of_link` answers nothing, so every link row carries `pull_id` null and `auto_fix` null, and a client offers the switch there not; the setting is reached through ADR-1137's pull request ID (its overview).
+  ADR-608's `auto_fix.open` and the told-mark of a taken order go by task instead (`store.open_links`, `store.task_links`): an order of a task stands for the conflicts of the links that task watches.
+  What would end it: `core_pull_task` (or `hub.pr_involvement`) keeping the involvement's link `(wg_id, epoch, tag)`.
+- **App installations**: ADR-1137 keeps none (its reader is a different App); `installed` answers null for every owner, so `fork_unwritable` is never decided before an order and a fork is learnt from the session's refusal (section 8).
+  What would end it: `head_owner_id` and `head_is_fork` on `core_pull`, and the `dfx-agent` App's installations (I-6).
+- **Writer of the rows**: on this branch ADR-1137's reader writes no `core_pull`, `core_pull_change` or `core_pull_task` row yet (part 1 lists the repositories, part 2 is the App client); until it does, the adapter finds nothing and auto-fix orders nothing.
+
 ## Decision
 
 ### 1. Feature switch
@@ -163,22 +193,21 @@ def subscribe(callback: Callable[[Sequence[UUID]], None]) -> None: ...  # agent_
 ### 2. Detection (point 1 of the order)
 
 1. The source is the hub's central pull request state (interface above); no device reads GitHub for this decision, and no client's read decides (E-58).
-2. A pull request is in scope while it is `open`, its repository is `live`, and at least one link of a task maps to it (I-3); a pull request no task ever linked is never ordered and never reported.
+2. A pull request is in scope while it is `open`, its repository is `live`, and a task is linked to it (I-3, I-8: ADR-1137's `core_pull_task`); a pull request no task is linked to is never ordered and never reported.
 3. A conflict counts only on a consistent row (I-2) with `mergeable` `conflict`; `unknown` never counts and never clears.
 4. Retrying an unknown state and reacting to a push are the central state's (I-2 rules 2 and 4); this decision neither reads again nor hints a device.
-5. The decider runs on the signal of I-4 and in the sweep of section 11 (`agent_hub.autofix.detect`).
+5. The decider runs in the sweep of section 11 on the change feed of I-4 (I-8: ADR-1137's `core_pull_change`) and over the consistent conflicts (`agent_hub.autofix.detect`).
 
 ### 3. The responsible task (point 2)
 
-The hub decides it in `agent_hub.autofix.store.responsible`, over the links the mapping names for the pull request (I-3), with the conflict watch's rule imported from `agent_hub.contexts.watch` (`WATCHER`, `WATCHING_TASK`) and not copied (pull request #1116, which was to share it as a module of its own, is closed):
+The hub decides it in `agent_hub.autofix.store.responsible`, over the pull request's task links of the central state (I-8: ADR-1137's `core_pull_task`), newest first:
 
-1. The link's own task (`hub.pr_link.task_id`) while it is open.
-   This is the task whose session created the pull request: a device's link replaces a person's (ADR-084 section 1), and a person's link names the task a person said works on it.
-2. Else the task of the newest `hub.pr_involvement` row in a working role (`contexts.watch.WORKING_ROLES`), if that task is open.
-3. Else none.
+1. The newest open task of a link of the task that created the pull request: role `created`, or a link by the title (ADR-1137 section 6, the title starts with the task's ID).
+2. Else the newest open task of a link in a working role (`contexts.watch.WORKING_ROLES`: `created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`); reading, commenting or reviewing makes no task responsible.
+3. Else none: `no_task`, bound to the task of the newest link (section 8).
 
+ADR-1137's own rule (the newest `created` row, else the newest row of any role) names a task also when it is closed or only read the pull request; this decision keeps its stricter rule, because it orders work.
 There is no further fallback (decision 1 below).
-Several links of different workgroups or epochs that map to the same pull request are read together; the newest row of the rule wins.
 
 ### 4. The order (points 3 and 4)
 
@@ -316,7 +345,7 @@ It takes at most `SWEEP_LIMIT` (200) pull requests per pass, the one decided lon
 
 ### 12. Data, contracts, metric
 
-- Hub migration `20261214082911_pr_auto_fix`, series `hub` (no migration of the base yet, so it is reworked in place before its merge; the wiring pull request adds `-- requires:` of the central state's migration that creates `hub.pull`):
+- Hub migration `20261214082911_pr_auto_fix`, series `hub` (no migration of the base yet, so it is reworked in place before its merge; it names pull requests of ADR-1137's `hub.core_pull` by ID without a foreign key and so requires none of its migrations):
   - `hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at)` (section 7);
   - `hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, reason, priority, text, session_id, started_session_id, error_code, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at)` with the unique index `pr_fix_once` (section 4);
   - `hub.pr_fix_state (pull_id, org_id, version, decided_at)`: the newest `version` of `hub.pull` decided, the lock row of section 4;
@@ -376,14 +405,12 @@ The main session of the task decided the points the draft left open; the section
 
 ## How it lands
 
-No code of this decision merges before the interface it calls is merged.
+ADR-1137's central state is merged into `develop`, so pull request #1088 carries the whole decision, its wiring (Part E) included, behind `auto_fix_conflicts`:
 
-1. Pull request #1088 carries now, behind `auto_fix_conflicts` and independent of the central state: the guest's `first`, the deliverer's lock and `runner.platform_prompt.priority`, the instruction v2 (section 9), the device routes and the delivery of section 6, the setting, wake and report machinery with their tables, the notification kind, the chat event, the agent tool and the web.
-   Its decider (`agent_hub.autofix.detect`) and the link and overview reads read the central state only through the port `agent_hub.autofix.pulls` (`PullState`, I-5) and are tested against its double (`tests/platform/hub/autofix/pulls_double.py`).
-   Their wiring (`pulls.bind` of the central state's store at the hub's start, the subscription of I-4, the `-- requires:` of `hub.pull`) is a second pull request.
-   While nothing is bound, auto-fix acts on nothing and the hub logs that once (I-7).
-2. That second pull request opens when task `01a273cf`'s central state with I-1 to I-6 is merged into `develop`, takes its final names, binds the port and runs the same tests against the real store.
-3. While only step 1 is merged, nothing orders a fix wherever the switch is on (`src/agent_hub/features.json`), and ADR-608 works as before.
+1. The guest's `first`, the deliverer's lock and `runner.platform_prompt.priority`, the instruction v2 (section 9), the device routes and the delivery of section 6, the setting, wake and report machinery with their tables, the notification kind, the chat event, the agent tool and the web.
+2. The decider (`agent_hub.autofix.detect`) and the reads read the central state only through the port `agent_hub.autofix.pulls`; the hub binds ADR-1137's tables (`core_state.CoreState`, I-8) at its start, and the unit suites bind the double `tests/platform/hub/autofix/pulls_double.py`.
+3. What ADR-1137 does not keep stays inert (I-8); until its reader writes rows, auto-fix finds nothing and orders nothing, and ADR-608 works as before.
+4. The migration needs no `-- requires:` of ADR-1137's: `hub.pr_fix` names a pull request by its ID without a foreign key, like every other table that names an ID of another area.
 
 ## Work breakdown
 
@@ -437,12 +464,13 @@ Each part names, in its pull request, the mutations below and the test that fail
   - the v2 text with and without the reason line, and the twin test.
 - Mutations: ignore the setting in `decide`; accept a session's request.
 
-### Part E: wiring (the second pull request)
+### Part E: wiring (in #1088, since ADR-1137 is merged)
 
-- Files: `src/agent_hub/autofix/detect.py` (the subscription of I-4), `src/agent_hub/autofix/jobs.py` (the call of `conflicting()`), the migration's `-- requires:`, the overview's call of `states` in task `01a273cf`'s module (agreed with that task).
-- Tests: an end-to-end test from a stored webhook delivery that makes a pull request conflicting, through the central state's write and its signal, to one order handed to a session's device; a base push makes it `unknown` and nothing happens until the re-read.
+- Files: `src/agent_hub/autofix/core_state.py` (new: the adapter of I-8), `src/agent_hub/autofix/pulls.py` (the default binding, `PullTask`, `tasks_of`, `changed`), `src/agent_hub/autofix/detect.py` (the change feed, `_signalled`), `src/agent_hub/autofix/store.py` (the responsible task over task links, `task_links`, `open_links` by task), `src/agent_hub/autofix/delivery.py` and `setting.py`.
+- The repository overview of task `01a273cf` calls `store.states` for its pull requests once it has a route of its own; that call is that task's (it adds nothing to this side).
+- Tests: `tests/platform/hub/autofix/test_core_state.py` against real rows of ADR-1137's tables: a write of the central state with its change row leads to exactly one order handed to the session's device, a push to the base changes nothing until the re-read, and that re-read outdates the order; every mapping rule of I-8.
 
-Parts A to D run in parallel on the branch of #1088; Part E waits for the central state's merge.
+Parts A to D ran in parallel on the branch of #1088; Part E followed the merge of ADR-1137.
 
 ## Consequences
 

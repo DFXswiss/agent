@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -23,13 +24,12 @@ from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
-from tests.platform.hub.autofix.pulls_double import BASE, BASE2, HEAD, HEAD2, PullsDouble
+from tests.platform.hub.autofix.pulls_double import AT, BASE, BASE2, HEAD, HEAD2, PullsDouble
 from tests.platform.hub.automerge.test_decision import session_agent
 from tests.platform.hub.conftest import contracts_registry, switched_off
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import KEY, failed, item, report, scene, state, watched
-from tests.platform.hub.contexts.test_pr_watch_bound import involve
 from tests.platform.hub.tasks.support import audit_rows
 
 Pull = port.Pull
@@ -39,11 +39,12 @@ Pull = port.Pull
 
 
 def linked(checkpoints: Checkpoints, pulls: PullsDouble, **changes: Any) -> tuple[Pull, str, str]:
-    """A task with a working session on the scene's device, its link of `TAG` and a pull request of the central state
-    that the link maps to (I-3)."""
+    """A task with a working session on the scene's device and its link of `TAG`, and a pull request of the central
+    state the task created (its task link, I-3) that the link maps to for the link reads."""
     task, session = scene(checkpoints)
     wg = checkpoints.outbox.desk.wg
     pull = pulls.new(checkpoints.scene.org, wg, **changes)
+    pulls.task(pull, task, "created")
     pulls.link(pull, wg, 1, TAG)
     return pull, task, session
 
@@ -296,22 +297,25 @@ def test_two_concurrent_decisions_make_one_order(checkpoints: Checkpoints, pulls
 # -------------------------------------------------------------------------------------- part A: responsible task
 
 
-def test_the_responsible_task_is_the_watch_rule_over_the_links(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
-    """Section 3 with the conflict watch's rule (`watch.WATCHER`, `WATCHING_TASK`): the link's task while open; closed,
-    the open task that worked on it last; else none - `no_task`, told once to the owner of the newest link's task."""
+def test_the_responsible_task_follows_the_task_links(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 3 on the central state's task links (I-3, ADR-1137's `core_pull_task`): the newest open task that
+    created the pull request, else the newest open task in a working role (`watch.WORKING_ROLES`; reading is none);
+    else none - `no_task`, told once to the owner of the task of the newest link."""
     pull, first, _session = linked(checkpoints, pulls)
     close(checkpoints, first)
-    worker, worker_session = checkpoints.outbox.session()
-    involve(checkpoints, worker, worker_session, "pushed")
+    worker, _worker_session = checkpoints.outbox.session()
+    pulls.task(pull, worker, "pushed", at=AT + timedelta(minutes=1))
+    reader, _reader_session = checkpoints.outbox.session()
+    pulls.task(pull, reader, "read", at=AT + timedelta(minutes=2))
     assert decide(checkpoints, pull) == ["ordered"]
     assert rows(checkpoints)[0][4] == worker
     close(checkpoints, worker)
     later(checkpoints, 1)
     newer = pulls.put(pull, head_sha=HEAD2)
     assert decide(checkpoints, newer) == ["outdated", "blocked", "notified"]
-    assert rows(checkpoints)[-1] == ("blocked", "no_task", HEAD2, BASE, first)
+    assert rows(checkpoints)[-1] == ("blocked", "no_task", HEAD2, BASE, reader)
     [(recipient, ref)] = notified(checkpoints)
-    assert recipient == owner(checkpoints, first)
+    assert recipient == owner(checkpoints, reader)
     assert notification_kinds._detail(ref) == {
         "order_id": ref.split(":")[1],
         "pull_id": str(pull.id),
@@ -319,14 +323,23 @@ def test_the_responsible_task_is_the_watch_rule_over_the_links(checkpoints: Chec
     }
     assert decide(checkpoints, pulls.put(newer, base_sha=BASE2, base_tip=BASE2)) == []  # once per head and reason
     assert len(notified(checkpoints)) == 1
-    assert store.responsible(checkpoints.outbox.hub.pool.getconn(), []) == (None, None)
-
-
-def test_a_link_that_names_no_hub_link_row_is_none(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
-    pull = pulls.new(checkpoints.scene.org, checkpoints.outbox.desk.wg)
-    pulls.link(pull, checkpoints.outbox.desk.wg, 1, TAG)  # a mapping without a link row of the hub
     with checkpoints.outbox.hub.pool.connection() as connection:
-        assert store.responsible(connection, pulls.links[pull.id]) == (None, None)
+        assert store.responsible(connection, []) == (None, None)
+
+
+def test_a_link_by_the_title_names_the_creator(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """A link by the title (ADR-1137 section 6, `source: title`) is a link of the task that created the pull request:
+    it wins over a newer link in a working role; a task the hub does not know is no open task."""
+    pull, _first, _session = linked(checkpoints, pulls)
+    titled, _titled_session = checkpoints.outbox.session()
+    pulls.task(pull, titled, None, at=AT + timedelta(minutes=1))
+    pusher, _pusher_session = checkpoints.outbox.session()
+    pulls.task(pull, pusher, "pushed", at=AT + timedelta(minutes=2))
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert rows(checkpoints)[0][4] == titled
+    unknown = UUID(uuid7())
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert store.responsible(connection, [port.PullTask(unknown, "created", "operation", AT)]) == (None, unknown)
 
 
 # ------------------------------------------------------------------------------------------------ part A: switch
@@ -470,7 +483,6 @@ def test_a_session_a_person_stopped_is_woken_and_a_closed_task_never(
     decide(checkpoints, other)
     failed(checkpoints, other_session, "guest_unreachable")
     close(checkpoints, other_task)
-    involve(checkpoints, other_task, other_session, "created")
     with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
         decision = store.Decision(
             connection, checkpoints.outbox.hub.clock(), checkpoints.outbox.hub.config.features, Effects()
@@ -492,6 +504,7 @@ def linked_second(checkpoints: Checkpoints, pulls: PullsDouble) -> tuple[Pull, s
     tag = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 77)
     assert post(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
     pull = pulls.new(checkpoints.scene.org, checkpoints.outbox.desk.wg)
+    pulls.task(pull, task, "created")
     pulls.link(pull, checkpoints.outbox.desk.wg, 1, tag)
     return pull, task, session
 
@@ -666,17 +679,23 @@ def test_a_pull_requests_row_held_by_another_transaction_is_skipped(
 
 
 def test_an_order_without_its_pull_request_or_links(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
-    """A pull request the central state no longer knows is neither decided nor handed; a taken order whose links are
-    gone tells ADR-608 nothing."""
-    pull, _task, session = linked(checkpoints, pulls)
+    """A pull request the central state no longer knows is neither decided nor handed; a taken order of a task that
+    watches no link tells ADR-608 nothing."""
+    pull, _task, _session = linked(checkpoints, pulls)
     assert decide(checkpoints, dataclasses.replace(pull, id=UUID(uuid7()))) == []
     decide(checkpoints, pull)
-    [order] = fetch(checkpoints)
+    [_order] = fetch(checkpoints)
     known = pulls.rows.pop(pull.id)
     assert fetch(checkpoints) == []
     pulls.rows[pull.id] = known
-    pulls.links.clear()
+    # a task linked to a pull request of the central state that has no link of its own (`hub.pr_link`)
+    unlinked, session = checkpoints.outbox.session()
+    other = pulls.new(checkpoints.scene.org, checkpoints.outbox.desk.wg)
+    pulls.task(other, unlinked, "created")
+    decide(checkpoints, other)
+    [order] = [found for found in fetch(checkpoints) if found["task_id"] == unlinked]
     assert answer(checkpoints, order["id"], "taken", session_id=session) == (200, {"state": "taken"})
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.pr_link WHERE task_id = %s", unlinked) == [(0,)]
 
 
 def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pulls: PullsDouble) -> None:

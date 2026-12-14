@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
+from agent_hub.autofix import pulls as port
 from tests.platform.hub.autofix.pulls_double import PullsDouble, bound
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
@@ -22,6 +23,7 @@ from tests.platform.hub.contexts.conftest import (
 
 __all__ = [
     "checkpoints",
+    "default_binding",
     "desk",
     "fleet",
     "fresh_chains",
@@ -32,6 +34,13 @@ __all__ = [
     "task_signals",
     "world",
 ]
+
+
+@pytest.fixture(autouse=True)
+def default_binding() -> Iterator[None]:
+    """Every test ends with ADR-1137's tables bound again, as at the hub's start (a test may unbind them)."""
+    yield
+    port.bind_default()
 
 
 @pytest.fixture

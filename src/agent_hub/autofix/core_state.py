@@ -1,0 +1,133 @@
+"""The adapter of auto-fix's port (`pulls.PullState`) to the hub's central pull request state of ADR-1137 (task
+`01a273cf`, migration `20261214110324_core_pulls`): it reads `hub.core_repo`, `hub.core_branch`, `hub.core_pull`,
+`hub.core_pull_change` and `hub.core_pull_task` and writes nothing. ADR-1137's module has no read functions, so this
+adapter reads its tables, which section 4 of ADR-1137 fixes; nothing is added to that module.
+
+The mapping of ADR-1088's interface (its section "Interface with the hub's central pull request state" records it):
+
+- I-1 `Pull`: `core_pull` with its repository (`full_name`, GitHub's ID) and the listed branch of its base.
+  `base_sha` is the base the merge state was computed for (`mergeable_base_sha`); `base_tip` the listed base branch's
+  head, else - for a base the hub lists no branch of - that same base while the hub reports it current.
+  `live`: the repository is listed, readable (`read_error` null) and its reader `ok`.
+  `version`: the time the row was written (`read_at`, microseconds). `wg_id`: the workgroup of the responsible task's
+  newest link (ADR-1137 keeps no workgroup). Fork, head owner and maintainer edits are not kept: a head is no fork.
+- I-2 `mergeable`: `clean` or `conflict` only while `mergeable_current` and for the current head; else `unknown`
+  (ADR-1137 never stores GitHub's UNKNOWN, it keeps the last answer with `mergeable_current` false). Commits of 64
+  characters (SHA-256 repositories) are `unknown` too: an order names commits of 40.
+- I-3 `tasks_of`: the rows of `core_pull_task`. `pull_of_link` maps no link of a task (`hub.pr_link`, a sealed tag)
+  to a pull request: ADR-1137 keeps no tag (inert, ADR-1088 I-3).
+- I-4 `changed`: the change feed `core_pull_change` (kinds that can change the decision), read by the sweep.
+- I-6 `installed`: ADR-1137 keeps no App installations: not known for every owner (inert).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+from . import pulls as port
+
+SHA = 40
+CHANGE_KINDS = ("opened", "merged", "closed", "reopened", "head", "mergeable", "task")
+"""The kinds of `core_pull_change` after which auto-fix decides a pull request again."""
+_PULL = (
+    "SELECT p.id, p.org_id, (SELECT tk.wg_id FROM hub.core_pull_task ct JOIN hub.task tk ON tk.id = ct.task_id"
+    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number ORDER BY ct.at DESC, ct.id DESC LIMIT 1),"
+    " r.full_name, r.github_id, p.number, p.state, p.draft, p.head, p.head_sha, p.base, p.mergeable,"
+    " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, b.head_sha,"
+    " r.reader = 'ok' AND r.read_error IS NULL AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL,"
+    " p.updated_at, p.read_at"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_branch b ON b.repo_id = p.repo_id AND b.name = p.base AND b.unlisted_at IS NULL"
+)
+
+
+def _mergeable(row: tuple[Any, ...]) -> str:
+    answer, head, merge_head, merge_base, current = row[11], row[9], row[12], row[13], row[14]
+    if answer is None or not current or merge_head != head or len(head) != SHA or len(merge_base or "") != SHA:
+        return "unknown"
+    return cast(str, answer)
+
+
+def _pull(row: tuple[Any, ...]) -> port.Pull:
+    base_sha = cast(str | None, row[13]) or ""
+    listed_tip = cast(str | None, row[15])
+    tip = listed_tip if listed_tip is not None else (base_sha if row[14] else None)
+    read_at = cast(datetime, row[18])
+    return port.Pull(
+        id=cast(UUID, row[0]),
+        org_id=cast(UUID, row[1]),
+        wg_id=cast(UUID | None, row[2]),
+        repo=cast(str | None, row[3]) or "",
+        repo_id=cast(int | None, row[4]) or 0,
+        number=cast(int, row[5]),
+        state=cast(str, row[6]),
+        draft=cast(bool, row[7]),
+        head_repo=None,
+        head_owner_id=None,
+        head_is_fork=False,
+        maintainer_can_modify=True,
+        head_ref=cast(str, row[8]),
+        head_sha=cast(str, row[9]),
+        base_ref=cast(str, row[10]),
+        base_sha=base_sha,
+        mergeable=_mergeable(row),
+        mergeable_at=read_at,
+        base_tip=tip,
+        live=bool(row[16]),
+        updated_at=cast(datetime, row[17]),
+        synced_at=read_at,
+        version=int(read_at.timestamp() * 1_000_000),
+    )
+
+
+class CoreState:
+    """`pulls.PullState` over ADR-1137's tables (module docstring)."""
+
+    def pulls(self, connection: port.Connection, ids: Iterable[UUID]) -> dict[UUID, port.Pull]:
+        wanted = list(ids)
+        if not wanted:
+            return {}
+        rows = connection.execute(f"{_PULL} WHERE p.id = ANY(%s)", (wanted,)).fetchall()
+        return {cast(UUID, row[0]): _pull(row) for row in rows}
+
+    def conflicting(self, connection: port.Connection, *, limit: int) -> list[port.Pull]:
+        rows = connection.execute(
+            f"{_PULL} WHERE p.state = 'open' AND p.mergeable = 'conflict' AND p.mergeable_current"
+            " ORDER BY p.id LIMIT %s",
+            (limit,),
+        ).fetchall()
+        return [_pull(row) for row in rows]
+
+    def changed(self, connection: port.Connection, *, since: datetime, limit: int) -> dict[UUID, datetime]:
+        rows = connection.execute(
+            "SELECT p.id, max(c.at) FROM hub.core_pull_change c"
+            " JOIN hub.core_pull p ON p.repo_id = c.repo_id AND p.number = c.number"
+            " WHERE c.at >= %s AND c.kind = ANY(%s) GROUP BY p.id ORDER BY max(c.at), p.id LIMIT %s",
+            (since, list(CHANGE_KINDS), limit),
+        ).fetchall()
+        return {cast(UUID, row[0]): cast(datetime, row[1]) for row in rows}
+
+    def tasks_of(self, connection: port.Connection, ids: Iterable[UUID]) -> dict[UUID, list[port.PullTask]]:
+        found: dict[UUID, list[port.PullTask]] = {}
+        rows = connection.execute(
+            "SELECT p.id, ct.task_id, ct.role, ct.source, ct.at FROM hub.core_pull p"
+            " JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id AND ct.number = p.number"
+            " WHERE p.id = ANY(%s) ORDER BY ct.at DESC, ct.id DESC",
+            (list(ids),),
+        ).fetchall()
+        for row in rows:
+            found.setdefault(cast(UUID, row[0]), []).append(port.PullTask(row[1], row[2], row[3], row[4]))
+        return found
+
+    def pull_of_link(self, connection: port.Connection, links: Iterable[port.Link]) -> dict[port.Link, UUID]:
+        """None: ADR-1137 keeps no link tag (module docstring, I-3)."""
+        del connection, links
+        return {}
+
+    def installed(self, connection: port.Connection, app_slug: str, owner_ids: Iterable[int]) -> dict[int, bool | None]:
+        """Not known for any owner: ADR-1137 keeps no App installations (module docstring, I-6)."""
+        del connection, app_slug
+        return dict.fromkeys(owner_ids)
