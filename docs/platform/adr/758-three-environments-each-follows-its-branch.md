@@ -8,8 +8,11 @@ Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a 
 label `CI` before its heavy suites run, and a push to `develop`, `staging` or `main` runs only the
 light checks (`platform-static`, `platform-web`), not `test.yml` or `platform-runner.yml` (section 3).
 Amended on 2026-12-12 (decision of the owner, [Amendment](#amendment-2026-12-12-production-only-after-two-device-approvals)):
-production is released only after two SSH approvals from two different approver devices; DEV and STG stay as decided
-today, and a two-key gate for all environments is planned.
+production is released only after two approvals; DEV and STG stay as decided today, and a two-key gate for all
+environments is planned.
+Corrected on 2026-12-14 (decision of the owner, [Correction](#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)):
+the two approvals are exactly two valid approvals from whitelisted keys, with no requirement of two different devices
+or two persons.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
 the release pull request `staging` -> `main`, every heavy suite (started by hand), a release review and the Cloudflare
 security review have passed on its head.
@@ -277,6 +280,10 @@ Which devices belong to DEV and to STG is a decision of the owner, taken outside
 
 ## Amendment 2026-12-12: production only after two device approvals
 
+Corrected on 2026-12-14 by the [Correction](#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys) below:
+the requirement of two different approver devices in this amendment no longer holds.
+The text of the amendment stays as it was decided, as its record.
+
 The owner, 2026-12-12 (in translation): production may only be rolled out after two SSH approvals from two different
 approver devices.
 This replaces, for production only, the parts of this decision that make a merge into `main` the
@@ -303,3 +310,24 @@ environments is planned (owner decision 2026-12-12, designed and built in a task
   itself.
   That workflow is pinned (`tests/platform/test_ci_start_rule.py`), so its text changes in a pull request of
   its own with the owner's review and a new pin; until then the amendment above is what holds.
+
+## Correction 2026-12-14: two valid approvals from whitelisted keys
+
+The owner, 2026-12-14 (in translation): remove the rule; what is required is exclusively two valid approvals, there is
+no rule that they must come from two devices or two persons, the only requirement is two approvals from whitelisted
+keys.
+This corrects the [Amendment 2026-12-12](#amendment-2026-12-12-production-only-after-two-device-approvals) and the
+status line at the top of this decision.
+Everything else of the amendment holds, as the points below restate it.
+
+- Production is released only after exactly two valid approvals of the commit from whitelisted keys.
+- Nothing requires the two approvals to come from two different devices or from two different persons.
+- A merge into `main` by a person is not the release of production, and no production rollout starts by itself.
+- The host of production runs no release timer: it stays switched off, and production does not follow the head of
+  `main` by itself.
+- An operator releases a commit of `main` to production by hand, with the steps of section 5, and starts only after
+  the two approvals of that commit.
+- Open: no tool for the two approvals exists yet.
+  Until it does, a production release is a manual step of an operator after the two approvals.
+- DEV (`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all
+  environments is planned.
