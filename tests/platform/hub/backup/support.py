@@ -409,6 +409,12 @@ class Estate:
                 (new_id(), org, self.task, new_id(), writer.id, writer.id, now),
             ),
             (
+                # the writer logged an hour of work on the task (ADR-906 section 9)
+                "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by)"
+                " VALUES (%s, %s, %s, %s, %s, 3600, %s, %s)",
+                (new_id(), org, self.task, writer.id, now, now, writer.id),
+            ),
+            (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
                 " VALUES (%s, 1, 'working', %s, %s, %s)",
                 (self.session, now, now, device.id),
@@ -1268,7 +1274,9 @@ class Estate:
                 " VALUES (%s, '0.1.0', 'home', 1, 1, 300, 1)",
                 (date(2026, 11, 21),),
             ),
-            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took (moved to archives)
+            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took: the two objects move to
+            # their archives, the chunks, the receipt and the monitoring rows are deleted (owner's decision of
+            # 2026-12-14, migration 20261214104832_drop_unneeded_archives)
             (
                 "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
                 " size, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', 1, 40, %s, %s)",
@@ -1307,7 +1315,7 @@ class Estate:
                 (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
             ),
             ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
-            # a nonce that left the replay window (moved to its archive)
+            # a nonce that left the replay window (deleted)
             (
                 "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'old-nonce', %s)",
                 (now - timedelta(hours=1),),
@@ -1388,7 +1396,7 @@ class Estate:
         }
         for key in [*keys["own"], *keys["foreign"]]:
             assert insert_nonce(self.hub.pool, key, f"estate-{len(key)}-{key[-6:]}", now - timedelta(seconds=1))
-        # the other org's session nonce left the window: it is in the archive, still the other org's
+        # the other org's session nonce left the window: it is deleted and in no export
         with self.hub.pool.connection() as connection, connection.transaction():
             connection.execute("DELETE FROM hub.request_nonce WHERE key_id = %s", (keys["foreign"][0],))
         NONCE_KEYS.update(keys)

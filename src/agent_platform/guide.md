@@ -601,6 +601,14 @@ agent-platform task watchers --task <task_id> --add <user_id>   # another person
 agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"
 # sends the text as a prompt and tells the hub whom it mentions (the hub cannot read the text): they watch the task
 # and are notified. For a text you wrote before: --event <event_id> (the event_id `whiteboard add` answers)
+agent-platform task estimate --task <task_id> --original 2d --remaining "1d 4h"   # set the estimates (none clears)
+agent-platform task log-work --task <task_id> --time "1h 30m" --note "reproduced the failure"
+# times are 2w 3d 4h 30m (a day is 8h, a week 5d; a bare number is minutes); the remaining estimate is lowered by the
+# logged time unless --remaining sets it or --leave leaves it; --started (default now), --user (another person's work
+# needs an admin); --replaces <worklog_id> corrects a log (the old one is voided); the note is sealed here
+agent-platform task worklogs --task <task_id> [--void <worklog_id>]   # the logs with their notes, or void one
+# a void leaves the remaining estimate unless --remaining <time> sets it in the same step
+agent-platform task estimate --task <task_id>   # the task's time and the hub's sums over its children
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
@@ -947,8 +955,8 @@ A hit is shown by its digest only: the platform never sees what the check
 found.
 Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
 can.
-A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off takes no pause
-(`monitor_off`).
+A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off or whose task is
+closed takes no pause (`monitor_off`): switch the mode on again, or reopen the task.
 
 **Hosted orchestrator: questions about a monitor (ADR-940 §7).**
 A text of your user (also over Telegram) that is about
