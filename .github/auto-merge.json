@@ -28,6 +28,11 @@
         "**/tsconfig*.json",
         "tests/platform/runner/crypto/copy_tool.py",
         "tests/platform/runner_decisions/**",
+        "tests/platform/hub/test_schema.py",
+        "tests/platform/contracts/test_ctr02.py",
+        "tests/platform/contracts/harness.py",
+        "tests/platform/migrations/test_positions.py",
+        "tests/platform/tool/realhub/test_examples.py",
         "tests/platform/*.py",
         "tests/platform/*.json"
       ]
