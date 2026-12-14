@@ -12,8 +12,8 @@ sections 3 and 7 for its credentials, settles open points c and d of section 12 
 except the window (section "Amendment (2026-12-14, pull request #1069)"). Statements above that it changes for
 `openai` carry the marker "Amended 2026-12-14 for `openai`": the Summary, decision 1 of section 1, sections 3, 6, 7
 and 9, rows c and d of section 12, section 13, the first alternative and the second consequence. It widens the open
-deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai`, as the owner explicitly allowed (amendment,
-point 2).
+deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai`, resting on the owner's decision as the owner's
+instruction of 14.12.2026 reads it (amendment, point 2).
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -493,10 +493,11 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    program's direct path does. **This widens the open deviation of rule [E-62](../KONZEPT.md#e-62)
    ([open deviations](../KONZEPT.md#d-offen)) to the family `openai`**: two new credential kinds are opened by runner
    devices and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths. Under
-   [E-78](../KONZEPT.md#e-78) point 8 only the owner may widen an open deviation; the owner allowed it explicitly on
-   14.12.2026 - besides the verbatim sentence above, the owner's instruction reads, in neutral words: "keep security
-   parity: a key of the second program is handled exactly like a credential of the first program is handled today"
-   (recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)). The widened deviation ends for both programs with the same package
+   [E-78](../KONZEPT.md#e-78) point 8 only the owner may widen an open deviation; the widening rests on the owner's
+   decision of 14.12.2026 as the owner's instruction of that day reads it. The owner's wording is only the German
+   sentence quoted above. The instruction of 14.12.2026, which the platform verified as sent by the owner through the
+   owner's own agent, reads that sentence as follows (that agent's reading, in neutral words): "keep security parity:
+   a key of the second program is handled exactly like a credential of the first program is handled today" (recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)). The widened deviation ends for both programs with the same package
    P6 of ADR-538, not earlier and not later.
 3. **The OpenAI subscription is allowed.** A ChatGPT plan login (`openai` / `subscription`) is allowed like a Claude
    subscription. This settles open point c of section 12 (and point d for the second program) as decided by the

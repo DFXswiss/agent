@@ -195,9 +195,11 @@ sentence names devices of an organization itself, that sentence holds.
   the program holds only the session's gateway token). There is no program-only host, path or operator step. **This
   widens the open deviation of E-62 to the family `openai`**: two new credential kinds are opened by runner devices
   and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths. Under
-  [E-78](../KONZEPT.md#e-78) point 8 only the owner may do that; the owner allowed it explicitly on 14.12.2026 ("keep
-  security parity: a key of the second program is handled exactly like a credential of the first program is handled
-  today", recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)). The widened deviation ends with P6 for both programs (section 7). The ChatGPT plan login (`openai_subscription`) is allowed like a Claude subscription; its
+  [E-78](../KONZEPT.md#e-78) point 8 only the owner may do that; the widening rests on the owner's decision of
+  14.12.2026 (wording only „codex und claude vollständig identisch machen“) as the owner's instruction of that day,
+  verified by the platform as sent by the owner through the owner's own agent, reads it - that agent's reading, in
+  neutral words: "keep security parity: a key of the second program is handled exactly like a credential of the first
+  program is handled today" (recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)). The widened deviation ends with P6 for both programs (section 7). The ChatGPT plan login (`openai_subscription`) is allowed like a Claude subscription; its
   token is injected by the gateway or the relay and never reaches the program's sandbox. The previous bullet holds
   for the family `google` (`google_api_key`, `google_subscription`): relay only, sealed only to the central
   executor.*
@@ -681,7 +683,8 @@ path is removed only after every running session moved over by itself.
    with the strip procedure. No behaviour of a running device changes; nothing new is moved onto a runner device.
    *Amended 2026-12-14 (owner decision 14.12.2026, section 3, [E-78](../KONZEPT.md#e-78) addendum): the one exception
    to "nothing new" is the family `openai` - its records `openai_api_key` and `openai_subscription`, their opening for
-   the direct path and the OpenAI login and renewal take the first program's paths, which the owner explicitly allowed;
+   the direct path and the OpenAI login and renewal take the first program's paths, resting on the owner's decision as the owner's
+   instruction of 14.12.2026 reads it;
    P6 removes them from the runner devices together with the first program's.*
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
