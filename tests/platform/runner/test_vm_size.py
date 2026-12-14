@@ -60,8 +60,8 @@ def test_the_classes_of_the_devices() -> None:
 
 
 def test_a_class_of_its_own_ratio_sizes_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Once a class has a ratio of its own (here the 6 GiB and 24 GiB verified for the operator's M5 devices), every
-    size of it follows that ratio; the declarations keep the package's figures."""
+    """Once a class has a ratio of its own (here 6 GiB and 24 GiB per core), every size of it follows that ratio; the
+    declarations keep the package's figures."""
     monkeypatch.setattr(vm_size, "CLASSES", {**vm_size.CLASSES, "M5": vm_size.VmClass("M5", 6144, 24, sold=False)})
     assert dict(vm_size.catalogue(vm_size.M5)) == {n: (n, 6144 * n, 24 * n) for n in range(1, 13)}
     assert [vm_size.memory_mib(4, c) for c in (vm_size.M6, vm_size.M5)] == [8192, 24576]

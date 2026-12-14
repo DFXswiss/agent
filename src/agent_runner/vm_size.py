@@ -55,9 +55,7 @@ M5 = "M5"
 CLASSES: Mapping[str, VmClass] = MappingProxyType(
     {
         M6: VmClass(M6, MIB_PER_CPU, GIB_PER_CPU, sold=True),
-        # for the time being the ratio of M6 (owner decision of 2026-12-14); verified for the operator's M5 devices:
-        # 6 GiB and 24 GiB per core would be the largest that fit (18 x 6 <= 124 GiB, 36 x 6 <= 232 GiB for VMs; 36 x 24
-        # GiB on a 1 TB M5 Ultra SSD with the host reserve)
+        # the ratio of M5 is open; for the time being the ratio of M6 (owner decision of 2026-12-14)
         M5: VmClass(M5, MIB_PER_CPU, GIB_PER_CPU, sold=False, interim=True),
     }
 )

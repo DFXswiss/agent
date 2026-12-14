@@ -59,6 +59,31 @@ def test_the_extension_point_is_discovered() -> None:
     assert billing_vms.work_vms in meter.sources()
 
 
+def test_a_ready_pool_entry_is_borne_by_the_device(runner_dsn: str) -> None:
+    """Owner rule of 2026-12-14: a started pool entry holds capacity no workgroup holds - the device bears it, with the
+    RAM of its entry and the disk of its cores; an entry still starting is not running yet."""
+    assert migrate(runner_dsn).status == "applied"
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for name, slot, state in (("wp-t-wvm-0000000b", 1, "ready"), ("wp-t-wvm-0000000c", 2, "starting")):
+            conn.execute(
+                "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at)"
+                " VALUES (%s, %s, 'img', 8192, %s, %s)",
+                (name, slot, state, AT),
+            )
+
+    async def run() -> list[meter.MeteredVm]:
+        db = await open_pool(runner_dsn)
+        try:
+            async with db.connection() as conn:
+                return await billing_vms.VMS(None, conn)
+        finally:
+            await db.close()
+
+    assert asyncio.run(run()) == [
+        meter.MeteredVm("wp-t-wvm-0000000b", "work", None, (), capacity=(4, 8192, 60), bearer_kind="device")
+    ]
+
+
 def test_running_work_and_run_vms_with_who_bears_them(runner_dsn: str) -> None:
     assert migrate(runner_dsn).status == "applied"
     with psycopg.connect(runner_dsn, autocommit=True) as conn:

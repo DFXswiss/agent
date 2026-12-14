@@ -103,8 +103,7 @@ def test_the_same_class_changes_nothing(tmp_path: Path) -> None:
 def test_every_vm_has_the_ram_and_disk_of_the_device_class(monkeypatch: pytest.MonkeyPatch) -> None:
     """A workgroup VM and a pool VM (`VmSettings`), and a work, test, browser, login or CI VM and a pool entry
     (`Settings.sizes`) get their cores with the RAM and disk per core of the device's class - here a class with a ratio
-    of its own (the 6 GiB and 24 GiB verified for the operator's M5 devices; the catalogue gives M5 the ratio of M6 for
-    the time being)."""
+    of its own, 6 GiB and 24 GiB (the catalogue gives M5 the ratio of M6 while its own is open)."""
     monkeypatch.setattr(vm_size, "CLASSES", {**vm_size.CLASSES, "M5": vm_size.VmClass("M5", 6144, 24, sold=False)})
     m5 = VmSettings(
         cpus=4, memory_mib=24576, disk_gib=96, memory_reserve_mib=None, vm_idle_seconds=600, vm_class=vm_size.M5
