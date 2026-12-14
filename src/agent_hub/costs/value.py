@@ -283,6 +283,27 @@ def _tiers(
     return rows
 
 
+FACTOR_REASONS = ("no_subscriptions", "no_priced_subscription", "subscription_cost_zero", "no_tokens")
+"""Why `factor` is null, the first that applies in this order (ADR-1164 section 5)."""
+
+
+def factor_reason(
+    subscriptions: Sequence[Subscription], priced: Sequence[Subscription], cost: int, tokens: int
+) -> str | None:
+    """Why the answer has no `factor` (`FACTOR_REASONS`), None when it has one (`cost` and `tokens` above 0):
+    no counted subscription; none with a tier and a price in force in its active time; their cost is 0 (a price of 0,
+    or an active time too short for a micro-USD); or no tokens in the span."""
+    if not subscriptions:
+        return "no_subscriptions"
+    if not priced:
+        return "no_priced_subscription"
+    if cost == 0:
+        return "subscription_cost_zero"
+    if tokens == 0:
+        return "no_tokens"
+    return None
+
+
 def _params(org: UUID, span: Span, now: datetime) -> dict[str, Any]:
     return {
         "org": org,
@@ -346,7 +367,9 @@ def overview(
 
     since = connection.execute("SELECT applied_at FROM hub.schema_version WHERE version = %s", (MIGRATION,)).fetchone()
     recorded_since = None if since is None else since[0]
-    tiers_without_price = any(row["subscriptions"] and row["monthly_price_micro_usd"] is None for row in tiers)
+    # a subscription with a tier but no price of it in force at any time of its active time is left out of the cost; a
+    # price cleared inside the span still values the time before it (the tier row shows the price at the span's end)
+    tiers_without_price = any(sub.tier is not None and not sub.priced for sub in subscriptions)
     conditions = {
         "no_tokens": tokens == 0,
         "no_subscriptions": not subscriptions,
@@ -381,6 +404,7 @@ def overview(
             "priced_subscriptions": len(priced),
         },
         "factor": api / cost if cost and tokens else None,
+        "factor_reason": factor_reason(subscriptions, priced, cost, tokens),
         "tiers": tiers,
         "unassigned": {
             "subscriptions": len(unassigned),

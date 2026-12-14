@@ -164,7 +164,24 @@
           "type": "null"
         }
       ],
-      "description": "api.value_micro_usd / subscription.cost_micro_usd: how many times the API value exceeds the subscription value; null when the subscription cost or the tokens are 0"
+      "description": "api.value_micro_usd / subscription.cost_micro_usd: how many times the API value exceeds the subscription value; null when the subscription cost or the tokens are 0 (factor_reason names why)"
+    },
+    "factor_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "no_subscriptions",
+            "no_priced_subscription",
+            "subscription_cost_zero",
+            "no_tokens"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null when factor is a number; else why it is null, the first that applies in this order: no_subscriptions (the organization counts no subscription in the span), no_priced_subscription (subscriptions are counted, but none has a tier with a price in force in its active time), subscription_cost_zero (at least one is priced, but the subscription cost is 0: a price of 0 or an active time too short for one micro-USD), no_tokens (the subscription cost is above 0, but the span has no tokens)"
     },
     "tiers": {
       "type": "array",
@@ -192,7 +209,7 @@
                 "type": "null"
               }
             ],
-            "description": "the monthly price in force at the end of the span; null: without a price (the tier's subscriptions are left out of the cost)"
+            "description": "the monthly price in force at the end of the span; null: no price in force then (a price cleared inside the span still values the time before it in cost_micro_usd; a subscription of the tier with no price in force at any time of its active time is left out of the cost, assumption tiers_without_price)"
           },
           "price_valid_from": {
             "anyOf": [
@@ -579,6 +596,7 @@
     "api",
     "subscription",
     "factor",
+    "factor_reason",
     "tiers",
     "unassigned",
     "series",

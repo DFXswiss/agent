@@ -31,6 +31,7 @@
     "priced_subscriptions": 2
   },
   "factor": 1.5,
+  "factor_reason": null,
   "tiers": [
     {
       "tier": "max_20x",

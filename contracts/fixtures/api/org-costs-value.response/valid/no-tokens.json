@@ -28,6 +28,7 @@
     "priced_subscriptions": 0
   },
   "factor": null,
+  "factor_reason": "no_subscriptions",
   "tiers": [],
   "unassigned": {
     "subscriptions": 0,

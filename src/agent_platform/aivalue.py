@@ -3,7 +3,8 @@
 
 - `costs value --org`: `GET /v1/orgs/{org}/costs/value` - the tokens of a period valued twice, as the API value (the
   list-price value the platform records, without work-VM compute) and as the subscription value (the subscription cost
-  of the period spread over every token of it): totals, both prices per million tokens, the factor, the tiers with
+  of the period spread over every token of it): totals, both prices per million tokens, the factor (`factor_reason`:
+  the hub's code of why it is null, printed as it comes), the tiers with
   their prices, the course per bucket, the tasks (`--all-tasks`: up to 1000), the people (`--all-people`: every
   person), the models, the caps and the assumptions as codes. Nothing is charged; both are comparison values and never
   added. The period options and their forms are those of `costs overview` (`agent_platform.costs`); the orders are
@@ -16,8 +17,9 @@
   decimals, converted to micro-USD exactly; `none`: no price from now on) and the tier of a subscription (`none`: no
   tier). Each tier and each subscription at most once; the entries are checked by their form here
   (`invalid_argument`, `reason` `ai_value_setting_invalid`, `option` the entry), the tier names by the hub. The hub
-  answers the settings after the write with the rows it added (`written`), printed as they come. A non-admin gets
-  `not_admin` for the read and the write; an entry the hub refuses
+  answers the settings after the write with the rows it added (`written`), printed as they come. A member who is no
+  admin gets `not_admin` for the read and the write (the write also anyone else of a known organization, the hub's
+  `403`); a reader who is no member, or an unknown organization, gets the hub's `not_found`; an entry the hub refuses
   (`400 request_invalid` with its pointer: an unknown tier, a subscription the organization does not count, an amount
   above the hub's bound) is `hub_refused`, `reason` `ai_value_setting_refused`, with the hub's `pointers` and the
   command-line entries they name (`options`).

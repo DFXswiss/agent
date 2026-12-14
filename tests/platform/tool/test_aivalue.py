@@ -136,6 +136,7 @@ def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     assert "view_only_not_counted" in shown["assumptions"]
     # the hub's figures, never the tool's
     assert (shown["factor"], shown["totals"], shown["tiers"]) == (1.5, answer["totals"], answer["tiers"])
+    assert shown["factor_reason"] is None
 
 
 def test_value_passes_every_option(tool: Tool, on: HubFake, account: User) -> None:
@@ -216,7 +217,9 @@ def test_value_of_an_empty_period_and_empty_lists(tool: Tool, on: HubFake, accou
     assert (answer["tasks"], answer["people"]) == ([], [])
     value_route(on, org, (200, answer))
     shown = tool.run("costs", "value", "--org", org, "--period", "today")[1]
+    # no factor, and the hub's reason for it as it came
     assert (shown["tasks"], shown["people"], shown["factor"]) == ([], [], None)
+    assert shown["factor_reason"] == "no_subscriptions"
     assert shown["api"]["per_million_micro_usd"] is None
     assert shown["headline"] == {
         "api": f"{LABELS['api']}: USD 0.00",

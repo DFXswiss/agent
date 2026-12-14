@@ -5,7 +5,9 @@ and the tiers of subscriptions an organization admin writes.
 - two writes at the same clock keep their order (the second one a microsecond later);
 - the audit row names the rows written and the tiers whose price changed;
 - the refusals: the form (unknown fields, tiers, negative prices, empty lists, a tier or subscription twice), a
-  subscription the organization does not count, a caller who is no admin (`403`) or no member.
+  subscription the organization does not count, a caller who is no admin of a known organization (`403`), an unknown
+  organization (`404`);
+- the read of the settings: a member who is no admin `403`, a non-member `404` (the read rule of 03-api.md section 1).
 """
 
 from __future__ import annotations
@@ -145,8 +147,11 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
     assert owners == {named: ("pro", ai.scene.writer.id), serving: ("max_5x", None)}
     assert [row["subscription_id"] for row in body["assignments"]] == sorted(owners)
     assert written["assignments"][0]["owner_id"] is not None
+    # a read (03-api.md section 1): a member who is no admin is refused, anyone else learns nothing of the organization
     response = ai.stored(ai.scene.writer, contract=False)
     assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+    response = ai.stored(ai.scene.stranger, contract=False)
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"})
     response = ai.scene.admin.browser.get(f"/v1/orgs/{new_id()}/costs/value/settings", extensions={"contract": False})
     assert response.status_code == 404
     response = ai.scene.admin.browser.get("/v1/orgs/not-an-id/costs/value/settings", extensions={"contract": False})
@@ -177,7 +182,7 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
         "SELECT actor_id::text FROM hub.audit WHERE action = 'read.org.costs.value.settings' AND result = 'denied'"
         " ORDER BY seq"
     )
-    assert [actor for (actor,) in denied] == [ai.scene.writer.id, admin, admin]
+    assert [actor for (actor,) in denied] == [ai.scene.writer.id, ai.scene.stranger.id, admin, admin]
 
 
 @pytest.mark.parametrize(
@@ -224,8 +229,10 @@ def test_refusals(ai: Value, records: tuple[str, str, str]) -> None:
             "detail": {"pointers": ["/assignments/1/subscription_id"]},
         }
     body = {"prices": [{"tier": "pro", "monthly_price_micro_usd": 1}]}
-    response = ai.put(body, ai.scene.writer, contract=False)
-    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+    # the write rule of 03-api.md section 1: no admin of a known organization, a member or not, 403
+    for caller in (ai.scene.writer, ai.scene.stranger):
+        response = ai.put(body, caller, contract=False)
+        assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
     response = ai.scene.admin.browser.put(
         f"/v1/orgs/{new_id()}/costs/value/settings", json=body, extensions={"contract": False}
     )

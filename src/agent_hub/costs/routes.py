@@ -4,9 +4,9 @@ paths), and of the AI value overview (ADR-1164), only while the feature `ai_valu
 
 - `GET /v1/orgs/{org}/costs/value` (`org:member`): the tokens of a span as API value and subscription value
   (`agent_hub.costs.value.overview`). Read-logged (`read.org.costs.value`).
-- `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`): the stored settings (`agent_hub.costs.value.stored`), with
-  the refusals of the write (a caller who is no admin of a known organization `403 forbidden`). Read-logged
-  (`read.org.costs.value.settings`).
+- `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`): the stored settings (`agent_hub.costs.value.stored`). A
+  read: anyone but an active member of the organization, an unknown or a malformed organization `404 not_found`
+  alike; an active member who is no admin `403 forbidden`. Read-logged (`read.org.costs.value.settings`).
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`): the monthly prices per tier and the tiers of subscriptions
   (`agent_hub.costs.value.put_settings`); the form and `value.check` before the right, a caller who is no admin of a
   known organization `403 forbidden`. Audited (`org.ai_value_settings`).
@@ -216,6 +216,9 @@ class SettingsBody(Strict):
 def _get_value_settings(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        # a read: anyone but an active member learns nothing of the organization (404), a member who is no admin is
+        # refused as by the write (403)
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
         return value.stored(connection, org, context.clock())
 

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -19,6 +20,7 @@ import pytest
 
 from agent_hub.costs import periods, value
 from agent_hub.crypto.encoding import format_time
+from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
@@ -104,7 +106,7 @@ def test_both_views_of_a_span(ai: Value, valued: dict[str, Any]) -> None:
         "subscriptions": 3,
         "priced_subscriptions": 2,
     }
-    assert body["factor"] == pytest.approx(17_000_000 / cost)
+    assert (body["factor"], body["factor_reason"]) == (pytest.approx(17_000_000 / cost), None)
     # the tiers in their order, the price in force at the end of the span (set later: the first price reaches back)
     assert [(row["tier"], row["subscriptions"], row["cost_micro_usd"]) for row in body["tiers"]] == [
         ("pro", 1, 666_667),
@@ -239,6 +241,7 @@ def test_no_tokens_and_no_subscriptions(ai: Value) -> None:
         [],
     )
     assert {"no_tokens", "no_subscriptions"} <= set(body["assumptions"])
+    assert body["factor_reason"] == "no_subscriptions"  # before no_tokens: the first that applies
     assert body["period"] == "today"
 
 
@@ -252,9 +255,81 @@ def test_a_subscription_cost_without_tokens(ai: Value) -> None:
     body = ai.read(period="range", **{"from": format_time(top - 24 * H), "to": format_time(top)})
     assert body["subscription"]["cost_micro_usd"] == 1_000_000
     assert (body["subscription"]["value_micro_usd"], body["subscription"]["per_million_micro_usd"]) == (0, None)
-    assert body["factor"] is None
+    assert (body["factor"], body["factor_reason"]) == (None, "no_tokens")
     assert sum(body["series"]["subscription"]) == 0
     assert "price_before_first_set" not in body["assumptions"]
+
+
+def test_the_factor_reasons_are_the_contracts() -> None:
+    """The codes of `factor_reason`, in the order the hub tries them, are the closed list of the contract."""
+    schema = json.loads((CONTRACTS / "api" / "org-costs-value.response.json").read_text())
+    listed = schema["properties"]["factor_reason"]["anyOf"][0]["enum"]
+    assert tuple(listed) == value.FACTOR_REASONS
+
+
+def _span(ai: Value, hours: int) -> dict[str, str]:
+    top = ai.hour()
+    return {"period": "range", "from": format_time(top - hours * H), "to": format_time(top)}
+
+
+def test_no_priced_subscription_names_why_there_is_no_factor(ai: Value) -> None:
+    """Counted subscriptions, one without a tier and one whose tier has no price: no cost, no factor."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 1000, 500)
+    untiered = ai.subscription(top - 30 * H)
+    ai.use(untiered, ai.org)
+    unpriced = ai.subscription(top - 30 * H)
+    ai.use(unpriced, ai.org)
+    ai.assign(unpriced, "max_5x", top - 30 * H)
+    body = ai.read(**_span(ai, 24))
+    assert (body["subscription"]["subscriptions"], body["subscription"]["priced_subscriptions"]) == (2, 0)
+    assert (body["factor"], body["factor_reason"]) == (None, "no_priced_subscription")
+    assert {"tiers_without_price", "subscriptions_without_tier"} <= set(body["assumptions"])
+
+
+def test_a_tier_priced_at_zero_names_a_cost_of_zero(ai: Value) -> None:
+    """A tier priced at 0 USD and a subscription without a tier beside it: one priced subscription, a cost of 0."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 1000, 500)
+    free = ai.subscription(top - 30 * H)
+    ai.use(free, ai.org)
+    ai.assign(free, "pro", top - 30 * H)
+    ai.price("pro", 0, top - 30 * H)
+    untiered = ai.subscription(top - 30 * H)
+    ai.use(untiered, ai.org)
+    body = ai.read(**_span(ai, 24))
+    assert (body["subscription"]["priced_subscriptions"], body["subscription"]["cost_micro_usd"]) == (1, 0)
+    assert (body["factor"], body["factor_reason"]) == (None, "subscription_cost_zero")
+    assert "tiers_without_price" not in body["assumptions"]
+    assert "subscriptions_without_tier" in body["assumptions"]
+
+
+def test_a_price_cleared_inside_the_span_still_values_the_time_before(ai: Value) -> None:
+    """The admin clears a tier's price inside the span: its subscription counts with the earlier price for the time it
+    was in force, so it is no subscription without a price, although the tier shows none at the span's end."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 1000, 500)
+    record = ai.subscription(top - 30 * H)
+    ai.use(record, ai.org)
+    ai.assign(record, "max_20x", top - 30 * H)
+    ai.price("max_20x", 300_000_000, top - 30 * H)
+    ai.price("max_20x", None, top - 12 * H)
+    body = ai.read(**_span(ai, 24))
+    expected = month_cost(300_000_000, 12 * H)
+    assert body["subscription"]["cost_micro_usd"] == expected == 5_000_000
+    assert body["subscription"]["priced_subscriptions"] == 1
+    (tier,) = body["tiers"]
+    assert (tier["tier"], tier["monthly_price_micro_usd"], tier["price_changes"], tier["cost_micro_usd"]) == (
+        "max_20x",
+        None,
+        1,
+        expected,
+    )
+    assert "tiers_without_price" not in body["assumptions"]
+    assert (body["factor"], body["factor_reason"]) == (pytest.approx(500 / expected), None)
 
 
 def test_the_span_is_half_open_and_widened_to_its_hour(ai: Value) -> None:
