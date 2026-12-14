@@ -289,6 +289,18 @@
             "milestone_id"
           ],
           "additionalProperties": false
+        },
+        "mac_booking": {
+          "type": "object",
+          "description": "for a mac.request that passed the local checks, only to a hub whose device state carries mac_bookings (ADR-1106): the request's duration in plaintext, because the hub never sees the parameters; the hub decides the workgroup's booking with it (absent duration: 240 minutes)",
+          "properties": {
+            "duration_minutes": {
+              "type": "integer",
+              "minimum": 15,
+              "maximum": 10080
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
