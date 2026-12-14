@@ -36,7 +36,8 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 
 ## Link reads and the stream
 - `GET /v1/workgroups/{wg}/pr-links`, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` and of `GET /v1/me/pr-involvement`, and the stream frame `pr_watch` carry `auto_fix` (`pr_link_auto_fix`) of the pull request the link maps to.
-- `auto_fix` is null for a link that maps to no pull request of a core repository.
+- Each such link row also carries `pull_id`: the UUIDv7 of the pull request of the hub's central state the link maps to, null while it maps to none or no central state is bound; `auto_fix` is null then too.
+- A client offers the auto-fix switch only for a link with a `pull_id`, and puts the answer of the `PUT` on every link of that `pull_id`.
 - `auto_fix` is `{setting, effective, state, reason, last_ordered_at, order, step}`.
 - `state` is `idle`, `ordered`, `handed`, `taken` or `blocked`; `order` is `{id, state, at}` or null.
 - `step` `{reason, url}` is the step that unblocks a blocked state, else null; `url` is the install link of the platform's App on the fork's owner for `fork_unwritable`, else null.

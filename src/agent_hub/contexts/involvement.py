@@ -302,7 +302,7 @@ def read(
         link["untold"] = watch.untold(connection, wg_id, [key], now=now, online_seconds=online_seconds).get(key)
         link["auto_merge"] = automerge.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
         if auto_fix:  # the feature `auto_fix_conflicts` on (ADR-1088 section 10)
-            link["auto_fix"] = autofix.link_states(connection, wg_id, [(epoch, tag)])[(epoch, tag)]
+            link.update(autofix.link_fields(connection, wg_id, [(epoch, tag)])[(epoch, tag)])
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " ORDER BY at, id LIMIT %s",

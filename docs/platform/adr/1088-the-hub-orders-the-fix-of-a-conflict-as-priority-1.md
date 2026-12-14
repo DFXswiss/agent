@@ -342,7 +342,10 @@ Every field below exists only while the switch is on.
   - `code` the guest's refusal code with `refused` (`guest_unsupported` for an older guest without `first`, `prompt_id_reused` when another session of the device holds the prompt ID), null otherwise;
   - the device sends each outcome once per order and takes a refusal (`4xx`) as told.
 - ADR-608's assignment item of `GET /v1/device/pr-watch` carries `auto_fix {open}` and nothing else.
-- Reads and the frame `pr_watch`: `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{reason, url}` or null.
+- Reads and the frame `pr_watch`: `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{reason, url}` or null, `url` `https://…` (the install link of the App) or null.
+- Every link row (the list, the single link read and the `link` of the involvement reads) carries `pull_id` beside `auto_fix`: the UUIDv7 of the pull request of the central state the link maps to (`pull_of_link`, I-3), null while it maps to none or nothing is bound, and then `auto_fix` is null too.
+  Clients offer the auto-fix switch only for a link with a `pull_id`; `PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix` answers that pull request's `auto_fix`, which the clients put on every link of that `pull_id`.
+- The notification `pr.conflict_unfixable` names the task (`task_id`); its step is read on the task's pull requests.
 - `PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix` takes `{setting}` and answers the pull request's `auto_fix`.
 - The order states are `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost` and `blocked` (`enums/auto-fix-states.json`); the reasons are those of section 8 (`enums/auto-fix-reasons.json`).
 

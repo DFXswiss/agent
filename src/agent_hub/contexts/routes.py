@@ -473,7 +473,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
         found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
         if autofix.enabled(context.config.features):  # ADR-1088 section 10
-            found["auto_fix"] = autofix.link_states(connection, wg, [(epoch, tag)])[(epoch, tag)]
+            found.update(autofix.link_fields(connection, wg, [(epoch, tag)])[(epoch, tag)])
         return found
 
 

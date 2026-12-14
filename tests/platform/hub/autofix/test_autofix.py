@@ -341,6 +341,7 @@ def test_while_the_feature_is_off_nothing_of_it_exists(checkpoints: Checkpoints,
         "items"
     ]
     assert "auto_fix" not in link
+    assert "pull_id" not in link
 
 
 def test_unbound_the_feature_acts_on_nothing_and_says_so_once(
@@ -603,10 +604,14 @@ def test_the_link_reads_carry_the_pull_requests_auto_fix(checkpoints: Checkpoint
     ]["places"][0]["answer"]["link"]
     assert link["auto_fix"] == one["auto_fix"] == involvement["link"]["auto_fix"] == mine["auto_fix"]
     assert (link["auto_fix"]["state"], link["auto_fix"]["effective"]) == ("ordered", True)
+    # every link row names the pull request of the central state it maps to (the clients' switch needs it)
+    assert link["pull_id"] == one["pull_id"] == involvement["link"]["pull_id"] == mine["pull_id"] == str(pull.id)
     pulls.links.clear()  # a link no pull request of a core repository maps to: null
-    assert (
-        error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-links/1/{TAG}"))[1]["auto_fix"] is None
-    )
+    unmapped = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-links/1/{TAG}"))[1]
+    assert (unmapped["pull_id"], unmapped["auto_fix"]) == (None, None)
+    port.bind(None)  # nothing bound: null as well
+    [unbound] = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-links"))[1]["items"]
+    assert (unbound["pull_id"], unbound["auto_fix"]) == (None, None)
 
 
 def test_the_sweep_never_starves_and_never_waits(checkpoints: Checkpoints, pulls: PullsDouble) -> None:

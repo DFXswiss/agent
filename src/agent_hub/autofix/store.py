@@ -545,6 +545,23 @@ def link_states(
     return {(link[1], link[2]): found.get(mapped[link]) if link in mapped else None for link in wanted}
 
 
+def link_fields(
+    connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]
+) -> dict[tuple[int, str], dict[str, Any]]:
+    """The fields auto-fix adds to a link row (ADR-1088 section 13): `pull_id`, the pull request of the central state
+    the link maps to (I-3; null while nothing is bound or it maps to none) - a client offers the switch only with one -
+    and its `auto_fix` (`link_states`)."""
+    wanted = list(keys)
+    state = port.bound()
+    links = [(UUID(str(wg_id)), epoch, tag) for epoch, tag in wanted]
+    mapped = {} if state is None or not links else state.pull_of_link(connection, links)
+    shown = link_states(connection, wg_id, wanted)
+    return {
+        key: {"pull_id": None if link not in mapped else str(mapped[link]), "auto_fix": shown[key]}
+        for key, link in zip(wanted, links, strict=True)
+    }
+
+
 def open_links(connection: Connection, keys: Iterable[port.Link]) -> dict[port.Link, bool]:
     """`auto_fix.open` of ADR-608's assignment per link: an order of its pull request is open (`ordered`, `handed`), or
     taken and its turn has not ended (section 6); the device then hands no conflict notice of its own."""
