@@ -145,6 +145,9 @@
       "Controller._ask_retry": "transport",
       "UNJUDGED_KEEP_S": "transport"
     },
+    "agent_runner.ci.github": {
+      "GATE_RUN_CREATED_S": "transport"
+    },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
     },

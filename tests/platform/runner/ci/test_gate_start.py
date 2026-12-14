@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -146,6 +147,27 @@ def test_the_started_heads_survive_a_restart(tmp_path: Path) -> None:
     assert github.gates == [(7, "develop")]
 
 
+def test_the_read_clock_keeps_only_the_current_heads_of_open_pull_requests(tmp_path: Path) -> None:
+    """Review 2 of #1145 at 8f7d3f54: `gate_read_at` forgets a head once its pull request is closed or has a newer head,
+    so it never grows past the open heads."""
+    control, _link, _github, _clock, _logs = _controller(tmp_path)
+    repository = control.config.repositories[0]
+    key = repository.key
+    control.gate_read_at.update({(key, 7, SHA): 0.0, (key, 7, NEW): 0.0, (key, 8, NEW): 0.0, ("other", 7, SHA): 0.0})
+    # pull request 7 has the newer head NEW now, pull request 8 is closed; another repository's heads stay
+    control._prune_gate_reads(repository, [labelled(NEW)])
+    assert set(control.gate_read_at) == {(key, 7, NEW), ("other", 7, SHA)}
+
+
+def test_a_poll_prunes_the_read_clock(tmp_path: Path) -> None:
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    key = control.config.repositories[0].key
+    control.gate_read_at[(key, 8, NEW)] = 0.0  # a pull request that is closed now
+    github.open = []
+    _tick(control)
+    assert control.gate_read_at == {}
+
+
 def test_a_ledger_entry_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
     control, _link, _github, _clock, _logs = _controller(tmp_path)
     key = control.config.repositories[0].key
@@ -215,12 +237,22 @@ def test_a_pull_request_that_is_no_draft_and_whose_comment_did_not_start_the_gat
 
 AUTHOR = 77
 REVIEWED_AT = "2026-12-14T12:00:00Z"
+NOW = datetime(2026, 12, 14, 12, 5, tzinfo=UTC).timestamp()
+"""The controller's clock in the reads below: five minutes after the Review 1 comment, inside the window in which the
+gate's run of the comment is looked for (`ci_github.GATE_RUN_CREATED_S`)."""
+FIRST_LANES = [{"id": "conformity-a"}, {"id": "logic-a"}]
+SECOND_LANES = [{"id": "conformity-b"}, {"id": "logic-b"}]
+"""The lanes of the first and the second review run (`agent_cli.a38_review.RUNS`)."""
 
 
-def review_comment(head: str = SHA, at: str = REVIEWED_AT, user: int = AUTHOR) -> dict[str, Any]:
-    block = json.dumps({"schema": "a38-review/v1", "head": head, "passes": 2, "defects": 0, "lanes": []})
-    body = f"EN:\nFirst review with x\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"
-    return {"id": 1, "body": body, "user": {"id": user, "login": "a", "type": "User"}, "created_at": at}
+def review_comment(
+    head: str = SHA, at: str = REVIEWED_AT, user: int = AUTHOR, *, comment_id: int = 1, second: bool = False
+) -> dict[str, Any]:
+    lanes = SECOND_LANES if second else FIRST_LANES
+    block = json.dumps({"schema": "a38-review/v1", "head": head, "passes": 2, "defects": 0, "lanes": lanes})
+    title = "Second review with x" if second else "First review with x"
+    body = f"EN:\n{title}\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"
+    return {"id": comment_id, "body": body, "user": {"id": user, "login": "a", "type": "User"}, "created_at": at}
 
 
 class Actions:
@@ -277,17 +309,15 @@ class Actions:
         return httpx.Response(404, json={"message": "Not Found"}) if found is None else httpx.Response(200, json=found)
 
 
-def app_of(actions: Actions) -> AppGitHub:
+def app_of(actions: Actions, now: float = NOW) -> AppGitHub:
     async def sleep(_seconds: float) -> None:
         return None
 
-    return AppGitHub(
-        config(), lambda: PEM, transport=httpx.MockTransport(actions), wall=lambda: 1_800_000_000.0, sleep=sleep
-    )
+    return AppGitHub(config(), lambda: PEM, transport=httpx.MockTransport(actions), wall=lambda: now, sleep=sleep)
 
 
-def due(actions: Actions, *, draft: bool = True) -> bool:
-    return asyncio.run(app_of(actions).gate_due(config().repositories[0], 9, SHA, draft))
+def due(actions: Actions, *, draft: bool = True, now: float = NOW) -> bool:
+    return asyncio.run(app_of(actions, now).gate_due(config().repositories[0], 9, SHA, draft))
 
 
 def labeled(at: str, name: str = "ci") -> dict[str, Any]:
@@ -376,9 +406,8 @@ def test_a_comment_gate_still_queued_or_running_is_no_due_start(draft: bool) -> 
     assert due(actions, draft=draft) is False
     actions.gate_runs = [*OTHERS, run(OWN)]
     assert due(actions, draft=draft) is True  # it ended without a dispatch: the light workflows have no run
-    assert any(
-        "event=issue_comment" in asked and "created=%3E%3D2026-12-14T12%3A00%3A00Z" in asked for asked in actions.asked
-    )
+    window = "created=2026-12-14T12%3A00%3A00Z..2026-12-14T12%3A10%3A00Z"  # the comment's run: created within 600 s
+    assert any("event=issue_comment" in asked and window in asked for asked in actions.asked)
     assert any(asked.startswith(f"/repos/{REPO}/issues/9/events") for asked in actions.asked) is draft
 
 
@@ -537,3 +566,97 @@ def test_every_page_full_without_the_own_run_is_not_due(monkeypatch: pytest.Monk
     pages = [asked for asked in actions.asked if "ci-after-review-1.yml" in asked]
     assert len(pages) == 2
     assert "per_page=3" in pages[0]
+
+
+# --- Review 2 of #1145 at 8f7d3f54 ----------------------------------------------------------------------------------
+
+LATER = datetime(2026, 12, 14, 12, 10, 1, tzinfo=UTC).timestamp()
+"""One second after the window in which the gate's run of the comment of `REVIEWED_AT` is looked for."""
+
+
+def test_a_defect_free_review_2_is_not_taken_for_the_review_1_whose_gate_is_queued() -> None:
+    """The Review 1 comment's gate is still queued, then a defect-free Review 2 of the head is posted, whose gate run
+    has ended (it dispatches nothing for a second run): the Review 2 is no Review 1, so nothing is due."""
+    actions = Actions()
+    actions.comments = [review_comment(), review_comment(at="2026-12-14T12:03:00Z", comment_id=2, second=True)]
+    actions.gate_runs = [run("gate pr 9 comment 2"), run(OWN, "queued")]
+    assert due(actions, draft=False) is False
+    assert due(actions, draft=True) is False
+    actions.gate_runs = [run("gate pr 9 comment 2"), run(OWN)]  # the Review 1's own run ended without a dispatch
+    assert due(actions, draft=False) is True
+
+
+def test_a_review_2_after_the_platform_s_own_dispatch_holds_it_while_that_is_queued() -> None:
+    """`gate pr 9 dispatch` is queued after the label `ci` came after the Review 1 comment, then a defect-free Review 2
+    is posted: the label still came after the Review 1, so the queued dispatch holds the gate."""
+    actions = Actions()
+    actions.comments = [review_comment(), review_comment(at="2026-12-14T12:07:00Z", comment_id=2, second=True)]
+    actions.events = [labeled("2026-12-14T12:05:00Z")]
+    actions.dispatch_runs = [run(DISPATCH, "queued")]
+    actions.gate_runs = [run("gate pr 9 comment 2")]
+    assert due(actions) is False
+    assert not any("event=issue_comment" in asked for asked in actions.asked)
+
+
+def test_a_review_2_alone_is_never_the_review_1_of_the_head() -> None:
+    actions = Actions()
+    actions.comments = [review_comment(comment_id=2, second=True)]
+    actions.gate_runs = [run("gate pr 9 comment 2")]
+    assert due(actions, draft=False, now=LATER) is False
+    assert not ci_github._block_ok(actions.comments[0]["body"], SHA)
+
+
+def test_the_comment_s_run_is_looked_for_only_within_its_creation_window() -> None:
+    """More than `COMMENT_PAGES` full pages of later comment runs never push the comment's own run off the pages read:
+    only the runs created within `GATE_RUN_CREATED_S` of the comment are listed."""
+    actions = Actions()
+    asyncio.run(app_of(actions).gate_due(config().repositories[0], 9, SHA, False))
+    gate = [asked for asked in actions.asked if "ci-after-review-1.yml" in asked]
+    assert gate
+    assert all("created=2026-12-14T12%3A00%3A00Z..2026-12-14T12%3A10%3A00Z" in asked for asked in gate)
+    assert ci_github.GATE_RUN_CREATED_S == 600
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        [],  # GitHub never created the run, or did so outside the window
+        [run("Review 1 gate"), run("gate pr 30 comment 3")],  # a run named before the gate's `run-name`
+    ],
+)
+def test_a_comment_whose_run_is_not_listed_once_its_window_passed_is_due(runs: list[Any]) -> None:
+    """Review 2 of #1145 at 8f7d3f54: a comment whose run cannot be found is no longer paged every poll forever - once
+    the window has passed the head is due, and the controller dispatches it once and keeps it in its ledger."""
+    actions = Actions()
+    actions.gate_runs = list(runs)
+    assert due(actions, draft=False) is False  # the window is still open
+    assert due(actions, draft=False, now=LATER) is True
+    actions.gate_runs = [*runs, run(OWN, "queued")]
+    assert due(actions, draft=False, now=LATER) is False  # listed and still queued: it may dispatch yet
+
+
+def test_every_page_full_without_the_own_run_is_due_once_the_window_passed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ci_github, "COMMENT_PAGES", 2)
+    monkeypatch.setattr(ci_github, "RUNS_PAGE", 3)
+    actions = Actions()
+    actions.gate_runs = [run(f"gate pr 30 comment {index}") for index in range(10)] + [run(OWN)]
+    assert due(actions, draft=False, now=LATER) is True
+
+
+def test_a_head_whose_run_is_never_found_is_dispatched_once_and_kept(tmp_path: Path) -> None:
+    """The controller's side: `gate_due` answers due once the window passed, the gate is dispatched once and the head
+    is kept in `gated` (and the ledger), so GitHub is not paged for it again."""
+    control, _link, github, clock, _logs = _controller(tmp_path)
+    repository = control.config.repositories[0]
+    pull = labelled(NEW, number=9, draft=False, labels=())
+    github.reviewed.add(NEW)
+    github.due = False  # the window is open and the run is not listed
+    asyncio.run(control._gate(repository, pull))
+    github.due = True  # the window passed without the run
+    clock[0] += control.config.poll_seconds
+    asyncio.run(control._gate(repository, pull))
+    clock[0] += control.config.poll_seconds
+    asyncio.run(control._gate(repository, pull))
+    assert github.gates == [(9, "develop")]
+    assert github.due_asked == [(9, NEW, False), (9, NEW, False)]
+    assert (repository.key, 9, NEW) in control.gated

@@ -1205,7 +1205,8 @@ class Controller:
     """`(repository key, number, head sha)` whose gate of GitHub Actions was started or found started (`_gate`, at most
     `ORDERS_SEEN_MAX`, oldest out first); kept in the ledger, so a restart starts none again."""
     gate_read_at: dict[tuple[str, int, str], float] = field(default_factory=dict)
-    """When `_gate` last read GitHub for a head without a Review 1 comment found (its clock)."""
+    """When `_gate` last read GitHub for a head without a Review 1 comment found (its clock); only the current heads of
+    open pull requests are kept (`_prune_gate_reads`)."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
@@ -1314,6 +1315,7 @@ class Controller:
                 await self._between()
             await self._settle(repository, pulls)
             self._prune_ended(repository, pulls)
+            self._prune_gate_reads(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
             await self._releases(repository, pulls)
@@ -1613,6 +1615,14 @@ class Controller:
                     None if pending is None else float(pending),
                 )
                 self.ended_runs[(repo.lower(), number, sha, version, name)] = ended
+
+    def _prune_gate_reads(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """Forget when `_gate` last read GitHub for a head of the repository that is no longer the current head of an
+        open pull request (closed, or superseded by a newer head), so `gate_read_at` never grows past the open heads
+        (Review 2 of #1145)."""
+        current = {(repository.key, pull.number, pull.head_sha) for pull in pulls}
+        for key in [key for key in self.gate_read_at if key[0] == repository.key and key not in current]:
+            del self.gate_read_at[key]
 
     def _prune_ended(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Forget the ended runs of an earlier start whose pull request is closed or has another head now. One whose

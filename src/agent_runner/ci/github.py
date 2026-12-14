@@ -70,11 +70,12 @@ written anywhere and never leave the controller.
   (`GET /repos/{repo}/issues/{number}/events`, a `labeled` of `ci`), then for a label after the comment the gate's
   dispatched runs since that label (`…/runs?event=workflow_dispatch&created=>=<time>`, paged; the runs named `gate pr
   <n> dispatch`, `dispatch_name`), else the gate's run of the Review 1 comment itself among the runs of the comment
-  event since it (`GET /repos/{repo}/actions/workflows/ci-after-review-1.yml/runs?event=issue_comment&created=>=
-  <time>`, paged; the run is the one named `gate pr <n> comment <id>`, `run_name`) -> whether the comment's gate
-  cannot have started the light checks: the label came after the comment and no dispatched run of the gate since it
-  is still queued or running (the platform's own start when it added the label), or the comment's run has ended (not
-  listed yet: not due);
+  event created within `GATE_RUN_CREATED_S` of it (`GET /repos/{repo}/actions/workflows/ci-after-review-1.yml/runs?
+  event=issue_comment&created=<time>..<time>`, paged; the run is the one named `gate pr <n> comment <id>`,
+  `run_name`) -> whether the comment's gate cannot have started the light checks: the label came after the comment
+  and no dispatched run of the gate since it is still queued or running (the platform's own start when it added the
+  label), or the comment's run has ended, or it is not listed once that window has passed (while it is open: not
+  due); only a block of the first review run is the Review 1 comment (`_block_ok`);
 - `dispatch_gate` (ADR-1145): `POST /repos/{repo}/actions/workflows/ci-after-review-1.yml/dispatches` with `ref` (the
   pull request's base branch) and `inputs.pr` -> `dispatched`, or `absent` when GitHub answers `404` (no such workflow;
   Actions write).
@@ -99,7 +100,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +114,7 @@ from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, 
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, TextRefused
+from agent_runner.github.review_once import run_of
 
 __all__ = [
     "JWT_AHEAD_S",
@@ -299,7 +301,9 @@ def _comment(item: object) -> tuple[str, int, str] | None:
 
 
 def _block_ok(body: str, sha: str) -> bool:
-    """The comment's A38 machine block is well-formed, names exactly `sha` and reports 0 defects (module docstring).
+    """The comment's A38 machine block is well-formed, is one of the first review run, names exactly `sha` and reports
+    0 defects (module docstring). Of the first run: the lanes decide the run as the guard's `check_comment` reads them
+    (`review_once.run_of`), so a defect-free Review 2 of the head is never taken for its Review 1 (Review 2 of #1145).
     Exactly `sha`: the guard's own check (`check_comment`) reports the pull request's current head and still counts a
     Review 1 of an ancestor when only markdown changed after it, or nothing (an empty commit), but a new commit voids
     Review 1 for the CI controller (ADR-902), as for the platform's hold (`full_suite.reviewed`)."""
@@ -308,6 +312,8 @@ def _block_ok(body: str, sha: str) -> bool:
     except ReviewError:
         return False
     defects = payload.get("defects")
+    if run_of(payload) != "first":
+        return False
     return payload.get("head") == sha and isinstance(defects, int) and not isinstance(defects, bool) and defects == 0
 
 
@@ -363,21 +369,30 @@ def dispatch_name(number: int) -> str:
 
 RUNS_PAGE = 100
 """Runs of the gate per page of `_gate_runs` (GitHub's largest page)."""
+GATE_RUN_CREATED_S = 600
+"""How long after a Review 1 comment the gate's run of that comment is looked for (`_gate_run_ended`): GitHub creates
+the run of an `issue_comment` event within seconds of the comment. So the comment's run is looked for only among the
+runs created in `<comment>..<comment + this>` (GitHub's `created` range), which no number of later comment runs of the
+repository can push off the pages read, and a run that is not listed once this long has passed - one GitHub never
+created, or one that predates the gate's `run-name` and carries another name - never will be: the head is settled
+with one dispatch, kept in the ledger (`Controller._gate`). Like `controller.UNJUDGED_KEEP_S`, it is how long the
+device waits for a fact of another system before it reads it as absent."""
 
 
 async def _gate_runs(
-    client: GitHubClient, repo: str, name: str, event: str, since: datetime, *, first: bool
+    client: GitHubClient, repo: str, name: str, event: str, created: str, *, first: bool
 ) -> list[object] | None:
-    """The `status` of the gate's runs named `name` of the trigger `event` created since `since`, newest first as
-    GitHub lists them: the runs are paged until a page is not full, at most `COMMENT_PAGES` pages, and with `first`
-    only until the first run of that name. None for a repository without the gate (`404`)."""
+    """The `status` of the gate's runs named `name` of the trigger `event` whose creation time matches `created`
+    (GitHub's `created` qualifier: `>=<time>` or `<time>..<time>`), newest first as GitHub lists them: the runs are
+    paged until a page is not full, at most `COMMENT_PAGES` pages, and with `first` only until the first run of that
+    name. None for a repository without the gate (`404`)."""
     found: list[object] = []
     for page in range(1, COMMENT_PAGES + 1):
         try:
             answer = await client.request(
                 "GET",
                 f"/repos/{repo}/actions/workflows/{GATE}/runs",
-                params={"event": event, "created": f">={_iso(since)}", "per_page": RUNS_PAGE, "page": page},
+                params={"event": event, "created": created, "per_page": RUNS_PAGE, "page": page},
             )
         except GitHubError as error:
             if error.kind == "not_found":
@@ -396,12 +411,17 @@ async def _gate_runs(
     return found
 
 
-async def _gate_run_ended(client: GitHubClient, repo: str, name: str, since: datetime) -> bool:
-    """Whether the gate's run named `name` (one comment's run, `run_name`) has ended: the newest run of that name among
-    the runs of the comment event since `since` (`_gate_runs`); not found: False. A repository without the gate
-    (`404`): True (the start answers `absent`)."""
-    statuses = await _gate_runs(client, repo, name, "issue_comment", since, first=True)
-    return statuses is None or statuses == ["completed"]
+async def _gate_run_ended(client: GitHubClient, repo: str, name: str, at: datetime, now: datetime) -> bool:
+    """Whether the gate's run named `name` (one comment's run, `run_name`) of a comment posted `at` has ended, or will
+    never be listed: the newest run of that name among the runs of the comment event created within
+    `GATE_RUN_CREATED_S` of the comment (`_gate_runs`). Not found: False while that window is open at `now`, True
+    once it has passed (`GATE_RUN_CREATED_S`). A repository without the gate (`404`): True (the start answers
+    `absent`)."""
+    end = at + timedelta(seconds=GATE_RUN_CREATED_S)
+    statuses = await _gate_runs(client, repo, name, "issue_comment", f"{_iso(at)}..{_iso(end)}", first=True)
+    if statuses is None:
+        return True
+    return statuses == ["completed"] if statuses else now > end
 
 
 async def _dispatch_in_flight(client: GitHubClient, repo: str, number: int, since: datetime) -> bool:
@@ -409,7 +429,8 @@ async def _dispatch_in_flight(client: GitHubClient, repo: str, number: int, sinc
     queued or running (any `status` but `completed`): it may still dispatch the light checks of the head, as the
     platform's own start does right after it added the label `ci` (`pull_update.start_gate`). Not listed - no such
     start, or a repository without the gate (`404`) - or ended: False."""
-    statuses = await _gate_runs(client, repo, dispatch_name(number), "workflow_dispatch", since, first=False)
+    created = f">={_iso(since)}"
+    statuses = await _gate_runs(client, repo, dispatch_name(number), "workflow_dispatch", created, first=False)
     return any(status != "completed" for status in statuses or [])
 
 
@@ -933,8 +954,10 @@ class AppGitHub:
         run, which the caller asked first, the gate is due), or when the gate's own run of that comment has ended (it
         found nothing to dispatch). The run of the comment is the one whose name the gate gives it, `gate pr <n>
         comment <id>` (`run_name`; the comment runs of every other pull request of the repository are listed as well);
-        the runs of the comment event since the comment are paged until it is found, at most `COMMENT_PAGES` pages.
-        Not listed (yet): not due. A repository without the gate (`404`): due, so the start is `absent`."""
+        the runs of the comment event created within `GATE_RUN_CREATED_S` of the comment are paged until it is found,
+        at most `COMMENT_PAGES` pages. Not listed: not due while that window is open, due once it has passed (the run
+        never comes; `_gate_run_ended`). Only a block of the first review run counts (`_block_ok`): a defect-free
+        Review 2 of the head is no Review 1. A repository without the gate (`404`): due, so the start is `absent`."""
 
         async def read(client: GitHubClient) -> bool:
             items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
@@ -954,7 +977,8 @@ class AppGitHub:
                 later = [labeled for labeled in _ci_labeled(events) if labeled > review_at]
                 if later:
                     return not await _dispatch_in_flight(client, repository.repo, number, min(later))
-            return await _gate_run_ended(client, repository.repo, run_name(number, comment_id), review_at)
+            now = datetime.fromtimestamp(self.wall(), UTC)
+            return await _gate_run_ended(client, repository.repo, run_name(number, comment_id), review_at, now)
 
         found: bool = await self._call(repository, read)
         return found
