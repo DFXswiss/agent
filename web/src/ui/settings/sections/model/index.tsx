@@ -39,6 +39,12 @@ export function ModelSection() {
   const [settings, setSettings] = useState(() => modelSettings(app.store));
   const [status, setStatus] = useState<Status>('idle');
   const choices = modelChoices(config, settings.access);
+  // the models of the catalog for the chosen access kind, one list for both selects (main agent and subagents)
+  const options = choices.map((id) => (
+    <option key={id} value={id}>
+      {id}
+    </option>
+  ));
   const fallback = platformDefault(config);
   const changeFallback = (change: Partial<FallbackSettings>) => {
     setStatus('idle');
@@ -106,11 +112,7 @@ export function ModelSection() {
               ? t('model.model.default-named', { model: fallback })
               : t('model.model.default')}
           </option>
-          {choices.map((id) => (
-            <option key={id} value={id}>
-              {id}
-            </option>
-          ))}
+          {options}
         </select>
         {choices.length === 0 && (
           <p className="text-sm text-gray-600" data-testid="model.model.none">
@@ -131,11 +133,7 @@ export function ModelSection() {
           <option value={DEFAULT}>{t('model.model.subagents.like-main')}</option>
           {/* a stored model the preference does not offer is shown as it is: the hub holds and runs it */}
           {subagents !== null && !choices.includes(subagents) && <option value={subagents}>{subagents}</option>}
-          {choices.map((id) => (
-            <option key={id} value={id}>
-              {id}
-            </option>
-          ))}
+          {options}
         </select>
         <p id="model-subagents-hint" className="text-sm text-gray-600" data-testid="model.subagents.hint">
           {t('model.model.subagents.hint')}
