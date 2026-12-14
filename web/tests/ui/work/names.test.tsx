@@ -197,6 +197,24 @@ describe('the key link in sealed text', () => {
     expect(pathname()).toBe(`/o/${t.org}/page`);
   });
 
+  it('keeps a key link in Markdown, its message and the focus when the names are read again', async () => {
+    const t = await workWorld();
+    scoped(t);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/1`, () => {
+      throw new HubError('not_found', 404);
+    });
+    mountWork(t, <Markdown text="See SEC-1." />);
+    const link = screen.getByTestId('work.keyref');
+    link.focus();
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getByText('(SEC-1 names no task you can read)')).toBeInTheDocument());
+    // a later name of the organization: the names are a new object - the link stays the same element
+    act(() => putSealed(t.store, t.org, [sealed(t.org, 10, 'topic.key', OTHER_TOPIC, { key: 'OPS2', former_keys: [] })]));
+    expect(screen.getByTestId('work.keyref')).toBe(link);
+    expect(document.activeElement).toBe(link);
+    expect(screen.getByText('(SEC-1 names no task you can read)')).toBeInTheDocument();
+  });
+
   it('links no key inside an address: path, query or fragment', async () => {
     const t = await workWorld();
     scoped(t);

@@ -4,11 +4,11 @@
 // tab (`core/chat/links.ts`); images are shown as links (the CSP allows no foreign images, and a remote image would
 // reveal the reader). Code blocks and tables scroll in a box of their own that the keyboard reaches (section 12).
 // Loaded lazily (section 12.2).
-import { type CSSProperties, type ReactNode, useMemo } from 'react';
+import { createContext, type CSSProperties, type ReactNode, useContext, useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { imageLabel, LINK_REL, safeUrl } from '../../../core/chat/links';
-import { KeyRef, keyOfHref, remarkKeys, useKeyScope } from '../../work/KeyText';
+import { KeyRef, type KeyScope, keyOfHref, remarkKeys, useKeyScope } from '../../work/KeyText';
 
 function Link({ href, children }: { readonly href: string; readonly children?: ReactNode }) {
   const url = safeUrl(href);
@@ -54,6 +54,33 @@ const COMPONENTS: Components = {
 
 const PLUGINS = [remarkGfm];
 
+/** The key scope of the text being rendered, for the one link component of keys (`KEYED`). */
+const KeyScopeContext = createContext<KeyScope | null>(null);
+
+/**
+ * A link of the text: a key link where the remark plugin wrote one, else the link as before. One component for every
+ * render, its scope from the context: a component made per scope would be a new type whenever the names are read
+ * again, and React would mount every key link anew - its message and the keyboard focus gone (WM-06).
+ */
+function KeyedLink({
+  href,
+  children,
+}: {
+  readonly href?: string | undefined;
+  readonly children?: ReactNode | undefined;
+}) {
+  // `KEYED` is used only with a scope (`Markdown`)
+  const scope = useContext(KeyScopeContext)!;
+  const key = keyOfHref(String(href));
+  return key === null ? (
+    <Link href={String(href)}>{children}</Link>
+  ) : (
+    <KeyRef scope={scope} text={key.text} prefix={key.prefix} number={key.number} />
+  );
+}
+
+const KEYED: Components = { ...COMPONENTS, a: KeyedLink };
+
 /**
  * While the hub has work management on, a task's key in the text - not in a link or code - is a link to that task
  * (`remarkKeys`, ADR-906 section 2; work package WM-06); off, and for a reader who cannot open the organization's
@@ -62,28 +89,18 @@ const PLUGINS = [remarkGfm];
 export default function Markdown({ text }: { readonly text: string }) {
   const scope = useKeyScope();
   const plugins = useMemo(() => (scope === null ? PLUGINS : [remarkGfm, remarkKeys(scope)]), [scope]);
-  const components = useMemo(
-    (): Components =>
-      scope === null
-        ? COMPONENTS
-        : {
-            ...COMPONENTS,
-            a: ({ href, children }) => {
-              const key = keyOfHref(String(href));
-              return key === null ? (
-                <Link href={String(href)}>{children}</Link>
-              ) : (
-                <KeyRef scope={scope} text={key.text} prefix={key.prefix} number={key.number} />
-              );
-            },
-          },
-    [scope],
-  );
   return (
     <div className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]" data-testid="markdown">
-      <ReactMarkdown skipHtml remarkPlugins={plugins} urlTransform={(url) => url} components={components}>
-        {text}
-      </ReactMarkdown>
+      <KeyScopeContext.Provider value={scope}>
+        <ReactMarkdown
+          skipHtml
+          remarkPlugins={plugins}
+          urlTransform={(url) => url}
+          components={scope === null ? COMPONENTS : KEYED}
+        >
+          {text}
+        </ReactMarkdown>
+      </KeyScopeContext.Provider>
     </div>
   );
 }
