@@ -1,4 +1,4 @@
--- 20261214120000_checkpoint_turn_ended: Mark a session whose turn ended, so only the prompt that opens its next turn restarts the periodic checkpoint interval (ADR-072 section 4).
+-- 20261214122509_checkpoint_turn_ended: Mark a session whose turn ended, so only the prompt that opens its next turn restarts the periodic checkpoint interval (ADR-072 section 4).
 -- requires: 20261212201800_checkpoint_references
 --
 -- `context_session.turn_ended`: true from the session's `idle`, `suspended`, `stopped` or `failed` until its next
