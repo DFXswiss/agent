@@ -1,9 +1,17 @@
 // U-WEB-work-places (ADR-906 section 2, "Keys everywhere"; WM-06): places of the web client that name a task in their
 // own words take its key where it has one while work management is on - the task of a pull request on a repository's
-// page, a task of the cost monitoring, a task's description with a key link - and keep their words otherwise.
-import { screen } from '@testing-library/react';
+// page and in the answer "Who worked on it", a task of the cost monitoring, the task a working mode was passed on from,
+// the alert of the grouping by person, the task a person request captured on its operation card, a task's description
+// with a key link - and keep their words otherwise.
+import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { TaskCosts } from '../../../src/core/costs/costs';
+import type { OperationView } from '../../../src/core/operations/view';
+import type { Responsible } from '../../../src/core/pulls/responsible';
+import { CardBody, capturedTask } from '../../../src/ui/chat-items/operation/Card';
+import { ResponsibleAnswer } from '../../../src/ui/pulls/Responsible';
+import { TaskModes } from '../../../src/ui/screens/task/TaskModes';
+import { UnresolvedOpeners } from '../../../src/ui/screens/tasks/Grouping';
 import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import { RepoTaskName } from '../../../src/ui/screens/repos/RepoScreen';
 import { TaskName as CostTaskName } from '../../../src/ui/screens/costs/parts';
@@ -87,6 +95,116 @@ describe('a place that names a task in its own words', () => {
     expect(select(t.store.getState()).get(TASK)).toBe('Fix the login');
     setSwitch(t.store, true);
     expect(select(t.store.getState()).get(TASK)).toBe('SEC-12 Fix the login');
+  });
+
+  it('names the responsible task of a pull request by its key before its title, else by its number', async () => {
+    const found = (t: WorkWorld): Responsible => ({
+      linked: true,
+      task: {
+        taskId: TASK,
+        orgId: t.org,
+        wgId: t.wg,
+        number: 9,
+        title: 'Fix the login',
+        person: null,
+        personError: 'older_hub',
+      },
+      others: [],
+      unverified: 0,
+    });
+    const t = await workWorld();
+    stored(t, true);
+    const view = mountWork(t, <ResponsibleAnswer org={t.org} wg={t.wg} found={found(t)} />);
+    expect(screen.getByTestId('pulls.responsible.link')).toHaveTextContent(/^SEC-12 Fix the login$/);
+    view.unmount();
+    const off = await workWorld(false);
+    stored(off, true);
+    mountWork(off, <ResponsibleAnswer org={off.org} wg={off.wg} found={found(off)} />);
+    expect(screen.getByTestId('pulls.responsible.link')).toHaveTextContent(/^#9 Fix the login$/);
+  });
+
+  it('names the task a working mode was passed on from by its key, else by its number', async () => {
+    const inherited = (t: WorkWorld) =>
+      taskRow(t, {
+        task_id: '0190f000-0000-7000-8000-00000000a002',
+        modes: [
+          {
+            mode: 'test',
+            version: 1,
+            chosen_by: t.me.id,
+            way: 'inherited',
+            origin_task: TASK,
+            changed_at: '2026-11-26T10:00:00.000Z',
+          },
+        ],
+      });
+    const title = () => screen.getByTestId('task.modes.title').getAttribute('title');
+    const t = await workWorld();
+    t.client.on('GET /v1/modes', () => ({ modes: [] }));
+    stored(t, true);
+    const view = mountWork(t, <TaskModes row={inherited(t)} writer={false} directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(title()).toContain('passed on from task SEC-12'));
+    view.unmount();
+    const off = await workWorld(false);
+    off.client.on('GET /v1/modes', () => ({ modes: [] }));
+    stored(off, true);
+    mountWork(off, <TaskModes row={inherited(off)} writer={false} directory={EMPTY_DIRECTORY} />);
+    await waitFor(() => expect(title()).toContain('passed on from task #9'));
+  });
+
+  it('names a task whose opener is unknown by its key in the alert of the grouping by person', async () => {
+    const t = await workWorld();
+    const row = stored(t, true);
+    const plain = taskRow(t, { task_id: '0190f000-0000-7000-8000-00000000a003', number: 10, key: null });
+    const view = mountWork(t, <UnresolvedOpeners rows={[row, plain]} />);
+    expect(screen.getByTestId('tasks.group.person.unresolved')).toHaveTextContent('SEC-12, #10');
+    view.unmount();
+    const off = await workWorld(false);
+    mountWork(off, <UnresolvedOpeners rows={[stored(off, true), plain]} />);
+    expect(screen.getByTestId('tasks.group.person.unresolved')).toHaveTextContent('#9, #10');
+  });
+
+  it('names the task a person request captured by its key on the operation card, else by its title', async () => {
+    const view: OperationView = {
+      id: 'op1',
+      type: 'person.request',
+      state: 'succeeded',
+      errorCode: null,
+      errorMessage: null,
+      duplicateOf: null,
+      sessionId: null,
+      createdAt: null,
+      row: null,
+      params: { status: 'missing' },
+      result: {
+        status: 'verified',
+        at: '2026-11-26T10:00:00.000Z',
+        value: { status: 'succeeded', result: { task_id: TASK }, error: null },
+      },
+      subject: 'Release window',
+      facts: [],
+      listing: null,
+      issue: null,
+      testRun: null,
+    };
+    const t = await workWorld();
+    stored(t, true);
+    const card = mountWork(t, <CardBody view={view} org={t.org} wg={t.wg} task="t1" />);
+    expect(screen.getByTestId('operation.subject')).toHaveTextContent(/^SEC-12 Release window$/);
+    card.unmount();
+    // another type, or a request whose result is not verified, names no task
+    expect(capturedTask({ ...view, type: 'human.question' })).toBe('');
+    expect(capturedTask({ ...view, result: { status: 'missing' } })).toBe('');
+    expect(
+      capturedTask({
+        ...view,
+        result: { status: 'verified', at: '', value: { status: 'failed', result: null, error: null } },
+      }),
+    ).toBe('');
+    const off = await workWorld(false);
+    stored(off, true);
+    mountWork(off, <CardBody view={view} org={off.org} wg={off.wg} task="t1" />);
+    expect(screen.getByTestId('operation.subject')).toHaveTextContent(/^Release window$/);
   });
 
   it('links a key in the description of a task', async () => {

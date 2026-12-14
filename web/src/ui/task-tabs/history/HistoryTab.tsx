@@ -31,6 +31,7 @@ import { useDefsByTopic, useLabels, valueText } from '../../screens/tasks/fieldk
 import { useDirectory, useOrgView } from '../../screens/tasks/hooks';
 import { topicLabel, useTopics } from '../../screens/tasks/tickets';
 import { useAppEnv } from '../../shell/context';
+import { useLabeler } from '../../work/TaskName';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tickets';
 
@@ -76,6 +77,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   const topics = useTopics(orgId);
   const byTopic = useDefsByTopic(orgId);
   const labels = useLabels(orgId);
+  const labeler = useLabeler(orgId);
   const now = useNow(false);
   const [round, setRound] = useState(0);
   // while the tab is shown it shows the task's history events as paged lists (core/store/focus.ts): the bounded event
@@ -187,14 +189,19 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
               .map((id) => labels.find((label) => label.id === id)?.name ?? t('ticketing.label.unknown'))
               .join(', ');
       default: {
-        const number = tasks[item.other]?.number;
-        // the linked task as its number; one the hub refused to show "a task you cannot read" (ADR-455 section 4)
+        const linked = tasks[item.other];
+        const number = linked?.number;
+        // the linked task as its number - work management on: as its key where its topic has keys (ADR-906 section 2;
+        // WM-06) -; one the hub refused to show "a task you cannot read" (ADR-455 section 4)
+        const label = linked === undefined ? null : labeler(linked);
         const other =
-          number !== undefined
-            ? t('ticketing.history.number', { number })
-            : unreadable.has(item.other)
-              ? t('ticketing.history.unreadable')
-              : t('ticketing.links.unknown');
+          label !== null && label.kind === 'key'
+            ? label.text
+            : number !== undefined
+              ? t('ticketing.history.number', { number })
+              : unreadable.has(item.other)
+                ? t('ticketing.history.unreadable')
+                : t('ticketing.links.unknown');
         return t('ticketing.history.link', { side: t(`ticketing.link.${item.side}`), task: other });
       }
     }

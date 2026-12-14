@@ -12,6 +12,7 @@ import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { tab } from '../../src/ui/task-tabs/history';
 import { HistoryTab } from '../../src/ui/task-tabs/history/HistoryTab';
 import { actor } from '../core/log/world';
+import { names, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
 
@@ -459,5 +460,41 @@ describe('the history tab', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(2);
     act(() => putTasks(t.store, [taskRow(t, { task_id: THIRD }) as TaskRow]));
     expect(await screen.findByTestId('task.history.empty')).toBeInTheDocument();
+  });
+});
+
+// WM-06 (ADR-906 section 2, "Keys everywhere"): with work management on, a linked task whose topic has keys is named by
+// its key, one without a key by its handle as before; with the switch off, and on a hub from before it, the entry reads
+// exactly as before.
+describe('the history tab names a linked task by its key', () => {
+  async function linked(on: boolean | null) {
+    const t = await world();
+    setSwitch(t.store, on);
+    putSealed(t.store, t.org, names(t.org));
+    putTasks(t.store, [
+      taskRow(t, { task_id: OTHER, number: 12, key: { topic_id: WORK_TOPIC, number: 4 } }) as TaskRow,
+      taskRow(t, { task_id: THIRD, number: 13 }) as TaskRow,
+    ]);
+    const rows = [
+      row(t, 2, 'task.unlink', { kind: 'relates', other_task_id: THIRD, direction: 'out' }),
+      row(t, 1, 'task.link', { kind: 'blocks', other_task_id: OTHER, direction: 'in' }),
+    ];
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
+    return what().filter((text) => text?.includes('link'));
+  }
+
+  it('by its key while the switch is on, by its handle where its topic has no keys', async () => {
+    expect(await linked(true)).toEqual(['Added the link: is blocked by SEC-4', 'Removed the link: relates to #13']);
+  });
+
+  it('by its number as before while the switch is off', async () => {
+    const before = ['Added the link: is blocked by #12', 'Removed the link: relates to #13'];
+    expect(await linked(false)).toEqual(before);
+  });
+
+  it('by its number as before on a hub without the switch', async () => {
+    expect(await linked(null)).toEqual(['Added the link: is blocked by #12', 'Removed the link: relates to #13']);
   });
 });
