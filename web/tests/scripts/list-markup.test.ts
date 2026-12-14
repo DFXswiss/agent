@@ -657,6 +657,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
   },
+  'src/ui/screens/wg-settings/MacBookingSection.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the live sessions of the workgroup that can take the Mac, to book it and to give it to ' +
+      'another one (the hub lists at most 200, workgroup-mac-booking.response, ADR-1106)',
+  },
   'src/ui/screens/repos/ManageScreen.tsx': {
     count: 1,
     reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
