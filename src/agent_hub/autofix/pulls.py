@@ -1,9 +1,10 @@
 """The port of auto-fix to the hub's central pull request state (ADR-1088, "Interface with the hub's central pull
 request state", I-1 to I-7; task `01a273cf`, ADR-1137).
 
-Auto-fix reads the central state only through this port: `PullState` is the read side as a protocol, `Pull` a pull
-request, `PullTask` one task link of it. The hub binds the adapter of ADR-1137's tables, `core_state.CoreState`, by
-default (`bound`); the tests bind the double `tests/platform/hub/autofix/pulls_double.py`, and `bind(None)` unbinds.
+Auto-fix reads the central state only through this port: `PullState` is the read side as a protocol (I-5, and
+`elsewhere` for the refusals of section 8), `Pull` a pull request, `PullTask` one task link of it. The hub binds the
+adapter of ADR-1137's tables, `core_state.CoreState`, by default (`bound`); the tests bind the double
+`tests/platform/hub/autofix/pulls_double.py`, and `bind(None)` unbinds.
 
 While nothing is bound, auto-fix acts on nothing: `bound()` is None, the decider, the sweep and the reads skip, and the
 hub logs once that the feature waits for the central state (`unbound_once`). It never falls back to a device's read
@@ -92,6 +93,10 @@ class PullState(Protocol):
     ) -> dict[tuple[str, int], Pull]: ...
 
     def installed(self, connection: Connection, app_slug: str, owner_ids: Iterable[int]) -> dict[int, bool | None]: ...
+
+    # `elsewhere`: those of `operation_ids` a task link of the central state names for another pull request than
+    # `pull_id` (another repository or number); an operation it links to no pull request is not among them
+    def elsewhere(self, connection: Connection, pull_id: UUID, operation_ids: Iterable[UUID]) -> set[UUID]: ...
 
 
 _lock = threading.Lock()

@@ -8,7 +8,7 @@ Status: Proposed (2026-12-14); amends [ADR-608](608-every-session-on-a-pull-requ
   It reads the conflict from its own central pull request state (no device reads GitHub for it), picks the responsible task and orders the platform instruction "fix merge conflicts" (v2) for that task's newest main session, once per pull request, head commit and base commit.
   The hub builds the instruction text itself; the device of the session only hands it over as priority 1: ahead of every waiting prompt, after the step the session is in.
   A task that is not running is woken like a person's prompt would wake it; a branch the task cannot write and a pull request without an open responsible task are reported once per head to a person, with the step that unblocks it.
-  A person switches it off and on per pull request; the task's chat, `pr show`, the repository overview and the web show it.
+  A person switches it off and on per pull request; the task's chat, `pr show` and the web's pull request row show it.
 
 The owner's order of 2026-12-14 is the task "Hub: resolve merge conflicts of task pull requests automatically, as priority 1", in eight points that sections 2 to 10 take in their order.
 In short: the hub notices that a linked pull request turned conflicting and sends the existing instruction "fix merge conflicts" to the responsible task as priority 1, never twice for the same pull request, head and base.
@@ -73,7 +73,8 @@ The hub binds the adapter at its start (`pulls.bound`); the unit suites bind the
 
 ### I-5. The reads
 
-`agent_hub.autofix.pulls.PullState`: `pulls(ids)`, `conflicting(limit)` (open, `conflict`, current, the one decided longest ago first), `changed(since, limit)`, `tasks_of(ids)`, `find(org, refs)` and `installed(app_slug, owner_ids)`; each runs in the caller's transaction and writes nothing.
+`agent_hub.autofix.pulls.PullState`: `pulls(ids)`, `conflicting(limit)` (open, `conflict`, current, the one decided longest ago first), `changed(since, limit)`, `tasks_of(ids)`, `find(org, refs)`, `installed(app_slug, owner_ids)` and `elsewhere(pull_id, operation_ids)`; each runs in the caller's transaction and writes nothing.
+`elsewhere` answers the operations a `core_pull_task` row names for another pull request (section 8).
 
 ### I-6. The App on a fork's owner
 
@@ -91,7 +92,7 @@ The hub binds the adapter at its start (`pulls.bound`); the unit suites bind the
 ### 1. Feature switch
 
 - The feature is `auto_fix_conflicts` (`agent_hub.features.AUTO_FIX_CONFLICTS`); where it is on is a row of `src/agent_hub/features.json`.
-- While it is off nothing of this decision exists: no route of it, no field in an assignment, a link read or the repository overview, no notification kind, no sealed event kind (`KIND_FEATURES`), and ADR-608's watch works exactly as it says.
+- While it is off nothing of this decision exists: no route of it, no field in an assignment or a pull request read, no notification kind, no sealed event kind (`KIND_FEATURES`), and ADR-608's watch works exactly as it says.
 - The agent tool and the web read the switch from `GET /v1/config` (`features.auto_fix_conflicts`) and hold none of their own.
 
 ### 2. Detection (point 1 of the order)
@@ -108,7 +109,9 @@ The hub decides it in `agent_hub.autofix.store.responsible`, over the pull reque
 
 1. The task of the newest link with role `created`, if that task is open.
 2. Else the task that pushed last, the task of the newest link with role `pushed`, `rebased` or `resolved_conflicts` (`store.PUSHED_ROLES`), if that task is open.
-3. Else none: `no_task`, bound to the task of the newest link, and the report of section 8.
+3. Else none: `no_task` and the report of section 8, bound to the task of the newest link with role `created` (the pull request's owner), also when that task is closed.
+   Without such a link it is bound to the task of the newest link with role `pushed`, `rebased` or `resolved_conflicts`.
+   With neither (or a task the hub does not hold) it is bound to no task: the hub audits `no_task` once per pull request and head and tells nobody.
 
 An older link of the same role never stands in for a newest one whose task is closed, and reading, commenting, reviewing, adopting or asking makes no task responsible.
 There is no further fallback (decision 1 below).
@@ -122,9 +125,9 @@ On every decision (`agent_hub.autofix.store.decide(connection, pull)`, called by
 1. A consistent `conflict` makes an order (`hub.pr_fix`, state `ordered`, a new UUIDv7 `id`) when all of these hold:
    - a responsible task exists (section 3);
    - the branch is not known to be unwritable (section 8);
-   - no order of the pull request with the same `head_sha` and `base_sha` exists whose `cleared_at` is null (point 4: never twice for the same pull request, head and base, until the pull request was read clean in between), enforced by the unique index `pr_fix_once (pull_id, head_sha, base_sha) WHERE cleared_at IS NULL`;
+   - no order of the pull request with the same `head_sha` and `base_sha` exists whose `cleared_at` is null (point 4: never twice for the same pull request, head and base, until the pull request was read clean in between), enforced by the unique index `pr_fix_once (pull_id, head_sha, base_sha) WHERE cleared_at IS NULL AND state <> 'blocked'` (a blocked row is no order and holds no key);
    - no order of the pull request is open (`ordered`, `handed`) for the same `head_sha` - a newer base of the same head waits until that order ended (section 6), because `github.merge_base` merges the newest base tip anyway;
-   - for the same `head_sha`, the newest order was taken, its turn ended (the session's state after `taken_at` was `idle` or ended), it was ordered at least `SAME_HEAD_S` (3600 s) ago, and the task waits for no person's answer (no open `human.question` or `human.approval` of the task), so a session that waits for a person on that head is not ordered again with every push to the base (decision 4).
+   - for the same `head_sha`, the newest order was taken, its turn ended (the order's turn of section 8), it was ordered at least `SAME_HEAD_S` (3600 s) ago, and the task waits for no person's answer (no open `human.question` or `human.approval` of the task), so a session that waits for a person on that head is not ordered again with every push to the base (decision 4).
 2. An open order (`ordered` or `handed`) of another head, and an order not handed yet of another base of the same head, is `superseded` by the new one, or `outdated` when there is no new one, so a pull request never has two open orders; a handed order of the same head and another base runs to its end, because `github.merge_base` merges the newest base tip anyway.
 3. A consistent `clean` sets `cleared_at` on every order of the pull request, and an open order becomes `outdated`.
    `merged` or `closed` makes an open order `outdated` too.
@@ -193,7 +196,11 @@ A `blocked` row carries `reason`:
 - `fork_unwritable`: before ordering when the central state knows the head is a fork and `installed("dfx-agent", head_owner_id)` is false (I-6, never today);
   after the order when the session's own `github.merge_base` or `github.push` of the order's turn was refused `repo_read_only` or `repo_not_accessible` (`store.FORK_CODES`: the platform cannot write the branch), the code kept in `error_code`;
 - `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`: the session's own `github.merge_base` or `github.push` of the order's turn ended with that error code.
-  The hub reads the code from the task's operation rows (type, state and error code are in the clear, 04-crypto.md section 7): the first such operation of the session between `taken_at` and the end of that turn.
+  The hub reads the code from the task's operation rows (type, state and error code are in the clear, 04-crypto.md section 7): the first such operation of the session the order was handed to, from `handed_at` to the end of the order's turn.
+  The window starts at the hand-over, not at `taken_at`: the device reports `taken` with its next fetch, up to two minutes after the session accepted the prompt, and a refusal of `github.merge_base` comes within seconds.
+  The order's turn is the session's first turn begun with a platform prompt (a `working` transition with reason `platform_prompt`) at `handed_at` or at most `store.TURN_SKEW_S` (60 s) before it, because the device hands before it reports `handed`; it ends with the session's next turn-ending state (`store.turn_end`), so a turn the hand-over interrupted is not taken for it.
+  The same end decides "its turn ended" of section 4 and the `fixing` list of section 6.
+  An operation a task link of the central state names for another pull request (`core_pull_task.operation_id` with another repository or number, `pulls.PullState.elsewhere`) is no refusal of the order; a refused operation's parameters are sealed and only a registered involvement names its pull request, so an operation named for no pull request counts.
   It needs no device and no GitHub read; no new order is made for that head (also not for a new base of it), and a new head is ordered again;
 - `no_task` (no open responsible task) and `wake_failed` (section 6a).
 
@@ -202,7 +209,7 @@ The hub tells a person once per pull request, `head_sha` and reason, never in a 
 - the notification kind `pr.conflict_unfixable` (`agent_hub/autofix/notification_kinds.py`, feature `auto_fix_conflicts`, preference key `conflict_fixes`, `ref` `<reason>:<order ID>:<pull ID>`, `detail {order_id, pull_id, reason}`), written by `agent_hub.notifications.work.notify`;
   the central state's per-person notices (task `01a273cf`) show "could not be delivered" from this kind and do not add their own;
 - an order that ends `lost` with a `refused` outcome is reported the same way with reason `undelivered`;
-- to the responsible task's assignee, else its owner; for `no_task` to the assignee, else the owner, of the task of the newest link of the pull request;
+- to the responsible task's assignee, else its owner; for `no_task` to the assignee, else the owner, of the task section 3 binds it to (the newest `created` link's task, also when closed, else the newest `pushed`, `rebased` or `resolved_conflicts` link's task); with neither nobody is told, and the hub audits `no_task` once per pull request and head;
 - the step that unblocks it is the hub's, in the clear: for `fork_unwritable` the install link of the App on the fork's owner (`https://github.com/apps/<slug>/installations/new/permissions?target_id=<head_owner_id>`, the slug `agent_hub.autofix.pulls.APP_SLUG`, the one I-6 names) where the owner is known;
   else, and for the other reasons, the reason alone with the matching text of the client.
 
@@ -238,11 +245,10 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
   The web's chat and `agent-platform task follow` show it as one line: "agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head abc123, base develop at def456".
 - **Audit** on the task, `pr.auto_fix {pull_id, event, order_id, reason, code}` with `event` `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`, `started` or `notified` (`agent_hub.audit.actions`, `detail_schemas`).
 - **Reads**: `agent_hub.autofix.store.states(connection, pull_ids)` answers `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}` per pull request.
-  The repository overview of task `01a273cf` calls it for its pull requests.
   The clients read it by repository and number, several at once: `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner/name#n>` (`org:member`, `store.by_ref`), for the pull requests of the links they show; the link reads carry nothing of auto-fix.
   `effective` says whether it is in effect, `state` is `idle`, `ordered`, `handed`, `taken` or `blocked`, `reason` that of a blocked state, `last_ordered_at` when it last fired, `order {id, state, at}` the newest order and `step {reason, url}` the unblocking step of a blocked state.
-- **Agent tool**: `pr show`, `pr list` and `repo overview` print `auto_fix` and `auto_fix_line` (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`), `pr auto-fix <owner/name#n> on|off` sets it, and the guide's pull request section documents both.
-- **Web**: the pull request row (`web/src/ui/pulls/PullRow.tsx`) and the repository page show the line and, for a person with `wg:write`, the switch (`web/src/ui/pulls/AutoFix.tsx`, `web/src/core/pulls/autoFix.ts`); a blocked state shows its step.
+- **Agent tool**: `pr show` and `pr list` print `auto_fix` and `auto_fix_line` (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`), `pr auto-fix <owner/name#n> on|off` sets it, and the guide's pull request section documents both.
+- **Web**: the pull request row (`web/src/ui/pulls/PullRow.tsx`) shows the line and, for a person with `wg:write`, the switch (`web/src/ui/pulls/AutoFix.tsx`, `web/src/core/pulls/autoFix.ts`); a blocked state shows its step.
 
 ### 11. Hub job
 
@@ -260,7 +266,7 @@ It takes at most `SWEEP_LIMIT` (200) rows per path and pass, and each path order
 
 - Hub migration `20261214082911_pr_auto_fix`, series `hub`; it names pull requests of ADR-1137's `hub.core_pull` by ID without a foreign key and so requires none of its migrations:
   - `hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at)` (section 7);
-  - `hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, reason, priority, text, session_id, started_session_id, error_code, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at, checked_at, settled_at)` with the unique index `pr_fix_once` (section 4);
+  - `hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, reason, priority, text, session_id, started_session_id, error_code, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at, checked_at, settled_at)` with the unique index `pr_fix_once` (section 4); `task_id` is null only on a `no_task` row bound to no task (section 3, CHECK `pr_fix_task`);
   - `hub.pr_fix_state (pull_id, org_id, version, decided_at)`: the newest `read_at` of the `core_pull` row decided, the lock row of section 4;
   - the kind `pr.conflict_unfixable` in `notification_kind_check`, built on the newest migration that changes that constraint.
 - Runner migration (series `runner`, an ID): the cause `fix_order` and the columns `priority`, `handed_at` and `hold_until` of `runner.platform_prompt`.
@@ -299,13 +305,15 @@ The main session of the task decided the points the draft left open; the section
 1. **Responsible task**: the owner's rule of section 3 - the task with role `created` if open, else the task that pushed last (the newest `pushed`, `rebased` or `resolved_conflicts` row) if open, else no task (`no_task` and the report, section 8).
    There is no further fallback.
 2. **A closed task's link without an open responsible task**: the central state reads it anyway, so no device of the closed task needs an assignment; a consistent conflict there produces the one `no_task` report.
-3. **Report recipient**: the task's assignee, else its owner; for `no_task` the assignee, else the owner, of the task of the pull request's newest link.
+3. **Report recipient**: the task's assignee, else its owner; for `no_task` the assignee, else the owner, of the task of the pull request's newest `created` link (the pull request's owner), also when that task is closed.
+   Without a `created` link it is the task of the newest `pushed`, `rebased` or `resolved_conflicts` link; with neither, nobody is notified and the hub audits `no_task` once per pull request and head.
+   A link by reading, commenting or asking never makes a task the recipient.
 4. **Same head, new base**: a new order only after the previous order was taken and its turn ended, never while the task waits for a person's answer (an open `human.question` or `human.approval`), and at most once per hour per pull request and head.
 5. **Wake**: start the session like a person's prompt, also after a person's stop or a failure HOT-51 would not retry, at most one start per pull request and head; then `blocked` with reason `wake_failed`, reported once.
 6. **A stalled session** is a device that is away: the failover of ADR-087 handles it, and there is no extra mechanism.
 7. **The instruction text v2** replaces v1 for every sender (a person's "Fix conflicts", `pr fix-conflicts`, the hub's order); the hub's order adds the reason line (pull request, head, base).
 8. **GitHub's answer decides**: a consistent `conflict` of the central state counts without a merge of a device (a device's confirmation would need a device that reads GitHub); a wrong conflict costs one turn that ends with `up_to_date` (instruction step 2).
-9. **In the clear** (D-2): the order's `text`, `head_sha`, `base_sha` and `base_ref` are stored in the clear, decided by the owner's decision of 2026-12-14 that the hub keeps the pull requests of the core repositories in the clear (ADR-1137); 04-crypto.md section 7 lists them.
+9. **In the clear**: the order's `text`, `head_sha`, `base_sha` and `base_ref` are stored in the clear, decided by the owner's decision of 2026-12-14 that the hub keeps the pull requests of the core repositories in the clear (ADR-1137); 04-crypto.md section 7 lists them.
 
 ## Consequences
 

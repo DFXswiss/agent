@@ -20,6 +20,9 @@ The mapping of ADR-1088's interface (its section "Interface with the hub's centr
 - I-4 `changed`: the change feed `core_pull_change` (kinds that can change the decision) after auto-fix's last
   decision, read by the sweep; `conflicting` and `changed` take the rows decided longest ago first (no starvation).
 - I-6 `installed`: ADR-1137 keeps no App installations: not known for every owner (inert).
+- I-8 `elsewhere`: the operations a `core_pull_task` row (`operation_id`) names for another pull request than the
+  order's (another repository or number). Only an involvement the device registered carries its pull request, so a
+  refused operation, whose parameters are sealed, is mostly named by none and counts for the order (section 8).
 """
 
 from __future__ import annotations
@@ -144,6 +147,16 @@ class CoreState:
         for row in rows:
             found.setdefault(cast(UUID, row[0]), []).append(port.PullTask(row[1], row[2], row[3], row[4]))
         return found
+
+    def elsewhere(self, connection: port.Connection, pull_id: UUID, operation_ids: Iterable[UUID]) -> set[UUID]:
+        """The operations of `operation_ids` a row of `core_pull_task` names for another pull request than `pull_id`
+        (module docstring, I-8)."""
+        rows = connection.execute(
+            "SELECT DISTINCT ct.operation_id FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.id = %s"
+            " WHERE ct.operation_id = ANY(%s) AND (ct.repo_id <> p.repo_id OR ct.number <> p.number)",
+            (pull_id, list(operation_ids)),
+        ).fetchall()
+        return {cast(UUID, row[0]) for row in rows}
 
     def installed(self, connection: port.Connection, app_slug: str, owner_ids: Iterable[int]) -> dict[int, bool | None]:
         """Not known for any owner: ADR-1137 keeps no App installations (module docstring, I-6)."""

@@ -35,7 +35,7 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
     from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package for its assignment
 
     connection = decision.connection
-    newest = store.newest_session(connection, order.task_id)
+    newest = store.newest_session(connection, order.task)
     if order.state != store.ORDERED or newest is None or newest[1] not in ENDING or newest[1] == STOPPING:
         return
     started = connection.execute(
@@ -47,9 +47,9 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         decision.audit(blocked, store.BLOCKED)
         store.notify(decision, blocked)
         return
-    if not _prompt_lock(connection, order.task_id) or not watch._task_free(connection, order.task_id, "UPDATE"):
+    if not _prompt_lock(connection, order.task) or not watch._task_free(connection, order.task, "UPDATE"):
         return  # a person's prompt or another writer holds the task: the next pass wakes it
-    task = cast(TaskRow, lock_task(connection, order.task_id))
+    task = cast(TaskRow, lock_task(connection, order.task))
     if task.state == "closed":
         return
     watch._start(
@@ -60,5 +60,5 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         effects=decision.effects,
         reason=CONFLICT_FIX_REASON,
     )
-    session = cast(tuple[object, str, object], store.newest_session(connection, order.task_id))
+    session = cast(tuple[object, str, object], store.newest_session(connection, order.task))
     decision.audit(store.set_row(connection, order, started_session_id=session[0]), "started")

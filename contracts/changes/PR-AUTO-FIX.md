@@ -47,6 +47,7 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 ## Notification
 - Kind `pr.conflict_unfixable` (preference key `conflict_fixes`): `ref` `<reason>:<order id>:<pull id>`, `detail {order_id, pull_id, reason}`.
 - To the responsible task's assignee, else its owner, once per pull request, head and reason.
+- `no_task` (no open responsible task) goes to the assignee, else the owner, of the task of the pull request's newest `created` link (its owner), also when that task is closed; without a `created` link to that of the task of its newest `pushed`, `rebased` or `resolved_conflicts` link; with neither, nobody is notified and the hub audits `no_task` once per pull request and head.
 
 ## Audit
 - `pr.auto_fix {pull_id, event, order_id, reason, code}` with `event` `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`, `started` or `notified`.

@@ -4,24 +4,29 @@
   owner (`installed`, I-6); `store.decide` blocks it before any order, with the install link as its step
   (`store._step`). While the hub does not know the installation (`None`), it orders, and the session's refusal below
   tells it.
-- The refusal of the order's own turn (`refusal`): the first `github.merge_base` or `github.push` of the session that
-  took the order, between `taken_at` and the end of that turn (the first transition of the session after `taken_at`
-  that ends a turn; while the turn runs, up to now), whose error code is one of `store.OPERATION_CODES`. The order then
-  ends `blocked` with that code as its reason and a person is told once. Type, state and error code of an operation are
-  in the clear (04-crypto.md section 7); no device and no GitHub read is needed. An operation outside that window -
-  before the order was taken, or in a later turn - is no refusal of the order.
+- The refusal of the order's own turn (`refusal`): the first `github.merge_base` or `github.push` of the session the
+  order was handed to, from `handed_at` to the end of the order's turn (`store.turn_end`; while that turn runs or has
+  not begun, up to now), whose error code is one of `store.OPERATION_CODES` or `store.FORK_CODES`. The window starts at
+  the hand-over, not at the device's `taken` report, which comes up to a fetch later than the session's first operation.
+  An operation the central state links to another pull request (`pulls.PullState.elsewhere`: another repository or
+  number) is no refusal of the order; the parameters of a refused operation are sealed, so one the central state links
+  to no pull request counts. The order then ends `blocked` with that code as its reason and a person is told once.
+  Type, state and error code of an operation are in the clear (04-crypto.md section 7); no device and no GitHub read is
+  needed. An operation outside that window - before the hand-over, or in a later turn - is no refusal of the order.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime
 from typing import Any, cast
+from uuid import UUID
 
 from . import pulls as port
 from . import store
 
 OPERATIONS = ("github.merge_base", "github.push")
+CANDIDATES = 50
+"""The refused operations of one order's window one read looks at, the oldest first."""
 
 
 def installed(connection: store.Connection, state: port.PullState, pull: port.Pull) -> bool | None:
@@ -31,36 +36,36 @@ def installed(connection: store.Connection, state: port.PullState, pull: port.Pu
     return state.installed(connection, port.APP_SLUG, [pull.head_owner_id]).get(pull.head_owner_id)
 
 
-def turn_end(connection: store.Connection, order: store.Order) -> datetime | None:
-    """The end of the turn that took the order: the first transition after `taken_at` that ends a turn, None while the
-    turn runs."""
-    row = connection.execute(
-        "SELECT min(at) FROM hub.session_transition WHERE session_id = %s AND at >= %s AND state = ANY(%s)",
-        (order.session_id, order.taken_at, list(store.TURN_ENDED)),
-    ).fetchone()
-    return None if row is None else cast(datetime | None, row[0])
+def refusal(connection: store.Connection, state: port.PullState, order: store.Order) -> str | None:
+    """The code of the first refused `github.merge_base` or `github.push` of the order's turn on its pull request
+    (module docstring)."""
+    until = store.turn_end(connection, order)
+    rows: list[Any] = connection.execute(
+        "SELECT id, error_code FROM hub.operation WHERE session_id = %s AND type = ANY(%s) AND created_at >= %s"
+        " AND (%s::timestamptz IS NULL OR created_at <= %s) AND error_code = ANY(%s) ORDER BY created_at, id LIMIT %s",
+        (
+            order.session_id,
+            list(OPERATIONS),
+            order.handed_at,
+            until,
+            until,
+            [*store.OPERATION_CODES, *store.FORK_CODES],
+            CANDIDATES,
+        ),
+    ).fetchall()
+    other = state.elsewhere(connection, order.pull_id, [cast(UUID, row[0]) for row in rows])
+    return next((cast(str, row[1]) for row in rows if row[0] not in other), None)
 
 
-def refusal(connection: store.Connection, order: store.Order, now: datetime) -> str | None:
-    """The code of the first refused `github.merge_base` or `github.push` of the order's turn (module docstring)."""
-    until = turn_end(connection, order) or now
-    row = connection.execute(
-        "SELECT error_code FROM hub.operation WHERE session_id = %s AND type = ANY(%s) AND created_at >= %s"
-        " AND created_at <= %s AND error_code = ANY(%s) ORDER BY created_at, id LIMIT 1",
-        (order.session_id, list(OPERATIONS), order.taken_at, until, [*store.OPERATION_CODES, *store.FORK_CODES]),
-    ).fetchone()
-    return None if row is None else cast(str, row[0])
-
-
-def refusals(decision: store.Decision, taken: Iterable[store.Order]) -> None:
+def refusals(decision: store.Decision, state: port.PullState, taken: Iterable[store.Order]) -> None:
     """Block every taken order whose turn's own operation was refused (module docstring), told once; a refusal of a
     branch the platform cannot write (`store.FORK_CODES`) is `fork_unwritable`. An order read without a refusal is
     marked read (`checked_at`), and once its turn has ended settled (`settled_at`): it is not read again."""
     connection, now = decision.connection, decision.now
     for order in taken:
-        code = refusal(connection, order, now)
+        code = refusal(connection, state, order)
         if code is None:
-            ended = turn_end(connection, order) is not None
+            ended = store.turn_end(connection, order) is not None
             connection.execute(
                 "UPDATE hub.pr_fix SET checked_at = %s, settled_at = %s WHERE id = %s",
                 (now, now if ended else None, order.id),

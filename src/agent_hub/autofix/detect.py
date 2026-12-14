@@ -139,5 +139,5 @@ def sweep_pass(
             wake.wake(decision, held, online_seconds=online_seconds)
             _checked(connection, held, now)
     taken_rows = [held for order in blocked.taken_orders(connection, SWEEP_LIMIT) if (held := _held(decision, order))]
-    blocked.refusals(decision, taken_rows)
+    blocked.refusals(decision, state, taken_rows)
     return decision.events

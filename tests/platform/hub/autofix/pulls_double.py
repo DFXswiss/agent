@@ -35,6 +35,7 @@ class PullsDouble:
         self.tasks: dict[UUID, list[port.PullTask]] = {}
         self.changes: dict[UUID, datetime] = {}
         self.installs: dict[int, bool | None] = {}
+        self.operations: dict[UUID, tuple[str, int]] = {}
 
     def new(self, org: Any, wg: Any, **changes: Any) -> port.Pull:
         """A new open, consistent, conflicting pull request of a live repository (`changes` replace fields)."""
@@ -86,6 +87,10 @@ class PullsDouble:
     def install(self, owner_id: int, installed: bool | None) -> None:
         self.installs[owner_id] = installed
 
+    def operation(self, operation_id: Any, repo: str, number: int) -> None:
+        """A task link of the central state that names the operation's pull request (`core_pull_task.operation_id`)."""
+        self.operations[UUID(str(operation_id))] = (repo, number)
+
     # -- PullState
 
     def pulls(self, connection: Any, ids: Iterable[UUID]) -> dict[UUID, port.Pull]:
@@ -113,6 +118,14 @@ class PullsDouble:
     def installed(self, connection: Any, app_slug: str, owner_ids: Iterable[int]) -> dict[int, bool | None]:
         assert app_slug == port.APP_SLUG
         return {owner: self.installs.get(owner) for owner in owner_ids}
+
+    def elsewhere(self, connection: Any, pull_id: UUID, operation_ids: Iterable[UUID]) -> set[UUID]:
+        pull = self.rows[pull_id]
+        return {
+            operation
+            for operation in operation_ids
+            if operation in self.operations and self.operations[operation] != (pull.repo, pull.number)
+        }
 
 
 @contextmanager

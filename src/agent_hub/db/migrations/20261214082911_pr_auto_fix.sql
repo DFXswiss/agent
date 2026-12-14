@@ -16,7 +16,8 @@
 -- `on`), who set it and when. Updated in place, never deleted (E-66).
 --
 -- `hub.pr_fix`: the hub's orders to fix a conflict and the conflicts it could not order, one row per occasion. `task_id`
--- is the responsible task (for `no_task` the task of the pull request's newest link), `head_sha`/`base_sha`/`base_ref`
+-- is the responsible task (for `no_task` the task of the pull request's newest `created` link, else of its newest
+-- `pushed`, `rebased` or `resolved_conflicts` link, else null: told to nobody), `head_sha`/`base_sha`/`base_ref`
 -- the commits and branch of the central state's consistent row it was decided on, `state` the order's state (`ordered`,
 -- `handed`, `taken`, `outdated`, `superseded`, `lost`) or `blocked` with its `reason`, `priority` 1, `text` the
 -- instruction the hub built (ADR-1088 section 5, in the clear like the state it is made of), `session_id` the session
@@ -47,7 +48,7 @@ CREATE TABLE hub.pr_fix (
   id                 uuid        PRIMARY KEY,
   pull_id            uuid        NOT NULL,
   org_id             uuid        NOT NULL,
-  task_id            uuid        NOT NULL,
+  task_id            uuid        NULL,
   head_sha           text        NOT NULL CHECK (head_sha ~ '^[0-9a-f]{{40}}$'),
   base_sha           text        NOT NULL CHECK (base_sha ~ '^[0-9a-f]{{40}}$'),
   base_ref           text        NOT NULL CHECK (length(base_ref) BETWEEN 1 AND 255),
@@ -71,7 +72,8 @@ CREATE TABLE hub.pr_fix (
   settled_at         timestamptz NULL,
   CONSTRAINT pr_fix_reason CHECK ((state = 'blocked' AND reason IS NOT NULL AND reason <> 'undelivered')
     OR (state = 'lost' AND (reason IS NULL OR reason = 'undelivered'))
-    OR (state NOT IN ('blocked', 'lost') AND reason IS NULL))
+    OR (state NOT IN ('blocked', 'lost') AND reason IS NULL)),
+  CONSTRAINT pr_fix_task CHECK (task_id IS NOT NULL OR (state = 'blocked' AND reason = 'no_task'))
 );
 CREATE UNIQUE INDEX pr_fix_once ON hub.pr_fix (pull_id, head_sha, base_sha)
   WHERE cleared_at IS NULL AND state <> 'blocked';

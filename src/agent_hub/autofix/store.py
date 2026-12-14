@@ -16,7 +16,9 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
   open; else the task of the newest link in role `pushed`, `rebased` or `resolved_conflicts` (the one that pushed
   last) if it is open; else none.
 - **Clean** sets `cleared_at` on every order and outdates an open one. **Conflict**:
-  - no responsible task: `blocked/no_task`, bound to the task of the newest link;
+  - no responsible task: `blocked/no_task`, bound to the task of the newest `created` link (the pull request's owner,
+    also when closed), else of the newest `pushed`, `rebased` or `resolved_conflicts` link; with neither, bound to no
+    task: audited once per pull request and head, and nobody is told;
   - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
     any order, with the install link as its step (`blocked.step`);
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
@@ -53,6 +55,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import AUTO_FIX_CONFLICTS, Switches
 from agent_hub.notifications import work as notices
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.prompts import PLATFORM_TURN
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import instruction
@@ -87,9 +90,9 @@ FORK_CODES = ("repo_read_only", "repo_not_accessible")
 """The refusals of the session's own operation for a branch the platform cannot write (a fork without the App): they
 block the head as `fork_unwritable` (section 8)."""
 HEAD_BLOCKED = (*OPERATION_CODES, WAKE_FAILED, FORK_UNWRITABLE)
+"""The blocked reasons after which no new order is made for that head (a new head is ordered again; sections 6a, 8)."""
 PUSHED_ROLES = ("pushed", "rebased", "resolved_conflicts")
 """The roles of a task link by which a task pushed to the pull request's branch (`responsible`)."""
-"""The blocked reasons after which no new order is made for that head (a new head is ordered again; sections 6a, 8)."""
 REASONS = (FORK_UNWRITABLE, *OPERATION_CODES, NO_TASK, WAKE_FAILED, UNDELIVERED)
 """`contracts/enums/auto-fix-reasons.json`."""
 EVENTS = (ORDERED, HANDED, TAKEN, OUTDATED, SUPERSEDED, LOST, BLOCKED, "started", "notified")
@@ -104,6 +107,10 @@ HOLD_S = 900
 not taken yet; then the person's prompt is delivered all the same (ADR-1088 section 13)."""
 TURN_ENDED = ("idle", "suspended", "failed", "stopped")
 """Session states that end the turn that took an order (`hub.session_transition`)."""
+TURN_SKEW_S = 60
+"""How long before `handed_at` a turn begun with a platform prompt still counts as the order's turn (`turn_end`): the
+device hands the prompt before it reports `handed`, an idle session's guest may accept it before that report arrives,
+and the transition carries the device's time."""
 WAITING_PERSON = (
     "(SELECT 1 FROM hub.task_attention a WHERE a.task_id = %s AND a.category = 'needs_decision'"
     " AND a.reason IN ('question', 'approval'))"
@@ -135,7 +142,8 @@ class Order:
     id: UUID
     pull_id: UUID
     org_id: UUID
-    task_id: UUID
+    task_id: UUID | None
+    """None only for a `no_task` row of a pull request whose links name no owner and no pusher the hub knows."""
     head_sha: str
     base_sha: str
     base_ref: str
@@ -151,6 +159,11 @@ class Order:
     ended_at: datetime | None
     cleared_at: datetime | None
     notified_at: datetime | None
+
+    @property
+    def task(self) -> UUID:
+        """The order's task: every row but a `no_task` one without a task (`task_id`) has one."""
+        return cast(UUID, self.task_id)
 
 
 COLUMNS = (
@@ -282,7 +295,7 @@ def notify(decision: Decision, order: Order) -> None:
             tuple[Any, ...],
             connection.execute(
                 "SELECT id, org_id, wg_id, owner_id, state, state_reason, assignee_id FROM hub.task WHERE id = %s",
-                (order.task_id,),
+                (order.task,),
             ).fetchone(),
         )
         task = TaskRow(*row[:6])
@@ -293,8 +306,9 @@ def notify(decision: Decision, order: Order) -> None:
     decision.audit(set_row(connection, order, notified_at=now), "notified")
 
 
-def block(decision: Decision, pull: port.Pull, task_id: UUID, reason: str) -> None:
-    """A conflict the hub cannot order: one blocked row per pull request, head and reason, told once."""
+def block(decision: Decision, pull: port.Pull, task_id: UUID | None, reason: str) -> None:
+    """A conflict the hub cannot order: one blocked row per pull request, head and reason, told once - a `no_task` row
+    without a task (`responsible`) is audited and told to nobody."""
     found = decision.connection.execute(
         "SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND state = 'blocked' AND reason = %s AND head_sha = %s",
         (pull.id, reason, pull.head_sha),
@@ -306,33 +320,48 @@ def block(decision: Decision, pull: port.Pull, task_id: UUID, reason: str) -> No
         _insert(decision.connection, pull, {"task_id": task_id, "state": BLOCKED, "reason": reason}, decision.now),
     )
     decision.audit(row, BLOCKED)
-    notify(decision, row)
+    if row.task_id is not None:
+        notify(decision, row)
 
 
 def responsible(connection: Connection, tasks: Sequence[port.PullTask]) -> tuple[UUID | None, UUID | None]:
-    """The responsible task of a pull request over its task links (module docstring, the owner's rule) and the task of
-    its newest link: the newest `created` link's task if open, else the task of the newest `PUSHED_ROLES` link if open,
-    else `(None, newest)`; `(None, None)` without a link."""
-    if not tasks:
-        return None, None
-    newest_first = sorted(tasks, key=lambda link: link.at, reverse=True)
+    """The responsible task of a pull request over its task links (module docstring, the owner's rule) and the task a
+    `no_task` report is bound to: the newest `created` link's task if open, else the task of the newest `PUSHED_ROLES`
+    link if open; else `(None, report)` with `report` the task of the newest `created` link (the pull request's owner,
+    also when closed), else of the newest `PUSHED_ROLES` link, else None. A task the hub does not hold counts as neither
+    (`(None, None)` without a link)."""
     rows = connection.execute(
-        "SELECT id FROM hub.task WHERE id = ANY(%s) AND state <> 'closed'", ([link.task_id for link in tasks],)
+        "SELECT id, state FROM hub.task WHERE id = ANY(%s)", ([link.task_id for link in tasks],)
     ).fetchall()
-    open_tasks = {cast(UUID, row[0]) for row in rows}
-    for roles in (("created",), PUSHED_ROLES):
-        newest = next((link for link in newest_first if link.role in roles), None)
-        if newest is not None and newest.task_id in open_tasks:
-            return newest.task_id, newest_first[0].task_id
-    return None, newest_first[0].task_id
+    known = {cast(UUID, row[0]): cast(str, row[1]) for row in rows}
+    newest_first = sorted((link for link in tasks if link.task_id in known), key=lambda link: link.at, reverse=True)
+    found = [
+        next((link for link in newest_first if link.role in roles), None) for roles in (("created",), PUSHED_ROLES)
+    ]
+    for newest in found:
+        if newest is not None and known[newest.task_id] != "closed":
+            return newest.task_id, newest.task_id
+    report = next((link.task_id for link in found if link is not None), None)
+    return None, report
+
+
+def turn_end(connection: Connection, order: Order) -> datetime | None:
+    """The end of the order's turn (ADR-1088 section 8): the first transition of the order's session that ends a turn
+    after that session began a turn with a platform prompt (`working` with reason `prompts.PLATFORM_TURN`) at
+    `handed_at` or at most `TURN_SKEW_S` before it. None while that turn runs or has not begun. A turn the hand-over
+    interrupted (the session was working when the order was handed) ends before the order's turn begins and is not its
+    end; the hub never waits for the device's `taken` report, which comes up to a fetch later."""
+    row = connection.execute(
+        "SELECT min(e.at) FROM hub.session_transition e WHERE e.session_id = %s AND e.state = ANY(%s) AND e.seq >"
+        " (SELECT min(w.seq) FROM hub.session_transition w WHERE w.session_id = %s AND w.state = 'working'"
+        " AND w.reason = %s AND w.at >= %s - make_interval(secs => %s))",
+        (order.session_id, list(TURN_ENDED), order.session_id, PLATFORM_TURN, order.handed_at, TURN_SKEW_S),
+    ).fetchone()
+    return cast(datetime | None, cast(tuple[Any, ...], row)[0])
 
 
 def _turn_ended(connection: Connection, order: Order) -> bool:
-    found = connection.execute(
-        "SELECT 1 FROM hub.session_transition WHERE session_id = %s AND at >= %s AND state = ANY(%s) LIMIT 1",
-        (order.session_id, order.taken_at, list(TURN_ENDED)),
-    ).fetchone()
-    return found is not None
+    return turn_end(connection, order) is not None
 
 
 def _may_order(decision: Decision, found: list[Order], pull: port.Pull, task_id: UUID, stale: set[UUID]) -> bool:
@@ -459,11 +488,11 @@ def _conflict(
         for o in found
         if (o.state in OPEN and o.head_sha != pull.head_sha) or (o.state == ORDERED and o.base_sha != pull.base_sha)
     }
-    task_id, newest = responsible(connection, tasks)
+    task_id, report = responsible(connection, tasks)
     reason = NO_TASK if task_id is None else FORK_UNWRITABLE if pull.head_is_fork and installed is False else None
     if reason is not None:
         end(decision, [o for o in found if o.id in stale], OPEN, OUTDATED)
-        block(decision, pull, cast(UUID, task_id or newest), reason)
+        block(decision, pull, task_id or report, reason)
         return
     refused = any(o.state == BLOCKED and o.reason in HEAD_BLOCKED and o.head_sha == pull.head_sha for o in found)
     order = None
@@ -493,8 +522,8 @@ def _step(order: Order, pull: port.Pull | None) -> dict[str, Any] | None:
 
 def states(connection: Connection, pull_ids: Iterable[UUID]) -> dict[UUID, dict[str, Any]]:
     """`auto_fix {setting, effective, state, reason, last_ordered_at, order, step}` per pull request (section 10): for
-    the read by repository and number (`by_ref`), the setting's answer and the repository overview of task `01a273cf`.
-    While the central state is not bound nothing is in effect."""
+    the read by repository and number (`by_ref`) and the setting's answer. While the central state is not bound nothing
+    is in effect."""
     wanted = list(dict.fromkeys(pull_ids))
     if not wanted:
         return {}

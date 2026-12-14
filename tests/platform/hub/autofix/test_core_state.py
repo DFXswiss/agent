@@ -116,7 +116,9 @@ class Core:
             to,
         )
 
-    def task(self, number: int, task: str, role: str | None = "created", at: datetime | None = None) -> None:
+    def task(self, number: int, task: str, role: str | None = "created", at: datetime | None = None) -> str | None:
+        """A task link of the pull request (its operation's ID; None for a link by the title)."""
+        operation = None if role is None else uuid7()
         self.desk.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -125,11 +127,12 @@ class Core:
             self.repo,
             number,
             task,
-            None if role is None else uuid7(),
+            operation,
             role,
             "title" if role is None else "operation",
             at or self.now(),
         )
+        return operation
 
     def push(self, branch: str, head: str) -> None:
         self.desk.execute(
@@ -298,6 +301,22 @@ def test_the_adapter_reads_the_task_links_the_feed_and_the_conflicts(checkpoints
     renewed = again.pull(1)
     with hub.pool.connection() as connection:
         assert state.find(connection, org, [("dfxswiss/agent", 1)])[("dfxswiss/agent", 1)].id == renewed
+
+
+def test_the_adapter_names_the_operations_of_other_pull_requests(checkpoints: Checkpoints) -> None:
+    """Section 8 (defect 1 of Review 1): `elsewhere` answers the operations a `core_pull_task` row names for another
+    pull request than the order's - another number of the same repository or another repository - and neither an
+    operation of the order's own pull request nor one no row names."""
+    task, _session = scene(checkpoints)
+    core, other = Core(checkpoints), Core(checkpoints, full_name="dfxswiss/other")
+    own = core.pull(1)
+    core.pull(2)
+    other.pull(1)
+    linked = [core.task(1, task, "pushed"), core.task(2, task, "pushed"), other.task(1, task, "pushed")]
+    ids = [UUID(str(operation)) for operation in [*linked, uuid7()]]
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert core_state.CoreState().elsewhere(connection, own, ids) == {ids[1], ids[2]}
+        assert core_state.CoreState().elsewhere(connection, own, []) == set()
 
 
 def test_no_conflict_and_no_change_starves(checkpoints: Checkpoints) -> None:

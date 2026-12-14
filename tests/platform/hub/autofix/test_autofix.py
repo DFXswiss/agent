@@ -100,35 +100,50 @@ def answer(checkpoints: Checkpoints, order: str, outcome: str, device: Any = Non
     return cast(tuple[int, Any], error(sent))
 
 
-def turn_ended(checkpoints: Checkpoints, session: str) -> None:
-    """The session's turn ended: a transition `idle` now."""
+def transition(checkpoints: Checkpoints, session: str, state: str, reason: str | None = None, ago: int = 0) -> None:
+    """A transition of the session to `state` at the hub's time (`ago` seconds before it), the next in its order."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     desk.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
-        " SELECT %s, COALESCE(max(seq), 0) + 1, 'idle', NULL, %s, %s, %s FROM hub.session_transition"
-        " WHERE session_id = %s",
+        " SELECT %s, COALESCE(max(seq), 0) + 1, %s, %s, %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
         session,
-        now,
+        state,
+        reason,
+        now - timedelta(seconds=ago),
         now,
         checkpoints.outbox.device.id,
         session,
     )
 
 
-def operation(checkpoints: Checkpoints, session: str, kind: str, code: str) -> None:
-    """An operation of the session at the hub's time, failed with `code`."""
-    now = checkpoints.outbox.hub.clock()
+def turn_began(checkpoints: Checkpoints, session: str, ago: int = 0) -> None:
+    """The session began a turn with a platform prompt (the order's, once handed): `working/platform_prompt`."""
+    transition(checkpoints, session, "working", prompts.PLATFORM_TURN, ago)
+
+
+def turn_ended(checkpoints: Checkpoints, session: str, *, began: bool = True) -> None:
+    """The order's turn of the session ran and ended now: it began with the platform prompt (unless `began` is False,
+    then only a turn ends) and the session is `idle`."""
+    if began:
+        turn_began(checkpoints, session)
+    transition(checkpoints, session, "idle")
+
+
+def operation(checkpoints: Checkpoints, session: str, kind: str, code: str) -> str:
+    """An operation of the session at the hub's time, failed with `code`; its ID."""
+    now, ident = checkpoints.outbox.hub.clock(), uuid7()
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
         " error_code, created_at, finished_at) SELECT %s, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, t.owner_id,"
         " %s, 'failed', %s, %s, %s FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
-        uuid7(),
+        ident,
         kind,
         code,
         now,
         now,
         session,
     )
+    return ident
 
 
 def later(checkpoints: Checkpoints, seconds: int) -> None:
@@ -320,7 +335,8 @@ def test_the_responsible_task_follows_the_task_links(checkpoints: Checkpoints, p
     """Section 3, the owner's rule, on the central state's task links (I-3, ADR-1137's `core_pull_task`): the task of
     the `created` link if open, else the task that pushed last (`pushed`, `rebased`, `resolved_conflicts`) if open -
     reading or adopting makes no task responsible; else none - `no_task`, told once to the owner of the task of the
-    newest link."""
+    `created` link (the pull request's owner), also when that task is closed, never to a newer reader (defect 5 of
+    Review 1)."""
     pull, first, _session = linked(checkpoints, pulls)
     close(checkpoints, first)
     worker, _worker_session = checkpoints.outbox.session()
@@ -335,9 +351,9 @@ def test_the_responsible_task_follows_the_task_links(checkpoints: Checkpoints, p
     later(checkpoints, 1)
     newer = pulls.put(pull, head_sha=HEAD2)
     assert decide(checkpoints, newer) == ["outdated", "blocked", "notified"]
-    assert rows(checkpoints)[-1] == ("blocked", "no_task", HEAD2, BASE, reader)
+    assert rows(checkpoints)[-1] == ("blocked", "no_task", HEAD2, BASE, first)
     [(recipient, ref)] = notified(checkpoints)
-    assert recipient == owner(checkpoints, reader)
+    assert recipient == owner(checkpoints, first)
     assert notification_kinds._detail(ref) == {
         "order_id": ref.split(":")[1],
         "pull_id": str(pull.id),
@@ -367,9 +383,49 @@ def test_the_creator_wins_and_only_the_last_pusher_counts(checkpoints: Checkpoin
     later(checkpoints, 1)
     assert decide(checkpoints, pulls.put(pull, head_sha=HEAD2)) == ["outdated", "blocked", "notified"]
     assert rows(checkpoints)[-1][:2] == ("blocked", "no_task")
+    assert rows(checkpoints)[-1][4] == first  # the closed owner's task, not the newer closed pusher's
     unknown = UUID(uuid7())
     with checkpoints.outbox.hub.pool.connection() as connection:
-        assert store.responsible(connection, [port.PullTask(unknown, "created", "operation", AT)]) == (None, unknown)
+        assert store.responsible(connection, [port.PullTask(unknown, "created", "operation", AT)]) == (None, None)
+
+
+def test_no_task_goes_to_the_last_pusher_without_an_owner_and_else_to_nobody(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Defect 5 of Review 1, decision 3: without a `created` link the `no_task` report goes to the assignee, else the
+    owner, of the task of the newest `pushed`/`rebased`/`resolved_conflicts` link, never to a newer reader, commenter
+    or asker; with neither link nobody is told and the hub audits `no_task` once per pull request and head."""
+    desk = checkpoints.outbox.desk
+    pusher, _pusher_session = checkpoints.outbox.session()
+    pull = pulls.new(checkpoints.scene.org, desk.wg)
+    pulls.task(pull, pusher, "pushed")
+    asker, _asker_session = checkpoints.outbox.session()
+    for minutes, role in ((1, "commented"), (2, "asked")):
+        pulls.task(pull, asker, role, at=AT + timedelta(minutes=minutes))
+    close(checkpoints, pusher)
+    assignee = str(checkpoints.scene.reader.id)
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", assignee, pusher)
+    assert decide(checkpoints, pull) == ["blocked", "notified"]
+    assert rows(checkpoints)[-1] == ("blocked", "no_task", HEAD, BASE, pusher)
+    assert [recipient for recipient, _ref in notified(checkpoints)] == [assignee]
+    # only links that make no task the recipient: bound to no task, audited once per head, told to nobody
+    lone = pulls.new(checkpoints.scene.org, desk.wg)
+    lone_links: tuple[tuple[int, str | None], ...] = ((0, "read"), (1, "commented"), (2, None))
+    for minutes, lone_role in lone_links:
+        pulls.task(lone, asker, lone_role, at=AT + timedelta(minutes=minutes))
+    assert decide(checkpoints, lone) == ["blocked"]
+    assert desk.rows("SELECT state, reason, task_id, notified_at FROM hub.pr_fix WHERE pull_id = %s", lone.id) == [
+        ("blocked", "no_task", None, None)
+    ]
+    assert decide(checkpoints, pulls.put(lone, base_sha=BASE2, base_tip=BASE2)) == []  # once per head
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(lone, head_sha=HEAD2)) == ["blocked"]  # a new head: audited again
+    assert len(notified(checkpoints)) == 1
+    lone_rows = [row for row in audit_rows(desk, store.AUDIT) if row[3]["pull_id"] == str(lone.id)]
+    assert [row[3]["event"] for row in lone_rows] == ["blocked", "blocked"]
+    assert desk.rows("SELECT count(*) FROM hub.audit WHERE action = %s AND task_id IS NULL", store.AUDIT) == [(2,)]
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert store.states(connection, [lone.id])[lone.id]["step"] == {"reason": "no_task", "url": None}
 
 
 # ------------------------------------------------------------------------------------------------ part A: switch
@@ -630,6 +686,119 @@ def test_the_turns_own_refusal_blocks_its_head(checkpoints: Checkpoints, pulls: 
     assert jobs.sweep(job(checkpoints)) == 0
 
 
+def handed_and_refused(
+    checkpoints: Checkpoints, pulls: PullsDouble, *, ended: bool
+) -> tuple[Pull, dict[str, Any], str]:
+    """An order handed to an idle session that accepts it at once and has its `github.merge_base` refused within
+    seconds - before the device's `taken` report, which comes with its next fetch; the turn ended or still runs."""
+    pull, _task, session = linked(checkpoints, pulls)
+    transition(checkpoints, session, "idle")
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    turn_began(checkpoints, session)
+    later(checkpoints, 3)
+    operation(checkpoints, session, "github.merge_base", "branch_protected")
+    if ended:
+        later(checkpoints, 5)
+        transition(checkpoints, session, "idle")
+    assert jobs.sweep(job(checkpoints)) == 0  # handed, not reported taken yet: nothing is read
+    later(checkpoints, 100)
+    return pull, order, session
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_a_refusal_before_the_taken_report_blocks_the_head(
+    checkpoints: Checkpoints, pulls: PullsDouble, ended: bool
+) -> None:
+    """Defect 1 of Review 1: the refusal window starts at the hand-over (`handed_at`), not at the device's `taken`
+    report, which comes up to a fetch later; the refusal that came before that report blocks the head and is told,
+    whether the order's turn still runs or ended before the report."""
+    pull, order, session = handed_and_refused(checkpoints, pulls, ended=ended)
+    assert answer(checkpoints, order["id"], "taken", session_id=session) == (200, {"state": "taken"})
+    assert jobs.sweep(job(checkpoints)) == 2
+    assert rows(checkpoints)[0][:2] == ("blocked", "branch_protected")
+    assert len(notified(checkpoints)) == 1
+    assert decide(checkpoints, pulls.put(pull, base_sha=BASE2, base_tip=BASE2)) == []  # that head stays blocked
+
+
+def test_the_order_turn_is_the_one_its_prompt_began(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Defect 1 of Review 1: a session working when the order was handed ends that turn first (the guest makes it end
+    its turn); that end is not the end of the order's turn, which begins with the platform prompt. A turn begun with a
+    platform prompt shortly before `handed_at` (the guest accepted before the device's `handed` report) is the order's;
+    one begun longer before is not."""
+    pull, _task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    answer(checkpoints, order["id"], "handed", session_id=session)
+    later(checkpoints, 2)
+    turn_ended(checkpoints, session, began=False)  # the interrupted turn of the session's own work
+    answer(checkpoints, order["id"], "taken", session_id=session)
+    assert jobs.sweep(job(checkpoints)) == 0
+    assert checkpoints.outbox.desk.rows("SELECT settled_at FROM hub.pr_fix") == [(None,)]  # not settled: not begun
+    ref = f"{pull.repo}#{pull.number}"
+    assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": True, "fixing": [ref]}
+    later(checkpoints, 1)
+    turn_began(checkpoints, session)
+    later(checkpoints, 1)
+    operation(checkpoints, session, "github.push", "identity")
+    turn_ended(checkpoints, session, began=False)
+    later(checkpoints, 1)
+    assert jobs.sweep(job(checkpoints)) == 2
+    assert rows(checkpoints)[0][:2] == ("blocked", "identity")
+    # an idle session's guest accepted before the `handed` report arrived (within `TURN_SKEW_S`): that turn is the
+    # order's, and its end ends the order's turn
+    other, other_task, other_session = linked_second(checkpoints, pulls)
+    decide(checkpoints, other)
+    [found] = [o for o in fetch(checkpoints) if o["task_id"] == other_task]
+    turn_began(checkpoints, other_session, ago=store.TURN_SKEW_S + 30)  # an earlier platform turn: not the order's
+    transition(checkpoints, other_session, "idle", ago=store.TURN_SKEW_S + 20)
+    answer(checkpoints, found["id"], "handed", session_id=other_session)
+    turn_began(checkpoints, other_session, ago=1)
+    answer(checkpoints, found["id"], "taken", session_id=other_session)
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        [taken] = store.orders(connection, other.id)
+        assert store.turn_end(connection, taken) is None
+        transition(checkpoints, other_session, "idle")
+        assert store.turn_end(connection, taken) == checkpoints.outbox.hub.clock()
+    later(checkpoints, 1)
+    jobs.sweep(job(checkpoints))
+    assert checkpoints.outbox.desk.rows(
+        "SELECT state, settled_at IS NOT NULL FROM hub.pr_fix WHERE pull_id = %s", other.id
+    ) == [("taken", True)]
+
+
+def test_a_refusal_on_another_pull_request_is_not_the_orders(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Defect 1 of Review 1: an operation of the order's turn that the central state links to another pull request
+    (another repository, or another number of the same one) is no refusal of the order; one linked to the order's own
+    pull request, or to none (a refused operation's parameters are sealed), is."""
+    pull, _task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    answer(checkpoints, order["id"], "handed", session_id=session)
+    turn_began(checkpoints, session)
+    answer(checkpoints, order["id"], "taken", session_id=session)
+    later(checkpoints, 1)
+    pulls.operation(operation(checkpoints, session, "github.merge_base", "branch_protected"), "dfxswiss/other", 5)
+    later(checkpoints, 1)
+    pulls.operation(operation(checkpoints, session, "github.push", "identity"), pull.repo, pull.number + 100)
+    assert jobs.sweep(job(checkpoints)) == 0
+    later(checkpoints, 1)
+    pulls.operation(operation(checkpoints, session, "github.push", "not_connected"), pull.repo, pull.number)
+    assert jobs.sweep(job(checkpoints)) == 2
+    assert rows(checkpoints)[0][:2] == ("blocked", "not_connected")
+    other, other_task, other_session = linked_second(checkpoints, pulls)
+    decide(checkpoints, other)
+    [found] = [o for o in fetch(checkpoints) if o["task_id"] == other_task]
+    answer(checkpoints, found["id"], "handed", session_id=other_session)
+    turn_began(checkpoints, other_session)
+    answer(checkpoints, found["id"], "taken", session_id=other_session)
+    later(checkpoints, 1)
+    operation(checkpoints, other_session, "github.merge_base", "merge_unsupported")  # linked to no pull request
+    assert jobs.sweep(job(checkpoints)) == 2
+    assert rows(checkpoints)[-1][:2] == ("blocked", "merge_unsupported")
+
+
 def test_a_branch_the_platform_cannot_write_is_a_fork_reported_once_per_head(
     checkpoints: Checkpoints, pulls: PullsDouble
 ) -> None:
@@ -675,13 +844,14 @@ def test_the_sweep_takes_every_waiting_order_in_turn(checkpoints: Checkpoints, p
     count = detect.SWEEP_LIMIT + 50
     now = hub.clock()
     with hub.pool.connection() as connection, connection.transaction():
-        for state in ("ordered", "taken"):
+        for kind in ("ordered", "taken"):
             for _ in range(count):
                 pull = pulls.new(checkpoints.scene.org, desk.wg)
                 pulls.task(pull, task, "created")
                 connection.execute(
                     "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state,"
-                    " session_id, ordered_at, taken_at) VALUES (%s, %s, %s, %s, %s, %s, 'develop', %s, %s, %s, %s)",
+                    " session_id, ordered_at, handed_at, taken_at)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, 'develop', %s, %s, %s, %s, %s)",
                     (
                         uuid7(),
                         pull.id,
@@ -689,10 +859,11 @@ def test_the_sweep_takes_every_waiting_order_in_turn(checkpoints: Checkpoints, p
                         task,
                         HEAD,
                         BASE,
-                        state,
-                        session if state == "taken" else None,
+                        kind,
+                        session if kind == "taken" else None,
                         now,
-                        now if state == "taken" else None,
+                        now if kind == "taken" else None,
+                        now if kind == "taken" else None,
                     ),
                 )
     checked = "SELECT state, count(*) FROM hub.pr_fix WHERE checked_at IS NOT NULL GROUP BY state ORDER BY state"

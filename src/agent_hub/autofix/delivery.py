@@ -69,7 +69,7 @@ def fix_orders(connection: store.Connection, view: DeviceView, device: UUID) -> 
         answer.append(
             {
                 "id": str(order.id),
-                "task_id": str(order.task_id),
+                "task_id": str(order.task),
                 "session_id": str(session),
                 "priority": store.PRIORITY,
                 "prompt_id": str(prompt_id(order.id, session)),
@@ -105,8 +105,8 @@ def outcome(
     if order is not None:  # the pull request's decision row first, then the order (`store.hold`)
         store.hold(connection, order.pull_id, order.org_id, wait=True)
         order = store.order_of(connection, order_id, lock=True)
-    newest = None if order is None else store.newest_session(connection, order.task_id)
-    wg = None if order is None else connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (order.task_id,))
+    newest = None if order is None else store.newest_session(connection, order.task)
+    wg = None if order is None else connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (order.task,))
     wg_id = None if wg is None else cast(tuple[Any, ...], wg.fetchone())[0]
     if order is None or newest is None or newest[2] != device or not view.reads_wg(str(wg_id)):
         raise HubError("not_found")
