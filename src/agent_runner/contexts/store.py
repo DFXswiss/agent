@@ -150,8 +150,9 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
 async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetime) -> bool:
     """The session starts a turn at `at` (the guest's `prompt_accepted`, `contexts.session_state`; never a guest
     `working`, which may come in the middle of a turn): the periodic interval (`mark_periodic`) counts from the turn's
-    start, not from the last checkpoint, so the time the session sat idle after that checkpoint is no working time. Without this a
-    session idle for longer than the interval became periodic due in the first export round of its next turn - a
+    start, not from the last checkpoint, so the time the session sat idle after that checkpoint is no working time.
+    Without this a session idle for longer than the interval became periodic due in the first export round of its next
+    turn - a
     checkpoint seconds after the prompt, holding nothing but the prompt, and a second one at the turn's end (measured
     2026-12-13/14: 16 of 33 gaps of one session 15-64 s, each a full copy). Only when the newest request was taken (a
     checkpoint or an identical archive: `checkpoint_state` not one of `DROP_OUTCOMES`) and none is due: a session whose
