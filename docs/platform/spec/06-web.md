@@ -325,6 +325,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/settings/task-handling`
   - Screen: the organization's role models and preselected task handling (§8.6, ADR-1012); only while the feature `task_handling` is on
   - Right: org:member (edit: admin)
+- Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
+  - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
+  - Right: org:member (a workgroup milestone: wg:read)
 - Route: `/platform/invites`
   - Screen: platform invitations (§7.4)
   - Right: platform:inviter
@@ -2678,15 +2681,16 @@ The Browser tab of the session detail (§5.5) shows:
   each `browser_live` frame is opened with the workgroup key of its epoch (`src/core/crypto/browserframe.ts`,
   `04-crypto.md` §4.13); frames of another browser session than the newest open one, older ones and foreign ones are
   dropped, a frame older than 30 s shows its age, the picture is scaled to the width (phones included)
-  and labelled "Live" with its age; without a live frame the newest recorded picture is shown, labelled with its time;
-  watch only – no input of any kind reaches the page;
+  and labelled "Live" with its age; without a live frame no picture is shown (the record holds none: the hub stores
+  no pictures, ADR-085 amendment of 2026-12-12); watch only – no input of any kind reaches the page;
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first, loaded page by page
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`) and shown in a window (never the whole record in the
-  page): time, tool and action, target, typed text (masked for passwords), URL, title, result or error, notice, and the
-  picture after the action (decoded only for rows in view); live entries arrive as `browser_action` frames (not
-  replayed on reconnect: the tab pulls the newest page again);
+  page): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
+  text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
+  `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
+  reconnect: the tab pulls the newest page again);
 - the note that the free browser of the work VM (`workvm_browse` and scripts) is neither recorded nor live (E-09).
 
 
@@ -3675,7 +3679,10 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
   "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every
   5 s, and at once when the dialog closes with such a read due.
-- **Check for humans** (`HumanCheck`): a `verify` response shows the newest picture of the login sandbox; the owner's
+- **Check for humans** (`HumanCheck`): a `verify {frame}` response shows the picture of that frame of the login
+  sandbox, which the hub only relays (`picture` of `GET /v1/device-requests/{id}`, checked and opened like a response
+  with `seq` = its frame; ADR-100 amendment of 2026-12-12: the hub stores no pictures) – until it is there the check
+  says the picture is on its way and offers only the relay; the owner's
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`.
   The text says the owner does the check and the platform only carries the click.
@@ -4435,6 +4442,19 @@ the calm pages (ADR-796: the full lists and detail pages of "AI subscriptions" a
 fragment of the sign-in target to 225.2 KiB (measured on 44ec73ab); the areas `tickets`, `workvm`, `mac` and
 `profiles`, which only lazily loaded screens, task tabs and chat items use, are lazily added as well, which brings it
 to 221.6 KiB (measured on 44ec73ab with this change).
+Later packages took it to 225.5 KiB, the last step the error texts of the task model placement (#1011: `device_outdated`, `model_outdated`, 224.8 to 225.5 KiB; measured with
+`npm run build:check` on develop 8e3af63e); the area `credentials`, which only the lazily loaded settings sections use
+(the stored credentials, their forms and checks, the credential fields of the Telegram, GitHub, personal rules and
+subscription sections), is lazily added as well, and the names of the credential kinds and the rotation notice of the
+header stay in the first load as the area `credentials-shell`, which brings it to 223.3 KiB (measured on 8e3af63e with
+this change).
+The central repository overview (#1035) took it to 223.7 KiB (measured with `npm run build:check` on the merge of this
+change with develop bb586b23).
+Later packages took it to 225.2 KiB (the texts of the calm task pages,
+#1034 and #1054, and of the agent combinations, #1027; measured with `npm run build:check` on the merge of this change
+with develop 9698eee3); the area `recover`, which only the lazily loaded recovery screen uses, is lazily added as
+well, and the link to it on the sign-in page stays in the first load as the area `recover-shell`, which brings it to
+224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 
 ### 12.3 Accessibility
 

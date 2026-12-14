@@ -31,6 +31,8 @@ from .conftest import BOOT_ID, Guest
 VM = "vm-0a1b2c3d"
 ORG = "01930001-0000-7000-8000-000000000001"
 WG = "01930002-0000-7000-8000-000000000002"
+RULE = {"download_dir": ".browser/downloads", "image_placeholder": "-"}
+"""An `exclude` as the runner passes it on (the guest checks its form)."""
 SESSION = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 PREPARED = (
     b'{"workspace_max_bytes":5,"transcript_max_bytes":6,"trees":[{"dir":"repos/o/r","files":'
@@ -332,12 +334,14 @@ def test_files_import_and_export() -> None:
             got = await client.export_files(SESSION, "work", collector(chunks), paths=["a.txt"], head=4096)
             await client.export_files(SESSION, "out", collector(chunks))
             await client.export_files(SESSION, ".", collector(chunks), known=["0" * 32])
+            await client.export_files(SESSION, ".", collector(chunks), exclude=RULE)
         return imported, got, b"".join(chunks)
 
     imported, got, data = run(body())
     assert imported == {"files": 1, "bytes": 3}
     assert got == manifest
-    assert data == b"tar-bytestar-bytestar-bytes"
+    assert data == b"tar-bytes" * 4
+    assert json.loads(seen[4].content) == {"dir": ".", "exclude": RULE}  # an export into the hub's storage
     assert json.loads(seen[3].content) == {"dir": ".", "known": ["0" * 32]}
     assert seen[0].url.params["dir"] == "work"
     assert seen[0].url.params["replace"] == "true"
@@ -626,19 +630,22 @@ def test_context_export_and_stage() -> None:
 
     async def body() -> Any:
         async with mock(handler) as client:
-            await client.export_context(SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6)
+            await client.export_context(
+                SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6, exclude=RULE
+            )
             staged = await client.stage_context(SESSION, pieces(), 4)
             # ADR-072 addendum 2026-12-12: a guest with CONTEXT-NO-WORKSPACE gets the repositories' trees, in a body
-            # built once in a worker process and sent as these bytes (no second encode, no copy on the loop)
+            # built once in a worker process and sent as these bytes (no second encode, no copy on the loop); the
+            # body carries the rule itself, so `exclude` beside it is not added again
             await client.export_context(
-                SESSION, collector([]), workspace_max_bytes=5, transcript_max_bytes=6, body=PREPARED
+                SESSION, collector([]), workspace_max_bytes=5, transcript_max_bytes=6, exclude=RULE, body=PREPARED
             )
             return staged
 
     assert run(body()) == {"files": 2, "bytes": 4}
     assert b"".join(chunks) == b"tar-bytes"
     assert seen[0].url.path == f"/v1/sessions/{SESSION}/context/export"
-    assert json.loads(seen[0].content) == {"workspace_max_bytes": 5, "transcript_max_bytes": 6}
+    assert json.loads(seen[0].content) == {"workspace_max_bytes": 5, "transcript_max_bytes": 6, "exclude": RULE}
     assert seen[1].url.path == f"/v1/contexts/{SESSION}/stage"
     assert seen[1].headers["Content-Length"] == "4"
     assert seen[1].content == b"abcd"
@@ -669,14 +676,18 @@ def test_a_stage_names_the_folder_key_in_a_header_only() -> None:
 
 
 def test_context_export_failures() -> None:
+    seen_bodies: list[Any] = []
+
     async def body(response: httpx.Response | Exception) -> Any:
         def handler(_request: httpx.Request) -> httpx.Response:
+            seen_bodies.append(json.loads(_request.content))
             if isinstance(response, Exception):
                 raise response
             return response
 
         async with mock(handler) as client:
             with pytest.raises(GuestError) as caught:
+                # a guest of an older golden gets no rule: the body has no `exclude`
                 await client.export_context(SESSION, discard, workspace_max_bytes=0, transcript_max_bytes=1)
             return caught.value
 
@@ -684,6 +695,7 @@ def test_context_export_failures() -> None:
     assert isinstance(refused, GuestRefused)
     assert refused.error == "size_exceeded"
     assert isinstance(run(body(httpx.ConnectError("refused"))), GuestUnreachable)
+    assert seen_bodies == [{"workspace_max_bytes": 0, "transcript_max_bytes": 1}] * 2
 
 
 def test_monitor_endpoints_send_the_documented_requests() -> None:

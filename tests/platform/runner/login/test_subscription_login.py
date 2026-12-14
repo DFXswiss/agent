@@ -247,7 +247,7 @@ def test_after_the_owner_sends_the_address_in_the_check_the_own_mailbox_finishes
     async def check(run: Run) -> None:
         bodies = await run.wait_bodies(2, seconds=60)
         assert [body["step"] for body in bodies] == ["progress", "verify"]
-        image = bodies[-1]["image"]
+        image = run.env.hub.pictures(run.root)[-1][1]["image"]  # relayed, never in a response (ADR-100, 2026-12-12)
         assert login.auth.state()["milestones"] == ["email_page"]  # the automation passes no check by itself
         await run.follow({"click": _centre(CHALLENGE_BOX, image)})  # the owner solves the widget
         await run.follow({"click": _centre(CONTINUE_BOX, image)})  # and sends the address

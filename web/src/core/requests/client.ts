@@ -18,7 +18,9 @@
 // - `readRequest`: `GET /v1/device-requests/{id}` – state and responses. Every response must be signed by the device
 //   of the request, name this request (`in_reply_to`), this user, device and kind, carry the `seq` it is listed under,
 //   open with the user's X25519 key and hold a body that the contracts allow for the kind. A response that fails any
-//   of this is kept as `unverifiable` with its code (never shown as content); the flow treats it as no answer.
+//   of this is kept as `unverifiable` with its code (never shown as content); the flow treats it as no answer. The
+//   picture of a check for humans is no response (the hub stores no pictures, ADR-100 amendment of 2026-12-12): the
+//   view's relayed `picture` is checked the same way (`openPicture`) and kept only when it verifies.
 //
 // WEB-10 builds the Claude login and the credential checks on the same functions.
 import { b64uDecode } from '../encoding/b64u';
@@ -33,7 +35,14 @@ import { credReaders } from '../log/wraps';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { Store } from '../store/store';
-import { checkResponseBody, type RequestKind, type ResponseBody, validRequestBody } from './bodies';
+import {
+  checkLoginPicture,
+  checkResponseBody,
+  type LoginPicture,
+  type RequestKind,
+  type ResponseBody,
+  validRequestBody,
+} from './bodies';
 
 export interface RequestsContext {
   readonly store: Store;
@@ -258,6 +267,9 @@ export interface RequestView {
   readonly expiresAt: number;
   /** Ascending by `seq`. */
   readonly responses: readonly OpenedResponse[];
+  /** The relayed picture of a check for humans of a `claude.login` (`openPicture`); null or absent without a verified
+   * one. */
+  readonly picture?: LoginPicture | null;
 }
 
 function checkResponseHeader(header: Fields, prepared: PreparedRequest, userId: string, seq: number): void {
@@ -308,7 +320,34 @@ export async function readRequest(context: RequestsContext, prepared: PreparedRe
     throw new HubError('unavailable', 200);
   }
   const responses = await Promise.all(view.responses.map((item) => openOne(context, prepared, item)));
-  return { id: prepared.id, state: view.state, expiresAt, responses: responses.sort((a, b) => a.seq - b.seq) };
+  const picture = await openPicture(context, prepared, view.picture);
+  return { id: prepared.id, state: view.state, expiresAt, responses: responses.sort((a, b) => a.seq - b.seq), picture };
+}
+
+/**
+ * The relayed picture of a check for humans (`picture` of `GET /v1/device-requests/{id}`, ADR-100 amendment of
+ * 2026-12-12: the hub stores no pictures and only relays the newest one): checked like a response whose `seq` is its
+ * `frame` and that is not final, opened with the user's key, its plaintext `claude.login.picture` of the same frame.
+ * Absent (an older hub), null or failing any check: null - a picture is never shown unverified.
+ */
+async function openPicture(
+  context: RequestsContext,
+  prepared: PreparedRequest,
+  item: unknown,
+): Promise<LoginPicture | null> {
+  const { userId, identity } = context.store.getState().me;
+  if (prepared.kind !== 'claude.login' || !isRecord(item) || userId === null || identity === null) return null;
+  try {
+    const frame = item.frame;
+    const sig = b64uDecode(prepared.device.sig);
+    const header = await verifyResponse(item.envelope, sig);
+    checkResponseHeader(header, prepared, userId, frame as number);
+    if (header.final !== false) return null;
+    const picture = checkLoginPicture(parseJson(await openResponse(identity.kem, item.envelope, sig)));
+    return picture !== null && picture.frame === frame ? picture : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The newest verified response body, and whether it ended the flow. */

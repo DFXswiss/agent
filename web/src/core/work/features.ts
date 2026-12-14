@@ -62,6 +62,18 @@ export const taskHandlingOff = (state: StoreState): boolean => !taskHandlingOn(s
 /** The `handle` of every route of the task handling. */
 export const TASK_HANDLING_ROUTE: FeatureHandle = { feature: TASK_HANDLING };
 
+/** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
+export const MILESTONES = 'milestones';
+
+/** Whether this hub has milestones switched on. */
+export const milestonesOn = (state: StoreState): boolean => featureOn(state.config.config, MILESTONES);
+
+/** `hidden` of the navigation entry of milestones: hidden while the hub has them switched off. */
+export const milestonesOff = (state: StoreState): boolean => !milestonesOn(state);
+
+/** The `handle` of every route of milestones. */
+export const MILESTONE_ROUTE: FeatureHandle = { feature: MILESTONES };
+
 /** The central repository overview (ADR-1035): its pages and navigation entry exist only where the hub has it on. */
 export const REPO_OVERVIEW = 'repo_overview';
 

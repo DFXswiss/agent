@@ -68,6 +68,9 @@ TASK_HANDLING = "task_handling"
 """The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
 DIRECT_MESSAGES = "direct_messages"
 """Members write to each other end-to-end encrypted (ADR-1050): the routes of `agent_hub.directmessages`."""
+MILESTONES = "milestones"
+"""Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
+the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
 AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
@@ -81,6 +84,7 @@ FEATURES = (
     MULTI_AGENT,
     TASK_HANDLING,
     DIRECT_MESSAGES,
+    MILESTONES,
     AUTO_FIX_CONFLICTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
@@ -91,6 +95,8 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "resolution.profile": WORK_MANAGEMENT,
         "type.profile": WORK_MANAGEMENT,
         "topic.key": WORK_MANAGEMENT,
+        "milestone.profile": MILESTONES,
+        "milestone.item": MILESTONES,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )

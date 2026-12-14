@@ -18,7 +18,7 @@ holds a key; it checks the signature with the sender's public key.
   `seq` is that executor's valid certification and whose signature verifies is stored once per sender, record,
   replaced version, executor and certification (`executor_seq`; the same again changes nothing; an item for any other
   device or for an older certification is passed over). So an executor certified again under the same device ID with
-  new keys gets a new copy next to the one sealed to its old keys, which it could only refuse. A request without any
+  new keys gets a new copy beside the one sealed to its old keys, which it could only refuse. A request without any
   such item is `400 params_invalid` (the sender reads the central certificates and the platform log again).
   `confirmed` (`_settled`): a central executor confirmed this renewal with `written`, `gone` or `superseded` (that
   `outcome`), or the newest copy of every executor (its highest `executor_seq`) is refused (`refused`); null until

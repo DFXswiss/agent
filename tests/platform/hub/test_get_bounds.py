@@ -50,6 +50,7 @@ BOUNDS: dict[str, str] = {
         "structural: one chunk of an attachment (at most 1 MiB + 28 B)"
     ),
     "/v1/device/credentials/{owner}/{kind}": ONE,
+    "/v1/device/model-credentials/{owner}/{kind}": ONE,
     "/v1/device/github-identities": (
         "structural: the GitHub accounts of one owner, each one connected explicitly (an own one by a sign-in at"
         " GitHub, a company one by an admin: the organization's GitHub App registered with the agent tool, ADR-681, or"
@@ -97,6 +98,12 @@ BOUNDS: dict[str, str] = {
     "/v1/device/platform-key": "capped:500",
     # ADR-538: the central certificates - one per central executor, complete by design like the certificates above
     "/v1/platform/central": KEYS,
+    # ADR-538 section 5: the newest version of every central secret, each stored by the operator (root) one by one
+    "/v1/platform/central-secrets": "structural: the operator's central secrets, metadata only (administrative set)",
+    "/v1/device/central-secrets": (
+        "structural: the newest version of each central secret sealed to the asking central executor (administrative"
+        " set of the operator)"
+    ),
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
@@ -116,8 +123,15 @@ BOUNDS: dict[str, str] = {
     "/v1/me/bundles/recovery": ONE,
     # ADR-904 stage S4a: the user's switch of the laptop bridge and one release per workgroup it was ever released to
     "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
+    # ADR-904 stages S2a/S2b: the held sends waiting for the caller's decision, newest first
+    "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
+    # ADR-1027: one record per model credential kind (closed list) and every valid central executor
+    "/v1/me/model-credentials": (
+        "structural: one record per model credential kind (closed list) and the valid central executors a record is"
+        " sealed to (administrative set, complete by design: a record is sealed to every one of them)"
+    ),
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
     "/v1/me/github-identities": (
         "structural: the GitHub accounts, each one connected explicitly (own ones by a sign-in at GitHub; company ones"
@@ -196,6 +210,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
     "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
     "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
+    # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
+    "/v1/orgs/{org}/milestones": "paged",
+    # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
+    "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
@@ -205,6 +223,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/costs": "capped:10000",
     # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
     "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
+    # ADR-1012: the organization's task handling, its four values
+    "/v1/orgs/{org}/task-handling": ONE,
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",
@@ -237,6 +257,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}": "structural: the members and devices of one workgroup (administrative actions)",
     "/v1/workgroups/{wg}/charges": "paged",
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
+    # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
+    "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag

@@ -1845,6 +1845,11 @@ conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, 
 2026-12-08, which the runner also leaves out of an older guest's archive), as root with `O_NOFOLLOW` and only files
 of the session user; it never exports settings, `.claude.json`, commands, agents, skills or credentials, and never the
 workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12).
+A checkpoint holds no picture
+either (owner decision of 2026-12-12, ADR-072 addendum "a checkpoint holds no picture"): with the hub's rule of the
+order (`exclude`) every picture in a conversation line is replaced by the text `[image not stored: the hub stores no
+pictures]` with the JSON kept valid - by the guest, or for a guest without `CHECKPOINT-EXCLUDE` by the runner
+(`gitpart.strip`).
 With the request's `trees` (the
 blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
 file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
@@ -3980,8 +3985,11 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   no address or another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
-- **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
-  requester – every 2 s when it changed and after each click, at most 80 per login; a follow-up `{click: {x, y}}`
+- **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
+  its frame, not final, plaintext `{frame, image}`), goes to the hub's relay (`POST /v1/device/requests/{id}/picture`)
+  and then the response `verify {frame}`, which carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no
+  pictures; the request service refuses to seal a response body with a picture field) – every 2 s when it changed and
+  after each click, at most 80 per login; a follow-up `{click: {x, y}}`
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
   ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
   the pictures used up: `human_check`.
@@ -5175,7 +5183,7 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
 - **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
   decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
   all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
-  (`web.public`, as a web request; `rights_denied` otherwise).
+  (`address.public`, as a web request; `rights_denied` otherwise).
 - **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
   (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
   by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service

@@ -190,6 +190,10 @@
         "auto_fix_conflicts": {
           "type": "boolean",
           "description": "ADR-1088 (contracts/changes/PR-AUTO-FIX.md): the hub orders the fix of a confirmed merge conflict as priority 1; the routes .../pr-links/{epoch}/{tag}/auto-fix and .../recheck and every auto_fix field exist; absent from a hub older than the feature, which a client reads as off"
+        },
+        "milestones": {
+          "type": "boolean",
+          "description": "ADR-1049 (contracts/changes/MILESTONES.md): the routes /v1/orgs/{org}/milestones..., the sealed kinds milestone.profile and milestone.item and the operation types milestone.* exist; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

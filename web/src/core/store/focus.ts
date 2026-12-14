@@ -42,6 +42,9 @@ export const OTHER_KINDS: readonly string[] = [
   // an admin-given name of a member (ADR-073): one per naming, never in masses
   'member.name',
   'member.profile',
+  // the title and goal of a milestone and its checklist texts (ADR-1049 section 2): one per change, never in masses
+  'milestone.item',
+  'milestone.profile',
   'operation.params',
   'operation.result',
   'org.profile',

@@ -6,14 +6,16 @@ import base64
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitor import jobs, rules, store
+from agent_hub.errors import HubError
+from agent_hub.monitor import jobs, routes, rules, store
 from agent_hub.notifications import view
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.kept import history
@@ -175,6 +177,24 @@ def test_a_writer_changes_pauses_and_resumes(ops: Ops, published: MemoryPublishe
     off = _monitor(ops, task).json()["monitor"]
     assert (off["state"], off["reason"]) == ("off", None)
     assert _put(ops, task, {"paused": True}).status_code == 409
+
+
+def test_the_hosted_orchestrators_agent_changes_only_paused() -> None:
+    """ADR-940 section 7 (`routes.admitted`; the route through the hub in `agents/test_hosted.py`)."""
+    changes = {"paused": None, "interval_s": None, "wakes_per_hour": None, "daily_cost_cap_micro_usd": None}
+    marked = {"state": "active", "orchestrator": True}
+    hosted = Principal("agent", "a", uuid.uuid4(), "agent", MappingProxyType(marked))
+    plain = Principal("agent", "a", uuid.uuid4(), "agent", MappingProxyType({**marked, "orchestrator": False}))
+    person = Principal("session", "s", uuid.uuid4(), "user", MappingProxyType({"orchestrator": True}))
+    for paused in (True, False):
+        routes.admitted(hosted, {**changes, "paused": paused})
+    for field in ("interval_s", "wakes_per_hour", "daily_cost_cap_micro_usd"):
+        for change in ({**changes, field: 300}, {**changes, field: 300, "paused": True}):
+            with pytest.raises(HubError) as raised:
+                routes.admitted(hosted, change)
+            assert (raised.value.code, raised.value.detail) == ("forbidden", {"reason": "paused_only"})
+            routes.admitted(plain, change)
+            routes.admitted(person, change)
 
 
 def test_the_list_holds_the_monitors_the_user_reads(ops: Ops) -> None:

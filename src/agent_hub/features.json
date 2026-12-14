@@ -12,8 +12,8 @@
     "repo_overview": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -28,8 +28,8 @@
     "workspace_usage": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -58,6 +58,14 @@
       }
     },
     "direct_messages": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "milestones": {
       "environments": {
         "dev": true,
         "stg": false,

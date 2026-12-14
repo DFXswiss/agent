@@ -58,7 +58,7 @@ from telethon.network import ConnectionTcpFull
 from telethon.sessions import StringSession
 
 from agent_runner.crypto.encoding import format_time
-from agent_runner.operations.extensions import CheckFailed
+from agent_runner.operations.failures import CheckFailed
 from agent_runner.vaultuse import telegramform
 from agent_runner.vaultuse.telegramform import MAX_TEXT, Account, utf16_length
 

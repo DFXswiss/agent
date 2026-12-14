@@ -412,6 +412,14 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org admin
+- Kind: `milestone.profile` / `milestone.item` (`ref` = the milestone or item ID, a UUIDv7; `wg`, `task` empty; the title and goal of a milestone of the organization and the texts of its checklist items, ADR-1049 §2; taken by the hub only through the milestone routes, which check the manager's or contributor's right, and only while the feature `milestones` is on)
+  - Scope: org
+  - Author: user
+  - Right required at `lh` and at receipt: org member
+- Kind: `milestone.profile` / `milestone.item` (`wg` = scope, `task` empty, `ref` as above; a milestone of a workgroup, ADR-1049 §2)
+  - Scope: wg
+  - Author: user
+  - Right required at `lh` and at receipt: wg write
 - Kind: `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry)
   - Scope: org
   - Author: user
@@ -1272,7 +1280,8 @@ sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner,
 - **Not authenticated**, as §4.15b says for every item sealed to the boot key: what a grant authorizes is decided by
   the relay, which accepts only a token it issued for a session the hub lists, never by the fact that it opens.
 - **Vectors.**
-  `contracts/vectors/relay-grant.json`: a boot key, a sealed grant and its document (open only; HPKE
+  `contracts/vectors/relay-grant.json` (the runner's section `agent_runner.crypto.relaygrant.vectors`; the
+  runner seals the grant): a boot key, a sealed grant and its document (open only; HPKE
   sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
   error.
 
@@ -1302,8 +1311,8 @@ until P6.
   operator authors one; the hub stores only items whose signature verifies and whose recipient is a valid central
   executor now (§4.15a), and the recipient takes only such items addressed to itself.
 - **Vectors.**
-  `contracts/vectors/central-secret.json` (`contracts/tools/make_relay_grant_vectors.py`): one item with
-  fixed keys, its opened body, and the refused cases.
+  `contracts/vectors/central-secret.json` (the section `agent_hub.central.vectors`, copied to the runner as
+  `agent_runner.crypto.centralsecrets.vectors`): one item with fixed keys, its opened body, and the refused cases.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
@@ -2048,6 +2057,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   the hits by their digests and fingerprints (HMAC-SHA-256 under a salt that exists only inside the sealed check, so a guessed key cannot be tested) with their severity, acknowledgement and mute, the cost figures of the UTC day; the notices to the owner's hosted orchestrator (`hub.monitor_notice`: task, owner, event, times) and when the orchestrator last prompted the task (`hub.monitor.asked_at`).
   The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
   - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered
+- Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
+  Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
+  - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person
 - Data: Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata
   - Purpose: rights, notifications, the organization's audit
 - Data: Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext
