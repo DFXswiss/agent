@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pull.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} request",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} (03-api.md section 4.20, ADR-1137 section 7): one pull request of a listed core repository with every stored field, its task, the checks of its head and its A38 review comments",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

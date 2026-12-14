@@ -44,6 +44,9 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   written directly into the hub's tables like the hub's volume tests do: a user principal, an org membership and read
   access to `wg` (sequence 0, no log entry: people that never sign in) and one open task in `wg` each (numbered by the
   hub's trigger, no sealed events, no session); answers `{"owners": [...]}` in creation order.
+- `POST /tasks/<id>/glance {"scenario", "reason"?}`: the pull requests of the core repositories and their stages for
+  the task's glance, written as the pull reader and the stage job would (`scripts/hub_test_glance.py`, TASK-GLANCE);
+  answers `{"repo", "numbers"}`, `400` for an unknown scenario or reason.
 - `POST /users/<id>/sessions/expiring {"seconds"}`: every open browser session of the user ends `seconds` from now
   (rule E-40, ADR-102: the expiry that a browser which stays signed in renews silently); answers `{"sessions": n}`.
 
@@ -113,6 +116,7 @@ hub_test_operations = _sibling("hub_test_operations")
 hub_test_metrics = _sibling("hub_test_metrics")
 hub_test_volume = _sibling("hub_test_volume")
 hub_test_orchestrator = _sibling("hub_test_orchestrator")
+hub_test_glance = _sibling("hub_test_glance")
 
 ROOT_SEED = hashlib.sha256(b"agent.dfx.swiss test platform root key").digest()
 HEARTBEAT_SECONDS = 5.0
@@ -547,6 +551,7 @@ ORCHESTRATOR_RE = re.compile(r"^/sessions/([0-9a-f-]{36})/orchestrator$")
 ONLINE_RE = re.compile(r"^/devices/([0-9a-f-]{36})/online$")
 PEOPLE_RE = re.compile(r"^/orgs/([0-9a-f-]{36})/people$")
 EXPIRING_RE = re.compile(r"^/users/([0-9a-f-]{36})/sessions/expiring$")
+GLANCE_RE = re.compile(r"^/tasks/([0-9a-f-]{36})/glance$")
 
 
 def expiring_sessions(pool: ConnectionPool[psycopg.Connection[Any]], user: str, seconds: int) -> int:
@@ -594,7 +599,13 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
 
         def _session_post(self, body: Json) -> bool:
             """The routes of WEB-05 (events, children), WEB-09 (operations, requests), WEB-12 (monitoring) and KOR-52
-            (people)."""
+            (people), and the pull requests of a task's glance (TASK-GLANCE)."""
+            if (match := GLANCE_RE.match(self.path)) is not None:
+                try:
+                    self._send(200, hub_test_glance.seed(director.pool, match.group(1), body))
+                except hub_test_glance.ScenarioInvalid as error:
+                    self._send(400, {"error": "request_invalid", "field": str(error)})
+                return True
             if (match := EVENTS_RE.match(self.path)) is not None:
                 seqs = hub_test_events.session_events(
                     director.pool,

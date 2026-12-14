@@ -199,6 +199,14 @@
           "type": "boolean",
           "description": "ADR-1104 (contracts/changes/ADR-1104.md): the settle books referral credit for the VM charges of referred customers; absent from a hub older than the feature, which a client reads as off"
         },
+        "start_net_free": {
+          "type": "boolean",
+          "description": "contracts/changes/START-NET-FREE.md: the start page of the web client shows the net free figure of the subscription DFX Workspace and its course instead of the situation view; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "task_glance": {
+          "type": "boolean",
+          "description": "TASK-GLANCE (contracts/changes/TASK-GLANCE.md): the route GET /v1/tasks/{task}/glance exists and the hub checks the stages of the merged core pull requests; absent from a hub older than the feature, which a client reads as off"
+        },
         "vm_classes": {
           "type": "boolean",
           "description": "ADR-1085 D15 (contracts/changes/VM-PACKAGES.md): the hub places by device class - a device of a class not sold serves only its own organization, a session VM size only a device whose class offers it; absent from a hub older than the feature, which a client reads as off"

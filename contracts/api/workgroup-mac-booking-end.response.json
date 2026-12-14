@@ -83,7 +83,7 @@
         },
         "holders": {
           "type": "array",
-          "description": "every session of the workgroup that held the booked Mac, oldest first; the one without unassigned_at holds it now",
+          "description": "the newest sessions of the workgroup that held the booked Mac (at most 100, agent_hub.macbooking.store.HOLDERS_MAX), oldest first; the one without unassigned_at holds it now",
           "items": {
             "type": "object",
             "properties": {
@@ -143,7 +143,11 @@
             "additionalProperties": false
           },
           "minItems": 0,
-          "maxItems": 100000
+          "maxItems": 100
+        },
+        "holders_truncated": {
+          "type": "boolean",
+          "description": "older holders exist than the listed ones (more than 100)"
         }
       },
       "required": [
@@ -159,7 +163,8 @@
         "ended_at",
         "ended_by",
         "minimum_charged",
-        "holders"
+        "holders",
+        "holders_truncated"
       ],
       "additionalProperties": false
     }

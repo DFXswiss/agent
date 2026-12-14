@@ -26,6 +26,7 @@ Concept: [Idee 32](../KONZEPT.md#k-idee-32),
    starts a new turn, so its earlier question no longer shows; a refused operation counts only when no later operation
    of the same type succeeded.
    A subagent cannot ask a person (`rights_denied`); it reports to its main agent.
+   Changed on 2026-12-14 ([ADR-076](../adr/076-situation-view-and-attention-categories.md) section 10): a question stays open until a person answers it, also through the turns the platform starts; only refused operations still count in the last turn alone.
 6. **Ordering**: "Needs your decision" longest waiting first (nothing starves), the other groups newest first.
    A phase
    change inside "Running" does not move the entry (`since` changes only with the category).
@@ -242,6 +243,7 @@ turn (the first prompt waits for the platform tools, ADR of HOT-09): the questio
 The turn is now bounded by the end of the previous turn (its last
 `idle` before the newest `working`) instead of the start of the current one; an agent that carries on after asking
 still starts a new turn after an `idle`, so its earlier question no longer counts.
+Changed on 2026-12-14 (ADR-076 section 10): the question stays open through such a turn until a person answers it; the bound of the turn only keeps a question of the turn the session still works in from showing before that turn ended.
 
 ## Gate hygiene (E-19)
 

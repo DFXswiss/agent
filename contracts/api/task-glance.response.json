@@ -1,0 +1,619 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-glance.response.json",
+  "title": "GET /v1/tasks/{task}/glance response",
+  "description": "the task and its current state at a glance (contracts/changes/TASK-GLANCE.md; feature task_glance): the task row, its attention record and usage totals, the one state word with since when, the last step, what it waits for, the model and the subagents at work, and the pull requests of the core repositories the task is responsible for, each with its state, reviews on the current head, CI, merge state and, once merged, the stages of its repository's release flow; all read from the hub's database at request time, no call to GitHub; 404 not_found for an unknown task and for one the caller may not read",
+  "type": "object",
+  "properties": {
+    "glance": {
+      "$ref": "#/$defs/glance"
+    }
+  },
+  "required": [
+    "glance"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "sha": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "glance": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "objects.json#/$defs/task_row",
+          "description": "the task row as GET /v1/tasks/{task} answers it: identity (task_id, number, org_id, wg_id), the starter (owner_id), created_at, the sealed title by its event (title_event_id, opened by the client), state, runtime_ms and runtime_since"
+        },
+        "attention": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/attention_row"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task's attention record (agent_state, next_action, subagent counters), null while the hub has none"
+        },
+        "usage": {
+          "$ref": "objects.json#/$defs/task_usage",
+          "description": "the task totals; value_micro_usd is the cost figure of the task"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "working",
+            "waiting",
+            "done",
+            "failed"
+          ],
+          "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, working while its agent works or starts, waiting for every other open task (a question, an approval, a result to read, a place to run)"
+        },
+        "state_since": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "since when the task is in this state: the attention record's since, else the task's state_at"
+        },
+        "last_step": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/step"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task's newest operation, null before its first one"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/waiting"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "what the task waits for while state is waiting and its attention record needs a decision; null otherwise"
+        },
+        "model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the model the task's main session runs on, else the model chosen for the task, null when neither names one (the owner's default)"
+        },
+        "subagents": {
+          "$ref": "#/$defs/subagents"
+        },
+        "pulls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/pull"
+          },
+          "maxItems": 100,
+          "description": "the pull requests of the core repositories (ADR-1137) whose responsible task is this task, newest first; empty when there is none"
+        },
+        "pulls_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "how many such pull requests there are; more than the length of pulls only when the list was cut at 100"
+        }
+      },
+      "required": [
+        "task",
+        "attention",
+        "usage",
+        "state",
+        "state_since",
+        "last_step",
+        "waiting",
+        "model_id",
+        "subagents",
+        "pulls",
+        "pulls_total"
+      ],
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "type": {
+          "$ref": "../common.json#/$defs/operation_type"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/operation_state"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the operation's last change: finished_at, else started_at, else decided_at, else created_at"
+        }
+      },
+      "required": [
+        "operation_id",
+        "type",
+        "state",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "waiting": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "../common.json#/$defs/attention_reason"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "answer",
+                "approve",
+                "connect",
+                "assign",
+                "model",
+                "continue",
+                "consent",
+                "automatic",
+                "retry"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the next step a person may take, as attention_row.next_action names it"
+        },
+        "operation_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the operation the task waits on (a question or an approval), null when it waits on none"
+        },
+        "operation_type": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/operation_type"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "params_event_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the sealed event that holds the question's or approval's text; the hub cannot read it, the client opens it"
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "reason",
+        "action",
+        "operation_id",
+        "operation_type",
+        "params_event_id",
+        "since"
+      ],
+      "additionalProperties": false
+    },
+    "subagents": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "total": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "active",
+        "total"
+      ],
+      "additionalProperties": false,
+      "description": "the subagents at work and all subagents of the task, from the attention record (0 and 0 without one)"
+    },
+    "review": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "no_defect",
+                "defects",
+                "invalid"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "on_head": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "boolean",
+          "description": "the newest review comment of this run names the current head and reports no defect"
+        }
+      },
+      "required": [
+        "count",
+        "result",
+        "head_sha",
+        "on_head",
+        "done"
+      ],
+      "additionalProperties": false
+    },
+    "release_pull": {
+      "type": "object",
+      "description": "a release pull request of the repository (for example develop -> staging)",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://github\\.com/[A-Za-z0-9._/-]{1,250}/pull/[1-9][0-9]{0,9}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "open",
+            "merged",
+            "closed"
+          ]
+        },
+        "merged_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "url",
+        "state",
+        "merged_at"
+      ],
+      "additionalProperties": false
+    },
+    "stage": {
+      "type": "object",
+      "description": "one branch of the repository's release flow (src/agent_hub/pulls/core_repos.json) from the pull request's base on, in the flow's order; a stage is reached when the merged change is contained in the branch",
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "reached",
+            "outstanding",
+            "unknown"
+          ]
+        },
+        "via": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "merge",
+                "ancestor",
+                "release_pull"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "how a reached stage is known: merge (the pull request was merged into this branch), ancestor (GitHub's comparison: the change's commit is contained in the branch), release_pull (a squash- or rebase-merged release pull request whose head contained the change, release_pull names it); null unless reached"
+        },
+        "at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the stage was reached: the merge time of the pull request or of the release pull request that carried it, else when the hub first found it contained; null unless reached"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "base_not_listed",
+                "reader_not_configured",
+                "throttled",
+                "not_installed",
+                "forbidden",
+                "alias_unmapped",
+                "compare_failed",
+                "merge_commit_unknown",
+                "history_rewritten",
+                "carrier_unknown",
+                "not_checked"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "why the stage is unknown; null unless state is unknown"
+        },
+        "release_pull": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/release_pull"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the release pull request that carried the change (via release_pull), or the open release pull request into this branch while the stage is outstanding; null otherwise"
+        },
+        "checked_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "when the hub last checked this stage at GitHub; null before its first check and for a stage known from the merge alone"
+        }
+      },
+      "required": [
+        "branch",
+        "state",
+        "via",
+        "at",
+        "reason",
+        "release_pull",
+        "checked_at"
+      ],
+      "additionalProperties": false
+    },
+    "revert": {
+      "type": "object",
+      "description": "the merged pull request of the same repository and base whose title is GitHub's revert title of this one (Revert \"<title>\"), merged after it",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://github\\.com/[A-Za-z0-9._/-]{1,250}/pull/[1-9][0-9]{0,9}$"
+        },
+        "merged_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "number",
+        "url",
+        "merged_at"
+      ],
+      "additionalProperties": false
+    },
+    "pull": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "alias": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://github\\.com/[A-Za-z0-9._/-]{1,250}/pull/[1-9][0-9]{0,9}$"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "open",
+            "merged",
+            "closed"
+          ],
+          "description": "draft is an open pull request marked draft"
+        },
+        "base": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "head": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "link": {
+          "type": "string",
+          "enum": [
+            "operation",
+            "title"
+          ],
+          "description": "how the hub knows the task: an operation of the task on the pull request, or the title rule of ADR-1137 section 6"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "merged_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closed_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review1": {
+          "$ref": "#/$defs/review"
+        },
+        "review2": {
+          "$ref": "#/$defs/review"
+        },
+        "ci": {
+          "type": "string",
+          "enum": [
+            "success",
+            "failure",
+            "pending",
+            "none"
+          ]
+        },
+        "mergeable": {
+          "type": "string",
+          "enum": [
+            "clean",
+            "conflict",
+            "unknown"
+          ],
+          "description": "GitHub's merge state for the current head and base; unknown while GitHub never computed one or computes a new one (mergeable_current false)"
+        },
+        "merge_ready": {
+          "type": "boolean"
+        },
+        "read_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "when the hub last read the pull request"
+        },
+        "reverted_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/revert"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stage"
+          },
+          "maxItems": 8,
+          "description": "the stages of a merged pull request in the flow's order; empty for one that is not merged"
+        }
+      },
+      "required": [
+        "repo",
+        "alias",
+        "number",
+        "title",
+        "url",
+        "author",
+        "state",
+        "base",
+        "head",
+        "head_sha",
+        "link",
+        "created_at",
+        "merged_at",
+        "closed_at",
+        "review1",
+        "review2",
+        "ci",
+        "mergeable",
+        "merge_ready",
+        "read_at",
+        "reverted_by",
+        "stages"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

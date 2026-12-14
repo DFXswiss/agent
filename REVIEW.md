@@ -85,6 +85,8 @@ Each of these is a defect:
   same change.
   The check lists every view with its one place and every allowed link.
 
+Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 7): while the feature switch `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page `/o/:org`, from the same components; that is no defect.
+
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
 ## Calm pages (E-70)
@@ -118,6 +120,7 @@ For a change of the web client each of these is a defect:
   opens its target (C6).
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
   the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
+  The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead
