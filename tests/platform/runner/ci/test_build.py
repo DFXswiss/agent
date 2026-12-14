@@ -12,16 +12,18 @@ import pytest
 from agent_runner.ci.build import BUILDKIT_IMAGE, IMAGE_PATH, command
 from agent_runner.ci.repos import (
     BUILD_MAX_BYTES_DEFAULT,
+    MISSING,
     PRODUCTION_CODE,
     REGISTRY,
     Build,
     ConfigError,
     build_of,
     builds_of,
+    cpus_error,
     parse,
 )
 
-from .kit import SHA, config_data
+from .kit import SHA, SIZES, config_data
 
 VERSIONS = Path(__file__).resolve().parents[4] / "images" / "versions.json"
 PROVISION = Path(__file__).resolve().parents[4] / "images" / "workvm" / "provision.sh"
@@ -119,7 +121,7 @@ def test_build_rules_that_do_not_fit_are_refused(changes: dict[str, Any], pointe
     assert (refused.value.pointer, refused.value.code) == (pointer, None)
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
+@pytest.mark.parametrize("cpus", SIZES)
 def test_every_one_of_the_twelve_sizes_is_a_build_s_cpus(cpus: int) -> None:
     assert parse(_repository(builds=RULES, build_cpus=cpus)).repositories[0].build_cpus == cpus
 
@@ -149,8 +151,7 @@ def test_a_build_without_its_cores_is_refused_vm_size_invalid(
         parse(_repository(**changes))
     assert (refused.value.pointer, refused.value.code) == (pointer, "vm_size_invalid")
     assert refused.value.message is not None
-    assert refused.value.message.startswith("A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores")
-    assert refused.value.message.endswith(reason)
+    assert refused.value.message == f"{cpus_error(None).message.removesuffix(MISSING).rstrip()} {reason}"
 
 
 @pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])

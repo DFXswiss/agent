@@ -687,41 +687,22 @@ If the budget is exceeded in operation, admission stops **new** CI VMs on the de
 > What follows
 > is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
-A VM size is the number of CPU cores N, 1 to 12, sold in packages of one core and 2 GiB of RAM (owner rule of
-2026-12-14).
-The same twelve sizes hold for every VM of the platform: session, work, test, browser, subagent and warm-pool VMs and
-the CI runs for GitHub.
-There are no size names: every check of `.agent/ci.json` names its `cpus` (section 18.1), and the former names
-`standard`, `large` and `xlarge` are read as 4, 8 and 12 cores only in history and in a device's own configuration
-(section 18.7).
+A VM size is the number of CPU cores N, sold in packages of one core with its RAM and disk (owner rule of 2026-12-14,
+[ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md)).
+The sizes, the RAM and disk of each and the old size names have one source, the package catalogue
+`contracts/vm/packages.json`; the runner reads it through `src/agent_runner/vm_size.py`, and neither the CI code nor
+this section repeats its numbers.
+The same sizes hold for every VM of the platform: session, work, test, browser, subagent and warm-pool VMs and the CI
+runs for GitHub.
+There are no size names: every check of `.agent/ci.json` names its `cpus` (section 18.1), and the former names are read
+as cores only in history and in a device's own configuration (section 18.7).
+A request without `cpus`, with a size the catalogue does not have, with a RAM that does not belong to the cores or with
+a size name is refused with the code `vm_size_invalid`.
+Its message is the fixed sentence of `vm_size`, which lists the catalogue's sizes, followed by the short reason
+(`cores missing`, `cores out of range: <v>`, `RAM <v> is not twice the cores`, `size names are gone: <name>`).
 
-RAM and disk follow from the cores alone: 2 GiB of RAM and 15 GiB of disk per core (`DISK_PER_PACKAGE_GIB` in
-`src/agent_runner/vm_size.py`).
-
-| Cores N | RAM (2 GiB × N) | Disk (15 GiB × N) |
-|---|---|---|
-| 1 | 2 GiB | 15 GiB |
-| 2 | 4 GiB | 30 GiB |
-| 3 | 6 GiB | 45 GiB |
-| 4 | 8 GiB | 60 GiB |
-| 5 | 10 GiB | 75 GiB |
-| 6 | 12 GiB | 90 GiB |
-| 7 | 14 GiB | 105 GiB |
-| 8 | 16 GiB | 120 GiB |
-| 9 | 18 GiB | 135 GiB |
-| 10 | 20 GiB | 150 GiB |
-| 11 | 22 GiB | 165 GiB |
-| 12 | 24 GiB | 180 GiB |
-
-A request without `cpus`, with a value outside 1 to 12, with a RAM that is not twice the cores or with a size name is
-refused with the code `vm_size_invalid`.
-Its message starts with this fixed sentence and ends with the short reason (`cores missing`, `cores out of range: <v>`,
-`RAM <v> is not twice the cores`, `size names are gone: <name>`):
-
-> A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).
-
-The checks of this repository: `platform` 12 cores (24 GiB RAM, 180 GiB disk), `legacy` 8 (16 GiB, 120 GiB),
-`static` 4 (8 GiB, 60 GiB) and `web` 8 (16 GiB, 120 GiB).
+The checks of this repository name `platform` 12 cores, `legacy` 8, `static` 4 and `web` 8; by the catalogue the
+`platform` check, the largest size, gets 24 GiB of RAM and 180 GiB of disk.
 
 - The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest
   worker - measured [OPS] (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with
@@ -1221,7 +1202,7 @@ The concrete assignment to the fleet is kept in the operator's internal infrastr
     CI: no overcommit (the operator's CI policy forbids it [OPS]) or a measured quota per class (D-10).
     Arithmetic only: without overcommit a device carries at most one 4-core CI VM per four cores, fewer after the host reserve and the agent share; the sustainable mix is **to be measured** (M-5, M-9, M-19, M-20)
 - Resource: RAM
-  - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI sizes of §7.2 (2 GiB per core); RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
+  - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI sizes of §7.2 (the package catalogue); RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
 - Resource: Disk
   - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against a volume quota (`13-work-vm.md` §7); one APFS volume with quota per workload kind (`13-work-vm.md` §6.1)
 - Resource: Isolation
@@ -2221,10 +2202,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
 
    At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
    status context `agent/<name>`), `command` up to 4096
-   characters, `cpus` the CPU cores of the check's VM, 1 to 12 with 2 GiB of RAM and 15 GiB of disk per core (§7.2; required, no
+   characters, `cpus` the CPU cores of the check's VM, one of the sizes of the package catalogue, which gives its RAM and disk (§7.2; required, no
    default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–21600 (default 3600),
    `cwd` a relative path without `..`.
-   A check without `cpus`, with a value outside 1 to 12 or with the former key `size` makes the file invalid with the
+   A check without `cpus`, with a size the catalogue does not have or with the former key `size` makes the file invalid with the
    code `vm_size_invalid`: the status `error` on `agent/ci` names the pointer, the code and the short reason (a status
    keeps 140 characters), the controller's log the pointer and the code.
    JSON, not YAML: the runner has no YAML parser and needs none.
@@ -2876,8 +2857,8 @@ for Review 1; without a rule it is still not checked.
   repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,release=<head>><base>]...
   [,build=<branch>><image>:<tag>]...[,build_cpus=<cores>]`, the fixed task of each, D-12; no size for the checks,
   which name their own `cpus` in `.agent/ci.json` (the former `size=` is refused `vm_size_invalid`; a `size` of an
-  older configuration is ignored with a logged warning); `build_cpus=` the cores of a build's VM, 1 to 12, required
-  with `build=`; `statuses=` the commit statuses of its heads,
+  older configuration is ignored with a logged warning); `build_cpus=` the cores of a build's VM, a size of the
+  catalogue (§7.2), required with `build=`; `statuses=` the commit statuses of its heads,
   §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for
   a branch name or pair that does not fit; `build=` repeatable, the build rules of §18.8, e.g.
   `build=develop>example-org/example-api:beta`, `build_branch_production` for a rule on `main` or `master`),
@@ -3010,8 +2991,8 @@ their own, outside this repository.
 
 1. **Build rules** (`repos.py`, operator configuration only): `builds: [{"branch", "image", "tag"}]` of a repository
    entry (`--repository ...,build=develop>example-org/example-api:beta,build_cpus=8`, repeatable), with `build_cpus`
-   (the cores of the build's VM, 1 to 12, §7.2; required with build rules, no default; a `build_size` of an older
-   configuration is read as 4, 8 or 12 cores with a logged warning), `build_max_bytes` (default 8 GiB) and
+   (the cores of the build's VM, a size of the catalogue, §7.2; required with build rules, no default; a `build_size`
+   of an older configuration is read as the cores the catalogue gives its old name, with a logged warning), `build_max_bytes` (default 8 GiB) and
    `build_timeout_seconds` (default 3600).
    A rule on `main` or `master`,
    or on a name that is not the plain branch name (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic

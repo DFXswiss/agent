@@ -39,9 +39,10 @@ Install, in this order:
    `repos.py`; `reports=` how the results reach GitHub, `statuses`, `check_runs` or `both` of `repos.py`; `release=`
    repeatable, the release rules of `repos.py`, e.g. `release=develop>main`; `build=` repeatable, the build rules of
    `repos.py`, e.g. `build=develop>example-org/example-api:beta`, a rule on `main` or `master` refused as
-   `build_branch_production`; `build_cpus=` the cores of a build's VM, 1 to 12, required with `build=` (a VM size is
-   the number of CPU cores, RAM twice the cores in GiB; the checks name their own `cpus` in `.agent/ci.json`, so an
-   entry names no size for them, and the former `size=` is refused `vm_size_invalid`)), `task_url`, `poll_seconds`,
+   `build_branch_production`; `build_cpus=` the cores of a build's VM, required with `build=` (a VM size is the
+   number of CPU cores, one of the sizes of `agent_runner.vm_size`; the checks name their own `cpus` in
+   `.agent/ci.json`, so an entry names no size for them, and the former `size=` is refused `vm_size_invalid`)),
+   `task_url`, `poll_seconds`,
    `socket` (`<base>/run/ci.sock`), `spool`, `images` (`<base>/images`), `app.key_file` (`<base>/app.pem`) and, once a
    repository has build rules, the entry of Docker Hub in `registries` (`credential_file`
    `<base>/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`; an existing entry stays). An existing

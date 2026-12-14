@@ -33,9 +33,11 @@ only (it names the key file of the GitHub App, never the key itself).
   bears the checks of the release pull requests its `releases` name (whoever opened them) and carries the audit rows
   of pull requests that are not checked. The browser steps of `agent-ci setup` run only when the workgroup's settings
   name the same task in `fixed_tasks` (ADR-670).
-- A VM size is the number of CPU cores (owner rule of 2026-12-14): every check of `.agent/ci.json` names its own `cpus`
-  (`definition.py`), so an entry names no size for its checks. The key `size` of an older configuration is ignored with
-  a warning (`CiConfig.warnings`, logged at the start), so a device keeps running.
+- A VM size is the number of CPU cores (owner rule of 2026-12-14); the sizes, their RAM and disk and the old size names
+  come only from `agent_runner.vm_size`, which reads the package catalogue `contracts/vm/packages.json`. Every check of
+  `.agent/ci.json` names its own `cpus` (`definition.py`), so an entry names no size for its checks. The key `size` of
+  an older configuration is ignored with a warning (`CiConfig.warnings`, logged at the start), so a device keeps
+  running.
 - `releases` (optional, extension of D-12 of 2026-12-06, spec 16 section 18.2): release rules `{"head", "base"}` of the
   repository. An open pull request whose head is a branch of the repository itself (GitHub's repository IDs of head and
   base are equal: no fork) with exactly that head and base branch is served whoever opened it, attributed to the fixed
@@ -58,9 +60,9 @@ only (it names the key file of the GitHub App, never the key itself).
   name that is not the plain branch name and may resolve to another branch (first segment `refs`, `heads`, `tags` or
   `remotes`, as in `refs/heads/main`; a symbolic ref such as `HEAD`; any case), is refused with the code
   `build_branch_production`: production is never built by this feature. `build_cpus` (the cores of the build's VM,
-  1 to 12, RAM twice the cores in GiB; required once the entry has build rules, no default: missing or out of range is
-  `vm_size_invalid`; the key `build_size` of an older configuration is translated - `standard` 4, `large` 8, `xlarge`
-  12 - with a warning), `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
+  one of the sizes of `vm_size`; required once the entry has build rules, no default: missing or out of range is
+  `vm_size_invalid`; the key `build_size` of an older configuration is translated by `vm_size.from_old_name` with a
+  warning), `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
   `build_timeout_seconds` (default 3600, the bounds of a check's `timeout_seconds`) apply to every rule of the entry.
 - `registries` (required when an entry has build rules): `{"<host>": {"credential_file": "<absolute path>",
   "token_host": "<host>"}}`, the registry of the images (`REGISTRY`, Docker Hub's API host): the file of the registry
@@ -136,43 +138,64 @@ class ConfigError(Exception):
         self.message = message
 
 
+MISSING = "cores missing"
+"""The reason of D2 for no cores."""
+
+
 class CpusInvalid(Exception):
-    """A VM size the CI refuses (D2): `message` starts with the fixed sentence of `vm_size` and ends with the reason."""
+    """A VM size the CI refuses (D2): `message` is the fixed sentence of `vm_size`, then the short `reason`. The CI
+    words neither the sentence nor the sizes itself: both come from `vm_size`, which reads the package catalogue
+    `contracts/vm/packages.json`."""
 
     code = SIZE_CODE
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, reason: str) -> None:
         super().__init__(message)
         self.message = message
+        self.reason = reason
 
-    @property
-    def reason(self) -> str:
-        """The short reason after the fixed sentence (`cores missing`, `cores out of range: <v>`, ...)."""
-        head, sep, tail = self.message.partition("(cores/GiB). ")
-        return tail if sep else head
+
+def _refusal(error: Exception) -> CpusInvalid:
+    """`vm_size`'s refusal as the CI's: its message, and its reason (the attribute, else the end of the message after
+    the fixed sentence)."""
+    message = str(getattr(error, "message", None) or error)
+    reason = getattr(error, "reason", None)
+    if not isinstance(reason, str):
+        reason = message.removeprefix(_sentence()).strip()
+    return CpusInvalid(message, reason)
+
+
+def _sentence() -> str:
+    """The fixed sentence of D2 as `vm_size` words it: its refusal of no cores without that reason."""
+    try:
+        vm_size.check(None)
+    except Exception as error:
+        if getattr(error, "code", None) != SIZE_CODE:
+            raise
+        return str(getattr(error, "message", None) or error).removesuffix(MISSING).rstrip()
+    raise AssertionError("vm_size took no cores")  # pragma: no cover - D1: a request without cores is refused
 
 
 def cpus_of(value: object) -> int:
-    """`value` as the cores of a CI VM (D1): an integer 1 to 12, RAM twice the cores in GiB; else `CpusInvalid`."""
+    """`value` as the cores of a CI VM (D1): one of the sizes of `vm_size`; else `CpusInvalid`."""
     try:
         return vm_size.check(value)
     except Exception as error:
         if getattr(error, "code", None) != SIZE_CODE:
             raise
-        raise CpusInvalid(str(getattr(error, "message", None) or error)) from None
+        raise _refusal(error) from None
 
 
 def names_gone(name: object) -> CpusInvalid:
     """The refusal of a size name where the cores are asked for (D2, `size names are gone: <name>`; a value that is no
-    text as JSON): the fixed sentence is the one `vm_size` words, taken from its refusal of no cores."""
-    head, sep, _reason = cpus_error(None).message.partition("(cores/GiB).")
+    text as JSON), with the fixed sentence of `vm_size`."""
     shown = name if isinstance(name, str) else json.dumps(name, default=str)
-    return CpusInvalid(f"{head}{sep} size names are gone: {shown}")
+    reason = f"size names are gone: {shown}"
+    return CpusInvalid(f"{_sentence()} {reason}", reason)
 
 
 def old_cpus(name: object) -> int | None:
-    """The cores of an old size name of a device file (D4: `standard` 4, `large` 8, `xlarge` 12), None for any other
-    value."""
+    """The cores of an old size name of a device file (D4, `vm_size.from_old_name`), None for any other value."""
     if not isinstance(name, str):
         return None
     try:

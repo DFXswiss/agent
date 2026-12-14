@@ -19,11 +19,11 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 
-- **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores, 1 to 12, with twice the cores in
-  GiB of RAM (`agent_runner.vm_size`); a value out of range is refused `vm_size_invalid`. The controller of an earlier
-  version (and the spec of a check an earlier device handed over) names `size` instead: its old names are read as
-  cores - `standard` 4, `large` 8, `xlarge` 12 - so a device keeps running while its controller is not updated yet;
-  any other `size` is refused `vm_size_invalid` (`cpus_in`).
+- **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
+  from `agent_runner.vm_size`, which reads the package catalogue `contracts/vm/packages.json`; a value outside them is
+  refused `vm_size_invalid`. The controller of an earlier version (and the spec of a check an earlier device handed
+  over) names `size` instead: its old names are read as cores (`vm_size.from_old_name`), so a device keeps running
+  while its controller is not updated yet; any other `size` is refused `vm_size_invalid` (`cpus_in`).
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -319,7 +319,7 @@ def cpus_in(value: Mapping[str, Any]) -> int:
 
 
 def memory_mib(cpus: int) -> int:
-    """The RAM of a CI VM of `cpus` cores (twice the cores in GiB)."""
+    """The RAM in MiB of a CI VM of `cpus` cores, as the package catalogue of `vm_size` gives it."""
     return vm_size.catalogue()[cpus][1]
 
 

@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
+from agent_runner import vm_size
 from agent_runner.admission import CI
 from agent_runner.ci.area import (
     NOT_READY,
@@ -66,6 +67,7 @@ from .kit import (
     PR_TASK,
     REPO,
     SHA,
+    SIZES,
     WG,
 )
 
@@ -1004,12 +1006,12 @@ def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None
     _run(world, body, spool=spool)
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
+@pytest.mark.parametrize("cpus", SIZES)
 def test_every_one_of_the_twelve_sizes_is_taken_by_the_area(cpus: int) -> None:
-    """A VM size is the number of CPU cores, 1 to 12, with twice the cores in GiB of RAM (owner rule of 2026-12-14)."""
+    """A VM size is the number of CPU cores (owner rule of 2026-12-14): every size of the catalogue is taken."""
     assert cpus_in({"cpus": cpus}) == cpus
     assert spec_of(check(cpus=cpus)).cpus == cpus
-    assert memory_mib(cpus) == 2048 * cpus
+    assert memory_mib(cpus) == vm_size.catalogue()[cpus][1]  # the catalogue's RAM, never a number of the CI
 
 
 @pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])

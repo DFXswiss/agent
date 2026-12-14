@@ -14,15 +14,13 @@ from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Refusal, attribute, release_attribution
 from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError
 from agent_runner.ci.definition import parse as parse_checks
-from agent_runner.ci.repos import ConfigError, branch_name, load, parse, repo_name
+from agent_runner.ci.repos import MISSING, ConfigError, branch_name, cpus_error, load, parse, repo_name
 
-from .kit import FIXED, PR_OWNER, REPO, config, config_data, write_config
+from .kit import FIXED, PR_OWNER, REPO, SIZES, config, config_data, write_config
 
-SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
-    "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
-)
-"""The fixed first sentence of every refusal `vm_size_invalid` (D2)."""
+SENTENCE = cpus_error(None).message.removesuffix(MISSING).rstrip()
+"""The fixed first sentence of every refusal `vm_size_invalid` (D2), as `vm_size` words it from the package catalogue:
+the CI repeats neither the sentence nor its sizes."""
 
 # -- configuration ---------------------------------------------------------------------------------------------------
 
@@ -201,9 +199,9 @@ def test_the_checks_are_read_with_their_defaults() -> None:
     assert found[0].context == "agent/lint"
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
+@pytest.mark.parametrize("cpus", SIZES)
 def test_every_one_of_the_twelve_sizes_is_a_check_s_cpus(cpus: int) -> None:
-    """A VM size is the number of CPU cores, 1 to 12 (owner rule of 2026-12-14): each of the twelve is taken."""
+    """A VM size is the number of CPU cores (owner rule of 2026-12-14): every size of the catalogue is taken."""
     assert parse_checks(_document({"name": "a", "command": "x", "cpus": cpus}))[0].cpus == cpus
 
 
@@ -233,8 +231,8 @@ def test_a_check_without_its_cores_is_refused_vm_size_invalid(check: dict[str, A
         parse_checks(_document(check))
     assert (refused.value.pointer, refused.value.code) == (pointer, "vm_size_invalid")
     assert refused.value.message is not None
-    assert refused.value.message.startswith(SENTENCE)
-    assert refused.value.message.endswith(reason)
+    assert refused.value.message == f"{SENTENCE} {reason}"
+    assert SENTENCE.startswith("A VM size is the number of CPU cores")
     # the status of the definition keeps 140 characters: the code and the short reason, the whole message in the log
     assert str(refused.value) == f".agent/ci.json invalid at {pointer}: vm_size_invalid, {reason}"
 

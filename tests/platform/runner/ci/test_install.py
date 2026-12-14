@@ -34,10 +34,10 @@ from agent_runner.ci.install import (
     plan_uninstall,
     repository_option,
 )
-from agent_runner.ci.repos import parse
+from agent_runner.ci.repos import MISSING, cpus_error, parse
 from agent_runner.workvm import firewall
 
-from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, WG
+from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, SIZES, WG
 
 BASE = Path("/var/agent-ci")
 RECORD_DIR = Path("/var/db/agent-ci")
@@ -773,11 +773,11 @@ def test_the_former_size_option_is_refused_vm_size_invalid(name: str) -> None:
     with pytest.raises(InstallFailed) as refused:
         repository_option(REPOSITORY + f",size={name}")
     assert refused.value.code == "vm_size_invalid"
-    assert refused.value.detail.startswith("size=: A VM size is the number of CPU cores, 1 to 12;")
-    assert refused.value.detail.endswith(f"size names are gone: {name}")
+    sentence = cpus_error(None).message.removesuffix(MISSING).rstrip()  # as `vm_size` words it
+    assert refused.value.detail == f"size=: {sentence} size names are gone: {name}"
 
 
-@pytest.mark.parametrize("cpus", range(1, 13))
+@pytest.mark.parametrize("cpus", SIZES)
 def test_every_one_of_the_twelve_sizes_is_a_build_cpus_option(cpus: int) -> None:
     rule = ",build=develop>example-org/example-api:beta"
     entry = repository_option(REPOSITORY + rule + f",build_cpus={cpus}")

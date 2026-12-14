@@ -12,10 +12,11 @@ the checks run on the head's code, and the merge gate requires each of them (ste
   `agent/<name>`.
 - `command`: 1-4096 characters, run with `bash -lc` as root in a fresh VM, in `/workspace/<cwd>` (the repository at
   the head of the pull request; `cwd` a relative path without `..`, default the root).
-- `cpus` (required, owner rule of 2026-12-14): the CPU cores of the check's VM, an integer 1 to 12; the VM gets twice
-  the cores in GiB of RAM. There is no default, neither here nor in the controller's configuration. A check without
-  `cpus`, with a value out of range, or with the former key `size` makes the document invalid with the code
-  `vm_size_invalid` (`DefinitionError.code`, its message `DefinitionError.message` as `vm_size` words it).
+- `cpus` (required, owner rule of 2026-12-14): the CPU cores of the check's VM, one of the sizes of the package
+  catalogue (`agent_runner.vm_size`, `contracts/vm/packages.json`), which also gives its RAM and disk. There is no
+  default, neither here nor in the controller's configuration. A check without `cpus`, with a value out of range, or
+  with the former key `size` makes the document invalid with the code `vm_size_invalid` (`DefinitionError.code`, its
+  message `DefinitionError.message` as `vm_size` words it).
 - `timeout_seconds`: 60-21600 (default 3600), measured on the host.
 - `kind`: `light` or `heavy` (default `heavy`, the safe choice; the CI start rule of ADR-889). Light is format, lint,
   types, build and unit tests without a service, database, browser or Docker build, normally under about five
@@ -73,7 +74,7 @@ class Check:
     name: str
     command: str
     cpus: int
-    """The CPU cores of the check's VM, 1 to 12 (module docstring)."""
+    """The CPU cores of the check's VM (module docstring)."""
     timeout_seconds: int
     cwd: str = "."
     kind: str = HEAVY
