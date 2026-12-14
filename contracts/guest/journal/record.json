@@ -1040,6 +1040,29 @@
         },
         {
           "type": "object",
+          "description": "a size that is no number of packages 1 to 12, a size name or a missing size of a call that must obtain a VM (rule E-84, ADR-1085 D2 and D8)",
+          "properties": {
+            "code": {
+              "type": "string",
+              "const": "vm_size_invalid"
+            },
+            "tool": {
+              "type": "string",
+              "enum": [
+                "request_operation",
+                "workvm_exec",
+                "workvm_browse"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "tool"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "properties": {
             "code": {
               "type": "string",

@@ -311,7 +311,7 @@ and the agent tool.
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of one); the session checks out a repository through the platform, gets a work VM, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request; a follow-up prompt starts a web service in the same VM and reads its page with the VM's browser;
-    a VM above the device's size limit is requested (`limit_exceeded`); the task is closed
+    a VM with more cores than the device's `WORKVM_MAX_CPUS` is requested (`limit_exceeded`), and a request without `cpus` or with a size that is not in the table of the device's class (M6: 1, 2, 4, 8, 12) is refused (`vm_size_invalid`, ADR-1085); the task is closed
   - Asserted outcomes: Pool entry assigned (start time measured, cold start of the pool entry measured); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; `limit_exceeded` named in the answer; one VM per task;
     after closing the task the VM row is `deleted` with `task_closed` (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
     Deviation from the egress rule: connections of a work VM's host agent are recorded, not refused (a work VM has internet by design, ADR-059); the scenario itself needs none.
@@ -539,6 +539,7 @@ Measured on 2026-11-24 with PERF-06 in the exclusive measuring mode on a test ru
 session answers one question and stays open (`idle`, its Claude Code process in its sandbox).
 A capacity statement,
 not a target (KONZEPT E-02); raw data in the PERF-06 output and `perf-perf06-*.csv` of each run.
+The settings below are those of the measurement; since [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) `VM_MEMORY_MIB` is gone, and the VMs of 8, 4 and 2 GiB are the packages of 4, 2 and 1 cores.
 
 - Dimension: Sessions in one workgroup VM
   - Setting: `VM_MEMORY_MIB` 8192

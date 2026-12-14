@@ -91,7 +91,7 @@ def test_a_push_of_a_large_workspace_leaves_the_event_loop_responsive(
     monkeypatch.setattr(snapshot, "guest_for", guest_for)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         disk = loopprobe.SlowDisk(world.tmp).install(monkeypatch)
         async with loopprobe.Probe() as probe:
             synced = await vms.call(None, session(), "workvm_sync", {"direction": "to_vm"})

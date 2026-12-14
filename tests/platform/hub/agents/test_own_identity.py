@@ -709,6 +709,7 @@ def test_the_agent_founds_an_org_of_its_user_and_accepts_an_invitation_for_it(wo
             draft.event(agent, "wg.profile", lh=0, wg=draft.default_wg),
             draft.event(agent, "member.profile", lh=0, ref=user.id),
         ],
+        "session_vm_cpus": 4,
     }
     outdated = client.post("/v1/orgs", json={**body, "genesis": older.entries[0]})
     assert (outdated.status_code, outdated.json()) == (409, {"error": "client_outdated"})

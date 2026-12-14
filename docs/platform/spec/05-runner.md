@@ -135,7 +135,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   restart the daemon (HOT-59), with one exception: the watchdog of the task `metrics` (08-monitoring.md section 2)
   asks the same check for a restart (reasons `metrics_stuck`: a sampling round that did not end 10 s after its cancel;
   `metrics_stalled`: three rounds in a row cut after 60 s, whose worker threads may still hold the shared executor),
-  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes); it
+  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes), and
+  so does the task `vm-class` (reason `vm_class`: the hub named another class of the device, §1.3 `VM_POOL_CPUS`); it
   takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
   per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s).
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
@@ -149,7 +150,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   The start reconciliation runs once per daemon, not again after a restart of the task; a
   leftover whose step failed is tried again in the next round.
   SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
-  within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
+  within 10 s. The start after it ends no VM and no session, also when `VM_POOL_CPUS` changed in between
   (§3.3.2; test `tests/platform/runner/vm/test_placement.py::test_a_restart_of_the_runner_ends_no_session`).
 
 ### 1.2 CLI
@@ -229,11 +230,25 @@ CPU and disk.
 - Name: `PLATFORM_ROOT_KEY`
   - Default: required
   - Notes: b64u Ed25519 public key
-- Name: `VM_CPUS` / `VM_MEMORY_MIB` / `VM_DISK_GIB`
-  - Default: 4 / 8192 / 20
-  - Notes: the size of a new workgroup VM until the customer orders it (rule E-79, §3.3.2: an open deviation); a change applies to new VMs only, a running VM keeps its size and its sessions.
-    The disk is the golden's (a clone shares it): `VM_DISK_GIB` takes effect with the next golden build. 20 GiB stays right since the guest frees ended sessions an hour after the host holds their final state (§6.3, ADR-539 §5: about 4 GiB system, 0.2-0.5 GiB per live session, about 0.1 GiB per ended one; a busy VM uses about 8 GiB);
-    the hub's scheduler (`NEW_VM_DISK_MIB`) and the billing of a VM's disk (`billing.meter`) assume this value
+- Name: `VM_POOL_CPUS`
+  - Default: 4
+  - Notes: the cores of the session-VM warm pool and of the golden image, 1-16, with the RAM and disk of that size in the table of the device's class (the sizes in cores, `agent_runner.vm_size`).
+    The class is no setting: the hub keeps it per device - derived once from the chip of the device's hardware name, set by a platform operator - and names it in the device state (`vm_class`: `M6` or `M5`, each with its size table in the catalogue).
+    An older hub names none, which means `M6`; a device without a class gets null: the hub places no new VM there and the runner keeps its class (`runner.vm_class unknown`).
+    The runner keeps the named class in the file `vm_class` of its home, reads it at the start (`Config.vm_class`, `vm.device_class`) and sizes every VM it creates with it; when the hub names another class, the task `vm-class` writes it and the daemon restarts itself (`runner.vm_class changed`, self-restart reason `vm_class`, bounded like every self-restart).
+    VMs that exist keep their size; the warm pools replace their VMs of the other class.
+    The size of a new workgroup VM is the hub's `vm_cpus` of its placement (the workgroup's `session_vm_cpus`, §3.3.2); a placement of another size than the pool's clones a fresh VM.
+    It replaces the former `VM_CPUS` / `VM_MEMORY_MIB`: set in an older device configuration, they are taken as `VM_POOL_CPUS` with the warning `runner.config_translated` when cores and RAM are one row of a class table.
+    Otherwise (for example 12 cores with 8 GiB) the runner still starts: the pool has 4 cores (`config.POOL_CPUS_FALLBACK`), and the daemon warns at every start with `runner.config_size_replaced name=VM_CPUS to=VM_POOL_CPUS cpus=4` until the device configuration names `VM_POOL_CPUS` (ADR-1085 D6).
+- Name: `WORKVM_MAX_CPUS`
+  - Default: 8
+  - Notes: the cores of the largest work VM of the device, 1-16 (a size above it, or one the device's class does not offer, is no work VM of the device); more is `limit_exceeded`.
+    It replaces the former `WORKVM_MAX_SIZE`, which is translated by its name (`standard` 4, `large` 8, `xlarge` 12) with the warning `runner.config_translated`; another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`.
+- Name: `VM_DISK_GIB`
+  - Default: retired
+  - Notes: no longer read: the disk of every VM is 15 GiB per core (ADR-1085 D3), so a workgroup VM of 4 cores has 60 GiB.
+    A golden is built with the disk of one package (15 GiB) and each clone grows it to the disk of its cores (`--set .disk`); a golden built before with a larger disk cannot give a VM of fewer packages than its disk holds, until it is built again.
+    A left-over setting is accepted and reported once at the start (`runner.config_ignored name=VM_DISK_GIB`); the billing of a VM's disk (`billing.meter`) names 15 GiB per core.
 - Name: `VM_DISK_FREE_MIN_MIB`
   - Default: 5120
   - Notes: a running workgroup VM takes a new session or a resume that may go elsewhere only while its guest's root file system has at least this free; below it the placement passes it over as `disk` and the alert `vm_disk_low` fires (§3.3.1, ADR-539; 256-1048576).
@@ -804,9 +819,8 @@ point 9).
   2026-11-26).
 - Refill: asynchronous after every assignment and every 60 s, back up to 1 pool VM, only while capacity allows (§3.4).
   A refill clone never delays a hot-path request.
-  The pool follows the current size (§3.3.2): a pool VM of another
-  size than `VM_CPUS` / `VM_MEMORY_MIB` is never assigned and is deleted at the next refill (it is free by
-  definition), then replaced at the current size.
+  The pool follows `VM_POOL_CPUS` (§3.3.2): a pool VM of another size is never assigned and is deleted at the next refill (it is free by definition), then replaced at the pool's size.
+  A placement takes a pool VM only when its `vm_cpus` are the pool's; another size is cloned fresh.
 - Fallback when the pool is empty: clone + start on the hot path (Spike A: 4.3–6.0 s incl. load with 100 VMs).
   Restart of a stopped workgroup VM: `limactl start` (Spike A: 4.1–5.9 s).
   Cold boot from the cloud image is
@@ -853,6 +867,7 @@ point 9).
   impossible - the reasons `memory`, `turn`, `disk` and `macos` of §3.8, a VM that cannot be cloned or booted - with
   `capacity_exhausted` (`runner.vm.slot_refused`), and the hub then leaves the device out for one heartbeat interval
   (`03-api.md` §4.6.2).
+  The size of a new VM is the placement's: the hub sends `vm_cpus` (the workgroup's `session_vm_cpus`, 1-12, required) with every session, and a new VM has N = `vm_cpus` cores and `2048 * N` MiB RAM (`agent_runner.vm_size`); "the current size" below is that size, and a VM of another size keeps its sessions (a shared VM is never resized).
   Order (deterministic): (1) the VM the hub names
   (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
@@ -1109,25 +1124,18 @@ measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
 
-**The customer orders the CPU cores and the RAM of a VM** (rule [E-79](../KONZEPT.md#e-79)); there is no uniform size.
-Not built yet, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)) and no permission: today a new VM - pool
-fill, clone, replacement - takes the device's settings `VM_CPUS` / `VM_MEMORY_MIB` (§1.3).
-More need than one VM holds
-means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
+**A VM is sized in packages of 1 CPU core and 2 GiB RAM** (owner rule of 2026-12-14, `agent_runner.vm_size`): N = 1..12 packages, so exactly 12 sizes, from 1 CPU / 2 GiB to 12 CPU / 24 GiB.
+The hub owns the size of a workgroup's VMs: its workgroup field `session_vm_cpus` (1-12), sent with every session of the device state as `vm_cpus` (required; an entry without it or with other cores fails the list, `sessions.desired`).
+A new VM of a placement - clone or replacement - has N = `vm_cpus` cores and `2048 * N` MiB RAM; a pool VM has the device's `VM_POOL_CPUS` and is taken only by a placement of that size.
+A new VM made without a placement (the golden switch, the rebuild of a lost VM) keeps the cores of the VM it replaces.
+More need than one VM holds means more VMs, through the room check (§3.3.1) and the device admission (§3.8).
 
-A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the
-start, ADR-075 addendum 3).
-After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes
-effect with its restart, which itself ends no VM and no session (§1.1) -:
+A running VM never changes its size and no running session is ended for a new size (Lima fixes CPUs and RAM at the start, ADR-075 addendum 3).
+When the workgroup's `session_vm_cpus` changes:
 
-- a running VM of an older size keeps its sessions and the preferences of resumes and main sessions (not of a new
-  subagent, ADR-075 addendum 9), takes no new session (`passed_over=…:size`)
-  and is stopped as soon as it has no session left that has not ended - neither active nor suspended -
-  (`runner.vm.resized_stopped`, the `vm-idle` pass, at most a minute later);
-- a stopped VM of an older size is replaced by a new VM of the current size when its sessions may move (§3.6 rule),
-  else kept for them;
-- pool VMs of an older size take no session and are deleted at the next refill (`vm.pool_resized`), then refilled at
-  the current size (§3.2).
+- a running VM of another size keeps its sessions and the preferences of resumes and main sessions (not of a new subagent, ADR-075 addendum 9), takes no new task (`passed_over=…:size`) and stops by the idle rule like any other;
+- a stopped VM of another size is replaced by a new VM of the placement's size when its sessions may move (§3.6 rule), else kept for them;
+- pool VMs of another size than `VM_POOL_CPUS` take no session and are deleted at the next refill (`vm.pool_resized`), then refilled at the pool's size (§3.2).
 
 This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on it, new work goes to the new VM.
 
@@ -1149,6 +1157,14 @@ high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
 `vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
 the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8).
+**Disk (ADR-1085 D3, not overbooked on the sold class):** on a device of the sold class (`M6`) the disks of every VM of the device that is not deleted plus the disk of a new VM stay within the size of the VM volume less `HOST_DISK_RESERVE_GIB` = 40 GiB (`vm.capacity.disk_room_gib`).
+On a device of a class that is not sold (`M5`, the operator's own) there is no such bound and the disk checks of before stay: a clone needs the former 20 GiB of free disk, and the work VM quota counts the former disks (`vm_size.former_disk_gib`), so such a device holds at least as many VMs at once as before the packages (owner rule of 2026-12-14).
+Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stopped, work, test, browser, login and CI VMs and work VM pool entries, each with 15 GiB per core; a workgroup VM row from before the packages counts with its former 20 GiB (`LEGACY_VM_DISK_GIB`).
+Clones and pool VMs in flight count until their row exists.
+The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
+The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
+With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB, enough for 36 cores even at 24 GiB per core (864 GiB; the ratio of M5 is open, for the time being the one of M6).
+A clone that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_gib= need_gib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
 A session needing a
 new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
 it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used
@@ -1426,7 +1442,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them).
   A workgroup VM start (§3.4
-  `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for `VM_MEMORY_MIB`
+  `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for the RAM of a pool VM (`VM_POOL_CPUS`)
   (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries (not while the volume of
   the slot homes is away: they stay then, 13-work-vm.md §6.1, HOT-25), then stops idle work
   VMs (no job and no call in progress, and either not used for `WORKVM_IDLE_SECONDS` or without a working session

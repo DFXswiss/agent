@@ -89,8 +89,10 @@ class Scene:
 def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     first = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Open the pull request")["task_id"])
     second = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Finish the pull request")["task_id"])
     third = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Resolve its conflicts")["task_id"])
@@ -160,8 +162,10 @@ def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
 def test_a_pull_request_pushed_from_outside_is_linked_by_a_person(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     task = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Window wording")["task_id"])
     outside = f"{REPO}#614"
     assert run_ok(ada.tool, "pr", "show", outside, "--no-status")["involved"]["platform"] is False

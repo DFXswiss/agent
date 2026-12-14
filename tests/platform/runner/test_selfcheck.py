@@ -454,7 +454,7 @@ def test_a_restart_the_metrics_watchdog_asks_for_is_stored_counted_and_bound(run
     assert "runner.alert self_restart reason=metrics_stalled failed_s=180" in text
     assert held is False
     assert "runner.alert self_restart_held reason=metrics_stuck restarts_1h=3" in text
-    assert check.ASKED_REASONS == ("metrics_stalled", "metrics_stuck")
+    assert check.ASKED_REASONS == ("metrics_stalled", "metrics_stuck", "vm_class")  # `vm.device_class` asks as well
     assert set(check.COUNTED_REASONS) == {*check.REASONS, *check.ASKED_REASONS}
 
 

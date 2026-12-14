@@ -8,7 +8,8 @@ and the task tab "Consumption").
   sessions' runtime and that of the task's work VMs and dedicated Macs from their sealed `workvm.state` and `mac.state`
   events, opened and verified like the chat (`workvm.workvm_runtime`, `mac.mac_runtime`; the hub never sees them) -
   and `machines`: the test runs and work VM jobs with their waiting and run time, result and reserved size (the cores
-  and memory of the hub's `sizes`), and their summary, from the sealed `test.run`, `workvm.run` and `workvm.state`
+  and memory a record of the VM packages names; for an older record of a size name the hub's `sizes`, history), and
+  their summary, from the sealed `test.run`, `workvm.run` and `workvm.state`
   events (`agent_platform.machines`, ADR-477 section 6). The reserved capacity is the hub's (`total.equivalent`); a
   reservation is never shown as use. The summary also carries the figures of the web's usage strip, as the hub sends
   them: `cache_tokens` and `context_share` (the current main session's share of its context window), from the same
@@ -23,8 +24,8 @@ at the market price of its time; a quantity without a price is named (`unpriced`
 comparison value, never money spent. `market-prices --org`: the market price list with the source of every price
 (`GET /v1/orgs/{org}/market-prices`, admins).
 
-An answer of another task, without the summary's counts, its equivalent or `sizes`, or without a list of session rows
-is `response_invalid`.
+An answer of another task, without the summary's counts or its equivalent, with `sizes` that is no object (it may be
+absent: a hub of the VM packages names no sizes), or without a list of session rows is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -90,7 +91,7 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
         or any(number(total.get(n)) is None for n in COUNTS)
         or not isinstance(total.get("equivalent"), dict)
         or number(total["equivalent"].get("total_micro_usd")) is None
-        or not isinstance(answer.get("sizes"), dict)
+        or not isinstance(answer.get("sizes", {}), dict)
     ):
         raise unverified("response_invalid")
     found, left_out = _bodies(account, task)
@@ -100,7 +101,7 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
     now = workvm.now_ms()
     vm_runtime = workvm.workvm_runtime(vms, now)
     measured = machines.measured_workvms(answer.get("workvms"))
-    sizes = answer["sizes"]
+    sizes = answer.get("sizes", {})
     names = subscriptions.OwnNames(account)
     shown = [{**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names)} for row in rows]
     return {

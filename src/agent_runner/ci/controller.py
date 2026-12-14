@@ -95,7 +95,7 @@ pull requests, first): the waiting head of a rule becomes its active one only wh
 registry decides first (`publish.Publisher.state`, in a thread): the commit tag and the channel tag name the same
 manifest -> nothing to do (`unchanged`); only the commit tag exists -> the channel tag is moved (`retagged`, no build);
 else it builds. A registry that does not answer leaves the head waiting until the next poll. A build takes room like a
-check of the repository's `build_size` (`capacity`); the head's archive goes into the spool as for a check, and the
+check of the entry's `build_cpus` (`capacity`); the head's archive goes into the spool as for a check, and the
 runner's op `build` runs the platform's fixed command in a fresh CI VM. Its result names the image archive in `images`;
 the controller checks it and pushes it (`publish.check_archive`, `publish.Publisher.publish`, in a task and a thread,
 so a long upload holds no tick), then deletes it, whatever the outcome. The commit status `agent/image` of the head
@@ -120,8 +120,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
   well. A new head needs its own Review 1. The head of a release rule's pull request is not held (step 2): its
   commits were each reviewed in their own pull request.
-- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
-  controller takes a check only for capacity there is (spec 16 section 6.6); otherwise it waits
+- **queued**: started only while a CI VM of its cores (`cpus`) would start now (`capacity`, the device's admission):
+  the controller takes a check only for capacity there is (spec 16 section 6.6); otherwise it waits
   (`agent_ci_checks_deferred_total`). A check is never handed to another device (ADR-631, addendum of 2026-12-12).
   Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
   controller joins a check that still runs, and with the head it checks -
@@ -135,7 +135,7 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   waits for (the head's own other checks may start).
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
-  the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
+  the head's page (`target`, below); the check is audited `ended` with the state, the reason, the cores, the duration
   and the VM. GitHub gets no line of the output, and nobody keeps the complete output (the hub stores no full log,
   ADR-080 addendum of 2026-12-12): the head's page shows the state, the counts and the size of the output. A check
   the runner no longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never
@@ -281,7 +281,16 @@ from agent_runner.ci.area import (
 )
 from agent_runner.ci.attribution import RELEASE_RULE, Attribution, Pulls, Refusal, attribute, release_attribution
 from agent_runner.ci.bounds import LINK_WAIT_S
-from agent_runner.ci.definition import NAME, PATH, Check, DefinitionError, parse, stamped, version_of
+from agent_runner.ci.definition import (
+    NAME,
+    PATH,
+    Check,
+    DefinitionError,
+    deprecated,
+    parse,
+    stamped,
+    version_of,
+)
 from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.migrations import MigrationGate
@@ -1177,7 +1186,6 @@ class Controller:
     schedule_known: bool = False
     """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
     (no device state since its start) or is away: the retry decision of an `error` end then waits (`Run.awaiting`)."""
-
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
             self.metrics.started_at = self.clock()
@@ -1204,7 +1212,7 @@ class Controller:
         result: str = "ok",
         reason: str | None = None,
         state: str | None = None,
-        size: str | None = None,
+        cpus: int | None = None,
         duration_ms: int | None = None,
         workvm_id: str | None = None,
         job_id: str | None = None,
@@ -1218,7 +1226,7 @@ class Controller:
             "basis": None if stage == "refused" else basis,
             "reason": reason,
             "result": state,
-            "size": size,
+            "cpus": cpus,
             "duration_ms": duration_ms,
             "workvm_id": workvm_id,
         }
@@ -2074,12 +2082,16 @@ class Controller:
             self.log(f"ci.head_without_checks number={pull.number}")
             return
         try:
-            checks = parse(raw, repository.size)
+            checks = parse(raw)
+            for notice in deprecated(checks):
+                # ADR-1085 D10: a former size name is read during the transition, visibly
+                self.log(f"ci.definition_deprecated number={pull.number} notice={notice}")
         except DefinitionError as error:
             self.metrics.invalid += 1
             head.extra.append((DEFINITION_CONTEXT, "error", stamped(head.version, str(error))))
             self._store(head)
-            self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}")
+            code = "" if error.code is None else f" code={error.code}"
+            self.log(f"ci.definition_invalid number={pull.number} pointer={error.pointer or '/'}{code}")
             await self._post(head)
             return
         head.checks = checks
@@ -2268,7 +2280,7 @@ class Controller:
             else:
                 self.log(f"ci.report_dropped number={head.number}")
         self.ending = ending
-        fits: dict[str, bool] = {}
+        fits: dict[int, bool] = {}
         # by rank, then by the time of the Review 1 comment (`Head.order`); `sorted` keeps the order of acceptance. Once
         # a check of a head found no room, no later head starts a check in this tick: a smaller check of a lower rank
         # never takes the room a larger one ahead of it waits for (ADR-817); the head's own other checks may start.
@@ -2287,7 +2299,7 @@ class Controller:
             if head.done:
                 self._drop_archive(head)
 
-    async def _advance_runs(self, head: Head, fits: dict[str, bool], waiting: bool) -> bool:
+    async def _advance_runs(self, head: Head, fits: dict[int, bool], waiting: bool) -> bool:
         """Hold, start or follow each check of the head (`advance`); `waiting`: a check of an earlier head found no
         room, so none of this head starts. Whether a check of this head found no room."""
         deferred = False
@@ -2345,22 +2357,24 @@ class Controller:
             self.log(f"ci.review_found number={head.number} source=github")
         return found
 
-    async def _start(self, head: Head, run: Run, fits: dict[str, bool]) -> bool:
-        """Start the check when a VM of its size fits; False when it waits for room (`advance` then starts no check of
+    async def _start(self, head: Head, run: Run, fits: dict[int, bool]) -> bool:
+        """Start the check when a VM of its cores fits; False when it waits for room (`advance` then starts no check of
         a later head in this tick)."""
-        size = run.check.size
-        if size not in fits:
+        cpus = run.check.cpus
+        # a former size name goes to the runner as it is: it reads it by its device's class (ADR-1085 D10)
+        size: dict[str, Any] = {"cpus": cpus} if run.check.size is None else {"size": run.check.size}
+        if cpus not in fits:
             try:
-                fits[size] = (await self.link.call("capacity", size=size)).get("fits") is True
+                fits[cpus] = (await self.link.call("capacity", **size)).get("fits") is True
             except (LinkDown, LinkRefused):
-                fits[size] = False
-        if not fits[size]:
+                fits[cpus] = False
+        if not fits[cpus]:
             self.metrics.deferred += 1
             return False
         if head.archive is None or head.attribution is None:
             self.metrics.deferred += 1
             return True  # nothing this head could start: it holds no room the heads after it need
-        fits.pop(size)  # this check takes the room: the next one asks again
+        fits.pop(cpus)  # this check takes the room: the next one asks again
         check = run.check
         try:
             answer = await self.link.call(
@@ -2373,7 +2387,7 @@ class Controller:
                     "name": check.name,
                     "command": check.command,
                     "cwd": check.cwd,
-                    "size": check.size,
+                    **size,
                     "timeout_seconds": check.timeout_seconds,
                 },
             )
@@ -2528,7 +2542,7 @@ class Controller:
             result="ok" if run.state == "passed" else "failed",
             reason=run.reason,
             state=run.state,
-            size=run.check.size,
+            cpus=run.check.cpus,
             duration_ms=duration_ms,
             workvm_id=workvm_id,
             job_id=job_id,
@@ -2716,7 +2730,7 @@ class Controller:
         return found
 
     async def _advance_build(  # noqa: PLR0911 - one return per phase
-        self, rule: BuildRule, fits: dict[str, bool], waiting: bool
+        self, rule: BuildRule, fits: dict[int, bool], waiting: bool
     ) -> bool:
         """The rule's builds on this tick (module docstring, **Builds**); whether its build found no room (`advance`
         then starts nothing of a later rank)."""
@@ -2799,16 +2813,17 @@ class Controller:
         else:
             await self._end_build(rule, run, "retagged" if phase == "retagging" else "published")
 
-    async def _start_build(self, rule: BuildRule, run: BuildRun, fits: dict[str, bool]) -> bool:
-        """Start the build of `run` when a VM of the rule's size fits; True when it waits for room."""
+    async def _start_build(self, rule: BuildRule, run: BuildRun, fits: dict[int, bool]) -> bool:
+        """Start the build of `run` when a VM of the entry's `build_cpus` fits; True when it waits for room."""
         repository = rule.repository
-        size = repository.build_size
-        if size not in fits:
+        cpus = repository.build_cpus
+        assert cpus is not None  # an entry with build rules names its `build_cpus` (`repos.py`)
+        if cpus not in fits:
             try:
-                fits[size] = (await self.link.call("capacity", size=size)).get("fits") is True
+                fits[cpus] = (await self.link.call("capacity", cpus=cpus)).get("fits") is True
             except (LinkDown, LinkRefused):
-                fits[size] = False
-        if not fits[size]:
+                fits[cpus] = False
+        if not fits[cpus]:
             return True
         if run.archive is None:
             target = self.config.spool / f"{secrets.token_hex(12)}.tar.gz"
@@ -2819,7 +2834,7 @@ class Controller:
                 self.log(f"ci.github_failed call=archive error={error.kind}")
                 return False  # asked again on the next tick; it holds no room
             run.archive = target
-        fits.pop(size)  # this build takes the room: the next one asks again
+        fits.pop(cpus)  # this build takes the room: the next one asks again
         try:
             answer = await self.link.call(
                 "build",
@@ -2830,7 +2845,7 @@ class Controller:
                     "repo": repository.repo,
                     "branch": rule.build.branch,
                     "sha": run.sha,
-                    "size": size,
+                    "cpus": cpus,
                     "timeout_seconds": repository.build_timeout_seconds,
                     "max_bytes": repository.build_max_bytes,
                 },
@@ -2922,7 +2937,7 @@ class Controller:
             "basis": BUILD_BASIS,
             "reason": reason,
             "result": outcome,
-            "size": repository.build_size,
+            "cpus": repository.build_cpus,
             "duration_ms": run.duration_ms if stage == "ended" else None,
             "workvm_id": run.workvm_id if stage == "ended" else None,
         }
@@ -3210,6 +3225,8 @@ def main(  # noqa: PLR0911 - one return per command
     except ConfigError as error:
         print(f"agent-ci: {error}", flush=True)
         return 2
+    for warning in config.warnings:  # an older configuration's size names (`repos.py`): it keeps running
+        line(f"agent-ci: warning: configuration {warning}")
 
     if args.command == "setup" and args.step is not None:
         return int(run(operator_setup(config, args.config, args, line, read or sys.stdin.read)))
