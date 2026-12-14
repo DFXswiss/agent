@@ -303,6 +303,7 @@ def run_release_gate(
     event_pr: str = "7",
     event_head: str = HEAD,
     run_id: str = "4242",
+    run_url: str = RUN_URL,
     expect: str | None = None,
     script: str | None = None,
 ) -> Run:
@@ -345,7 +346,7 @@ def run_release_gate(
         "EVENT_PR": event_pr if event == "pull_request" else "",
         "EVENT_HEAD": event_head if event == "pull_request" else "",
         "RUN_ID": run_id,
-        "RUN_URL": RUN_URL,
+        "RUN_URL": run_url,
         "START_HINT": step_env()["START_HINT"],
         "CANCEL_WAIT_SECONDS": "0",
     }
@@ -726,6 +727,37 @@ def test_an_unchanged_status_is_not_posted_again(tmp_path: Path) -> None:
     runs["test.yml"] = []
     third = run_release_gate(tmp_path / "changed", existing=existing, runs=runs, jobs=jobs)
     assert {status["context"] for status in third.statuses} == {CONTEXT, SUITE_CONTEXTS["test.yml"]}
+
+
+def _existing(run: Run) -> list[dict[str, str]]:
+    return [{"sha": HEAD, **{k: v for k, v in status.items() if k != "path"}} for status in run.statuses]
+
+
+def test_a_newer_run_that_now_decides_is_posted_even_with_the_same_text(tmp_path: Path) -> None:
+    """The link of an item is compared too: a newer running (or failed) run with the same description replaces the
+    link of the run that no longer decides."""
+    for state, conclusion, text in (
+        ("in_progress", None, "running (attempt 1)"),
+        ("completed", "failure", "failed: failure; start a new run by hand"),
+    ):
+        runs, jobs = green_runs()
+        runs["test.yml"][0].update({"status": state, "conclusion": conclusion})
+        first = run_release_gate(tmp_path / f"{state}-first", runs=runs, jobs=jobs)
+        runs["test.yml"].append(run_of(2000, conclusion, "workflow_dispatch", status=state))
+        jobs["2000"] = []
+        second = run_release_gate(tmp_path / f"{state}-second", runs=runs, jobs=jobs, existing=_existing(first))
+        posted = [status for status in second.statuses if status["context"] == SUITE_CONTEXTS["test.yml"]]
+        assert [(status["description"], status["target_url"]) for status in posted] == [
+            (text, "https://github.com/DFXswiss/agent/actions/runs/2000")
+        ]
+
+
+def test_another_evaluation_compares_no_link_of_its_own_run(tmp_path: Path) -> None:
+    """The overall status links the evaluation's own run, which is another run each time: an unchanged verdict is not
+    posted again only because a later evaluation runs."""
+    first = run_release_gate(tmp_path)
+    later = run_release_gate(tmp_path / "later", existing=_existing(first), run_url=RUN_URL + "0")
+    assert later.statuses == []
 
 
 def test_descriptions_are_at_most_140_characters_and_compared_as_posted(tmp_path: Path) -> None:
@@ -1140,7 +1172,9 @@ MUTATIONS = (
         "publish(repo, pull, recorders())\n        _items, verdict = judge(repo, pull, recorders())",
     ),
     ("cancel-not-requested", 'gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/cancel")', "pass"),
-    ("post-always", 'if current.get(wanted["context"]) == key:', "if False:"),
+    ("post-always", "if have is not None and", "if False and"),
+    ("link-not-compared", '(own or have[2] == wanted["url"])', "True"),
+    ("own-run-link-compared", '(own or have[2] == wanted["url"])', '(have[2] == wanted["url"])'),
     ("no-truncation", '"description": description[:LIMIT]', '"description": description'),
     ("error-no-pending", "post(repo, head, wanted, {})", "pass"),
     ("oldest-run", 'run = max(runs, key=lambda entry: entry["id"])', 'run = min(runs, key=lambda entry: entry["id"])'),
@@ -1309,6 +1343,22 @@ def required_failure_is_red(tmp_path: Path, script: str) -> bool:
 @scenario
 def required_run_posts_nothing(tmp_path: Path, script: str) -> bool:
     return _gate(tmp_path, script, event="pull_request", expect="green").statuses == []
+
+
+@scenario
+def running_link_follows_the_newer_run(tmp_path: Path, script: str) -> bool:
+    runs, jobs = green_runs()
+    runs["test.yml"][0].update({"status": "in_progress", "conclusion": None})
+    first = run_release_gate(tmp_path / "first", runs=runs, jobs=jobs)
+    runs["test.yml"].append(run_of(2000, None, "workflow_dispatch", status="in_progress"))
+    second = _gate(tmp_path, script, runs=runs, jobs=jobs, existing=_existing(first))
+    return second.link(SUITE_CONTEXTS["test.yml"]) == "https://github.com/DFXswiss/agent/actions/runs/2000"
+
+
+@scenario
+def another_evaluation_posts_nothing_unchanged(tmp_path: Path, script: str) -> bool:
+    first = run_release_gate(tmp_path / "first")
+    return _gate(tmp_path, script, existing=_existing(first), run_url=RUN_URL + "0").statuses == []
 
 
 @scenario
@@ -1532,6 +1582,8 @@ MUTATION_SCENARIO = {
     "required-run-posts": "required_run_posts_nothing",
     "cancel-not-requested": "required_pending_cancels",
     "post-always": "unchanged_is_not_posted",
+    "link-not-compared": "running_link_follows_the_newer_run",
+    "own-run-link-compared": "another_evaluation_posts_nothing_unchanged",
     "no-truncation": "long_description_is_cut",
     "error-no-pending": "read_error_sets_pending",
     "oldest-run": "newest_run_failed",

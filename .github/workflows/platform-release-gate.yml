@@ -68,7 +68,9 @@
 # (`cancel-in-progress: true`); within `release` the newest judges last, and only those runs post statuses.
 #
 # Statuses are posted only when they change (state, the description as posted - at most 140 characters - and the link
-# compared with the newest status of the context on the head), so no run re-posts an unchanged status; their texts are
+# compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
+# the workflow's page, so a newer run that now decides is posted even with the same text, while the overall status
+# links this evaluation's own run and compares no link), so no run re-posts an unchanged status; their texts are
 # built from fixed words, workflow names, conclusions, attempt numbers and comment IDs only, never from a comment, a
 # title or a branch name. A run of the `release` group that breaks sets the overall `release gate` to `pending` ("could
 # not judge this head"), which blocks the merge (fail closed). The status belongs to the commit, so a newer head starts
@@ -213,9 +215,13 @@ jobs:
 
 
           def post(repo, sha, wanted, current):
-              """Post the status of a context only when it differs from the newest one on the head, as posted."""
-              key = (wanted["state"], wanted["description"], wanted["url"])
-              if current.get(wanted["context"]) == key:
+              """Post the status of a context only when it differs from the newest one on the head, as posted: its state,
+              its description and its link - a run or comment link, so a status never keeps the link of a run that no
+              longer decides. An entry that links this evaluation's own run (the overall status) compares no link,
+              since every evaluation is another run."""
+              own = wanted["url"] == os.environ.get("RUN_URL", "")
+              have = current.get(wanted["context"])
+              if have is not None and have[:2] == (wanted["state"], wanted["description"]) and (own or have[2] == wanted["url"]):
                   return
               gh(
                   "api", "-X", "POST", f"repos/{repo}/statuses/{sha}",
