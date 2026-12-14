@@ -43,7 +43,7 @@ async function serveOffers(page: Page): Promise<string[][]> {
       json: {
         per_package_hour_usd: PER_PACKAGE,
         currency: 'USD',
-        billing_granularity: 'second',
+        vm_billing_granularity: 'second',
         charged: 'held_time',
         offers: Array.from({ length: 12 }, (_, index) => ({
           cores: index + 1,
@@ -62,7 +62,10 @@ async function serveOffers(page: Page): Promise<string[][]> {
           cost_per_month_usd: perHour * 730,
           hours_per_month: 730,
         },
-        mac_per_hour_usd: null,
+        // the whole Mac mini: the hour of 12 packages and the 24-hour minimum of a booking
+        mac_per_hour_usd: 12 * PER_PACKAGE,
+        mac_minimum_hours: 24,
+        mac_minimum_charge_usd: 24 * 12 * PER_PACKAGE,
       },
     });
   });
@@ -81,6 +84,14 @@ test('parallelism comes first, the offers and the calculator show the route', as
   await offers.last().scrollIntoViewIfNeeded();
   await expect(offers.last().getByTestId('landing.offer.memory')).toHaveText('24 GiB');
   await expect(offers.last().getByTestId('landing.offer.disk')).toHaveText('180 GiB');
+  // calm pages C3: two tables of six sizes, each tbody at most ten rows
+  await expect(page.getByTestId('landing.offers.group')).toHaveCount(2);
+  for (const rows of await page.locator('main tbody').evaluateAll((all) => all.map((body) => body.children.length))) {
+    expect(rows).toBeLessThanOrEqual(10);
+  }
+  await expect(page.getByTestId('landing.offers.mac.price')).toContainText('$0.8640');
+  await expect(page.getByTestId('landing.offers.mac.minimum')).toContainText('24 hours');
+  await expect(page.getByTestId('landing.offers.mac.minimum')).toContainText('$20.74');
   await expect(page.getByTestId('landing.calc.total')).toHaveText('40');
   await page.getByTestId('landing.calc.ram').selectOption('4');
   await page.getByTestId('landing.calc.agents').fill('30');

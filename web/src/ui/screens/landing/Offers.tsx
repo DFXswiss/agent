@@ -1,5 +1,6 @@
 // The prices of the public page (KONZEPT E-83, ADR-1085 D14): the price message, the 12 sizes of a VM with their price
-// per hour and the calculator for a number of autonomous agents. Every figure is the answer of the public hub route
+// per hour in two compact tables, the whole Mac mini with its hour and the 24-hour minimum of a booking, and the
+// calculator for a number of autonomous agents. "Billed to the second" is said of the Ubuntu VMs only, never of the Mac. Every figure is the answer of the public hub route
 // (`offers.ts`); the page formats it and computes nothing (rule E-58). While the route does not answer, or answers
 // something else, the section shows a neutral notice instead of any figure.
 import { type FormEvent, useEffect, useId, useState } from 'react';
@@ -14,15 +15,32 @@ import {
   loadOffers,
   MAX_AGENTS,
   MIN_AGENTS,
-  type VmEstimate,
+  type MacOffer,
   type OffersAnswer as Offers,
+  type VmEstimate,
+  type VmOffer,
 } from './offers';
 
 const PANEL = 'rounded-lg border border-dfx-line bg-dfx-panel';
 const LEAD = 'text-lg font-light leading-relaxed text-gray-200';
-/** The label of a value: a long German word ("Arbeitsspeicher") breaks inside a narrow phone tile. */
-const TERM = 'hyphens-auto break-words text-xs text-gray-200';
+/** A column header of the sizes: a long German word ("Arbeitsspeicher") breaks inside a narrow phone column. */
+const HEAD = 'hyphens-auto break-words px-3 py-2 text-left text-xs font-normal text-gray-200';
+const CELL = 'border-t border-dfx-line px-3 py-2 text-left text-white';
 const FIELD = 'min-h-11 rounded border border-dfx-line bg-dfx-navy px-3 text-white';
+/**
+ * The most sizes one table shows: the 12 sizes stand in two tables of six, side by side from `lg`, so no list of the
+ * page has more than ten rows (calm pages, criterion C3) and the sizes add as little height as they can.
+ */
+export const SIZES_PER_TABLE = 6;
+
+/** The sizes in tables of at most `SIZES_PER_TABLE`, in the order of the answer. */
+export function groupsOf(offers: readonly VmOffer[]): VmOffer[][] {
+  const groups: VmOffer[][] = [];
+  for (let start = 0; start < offers.length; start += SIZES_PER_TABLE) {
+    groups.push(offers.slice(start, start + SIZES_PER_TABLE));
+  }
+  return groups;
+}
 
 type Loaded =
   | { readonly state: 'loading' }
@@ -150,38 +168,79 @@ function Sizes({ offers }: { readonly offers: Offers }) {
   const { t, locale } = useI18n();
   const gib = (amount: number) => t('landing.gib', { amount: formatNumber(amount, locale) });
   return (
-    <ul aria-label={t('landing.offers.sizes')} className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-      {offers.offers.map((offer) => (
-        <li key={offer.cores} className={`p-3 ${PANEL}`} data-testid="landing.offer" data-cores={offer.cores}>
-          <dl className="flex flex-col gap-2">
-            <div>
-              <dt className={TERM}>{t('landing.offers.cores')}</dt>
-              <dd className="text-2xl font-bold text-white" data-testid="landing.offer.cores">
-                {formatNumber(offer.cores, locale)}
-              </dd>
-            </div>
-            <div>
-              <dt className={TERM}>{t('landing.offers.memory')}</dt>
-              <dd className="font-semibold text-white" data-testid="landing.offer.memory">
-                {gib(offer.memoryGib)}
-              </dd>
-            </div>
-            <div>
-              <dt className={TERM}>{t('landing.offers.disk')}</dt>
-              <dd className="font-semibold text-white" data-testid="landing.offer.disk">
-                {gib(offer.diskGib)}
-              </dd>
-            </div>
-            <div>
-              <dt className={TERM}>{t('landing.offers.price')}</dt>
-              <dd className="font-semibold text-white" data-testid="landing.offer.price">
-                {formatMoney(offer.pricePerHourUsd, locale)}
-              </dd>
-            </div>
-          </dl>
-        </li>
+    <div className="grid gap-6 lg:grid-cols-2" data-testid="landing.offers.sizes">
+      {groupsOf(offers.offers).map((group) => (
+        <table
+          key={group[0]!.cores}
+          className={`w-full border-separate border-spacing-0 text-sm ${PANEL}`}
+          data-testid="landing.offers.group"
+        >
+          <caption className="pb-2 text-left font-semibold text-white">
+            {t('landing.offers.group', {
+              from: formatNumber(group[0]!.cores, locale),
+              to: formatNumber(group.at(-1)!.cores, locale),
+            })}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" className={HEAD}>
+                {t('landing.offers.cores')}
+              </th>
+              <th scope="col" className={HEAD}>
+                {t('landing.offers.memory')}
+              </th>
+              <th scope="col" className={HEAD}>
+                {t('landing.offers.disk')}
+              </th>
+              <th scope="col" className={`${HEAD} text-right`}>
+                {t('landing.offers.price')}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {group.map((offer) => (
+              <tr key={offer.cores} data-testid="landing.offer" data-cores={offer.cores}>
+                <th scope="row" className={`${CELL} font-semibold`} data-testid="landing.offer.cores">
+                  {formatNumber(offer.cores, locale)}
+                </th>
+                <td className={CELL} data-testid="landing.offer.memory">
+                  {gib(offer.memoryGib)}
+                </td>
+                <td className={CELL} data-testid="landing.offer.disk">
+                  {gib(offer.diskGib)}
+                </td>
+                <td className={`${CELL} text-right font-semibold`} data-testid="landing.offer.price">
+                  {formatMoney(offer.pricePerHourUsd, locale)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       ))}
-    </ul>
+    </div>
+  );
+}
+
+/** The whole Mac mini: its hour (that of the largest VM, owner rule E-83) and the minimum of one booking, as the hub
+ *  names them. */
+function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly largest: VmOffer }) {
+  const { t, locale } = useI18n();
+  return (
+    <div className={`flex flex-col gap-2 p-6 ${PANEL}`} data-testid="landing.offers.mac">
+      <h3 className="text-xl font-semibold text-white">{t('landing.offers.mac.title')}</h3>
+      <p className="leading-relaxed text-gray-200" data-testid="landing.offers.mac.price">
+        {t('landing.offers.mac.price', {
+          price: formatMoney(mac.perHourUsd, locale),
+          cores: formatNumber(largest.cores, locale),
+        })}
+      </p>
+      <p className="leading-relaxed text-gray-200" data-testid="landing.offers.mac.minimum">
+        {t('landing.offers.mac.minimum', {
+          hours: formatNumber(mac.minimumHours, locale),
+          charge: formatMoney(mac.minimumChargeUsd, locale),
+        })}
+      </p>
+    </div>
   );
 }
 
@@ -201,14 +260,9 @@ function PriceMessage({ offers }: { readonly offers: Offers }) {
         })}
       </p>
       <p className="leading-relaxed text-gray-200" data-testid="landing.offers.billing">
-        {offers.billingGranularity === 'second' && `${t('landing.offers.granularity.second')} `}
+        {offers.vmBillingGranularity === 'second' && `${t('landing.offers.granularity.second')} `}
         {t('landing.offers.held')}
       </p>
-      {offers.macPerHourUsd !== null && (
-        <p className="leading-relaxed text-gray-200" data-testid="landing.offers.mac">
-          {t('landing.offers.mac', { price: formatMoney(offers.macPerHourUsd, locale) })}
-        </p>
-      )}
     </div>
   );
 }
@@ -240,6 +294,7 @@ export function VmOffers() {
     <>
       <PriceMessage offers={loaded.offers} />
       <Sizes offers={loaded.offers} />
+      {loaded.offers.mac !== null && <MacOfferLine mac={loaded.offers.mac} largest={loaded.offers.offers.at(-1)!} />}
       <Calculator loaded={loaded} onQuery={setQuery} />
     </>
   );

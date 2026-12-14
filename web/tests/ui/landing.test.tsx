@@ -45,14 +45,18 @@ const PER_PACKAGE = 0.072;
 /** An amount as the page shows it, with the spaces the text matcher compares (`Intl` writes a no-break space). */
 const money = (usd: number, locale: 'de' | 'en'): string => formatMoney(usd, locale).replace(/\s/g, ' ');
 
-/** An answer of the public route as #1085 builds it: 12 packages and the estimate for `ram` GiB and `agents` agents. */
-function offersAnswer(ram: number, agents: number, mac: number | null = null) {
+/** The Mac mini of the simulated route: the hour of 12 packages and the 24-hour minimum of a booking (0.864, 20.736). */
+const MAC = { hour: 12 * PER_PACKAGE, hours: 24, charge: 24 * 12 * PER_PACKAGE };
+
+/** An answer of the public route as #1085 builds it: 12 packages (class M6 only), the estimate for `ram` GiB and
+ *  `agents` agents, and the whole Mac mini (`withMac` false: an answer that names no Mac price). */
+function offersAnswer(ram: number, agents: number, withMac = true) {
   const perAgent = Math.ceil(ram / 2);
   const perHour = perAgent * agents * PER_PACKAGE;
   return {
     per_package_hour_usd: PER_PACKAGE,
     currency: 'USD',
-    billing_granularity: 'second',
+    vm_billing_granularity: 'second',
     charged: 'held_time',
     offers: Array.from({ length: 12 }, (_, index) => ({
       cores: index + 1,
@@ -71,16 +75,18 @@ function offersAnswer(ram: number, agents: number, mac: number | null = null) {
       cost_per_month_usd: perHour * 730,
       hours_per_month: 730,
     },
-    mac_per_hour_usd: mac,
+    mac_per_hour_usd: withMac ? MAC.hour : null,
+    mac_minimum_hours: withMac ? MAC.hours : null,
+    mac_minimum_charge_usd: withMac ? MAC.charge : null,
   };
 }
 
 /** The simulated route: answers for the values of the request it is asked with. */
-function serveOffers(made: Made, mac: number | null = null): void {
+function serveOffers(made: Made, withMac = true): void {
   made.hub.override.set(OFFERS, () => {
     const target = made.hub.log.filter((entry) => entry.target.startsWith('/api/public/vm-offers')).at(-1)!.target;
     const query = new URL(target, ORIGIN).searchParams;
-    return offersAnswer(Number(query.get('agent_ram_gib')), Number(query.get('agents')), mac);
+    return offersAnswer(Number(query.get('agent_ram_gib')), Number(query.get('agents')), withMac);
   });
 }
 
@@ -213,17 +219,23 @@ describe('landing page', () => {
       languages: ['en-US'],
       locale: 'en' as const,
       from: 'Usable from',
-      billing: 'Billed to the second. Only the time a VM is held is charged.',
+      billing: 'Ubuntu VMs are billed to the second. Only the time a VM is held is charged.',
+      group: 'Ubuntu VMs with 1 to 6 CPU cores',
+      mac: 'as much as an Ubuntu VM with 12 CPU cores',
+      minimum: 'Because of the macOS licence, a Mac mini is booked for at least 24 hours at a time',
     },
     {
       languages: ['de-CH'],
       locale: 'de' as const,
       from: 'Nutzbar ab',
-      billing: 'Abgerechnet wird sekundengenau. Berechnet wird nur die Zeit, in der eine VM belegt ist.',
+      billing: 'Ubuntu-VMs werden sekundengenau abgerechnet. Berechnet wird nur die Zeit, in der eine VM belegt ist.',
+      group: 'Ubuntu-VMs mit 1 bis 6 CPU-Kernen',
+      mac: 'so viel wie eine Ubuntu-VM mit 12 CPU-Kernen',
+      minimum: 'Wegen der macOS-Lizenz wird ein Mac mini für mindestens 24 Stunden am Stück gebucht',
     },
   ])(
-    'shows the 12 offers and the price message of the route in $locale',
-    async ({ languages, locale, from, billing }) => {
+    'shows the 12 offers, the price message and the Mac mini of the route in $locale',
+    async ({ languages, locale, from, billing, group, mac, minimum }) => {
       let made: Made | null = null;
       await renderApp('/', { languages }, async (app) => {
         made = app;
@@ -247,8 +259,25 @@ describe('landing page', () => {
       expect(within(section).getByTestId('landing.offers.from')).toHaveTextContent('2 GiB');
       expect(within(section).getByTestId('landing.offers.from')).toHaveTextContent('15 GiB');
       expect(within(section).getByTestId('landing.offers.billing')).toHaveTextContent(billing);
-      // no Mac price while the route names none
-      expect(within(section).queryByTestId('landing.offers.mac')).toBeNull();
+      // calm pages C3: the 12 sizes stand in two real tables of six rows, no list of the page has more than ten
+      const tables = within(section).getAllByTestId('landing.offers.group');
+      expect(tables).toHaveLength(2);
+      expect(tables[0]!.querySelector('caption')).toHaveTextContent(group);
+      for (const table of tables) {
+        expect(table.tagName).toBe('TABLE');
+        expect(table.querySelectorAll('tbody > tr')).toHaveLength(6);
+        expect(within(table).getAllByRole('columnheader')).toHaveLength(4);
+      }
+      for (const list of screen.getByRole('main').querySelectorAll('ul, ol, tbody, [role="list"]')) {
+        expect(list.children.length).toBeLessThanOrEqual(10);
+      }
+      // the whole Mac mini: its hour, the 24-hour minimum and its charge, never "to the second"
+      const macOffer = within(section).getByTestId('landing.offers.mac');
+      expect(within(macOffer).getByTestId('landing.offers.mac.price')).toHaveTextContent(money(MAC.hour, locale));
+      expect(within(macOffer).getByTestId('landing.offers.mac.price')).toHaveTextContent(mac);
+      expect(within(macOffer).getByTestId('landing.offers.mac.minimum')).toHaveTextContent(minimum);
+      expect(within(macOffer).getByTestId('landing.offers.mac.minimum')).toHaveTextContent(money(MAC.charge, locale));
+      expect(macOffer.textContent).not.toMatch(/second|sekunden/i);
       // one anonymous request with the calculator's start values: 8 GiB, 10 agents
       expect(offerRequests(made!)).toEqual([['8', '10']]);
     },
@@ -261,7 +290,7 @@ describe('landing page', () => {
     let made: Made | null = null;
     await renderApp('/', { languages }, async (app) => {
       made = app;
-      serveOffers(app, 0.864);
+      serveOffers(app, false);
       await app.app.restore();
     });
     const calc = await screen.findByTestId('landing.calc');
@@ -279,8 +308,8 @@ describe('landing page', () => {
     expect(within(calc).getByTestId('landing.calc.day')).toHaveTextContent(money(answer.cost_per_day_usd, locale));
     expect(within(calc).getByTestId('landing.calc.month')).toHaveTextContent(money(answer.cost_per_month_usd, locale));
     expect(within(calc).getByTestId('landing.calc.month')).toHaveTextContent(month);
-    // the route names a Mac price: the page shows it as it is
-    expect(screen.getByTestId('landing.offers.mac')).toHaveTextContent(money(0.864, locale));
+    // an answer without a Mac price shows no Mac offer, and invents none
+    expect(screen.queryByTestId('landing.offers.mac')).toBeNull();
     // a number outside the field's bounds is not sent
     fireEvent.change(within(calc).getByTestId('landing.calc.agents'), { target: { value: '0' } });
     expect(within(calc).getByTestId('landing.calc.submit')).toBeDisabled();
@@ -291,6 +320,17 @@ describe('landing page', () => {
   it.each([
     ['the route does not answer', null],
     ['the route answers another shape', { offers: [] }],
+    [
+      'the route names a Mac price without its minimum',
+      { ...offersAnswer(8, 10), mac_minimum_hours: null, mac_minimum_charge_usd: null },
+    ],
+    // the former name of the VM granularity is no answer of the route any more
+    [
+      'the route still names the granularity billing_granularity',
+      (({ vm_billing_granularity, ...rest }) => ({ ...rest, billing_granularity: vm_billing_granularity }))(
+        offersAnswer(8, 10),
+      ),
+    ],
   ])('shows a neutral notice and no figure when %s', async (_name, answer) => {
     await renderApp('/', {}, async (app) => {
       if (answer === null) app.hub.override.set(OFFERS, new HubFailure(503, 'unavailable'));

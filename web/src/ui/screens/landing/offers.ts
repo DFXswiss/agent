@@ -40,16 +40,23 @@ export interface VmEstimate {
   readonly hoursPerMonth: number;
 }
 
+/** A whole Mac mini (the dedicated Mac, ADR-325): its hour and the minimum of one booking (the macOS licence). */
+export interface MacOffer {
+  readonly perHourUsd: number;
+  readonly minimumHours: number;
+  readonly minimumChargeUsd: number;
+}
+
 export interface OffersAnswer {
   readonly perPackageHourUsd: number;
-  /** How runtime is metered, as the hub names it (`second`, …). */
-  readonly billingGranularity: string;
+  /** How the runtime of the Ubuntu VMs is metered, as the hub names it (`second`, …); never the Mac's. */
+  readonly vmBillingGranularity: string;
   /** What is charged, as the hub names it. */
   readonly charged: string;
   readonly offers: readonly VmOffer[];
   readonly estimate: VmEstimate;
-  /** The hour of a whole Mac mini; null while the hub names no price for it. */
-  readonly macPerHourUsd: number | null;
+  /** The whole Mac mini; null while the hub names no price for it. */
+  readonly mac: MacOffer | null;
 }
 
 const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -91,20 +98,32 @@ function estimateOf(value: unknown): VmEstimate | null {
 /** The answer of the route, checked field by field; null for anything else (another currency included). */
 export function parseOffers(value: unknown): OffersAnswer | null {
   if (!isRecord(value) || value.currency !== 'USD' || !Array.isArray(value.offers)) return null;
-  const { per_package_hour_usd, billing_granularity, charged, mac_per_hour_usd } = value;
-  if (!isAmount(per_package_hour_usd) || !isWord(billing_granularity) || !isWord(charged)) return null;
-  if (mac_per_hour_usd !== null && !isAmount(mac_per_hour_usd)) return null;
+  const { per_package_hour_usd, vm_billing_granularity, charged } = value;
+  if (!isAmount(per_package_hour_usd) || !isWord(vm_billing_granularity) || !isWord(charged)) return null;
+  const mac = macOf(value);
   const offers = value.offers.map(offerOf);
   const estimate = estimateOf(value.estimate);
-  if (offers.length === 0 || offers.some((offer) => offer === null) || estimate === null) return null;
+  if (mac === undefined || offers.length === 0 || offers.some((offer) => offer === null) || estimate === null) {
+    return null;
+  }
   return {
     perPackageHourUsd: per_package_hour_usd,
-    billingGranularity: billing_granularity,
+    vmBillingGranularity: vm_billing_granularity,
     charged,
     offers: offers as VmOffer[],
     estimate,
-    macPerHourUsd: mac_per_hour_usd,
+    mac,
   };
+}
+
+/** The Mac of an answer: null without a price, undefined (no valid answer) for a price without its minimum. */
+function macOf(value: Record<string, unknown>): MacOffer | null | undefined {
+  const { mac_per_hour_usd, mac_minimum_hours, mac_minimum_charge_usd } = value;
+  if (mac_per_hour_usd === null) return null;
+  if (!isAmount(mac_per_hour_usd) || !isAmount(mac_minimum_hours) || !isAmount(mac_minimum_charge_usd)) {
+    return undefined;
+  }
+  return { perHourUsd: mac_per_hour_usd, minimumHours: mac_minimum_hours, minimumChargeUsd: mac_minimum_charge_usd };
 }
 
 /** The address of the route for `agentRamGib` GiB per agent and `agents` agents. */
