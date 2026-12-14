@@ -21,7 +21,10 @@ import { TASK_STATES } from '../../../core/tasks/countdown';
 import { ORDERS } from '../../../core/tasks/filters';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { STATUSES } from '../../../core/tasks/tickets';
+import { startNetFreeOn } from '../../../core/work/features';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { useStore } from '../../hooks/useStore';
+import { useAppEnv } from '../../shell/context';
 import { Disclosure } from '../../calm/Disclosure';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
@@ -98,6 +101,8 @@ export function TaskListScreen() {
   const wgs = useMemo(() => [wg], [wg]);
   const loaded = useTaskCounts(found.instead === null ? orgs : NO_ORGS, null, picked, wgs);
   const { counts } = loaded;
+  const { app } = useAppEnv();
+  const netFree = useStore(startNetFreeOn, app.store);
   if (found.instead !== null) return found.instead;
   const { state, userId, wgName, name, writer } = found;
   const base = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`;
@@ -117,7 +122,9 @@ export function TaskListScreen() {
         {/* one control that opens the composer and "Capture task" (`?new=1` names it in the address) */}
         <Disclosure summary={t('tasks.new')} urlKey="new" testId="tasks.new">
           <div className="flex min-w-0 flex-col gap-3">
-            <Composer org={org} wg={wg} />
+            {/* the suggestion chips stood on the start page only; while the start page of net free is on (ADR-1189),
+                which has no composer, they stand here */}
+            <Composer org={org} wg={wg} suggestions={netFree} />
             <CaptureForm org={org} wgs={[wg]} name={wgName} />
           </div>
         </Disclosure>

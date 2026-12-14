@@ -59,6 +59,9 @@ export function useMenuLinks(entries: readonly NavEntry[], org: string | null): 
     }
     const reachable = item.pages.filter((page) => navTarget(page, org) !== null);
     if (reachable.length === 0) return [];
+    // a page's own badge stands on its category, as its count does (the decisions waiting for the user on "Tasks"
+    // while the start page of net free is on, ADR-1189)
+    const Badge = item.pages.find((page) => page.Badge !== undefined)?.Badge;
     return [
       {
         id: item.id,
@@ -66,6 +69,7 @@ export function useMenuLinks(entries: readonly NavEntry[], org: string | null): 
         label: t(item.category.labelKey),
         current: item.pages.some((page) => isCurrent(page, pathname)),
         count: item.pages.reduce((sum, page) => sum + badges.get(page.id)!, 0),
+        ...(Badge !== undefined && { Badge }),
       },
     ];
   });
