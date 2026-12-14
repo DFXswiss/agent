@@ -1,6 +1,7 @@
 # ADR-1088: The hub orders the fix of a merge conflict as priority 1
 
-Status: Proposed (2026-12-14, reworked the same day onto the hub's central pull request state); amends [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (with both amendments), [ADR-084](084-fix-conflicts-by-merge-commit.md) section 3 (the instruction text v2) and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) (the responsible task); builds on the central pull request state of task `01a273cf-cecc-7e0e-825a-6fe9b223c251` (amendment of [ADR-1035](1035-central-repository-overview.md)).
+Status: Proposed (2026-12-14); amends [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (with both amendments), [ADR-084](084-fix-conflicts-by-merge-commit.md) section 3 (the instruction text v2) and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) (the responsible task).
+Reworked the same day onto the hub's central pull request state of task `01a273cf` (an amendment of [ADR-1035](1035-central-repository-overview.md)).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -254,7 +255,9 @@ A live session on a device that is away is not woken: the failover of ADR-087 mo
 A `blocked` row carries `reason`:
 
 - `fork_unwritable`: the hub knows it before ordering, when `head_is_fork` is true and `installed("dfx-agent", head_owner_id)` is false (I-6);
-- `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`: the session's own `github.merge_base` or `github.push` of the order's turn ended with that error code; the hub reads the code from the task's operation rows (type, state and error code are in the clear, 04-crypto.md section 7), the first such operation of the session between `taken_at` and the end of that turn, so it needs no device and no GitHub read;
+- `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`: the session's own `github.merge_base` or `github.push` of the order's turn ended with that error code.
+  The hub reads the code from the task's operation rows (type, state and error code are in the clear, 04-crypto.md section 7): the first such operation of the session between `taken_at` and the end of that turn.
+  It needs no device and no GitHub read;
 - `no_task` (no open responsible task) and `wake_failed` (section 6a).
 
 The hub tells a person once per pull request, `head_sha` and reason, never in a loop (`hub.pr_fix.notified_at`; a new head is a new occasion):
@@ -294,14 +297,17 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
   The kind is a row of `agent_hub.features.KIND_FEATURES` for `auto_fix_conflicts`.
   The web's chat and `agent-platform task follow` show it as one line: "agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head abc123, base develop at def456".
 - **Audit** on the task, `pr.auto_fix {pull_id, event, order_id, reason, code}` with `event` `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`, `started` or `notified` (`agent_hub.audit.actions`, `detail_schemas`).
-- **Reads**: `agent_hub.autofix.store.states(connection, pull_ids) -> dict[UUID, AutoFix]` answers `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}` per pull request; the repository overview of task `01a273cf` calls it for its pull requests, and the link reads (`GET /v1/workgroups/{wg}/pr-links`, the single link read, the `link` of the involvement read) call it through `pull_of_link`.
+- **Reads**: `agent_hub.autofix.store.states(connection, pull_ids) -> dict[UUID, AutoFix]` answers `auto_fix {setting, effective, state, reason, last_ordered_at, order, step}` per pull request.
+  The repository overview of task `01a273cf` calls it for its pull requests.
+  The link reads (`GET /v1/workgroups/{wg}/pr-links`, the single link read, the `link` of the involvement read) call it through `pull_of_link`.
   `effective` says whether it is in effect, `state` is `idle`, `ordered`, `handed`, `taken` or `blocked`, `reason` that of a blocked state, `last_ordered_at` when it last fired, `order {id, state, at}` the newest order and `step {reason, url}` the unblocking step of a blocked state.
 - **Agent tool**: `pr show`, `pr list` and `repo overview` print `auto_fix` and `auto_fix_line` (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`), `pr auto-fix <owner/name#n> on|off` sets it, and the guide's pull request section documents both.
 - **Web**: the pull request row (`web/src/ui/pulls/PullRow.tsx`) and the repository page show the line and, for a person with `wg:write`, the switch (`web/src/ui/pulls/AutoFix.tsx`, `web/src/core/pulls/autoFix.ts`); a blocked state shows its step.
 
 ### 11. Hub job
 
-`autofix.sweep` (every 60 seconds, `agent_hub/autofix/jobs.py`) decides every consistent conflicting pull request of `conflicting()` and every pull request with an open order (a lost signal, another hub process), wakes the tasks of section 6a whose device does not report, reads the operation outcomes of section 8 and writes the notifications a decision could not write (a task row another writer held).
+`autofix.sweep` (every 60 seconds, `agent_hub/autofix/jobs.py`) decides every consistent conflicting pull request of `conflicting()` and every pull request with an open order (a lost signal, another hub process).
+It also wakes the tasks of section 6a whose device does not report, reads the operation outcomes of section 8 and writes the notifications a decision could not write (a task row another writer held).
 It takes its rows `FOR UPDATE SKIP LOCKED` in the lock order of ADR-608 (the task's prompt lock, the pull request's fix row, the audit lock) and never waits for a row.
 
 ### 12. Data, contracts, metric
@@ -373,27 +379,45 @@ Each part names, in its pull request, the mutations below and the test that fail
 
 - Files: `src/agent_hub/autofix/detect.py` (new), `src/agent_hub/autofix/store.py` (orders, `decide`, `responsible`, `states`), the hub migration, `tests/platform/hub/autofix/pulls_double.py` (new, the double of I-5).
 - Removes from the first version: `contexts/watch.py`'s call of `decide`, `again_s` and `pending_reads`, the `recheck` route and `pr.recheck`, the hint `pr_watch_now` in `webhooks/routes.py` with `pr_link_watch_hint`, the read-only assignment (`READ_ONLY_SQL`), `conflict_key`, `head_key`, `sealed_step`, `Facts` and `models.FactsModel`, `RecheckRequest`.
-- Tests: a consistent conflict orders; `unknown` never orders and never clears; a conflict whose `base_sha` is not the branch tip, or whose repository is not `live`, does nothing; the same pull request, head and base twice gives one order; again after a clean read; a new base on the same head while handed waits, after the turn within and after `SAME_HEAD_S`; a new head orders; the responsible task (link task open, closed with an open last worker, none gives `no_task`); a pull request with no link is never ordered and never reported; the switch off does nothing; two concurrent decisions make one order.
+- Tests:
+  - detection: a consistent conflict orders; `unknown` never orders and never clears; a conflict whose `base_sha` is not the branch tip, or whose repository is not `live`, does nothing;
+  - no repeats: the same pull request, head and base twice gives one order; again after a clean read; a new base on the same head while handed waits, after the turn within and after `SAME_HEAD_S`; a new head orders; two concurrent decisions make one order;
+  - the responsible task: link task open, closed with an open last worker, none gives `no_task`; a pull request with no link is never ordered and never reported;
+  - the switch off does nothing.
 - Mutations: count `unknown` as a conflict; drop `base_sha` from the key; drop the branch-tip check; drop the `live` check; drop the "no link" filter.
 
 ### Part B: device (delivery only)
 
 - Files: `src/agent_runner/github/autofix.py` (reduced to `deliver`, `outcome`, `chat`, `prompt_id`), `src/agent_core/fix_instruction.py` (moved from `agent_runner/github/fix_instruction.py`), `src/agent_runner/github/watch.py` (only `auto_fix.open`), `src/agent_runner/prompts/deliver.py`, `src/agent_guest/delivery.py`, the runner migration.
 - Removes from the first version: `facts`, `unwritable`, `step_of`, `keys_of`, `Keys`, `Plan`, `plan_of`, `carry_out`'s re-read of the conflict key, `crypto.prnotice.fix_head_key` and the step seal, the 04-crypto labels `pr-fix-head` and `pr-fix-step`, the cause `conflict_fix` of `credentials.acting` (no device acts for an owner to read).
-- Tests: priority 1 ahead of a person's waiting prompt in an idle and in a working session, behind the prompt being typed; `lost` when the session ends before taking it; `refused` with the guest's code; the chat event and its seal; no keeper or watch notice while `auto_fix.open`; an older guest without `first` fails visibly; a GitHub double that fails on any call shows the delivery reads nothing of GitHub.
+- Tests:
+  - priority 1 ahead of a person's waiting prompt in an idle and in a working session, behind the prompt being typed;
+  - `lost` when the session ends before taking it; `refused` with the guest's code; the chat event and its seal;
+  - no keeper or watch notice while `auto_fix.open`; an older guest without `first` fails visibly;
+  - a GitHub double that fails on any call shows the delivery reads nothing of GitHub.
 - Mutations: drop `first: true`; let a person's prompt register while a priority-1 prompt is handed; drop the `auto_fix.open` suppression.
 
 ### Part C: hub delivery, wake and report
 
-- Files: `src/agent_hub/autofix/delivery.py` (new: the device routes and the hint), `src/agent_hub/autofix/wake.py` (new), `src/agent_hub/autofix/blocked.py` (new: the fork check of I-6, the operation outcome of section 8, the step), `src/agent_hub/autofix/notification_kinds.py`, `src/agent_hub/autofix/jobs.py`, `src/agent_hub/sessions/prompts.py` (the reason), `src/agent_hub/audit/actions.py` and `detail_schemas.py`, `contracts/`, `docs/platform/spec/03-api.md`.
-- Tests: the device gets only its sessions' orders; outcomes move the states; `lost` re-orders for the next session; the wake starts once per head after a failure and after a person's stop, a second start is refused and `wake_failed` is reported once; a fork without the App is `fork_unwritable` before any order, with the install link, once per head and again for a new head; `installed` null orders and a refused `github.merge_base` of the turn blocks with its code; `undelivered` reported once; the sweep orders after a lost signal.
+- Files: `src/agent_hub/autofix/delivery.py` (new: the device routes and the hint), `src/agent_hub/autofix/wake.py` (new), `src/agent_hub/autofix/blocked.py` (new: the fork check of I-6, the operation outcome of section 8, the step).
+- Files it changes besides: `src/agent_hub/autofix/notification_kinds.py`, `src/agent_hub/autofix/jobs.py`, `src/agent_hub/sessions/prompts.py` (the reason), `src/agent_hub/audit/actions.py` and `detail_schemas.py`, `contracts/`, `docs/platform/spec/03-api.md`.
+- Tests:
+  - delivery: the device gets only its sessions' orders; outcomes move the states; `lost` re-orders for the next session; the sweep orders after a lost signal;
+  - wake: it starts once per head after a failure and after a person's stop, a second start is refused and `wake_failed` is reported once;
+  - unwritable fork: a fork without the App is `fork_unwritable` before any order, with the install link, once per head and again for a new head;
+  - refusals: `installed` null orders and a refused `github.merge_base` of the turn blocks with its code; `undelivered` is reported once.
 - Mutations: drop the once-per-head bound of the wake; drop `notified_at`; read the operation outcome outside the order's turn.
 
 ### Part D: opt-out, agent tool and web
 
-- Files: `src/agent_hub/autofix/routes.py` (the setting by pull request), `src/agent_platform/pulls.py`, `src/agent_platform/autofix.py`, the renderer of `task follow` for `pr.fix_instruction`, `src/agent_platform/guide.md`, `docs/platform/spec/11-agent-access.md`, `web/src/core/pulls/instruction.ts`, `web/src/core/pulls/autoFix.ts`, `web/src/ui/pulls/AutoFix.tsx`, `web/src/ui/pulls/PullRow.tsx`, the chat renderer of `pr.fix_instruction`, the strings of both languages.
+- Files of the hub and the agent tool: `src/agent_hub/autofix/routes.py` (the setting by pull request), `src/agent_platform/pulls.py`, `src/agent_platform/autofix.py`, the renderer of `task follow` for `pr.fix_instruction`, `src/agent_platform/guide.md`, `docs/platform/spec/11-agent-access.md`.
+- Files of the web: `web/src/core/pulls/instruction.ts`, `web/src/core/pulls/autoFix.ts`, `web/src/ui/pulls/AutoFix.tsx`, `web/src/ui/pulls/PullRow.tsx`, the chat renderer of `pr.fix_instruction`, the strings of both languages.
 - Removes from the first version: the client's recheck call after a fresh read, the opening of a sealed step.
-- Tests: `off` outdates an open order not handed yet and a handed one runs to its end; a session's request is refused; the audit; a reader sees no switch; the command against a hub double for on, off, a refusal and an older hub (`404`); the line in `pr show`, `pr list` and the web; a blocked state with its step; the v2 text with and without the reason line, and the twin test; no client decides a state (`web/tests/core/database-truth.test.ts`).
+- Tests:
+  - opt-out: `off` outdates an open order not handed yet and a handed one runs to its end; a session's request is refused; the audit; a reader sees no switch;
+  - agent tool: the command against a hub double for on, off, a refusal and an older hub (`404`); the line in `pr show` and `pr list`;
+  - web: the line, a blocked state with its step; no client decides a state (`web/tests/core/database-truth.test.ts`);
+  - the v2 text with and without the reason line, and the twin test.
 - Mutations: ignore the setting in `decide`; accept a session's request.
 
 ### Part E: wiring (the second pull request)
