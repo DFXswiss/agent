@@ -61,7 +61,8 @@ So the two places show the same number from the same answer, and a change of the
 ### 3. Rights and states
 
 The page discloses nothing new: it shows to a user what "My subscriptions" shows to the same user, the user's own subscriptions and the shared ones the hub lists for them, with the same rights.
-It reads nothing about the organization of the route; the figure is the user's, the same in every organization.
+It shows nothing about the organization of the route; the figure is the user's, the same in every organization.
+Only for the address `?new=1` it uses the organization's state the app already holds (its verified log, no further request) to choose the workgroup of "New task" (section 5).
 The states are those of "My subscriptions":
 
 - until the list and its figures are there: "Loading the subscriptions…";
@@ -118,9 +119,10 @@ Reason: the start page lists no task, and the landing page of "Tasks" lists thes
 ### 7. One place of each view
 
 Rule E-61 allows one presentation of a view.
-The owner's order puts the figure and the chart of "My subscriptions" on the start page as well; they are one component with one source (section 2), and `web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this order as the reason.
-The start page shows nothing else of the subscriptions and links to their one place.
-The entry of this exception in KONZEPT is open (D-1189-6).
+The owner's order of 2026-12-14 is the owner's written exception for exactly this second place, recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)") and mirrored at [E-30](../KONZEPT.md#e-30).
+Its scope: while the switch is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" stand on the start page as well, from the same hub answer and the same components (section 2), with no second computation.
+Everything else of the subscriptions stays at its one place, "My subscriptions", to which the start page links.
+`web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this order as the reason.
 
 ## Consequences
 
@@ -145,6 +147,3 @@ The entry of this exception in KONZEPT is open (D-1189-6).
 - **D-1189-5 – The current navigation entry of the sub-pages.**
   On the sub-pages `/o/:org/situation` and `/o/:org/people` the navigation entry "Home" is the current one in both states of the switch (its fixed list `also` in `web/src/ui/screens/home/nav.ts`), although their way back leads to "Tasks" while the switch is on.
   Making "Tasks" current there needs a change of the shell's fixed `also` lists, which `isCurrent` of `web/src/ui/nav.ts` reads without the hub's switches, and of the rule that each route belongs to exactly one navigation entry (ADR-642 §2, `web/tests/ui/one-place.test.tsx`).
-- **D-1189-6 – One place of the figure and the chart.**
-  Rule [E-61](../KONZEPT.md#e-61) (with [E-30](../KONZEPT.md#e-30): the subscriptions have one place, "My subscriptions") allows every view in exactly one place.
-  The owner's order of 2026-12-14 puts the figure "Net free (DFX Workspace)" and the chart "Net free over time" in a second place (section 7); KONZEPT records no entry or exception for it yet, and that entry is the owner's.
