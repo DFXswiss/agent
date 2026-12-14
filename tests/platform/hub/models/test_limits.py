@@ -16,6 +16,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.models import access, limits, quotas
 from agent_hub.models.access import FILE, SHARED, Order
@@ -905,6 +906,114 @@ def test_the_probation_of_a_record_ends_24_hours_after_the_end_of_its_block(keys
     with keys.hub.pool.connection() as connection:
         assert limits.probation(connection, [record], _now(keys)) == {}
     assert _decide(keys, waiting[1], _now(keys)) == Order("subscription", SHARED, record)
+
+
+def _row(
+    keys: Keys,
+    record: str,
+    kind: str,
+    session: str,
+    at: datetime,
+    *,
+    identity: str = "1",
+    ended: datetime | None = None,
+) -> None:
+    """A limit of `kind` the session's refusal or streak made on the record at `at` for its version `identity`, ended
+    by a reading at `ended` (None: it holds)."""
+    _limit(keys, record, kind, session, at=at, identity=identity)
+    if ended is not None:
+        keys.execute(
+            "UPDATE hub.access_limit SET ended_at = %s, ended_by = 'reading' WHERE access_key = %s AND at = %s",
+            ended,
+            record,
+            at,
+        )
+
+
+def _read(keys: Keys, record: str, fetched: datetime) -> int:
+    """A readable reading of the record taken at `fetched` that shows it free (`limits.read`): the limits it ended."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        return limits.read(connection, record, fetched, full=False)
+
+
+def _unproven(keys: Keys, record: str) -> dict[str, datetime]:
+    """`limits.probation` of the record now."""
+    with keys.hub.pool.connection() as connection:
+        return limits.probation(connection, [record], _now(keys))
+
+
+def _seen(keys: Keys, session: str, record: str, status: str, at: datetime) -> None:
+    """An observation of the session's gateway on the record (its order 1) made and received at `at`."""
+    keys.execute(
+        "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, effect, at,"
+        " received_at) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s)",
+        uuid7(),
+        session,
+        keys.org,
+        keys.device.id,
+        record,
+        status,
+        "success" if status == "success" else "deferred",
+        at,
+        at,
+    )
+
+
+def _probation(keys: Keys) -> tuple[str, str, datetime]:
+    """A record whose block of its current version a reading ended 30 s ago, with the session it refused: `(record,
+    session, the end)`."""
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _session(keys)
+    _decide(keys, session, _wait(keys, 60))
+    blocked = _wait(keys, 60)
+    ended = blocked + timedelta(seconds=30)
+    _row(keys, record, "blocked", session, blocked, ended=ended)
+    _wait(keys, 60)
+    return record, session, ended
+
+
+def test_an_ended_streak_mark_does_not_confirm_a_block(keys: Keys) -> None:
+    """Review 1 of #1206: only the end of a block of the version confirms a later block. A streak mark `exhausted` of
+    the record (it carries the version as well) that a reading ended, followed by an order of the refused session made
+    since that end, confirms nothing: the next reading ends the block."""
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _session(keys)
+    marked = _wait(keys, 60)
+    _row(keys, record, "exhausted", session, marked, ended=marked + timedelta(seconds=10))
+    _decide(keys, session, _wait(keys, 20))
+    _row(keys, record, "blocked", session, _wait(keys, 10))
+    assert _read(keys, record, _wait(keys, 10)) == 1
+    assert _ended_by(keys, record) == ["reading", "reading"]
+
+
+def test_an_ended_block_of_another_record_does_not_confirm_a_block(keys: Keys) -> None:
+    """Review 1 of #1206: the confirmation is about one record. An ended block of another record with the same version
+    number, followed by an order of the refused session made since that end, confirms nothing: the next reading ends
+    the block."""
+    writer = keys.bill.scene.writer.id
+    record, other = _further(keys, writer, 20), _further(keys, writer, 25)
+    session = _session(keys)
+    blocked = _wait(keys, 60)
+    _row(keys, other, "blocked", session, blocked, ended=blocked + timedelta(seconds=10))
+    _decide(keys, session, _wait(keys, 20))
+    _row(keys, record, "blocked", session, _wait(keys, 10))
+    assert _read(keys, record, _wait(keys, 10)) == 1
+    assert _ended_by(keys, record) == ["reading"]
+
+
+def test_an_order_of_another_session_does_not_confirm_a_block(keys: Keys) -> None:
+    """Review 1 of #1206: a block confirms only when the refused session itself ran on an order made since the end. A
+    session on an order made before the end is refused while another session got an order since then: its block is
+    ordinary, and the next reading ends it."""
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session, peer = _session(keys), _session(keys)
+    _decide(keys, session, _wait(keys, 60))
+    blocked = _wait(keys, 60)
+    _row(keys, record, "blocked", peer, blocked, ended=blocked + timedelta(seconds=10))
+    _decide(keys, peer, _wait(keys, 20))
+    _row(keys, record, "blocked", session, _wait(keys, 10))
+    assert _read(keys, record, _wait(keys, 10)) == 1
+    assert _ended_by(keys, record) == ["reading", "reading"]
 
 
 def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> None:
