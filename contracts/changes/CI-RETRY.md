@@ -4,8 +4,8 @@ ADR-027 section 3 (additive: every message that was valid stays valid).
 
 A check of the platform's CI controller (spec 16 section 18.1) that ends `error` because of a fault of the platform's
 infrastructure - no CI VM (`workvm_unavailable`, `upstream_error`, `device_short`, `volume_failed`, the queue's
-`timeout`), a VM that was lost (`vm_lost`), the transfer or start in the VM, a runner restart, a hub that did not
-answer - runs again by a schedule the hub decides and sends; the controller on the pool device only carries it out
+`timeout`), a VM that was lost (`vm_lost`), the transfer or start in the VM (`transfer_failed`, `start_failed`), a
+runner restart (`runner_restarted`) - runs again by a schedule the hub decides and sends; the controller on the pool device only carries it out
 (KONZEPT E-76, ADR-820 section 4: "the retry schedule of an operation as a field", "the thresholds as fields of the
 device's desired state").
 
@@ -23,10 +23,13 @@ device's desired state").
 ## The runner's CI area (local socket, not a contract of the hub)
 
 - Op `retry`: answers `{"retry": {attempts, backoff_s, reasons}}` from the latest device state once its shape fits the
-  contract, else `{"retry": null}`. An older runner answers `unknown_op`; the controller then repeats nothing.
-- The controller queues such a check again under a new key and posts `pending` "retry <n>/<attempts> after <reason>"
-  on its status; after the last run its `error` names the attempts ("... after <n> attempts"). The ledger keeps the
-  count of each open check (`tries`, absent in a ledger of an older start), so a restart keeps the bound.
+  contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses `not_ready`
+  (not known yet), and the controller then judges no `error` end until the answer is known. An older runner answers
+  `unknown_op`; the controller then repeats nothing.
+- The controller queues such a check again under a new key and posts `pending` "retry N/M after REASON" on its status;
+  after the last run its `error` names the attempts ("... after M attempts"). The ledger keeps the count of each open
+  check (`tries`) and the end of its wait on the wall clock (`waits`), both absent in a ledger of an older start, so a
+  restart of the controller keeps the bound and the wait.
 
 ## A person's new command after an `error`
 

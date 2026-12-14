@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.handover import ci_retry
-from agent_runner.ci.area import schedule_of
+from agent_runner.ci.area import NOT_READY, schedule_of
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import Commands, Order
 from agent_runner.ci.link import LinkRefused
@@ -193,12 +193,79 @@ def test_a_check_the_restarted_runner_no_longer_knows_runs_again_by_the_hubs_own
     assert _keys(link)[-1] == f"{REPO}#7@{SHA}/{VERSION}/unit#1"
 
 
-@pytest.mark.parametrize("reason", ["runner_restarted", "vm_lost", "workvm_unavailable", "hub_unreachable", "timeout"])
-def test_every_end_a_restart_of_the_runner_or_hub_leaves_is_on_the_hubs_list(reason: str) -> None:
-    """What the controller and the area write when the runner restarts under a check (`runner_restarted`: `result`
-    answers `not_found`), when its VM went with it (`vm_lost`), when no VM came (`workvm_unavailable`, the queue's
-    `timeout`) or the hub did not answer (`hub_unreachable`) is an infrastructure fault the hub's schedule names."""
-    assert reason in ci_retry.REASONS
+class LateLink(ScheduleLink):
+    """A runner that started a moment ago: `retry` answers `not_ready` (no device state yet) `late` times, then the
+    schedule; the check it ran before its restart is gone (`result` answers `not_found`)."""
+
+    def __init__(self, schedule: dict[str, Any] | None, late: int) -> None:
+        super().__init__(schedule)
+        self.late = late
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op == "retry" and self.late > 0:
+            self.late -= 1
+            self.calls.append((op, body))
+            raise LinkRefused(NOT_READY)
+        return await super().call(op, **body)
+
+
+@pytest.mark.parametrize(("schedule", "last"), [(SCHEDULE, ("pending", "retry 2/3 after runner_restarted")), (None, ("error", "error (runner_restarted)"))])
+def test_an_error_end_waits_until_the_runner_knows_the_hubs_schedule(
+    tmp_path: Path, schedule: dict[str, Any] | None, last: tuple[str, str]
+) -> None:
+    """Review 1 of #1061: right after a restart of the runner its CI area serves at once, but the session environment
+    has no device state yet, so `retry` answers `not_ready`. A check the restart lost (`runner_restarted`) must not be
+    judged in that window - with no schedule it would stay `error` for good. Its run stays open until the schedule, or
+    its definite absence, is known."""
+    control, link, github, clock, logs = _scene(tmp_path, schedule)
+    _started(control, link, github, clock)
+    late = LateLink(schedule, late=2)
+    late.results, late.next_check = link.results, link.next_check
+    control.link = late
+    late.fail["result"] = [LinkRefused("not_found")]
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)  # not ready: the end is kept, nothing is posted for it
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    assert any(line == "ci.check_unjudged number=7 check=unit" for line in logs)
+    clock[0] += 10.0
+    _tick(control, poll=False)  # still not ready
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    clock[0] += 10.0
+    _tick(control, poll=False)  # the runner has its device state: the end is judged by what the hub sent
+    assert _statuses(github, "agent/unit")[-1] == last
+    assert len([body for body in late.ops("result") if body["check_id"] == "ck-000000000001"]) == 1
+
+
+def test_a_restart_of_the_controller_keeps_the_hubs_wait(tmp_path: Path) -> None:
+    """Review 1 of #1061: the backoff is kept in the ledger on the wall clock, so a controller that restarts during the
+    wait does not start the check at once; it starts once the rest of the wait has passed."""
+    control, link, github, clock, _logs = _scene(tmp_path)
+    wall = [1_000_000.0]
+    control.wall = lambda: wall[0]
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)  # queued again, 60 s to wait
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path)
+    restarted.wall = lambda: wall[0]
+    link2.next_check = 10
+    clock2[0] = 5.0  # a new process: its monotonic clock starts anew
+    wall[0] += 20.0
+    _tick(restarted)
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []  # 40 s are left
+    wall[0] += 30.0
+    clock2[0] += 30.0
+    _tick(restarted, poll=False)
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []  # 10 s are left
+    wall[0] += 15.0
+    clock2[0] += 15.0
+    _tick(restarted, poll=False)
+    assert [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"] == [
+        f"{REPO}#7@{SHA}/{VERSION}/unit#1"
+    ]
 
 
 # -- a person's new command for a check that ended `error` -------------------------------------------------------

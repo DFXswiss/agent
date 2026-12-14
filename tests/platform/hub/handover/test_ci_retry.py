@@ -37,7 +37,6 @@ def test_the_schedule_fits_the_contract_and_names_infrastructure_faults_only() -
             "transfer_failed",
             "start_failed",
             "runner_restarted",
-            "hub_unreachable",
         ],
     }
     # the end of a check's own command, and a check a person or a newer head stopped, never run again by themselves

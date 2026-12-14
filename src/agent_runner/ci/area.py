@@ -22,7 +22,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 - **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
   handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
-  None - also before the first device state and from an older hub. The area decides nothing about it: the hub chose
+  None - also from an older hub; before the first device state after a start of the runner it refuses `not_ready`
+  (not known yet). The area decides nothing about it: the hub chose
   the schedule, the controller carries it out, and without it repeats nothing.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
@@ -622,8 +623,14 @@ class Area:
         return {}
 
     async def retry(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**)."""
-        desired = None if self.env is None else getattr(self.env, "desired", None)
+        """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**).
+        Before the first device state after a start of the runner (`desired` None) the answer is not known yet: the
+        refusal `not_ready`, so the controller judges no `error` end without the hub's schedule (Review 1 of #1061)."""
+        if self.env is None:
+            return {"retry": None}
+        desired = getattr(self.env, "desired", None)
+        if desired is None:
+            raise LinkRefused(NOT_READY)
         found = desired.get("ci_retry") if isinstance(desired, Mapping) else None
         return {"retry": schedule_of(found)}
 

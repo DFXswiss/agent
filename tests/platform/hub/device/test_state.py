@@ -88,7 +88,6 @@ EMPTY_SECTIONS: dict[str, Any] = {
             "transfer_failed",
             "start_failed",
             "runner_restarted",
-            "hub_unreachable",
         ],
     },
 }

@@ -88,13 +88,8 @@
       "TICK_S": "CR-35"
     },
     "agent_runner.ci.area": {
-      "Area.retry": "MQ-55",
       "CAPTURE_TIMEOUT": "MQ-10",
-      "POLL_S": "MQ-10",
-      "schedule_of": "MQ-55"
-    },
-    "agent_runner.ci.controller": {
-      "Controller._ask_retry": "MQ-55"
+      "POLL_S": "MQ-10"
     },
     "agent_runner.ci.install": {
       "BUILD_TIMEOUT": "MQ-19"

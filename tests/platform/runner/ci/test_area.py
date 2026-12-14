@@ -5,6 +5,7 @@ rows (spec 16 section 18.1). Real PostgreSQL, fake Lima and job helper (`tests/p
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import io
 import stat
@@ -20,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
+from agent_hub.handover import ci_retry
 from agent_runner.admission import CI
 from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of, schedule_of
 from agent_runner.ci.build import IMAGE_PATH
@@ -214,20 +216,21 @@ HUB_SCHEDULE = {"api": 1, "attempts": 3, "backoff_s": [60, 300], "reasons": ["vm
 
 def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> None:
     """Op `retry` (contracts/changes/CI-RETRY.md): the field `ci_retry` of the hub's latest device state, as it came,
-    once its shape fits the contract; None without it (an older hub, no device state yet, no session environment)."""
+    once its shape fits the contract; None without it (an older hub, no session environment); `not_ready` while the
+    runner has no device state yet (after its start)."""
     env = SimpleNamespace(desired={"ci_retry": dict(HUB_SCHEDULE)})
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[Any]:
         found = [(await area.handle("retry", {}))["retry"]]
         env.desired = {"state": "active"}
         found.append((await area.handle("retry", {}))["retry"])
-        env.desired = None
-        found.append((await area.handle("retry", {}))["retry"])
+        env.desired = None  # a runner that started and has no device state yet: not known, never "none"
+        with pytest.raises(LinkRefused, match=NOT_READY):
+            await area.handle("retry", {})
         return found
 
     assert _run(world, body, env=env) == [
         {"attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]},
-        None,
         None,
     ]
 
@@ -974,6 +977,73 @@ def test_a_task_volume_that_did_not_open_ends_the_check_volume_failed(world: Wor
 
     found = _run(world, body, spool=spool)
     assert (found["state"], found["reason"], found["workvm_id"]) == ("error", "volume_failed", None)
+
+
+async def _no_boundary(world: World, _area: Area) -> None:
+    world.boundary = False  # the network boundary does not hold: no work VM may start (`NO_BOUNDARY`)
+
+
+async def _start_fails(world: World, _area: Area) -> None:
+    world.fail.add("start")  # Lima's start fails (`upstream_error`, HOT-42)
+
+
+async def _session_leaves(_world: World, area: Area) -> None:
+    area.workvms.deps.moves.leaving[PR_SESSION] = PR_TASK  # the owner's session leaves the device (ADR-631)
+
+
+async def _volume_fails(world: World, _area: Area) -> None:
+    world.helper_fail["crypt"] = ShellResult(1, b"", False)  # the task volume does not open
+
+
+async def _no_slot(_world: World, area: Area) -> None:
+    # the one slot is held by a test run's VM (it never gives way) and the queue time is 0 s
+    await area.workvms.obtain(bearer(Owner(ORG, WG, PR_TASK, PR_SESSION), START), scope="run", size="standard")
+
+
+async def _job_unknown(world: World, _area: Area) -> None:
+    world.helper_fail["wait"] = ShellResult(1, b"", False)  # the VM no longer answers for the job
+
+
+async def _transfer_fails(world: World, _area: Area) -> None:
+    world.browser.upload_result = ShellResult(2, b"", False)  # the head archive does not go in
+
+
+async def _start_job_fails(world: World, _area: Area) -> None:
+    world.helper_fail["start"] = ShellResult(1, b"", False)  # the command's job does not start
+
+
+PRODUCERS: dict[str, Callable[[World, Area], Awaitable[None]]] = {
+    "workvm_unavailable": _no_boundary,
+    "upstream_error": _start_fails,
+    "device_short": _session_leaves,
+    "volume_failed": _volume_fails,
+    "timeout": _no_slot,
+    "vm_lost": _job_unknown,
+    "transfer_failed": _transfer_fails,
+    "start_failed": _start_job_fails,
+}
+"""How the area really ends a check with each reason of the hub's retry schedule; `runner_restarted` is the
+controller's (`test_again.py`, the runner answers `not_found`)."""
+
+
+def test_every_reason_of_the_hubs_schedule_has_a_producer() -> None:
+    """A reason no producer writes would be dead weight on the hub's list (Review 1 of #1061)."""
+    assert {*PRODUCERS, "runner_restarted"} == set(ci_retry.REASONS)
+
+
+@pytest.mark.parametrize("reason", sorted(PRODUCERS))
+def test_the_area_ends_a_check_with_each_reason_of_the_hubs_schedule(
+    world: World, spool: Path, reason: str
+) -> None:
+    if reason == "timeout":
+        world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        await PRODUCERS[reason](world, area)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool, lost_s=0.0)
+    assert (found["state"], found["reason"]) == ("error", reason)
 
 
 def test_the_cause_of_a_refusal_is_never_its_operation_error() -> None:

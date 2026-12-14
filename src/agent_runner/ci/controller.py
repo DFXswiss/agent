@@ -446,6 +446,12 @@ class Run:
     the run that follows is run `tries + 1` of the schedule's `attempts`."""
     not_before: float | None = None
     """A check the schedule queued again starts no earlier than this (the controller's clock)."""
+    not_before_wall: float | None = None
+    """The same moment on the wall clock (Unix seconds): the ledger keeps it, so a restart keeps the hub's wait."""
+    unjudged: Mapping[str, Any] | None = None
+    """An `error` end that came while the hub's schedule was not known yet (the runner had no device state after its
+    start, `retry` answered `not_ready`): the run stays open and is judged once the schedule, or its definite absence,
+    is known (`_again`, Review 1 of #1061)."""
 
     @property
     def suffix(self) -> str:
@@ -654,6 +660,9 @@ class Orphan:
     (`Controller._resume`), so its page keeps one run; empty in a ledger of an older start."""
     tries: tuple[tuple[str, int], ...] = ()
     """How often the hub's retry schedule queued each open check again (`Run.tries`), so a restart keeps the bound."""
+    waits: tuple[tuple[str, float], ...] = ()
+    """Until when (wall clock, Unix seconds) each check the schedule queued again waits (`Run.not_before_wall`), so a
+    restart keeps the hub's backoff."""
 
     @property
     def live(self) -> bool:
@@ -674,6 +683,7 @@ class Orphan:
             "attempts": dict(self.attempts),
             "queued_at": self.queued_at,
             **({"tries": dict(self.tries)} if self.tries else {}),  # only a head the schedule queued again
+            **({"waits": dict(self.waits)} if self.waits else {}),
         }
 
 
@@ -695,6 +705,18 @@ def _attempts_of(value: object) -> tuple[tuple[str, int], ...] | None:
     return pairs
 
 
+def _waits_of(value: object) -> tuple[tuple[str, float], ...] | None:
+    """The `waits` of a ledger entry (check name -> Unix seconds), None when it does not fit."""
+    if not isinstance(value, dict):
+        return None
+    pairs: list[tuple[str, float]] = []
+    for name, until in value.items():
+        if NAME.fullmatch(name) is None or not isinstance(until, int | float) or isinstance(until, bool):
+            return None
+        pairs.append((name, float(until)))
+    return tuple(pairs)
+
+
 def orphan_of(value: object) -> Orphan | None:
     """An entry of the ledger's `heads`, None when it does not fit."""
     if not isinstance(value, dict):
@@ -705,8 +727,9 @@ def orphan_of(value: object) -> Orphan | None:
     own, ordered = _names_of(value.get("own", [])), _names_of(value.get("ordered", []))
     attempts = _attempts_of(value.get("attempts", {}))
     tries = _attempts_of(value.get("tries", {}))  # absent in a ledger of an older start
+    waits = _waits_of(value.get("waits", {}))
     queued_at = value.get("queued_at", "")
-    if own is None or ordered is None or attempts is None or tries is None:
+    if own is None or ordered is None or attempts is None or tries is None or waits is None:
         return None
     if not isinstance(queued_at, str) or not (queued_at == "" or TIME.fullmatch(queued_at)):
         return None
@@ -730,7 +753,7 @@ def orphan_of(value: object) -> Orphan | None:
         if NAME.fullmatch(name) is None or not known:
             return None
         pairs.append((name, check_id))
-    return Orphan(repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at, tries)
+    return Orphan(repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at, tries, waits)
 
 
 Command = tuple[str, int, str, tuple[str, ...]]
@@ -1059,6 +1082,9 @@ class Controller:
     """The hub's retry schedule of checks as the runner handed it on this tick (`_ask_retry`, `area.schedule_of`):
     `attempts`, `backoff_s`, `reasons`; None - an older hub or runner, or a runner that did not answer - repeats
     nothing (`_again`)."""
+    schedule_known: bool = False
+    """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
+    (no device state since its start) or is away: an `error` end then waits unjudged (`Run.unjudged`)."""
 
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
@@ -1271,6 +1297,11 @@ class Controller:
             tuple((run.check.name, run.attempt) for run in runs if run.attempt),
             head.queued_at,
             tuple((run.check.name, run.tries) for run in runs if run.tries),
+            tuple(
+                (run.check.name, run.not_before_wall)
+                for run in runs
+                if run.not_before_wall is not None and run.state == "queued"
+            ),
         ).entry()
 
     def _save_ledger(self) -> None:
@@ -1364,10 +1395,15 @@ class Controller:
             for check in head.checks
             if check.name in names and check.name not in known
         )
-        tries = dict(orphan.tries)
+        tries, waits = dict(orphan.tries), dict(orphan.waits)
         for run in head.runs:
             run.attempt = max(run.attempt, attempts.get(run.check.name, 0))
             run.tries = max(run.tries, tries.get(run.check.name, 0))
+            until = waits.get(run.check.name)
+            if until is not None and run.state == "queued" and run.not_before is None:
+                # the hub's backoff from before the restart, on the wall clock: the rest of it is still waited
+                run.not_before_wall = until
+                run.not_before = self.clock() + max(0.0, until - self.wall())
         for run in head.runs:
             check_id = started.get(run.check.name)
             if run.state == "queued" and check_id is not None:
@@ -1873,7 +1909,7 @@ class Controller:
         `pending` "queued" until it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
         comment like every check; a person's command is what starts it, never the controller by itself."""
         run.attempt += 1
-        run.tries, run.not_before = 0, None
+        run.tries, run.not_before, run.not_before_wall, run.unjudged = 0, None, None, None
         run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
         run.audited = False
         run.queued_at = self.clock()
@@ -1931,19 +1967,23 @@ class Controller:
         finally:
             self._save_ledger()
 
-    async def _ask_retry(self) -> Mapping[str, Any] | None:
-        """The hub's retry schedule of checks, read from the runner on every tick (`retry`, `area.schedule_of`); None
-        when the runner hands none (an older hub or runner) or does not answer: then no check is repeated."""
+    async def _ask_retry(self) -> tuple[bool, Mapping[str, Any] | None]:
+        """The hub's retry schedule of checks, read from the runner on every tick (`retry`, `area.schedule_of`), and
+        whether it is known: `(True, None)` when the runner hands none (an older hub, or an older runner that answers
+        `unknown_op`) - then no check is repeated; `(False, None)` while the runner has no device state yet
+        (`not_ready`, after its start) or is away - then an `error` end waits unjudged (`Run.unjudged`)."""
         try:
             answer = await self.link.call("retry")
-        except (LinkDown, LinkRefused):
-            return None
+        except LinkDown:
+            return False, None
+        except LinkRefused as refused:
+            return refused.code != NOT_READY, None
         found = answer.get("retry")
-        return found if isinstance(found, Mapping) else None
+        return True, found if isinstance(found, Mapping) else None
 
     async def _advance(self) -> None:
         await self.announce()
-        self.schedule = await self._ask_retry()
+        self.schedule_known, self.schedule = await self._ask_retry()
         await self._flush()
         ending: list[tuple[Head, float]] = []
         for head, since in self.ending:
@@ -1978,6 +2018,11 @@ class Controller:
         room, so none of this head starts. Whether a check of this head found no room."""
         deferred = False
         for run in head.runs:
+            if run.unjudged is not None:
+                if self.schedule_known:  # the hub's schedule (or its definite absence) is known now: judge the end
+                    answer, run.unjudged = run.unjudged, None
+                    await self._ended(head, run, answer)
+                continue
             if head.held(run):
                 run.want = ("pending", HELD)
                 self.metrics.held += 1
@@ -2071,7 +2116,7 @@ class Controller:
             await self._ended(head, run, {"state": "error", "reason": refused.code})
             return True
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
-        run.not_before = None
+        run.not_before = run.not_before_wall = None
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
@@ -2092,6 +2137,13 @@ class Controller:
             await self._ended(head, run, answer)
 
     async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
+        if answer.get("state") == "error" and not self.schedule_known:
+            # the runner has no device state yet (after its start): whether the hub runs this check again is not
+            # known, so the end is kept, not judged - its run stays open and is judged on a later tick
+            if run.unjudged is None:
+                self.log(f"ci.check_unjudged number={head.number} check={run.check.name}")
+            run.unjudged = dict(answer)
+            return
         state = str(answer.get("state"))
         reason = answer.get("reason") if isinstance(answer.get("reason"), str) else None
         duration = answer.get("duration_ms")
@@ -2138,6 +2190,7 @@ class Controller:
         run.audited = False  # the next run is audited when it ends
         run.queued_at = self.clock()
         run.not_before = self.clock() + wait
+        run.not_before_wall = self.wall() + wait  # the ledger keeps it: a restart waits out the rest (`_resume`)
         run.want = ("pending", f"retry {run.tries + 1}/{schedule['attempts']} after {reason}")
         self.log(
             f"ci.check_again number={head.number} check={run.check.name} run={run.tries + 1} reason={reason}"

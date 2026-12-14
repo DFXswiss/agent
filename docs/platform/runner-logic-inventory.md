@@ -76,10 +76,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 81 | 195 |
-| total | 433 | 54 | 98 | 585 |
+| low | 92 | 22 | 80 | 194 |
+| total | 433 | 54 | 97 | 584 |
 
-585 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
+584 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -3532,13 +3532,6 @@ covers that.
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
   - Package: -
-- ID: MQ-55
-  - Risk: low
-  - Verdict: stays
-  - Kind: schedule
-  - Where: `src/agent_runner/ci/area.py` `Area.retry`, `schedule_of`; `src/agent_runner/ci/controller.py` `Controller._ask_retry`, `Controller._again`
-  - Decides: nothing of its own (ADR-820 section 4, contracts/changes/CI-RETRY.md): the hub sends the retry schedule of CI checks in the device state (`ci_retry`: the closed reasons of an infrastructure fault, the number of runs, the waits); the area hands it to the controller unchanged once its shape fits the contract, and the controller queues a check that ended `error` with a listed reason again as the schedule says. Without the field nothing is repeated (no default of the device).
-  - Package: -
 - ID: RV-04
   - Risk: low
   - Verdict: moves
@@ -4908,7 +4901,7 @@ covers that.
 - Module: `src/agent_runner/ci/aggregate.py`
   - Items: MQ-11
 - Module: `src/agent_runner/ci/area.py`
-  - Items: EA-03, EE-04, MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17, MQ-55
+  - Items: EA-03, EE-04, MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17
 - Module: `src/agent_runner/ci/attribution.py`
   - Items: MQ-03
 - Module: `src/agent_runner/ci/bounds.py`
@@ -4918,7 +4911,7 @@ covers that.
 - Module: `src/agent_runner/ci/build.py`
   - Items: none - the one fixed build command of ADR-865 section 3 (format)
 - Module: `src/agent_runner/ci/controller.py`
-  - Items: DW-01, EE-01, EE-02, EE-03, EE-04, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18, MQ-55
+  - Items: DW-01, EE-01, EE-02, EE-03, EE-04, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18
 - Module: `src/agent_runner/ci/definition.py`
   - Items: EE-02, MQ-06
 - Module: `src/agent_runner/ci/github.py`

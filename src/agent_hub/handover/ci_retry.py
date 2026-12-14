@@ -12,9 +12,9 @@ neither is one `cancelled`. A device that gets no `ci_retry` repeats nothing (no
 `REASONS` is closed: the refusals of a CI VM (`workvm_unavailable`, `upstream_error` of a start Lima failed,
 `device_short`, `volume_failed`, the queue's `timeout`), a VM that stopped answering or was gone (`vm_lost`), the
 transfer or start of the command in the VM (`transfer_failed`, `start_failed`), a runner that restarted under a
-running check (`runner_restarted`) and a hub that did not answer (`hub_unreachable`). `timeout` here is the CI VM's
-capacity queue (`OperationFailed("timeout")` of the work VMs), never the command's own time limit: that ends a check
-`timed_out`, which is no `error`.
+running check (`runner_restarted`). Each has a producer in the runner's CI area or the controller (a reason no producer
+writes is not listed). `timeout` here is the CI VM's capacity queue (`OperationFailed("timeout")` of the work VMs),
+never the command's own time limit: that ends a check `timed_out`, which is no `error`.
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ REASONS = (
     "transfer_failed",
     "start_failed",
     "runner_restarted",
-    "hub_unreachable",
 )
 
 
