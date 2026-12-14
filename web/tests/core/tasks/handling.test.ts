@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { SendError } from '../../../src/core/tasks/send';
+import { COMBINATION_UNAVAILABLE } from '../../../src/core/tasks/combination';
 import {
   chosenHandling,
   fieldsOf,
@@ -219,6 +220,9 @@ describe("the change of a task's handling", () => {
     for (const reason of ['running', 'closed', 'orchestrator', 'analysis', 'started'])
       expect(handlingRefusal(new HubError('conflict', 409, { reason }))).toBe(reason);
     expect(handlingRefusal(new HubError('conflict', 409, { reason: 'other' }))).toBeNull();
+    // `profile` only with `409 combination_unavailable` (ADR-1012 section 7), never with another code
+    expect(handlingRefusal(new HubError(COMBINATION_UNAVAILABLE, 409, { reason: 'profile' }))).toBe('profile');
+    expect(handlingRefusal(new HubError('conflict', 409, { reason: 'profile' }))).toBeNull();
     expect(handlingRefusal(new HubError('unavailable', 503))).toBeNull();
     expect(handlingRefusal(new Error('conflict'))).toBeNull();
   });

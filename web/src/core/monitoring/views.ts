@@ -71,7 +71,8 @@ export const VIEW_PATTERNS = {
   connect: ['/connect'],
   // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
   // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task, and so are the
-  // pages of the central repository overview (ADR-1035) until the hub knows a view type of their own
+  // pages of the central repository overview (ADR-1035), the direct messages (#1050) and the milestones (#1049) until the
+  // hub knows a view type of their own
   other: [
     '/',
     '*',
@@ -84,6 +85,18 @@ export const VIEW_PATTERNS = {
     '/o/:org/repos/all',
     '/o/:org/repos/manage',
     '/o/:org/repos/:watch',
+    '/o/:org/messages',
+    '/o/:org/messages/all',
+    '/o/:org/messages/:member',
+    '/o/:org/messages/:member/all',
+    '/o/:org/milestones',
+    '/o/:org/milestones/all',
+    '/o/:org/milestones/new',
+    '/o/:org/milestones/:milestone',
+    '/o/:org/milestones/:milestone/edit',
+    '/o/:org/milestones/:milestone/prs',
+    '/o/:org/milestones/:milestone/tasks',
+    '/o/:org/milestones/:milestone/items',
   ],
 } as const satisfies Record<string, readonly string[]>;
 
