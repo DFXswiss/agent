@@ -23,8 +23,10 @@ openai_subscription`:
    token's `exp`, else the program's own renewal age, `program_login.PROGRAM_REFRESH_AGE`; every other field stays).
    It is sealed as the next record version and kept in `runner.credential_renewal` together with the sealed record it
    replaces - before anything else happens: the provider has rotated the refresh token, and the row is its only copy.
-4. **Write.** `cache.put_renewal` (`{record, expected_version}` without a request, the shape of the first program's
-   renewal write). Written -> the row goes. `version_conflict` -> the current record decides, as in `quota.renewal`:
+4. **Write.** `cache.put_renewal` (`{record, expected_version, renewal: true}` without a request, the first program's
+   renewal write). As in `quota.renewal.flush`, every attempt opens the row's record and seals it again under the
+   newest `CK` epoch this device holds (`_resealed`), so a key rotation since the renewal does not strand it; an
+   `epoch_stale` refusal is tried again with the next seal. Written -> the row goes. `version_conflict` -> the current record decides, as in `quota.renewal`:
    does it still hold the refresh token the renewal replaced (the owner or a renewal changed another field), the new
    tokens are merged into it (its other fields win), sealed for its version and kept for the next try; otherwise a
    newer login won and the row goes. A gone record drops the row; a transport error, a refusal or a missing key keep
@@ -230,11 +232,31 @@ class ProgramRenewer:
         finally:
             answer.clear()
 
+    async def _resealed(self, item: Pending) -> dict[str, Any]:
+        """The pending record sealed again under the newest `CK` epoch this device holds, as `quota.renewal.flush`
+        does on every attempt: a key rotation since the renewal (the hub refuses an older epoch with `epoch_stale`,
+        before it compares the version) never strands the rotated refresh token in the row."""
+        body = await cache.open_record(self.context, item.owner, KIND, item.record)
+        try:
+            return await cache.seal(
+                self.context, item.owner, KIND, _record_id(item.record), version=item.base_version, body=body
+            )
+        finally:
+            body.clear()
+
     async def _flush(self, item: Pending, now: float) -> bool:
-        """Write the pending renewal (module docstring, step 4); True when it was written."""
+        """Write the pending renewal (module docstring, step 4), sealed anew under the newest epoch on every attempt
+        (`_resealed`; an `epoch_stale` refusal is tried again at once with the next seal); True when it was written."""
         for _attempt in range(cache.PUT_ATTEMPTS):
             try:
-                stored = await cache.put_renewal(self.context, item.owner, KIND, item.record, item.base_version)
+                sealed = await self._resealed(item)
+                try:
+                    stored = await cache.put_renewal(self.context, item.owner, KIND, sealed, item.base_version)
+                except cache.CredentialUnavailable as refused:
+                    if refused.code != "epoch_stale":
+                        raise
+                    _line(self.context, f"program_pending_resealed owner={item.owner} reason=epoch_stale")
+                    continue
                 if stored is not None:
                     await _drop(self.context, item.owner, "written")
                     self.retry_at.pop(item.owner, None)
@@ -249,7 +271,7 @@ class ProgramRenewer:
                 return False
             item = rebased
         self.retry_at[item.owner] = now + renewal.RETRY_S
-        _line(self.context, f"program_pending_kept owner={item.owner} error=version_conflict")
+        _line(self.context, f"program_pending_kept owner={item.owner} error=attempts")
         return False
 
     async def _rebase(self, item: Pending) -> Pending | None:

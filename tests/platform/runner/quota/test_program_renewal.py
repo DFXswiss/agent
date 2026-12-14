@@ -74,6 +74,10 @@ class Hub:
         self.steps: list[str] = []
         self.fail: Exception | None = None
         self.conflict_with: dict[str, Any] | None = None
+        self.epoch = 1
+        """The owner's newest `CK` epoch: the device seals under it, the hub refuses an older one (`epoch_stale`)."""
+        self.rotate_on_put = False
+        """Rotate the key once, between a seal and its write."""
         hub = self
 
         async def fetch(_context: Any, owner: str, kind: str) -> dict[str, Any] | None:
@@ -85,12 +89,17 @@ class Hub:
 
         async def seal(_context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Any) -> Any:
             hub.steps.append(f"seal {version + 1}")
-            return {"header": {"id": record_id, "version": version + 1}, "body": dict(body)}
+            return {"header": {"id": record_id, "version": version + 1, "epoch": hub.epoch}, "body": dict(body)}
 
         async def put_renewal(_context: Any, owner: str, kind: str, sealed: Any, expected: int) -> int | None:
             hub.steps.append(f"put {expected}")
             if hub.fail is not None:
                 raise hub.fail
+            if hub.rotate_on_put:
+                hub.rotate_on_put = False
+                hub.epoch += 1
+            if sealed["header"]["epoch"] < hub.epoch:  # checked before the version, as the hub does
+                raise cache.CredentialUnavailable("refused", "epoch_stale")
             if hub.conflict_with is not None:  # another write reached the hub first
                 hub.records[owner] = record(hub.records[owner]["header"]["version"] + 1, hub.conflict_with)
                 hub.conflict_with = None
@@ -162,7 +171,8 @@ def test_a_due_login_is_stored_before_it_is_written(monkeypatch: pytest.MonkeyPa
         "client_id": DEFAULT_OPENAI_OAUTH_CLIENT_ID,
         "refresh_token": "old-refresh",
     }
-    assert hub.steps == ["seal 2", "keep", "put 1", "drop written"]  # the rotated token is durable before the write
+    # the rotated token is durable before the write, which seals it again under the newest epoch
+    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "drop written"]
     assert hub.body() == {
         "token": new,
         "refresh_token": "new-refresh",
@@ -193,6 +203,36 @@ def test_a_failed_write_keeps_the_row_and_the_next_tick_writes_it_without_asking
     assert hub.rows == {}
 
 
+def test_a_pending_row_is_sealed_again_after_a_key_rotation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 pass 2 (D5): the key rotated while a renewal was pending - the row's record is under an epoch the hub
+    refuses (`epoch_stale`). The next write seals it again under the newest epoch, as `quota.renewal.flush` does, and
+    the rotated refresh token reaches the hub instead of being retried forever."""
+    hub = Hub(monkeypatch, {OWNER: login()})
+    hub.fail = HubTransportError("hub_unreachable")
+    seen: list[httpx.Request] = []
+    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
+    asyncio.run(found.tick(desired(OWNER), NOW))
+    assert hub.rows[OWNER].record["header"]["epoch"] == 1  # stored under the epoch of its renewal
+    hub.fail = None
+    hub.epoch = 2  # the owner's CK rotated meanwhile
+    asyncio.run(found.tick(desired(OWNER), NOW + renewal.RETRY_S))
+    assert (hub.body()["token"], hub.body()["refresh_token"]) == ("a2", "r2")
+    assert hub.records[OWNER]["header"]["epoch"] == 2
+    assert hub.rows == {}
+    assert len(seen) == 1
+
+
+def test_a_rotation_between_seal_and_write_is_sealed_again_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(monkeypatch, {OWNER: login()})
+    hub.rotate_on_put = True
+    seen: list[httpx.Request] = []
+    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
+    asyncio.run(found.tick(desired(OWNER), NOW))
+    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "seal 2", "put 1", "drop written"]
+    assert hub.records[OWNER]["header"]["epoch"] == 2
+    assert hub.rows == {}
+
+
 def test_a_conflict_that_kept_the_refresh_token_is_merged_into_the_current_record(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -203,7 +243,7 @@ def test_a_conflict_that_kept_the_refresh_token_is_merged_into_the_current_recor
     seen: list[httpx.Request] = []
     found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
-    assert hub.steps == ["seal 2", "keep", "put 1", "seal 3", "keep", "put 2", "drop written"]
+    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "seal 3", "keep", "seal 3", "put 2", "drop written"]
     body = hub.body()
     assert (body["token"], body["refresh_token"], body["note"]) == ("a2", "r2", "kept")
 
@@ -215,7 +255,7 @@ def test_a_newer_login_wins_over_a_pending_renewal(monkeypatch: pytest.MonkeyPat
     seen: list[httpx.Request] = []
     found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
     asyncio.run(found.tick(desired(OWNER), NOW))
-    assert hub.steps == ["seal 2", "keep", "put 1", "drop newer_login"]
+    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "drop newer_login"]
     assert hub.body()["refresh_token"] == "newer-login"
     assert hub.rows == {}
 
