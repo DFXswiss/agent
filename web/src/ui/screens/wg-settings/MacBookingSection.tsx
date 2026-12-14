@@ -1,9 +1,12 @@
 // The booking of a dedicated Mac by the workgroup (ADR-1106; `core/wg-settings/macBooking.ts`), only while the hub has
 // `mac_booking` on. Every reader sees the live booking: its state, the agent that holds the Mac, since when it is booked,
 // when the minimum period ends and when the booking ends, the minimum charge and the price of a Mac hour - every figure
-// as the hub answered it (KONZEPT E-58). The writers of the workgroup book a Mac for one of its agents (at least the
-// minimum period, at most a week), give the booked Mac to another agent at any time, and end the booking once its
-// minimum period passed. The agent tool's `wg mac-booking` reads and changes the same booking.
+// and whether the booking can be ended now as the hub answered it (KONZEPT E-58). An agent is named by its task's
+// number; its session ID is never shown, only handed out by "Copy ID" (`NameWithId`, ADR-796). The writers of the
+// workgroup book a Mac for one of its agents (at least the minimum period, at most a week), give the booked Mac to
+// another agent at any time (the primary action of the shared `ActionGroup`), and end the booking once the hub allows it
+// - the destructive action of that group, set apart in red and confirmed in a dialog (`ActionDialog`). The agent tool's
+// `wg mac-booking` reads and changes the same booking.
 import { useEffect, useId, useState } from 'react';
 import { formatUsd } from '../../../core/billing/billing';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
@@ -18,14 +21,17 @@ import {
   macBookingOn,
   refusalReason,
 } from '../../../core/wg-settings/macBooking';
+import { ActionGroup } from '../../calm/ActionGroup';
+import { NameWithId } from '../../calm/NameWithId';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { ActionDialog } from '../members/ActionDialog';
 import '../../../core/i18n/lazy/wg-settings';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 const FIELD = 'min-h-11 rounded border border-gray-400 px-3';
-const REFUSALS: readonly string[] = ['exists', 'no_mac', 'other_device', 'minimum_not_passed'];
+const REFUSALS: readonly string[] = ['exists', 'no_mac', 'other_device', 'booking_pending', 'minimum_not_passed'];
 
 interface SectionProps {
   readonly wg: string;
@@ -39,6 +45,24 @@ export function MacBookingSection(props: SectionProps) {
   return on ? <Section {...props} /> : null;
 }
 
+/** The text of each agent: its task's number (the same task twice is told apart by its place in the list). */
+function useAgentNames(agents: readonly MacAgent[]): (item: MacAgent) => string {
+  const { t } = useI18n();
+  const base = (item: MacAgent) => {
+    const task = item.taskNumber === null ? t('wg-settings.mac.agent.unnumbered') : `#${item.taskNumber}`;
+    return t(item.subagent ? 'wg-settings.mac.agent.subagent' : 'wg-settings.mac.agent', { task });
+  };
+  const seen = new Map<string, number>();
+  const names = new Map<string, string>();
+  for (const item of agents) {
+    const text = base(item);
+    const count = (seen.get(text) ?? 0) + 1;
+    seen.set(text, count);
+    names.set(item.sessionId, count === 1 ? text : t('wg-settings.mac.agent.nth', { name: text, n: count }));
+  }
+  return (item) => names.get(item.sessionId) ?? base(item);
+}
+
 function Section({ wg, writer }: SectionProps) {
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
@@ -49,6 +73,8 @@ function Section({ wg, writer }: SectionProps) {
   const [agent, setAgent] = useState('');
   const [hours, setHours] = useState('');
   const [holder, setHolder] = useState('');
+  const [ending, setEnding] = useState(false);
+  const name = useAgentNames(view?.agents ?? []);
 
   const load = () =>
     loadMacBooking(app.tasks, wg).then(
@@ -66,13 +92,11 @@ function Section({ wg, writer }: SectionProps) {
     };
   }, [app, wg]);
 
-  const act = async (action: () => Promise<MacBookingView | null>) => {
+  const act = async (action: () => Promise<MacBookingView>) => {
     setBusy(true);
     setFailed(null);
     try {
-      const found = await action();
-      if (found === null) await load();
-      else setView(found);
+      setView(await action());
     } catch (caught) {
       const reason = refusalReason(caught);
       setFailed(reason !== null && REFUSALS.includes(reason) ? `mac.${reason}` : requestErrorCode(caught));
@@ -84,18 +108,12 @@ function Section({ wg, writer }: SectionProps) {
   const time = (value: string) =>
     formatEventTime(Date.parse(value), { locale, timeZone: localTimeZone(), now: app.tasks.now() });
   const usd = (micro: number | null) => (micro === null ? t('wg-settings.mac.no-price') : formatUsd(micro, locale));
-  const name = (item: MacAgent) =>
-    t(item.subagent ? 'wg-settings.mac.agent.subagent' : 'wg-settings.mac.agent', {
-      task: item.taskNumber === null ? item.taskId.slice(-8) : `#${item.taskNumber}`,
-      session: item.sessionId.slice(-8),
-    });
   const message = (code: string) => (code.startsWith('mac.') ? t(`wg-settings.${code}`) : error(code).title);
 
   const booking = view?.booking ?? null;
   const current = booking?.holders.find((item) => item.unassignedAt === null) ?? null;
-  const agentOf = (session: string) => view?.agents.find((item) => item.sessionId === session);
+  const held = current === null ? undefined : view?.agents.find((item) => item.sessionId === current.sessionId);
   const takers = view?.agents.filter((item) => item.takesMac) ?? [];
-  const minimumPassed = booking !== null && Date.parse(booking.minimumUntil) <= app.tasks.now();
   const wanted = Number(hours === '' ? view?.hours.minimum : hours);
   const hoursValid =
     view !== null && Number.isInteger(wanted) && wanted >= view.hours.minimum && wanted <= view.hours.maximum;
@@ -189,14 +207,15 @@ function Section({ wg, writer }: SectionProps) {
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
             <dt>{t('wg-settings.mac.holder')}</dt>
             <dd data-testid="wg-settings.mac.holder">
-              {current === null
-                ? t('wg-settings.mac.holder.none')
-                : (() => {
-                    const found = agentOf(current.sessionId);
-                    return found === undefined
-                      ? t('wg-settings.mac.holder.gone', { session: current.sessionId.slice(-8) })
-                      : name(found);
-                  })()}
+              {current === null ? (
+                t('wg-settings.mac.holder.none')
+              ) : (
+                <NameWithId
+                  name={held === undefined ? t('wg-settings.mac.holder.gone') : name(held)}
+                  id={current.sessionId}
+                  testId="wg-settings.mac.holder.name"
+                />
+              )}
             </dd>
             <dt>{t('wg-settings.mac.booked')}</dt>
             <dd data-testid="wg-settings.mac.booked">{time(booking.startedAt ?? booking.createdAt)}</dd>
@@ -240,39 +259,53 @@ function Section({ wg, writer }: SectionProps) {
                     </option>
                   ))}
               </select>
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={busy || holder === ''}
-                onClick={() =>
-                  void act(async () => {
-                    const found = await assignMac(app.tasks, wg, booking.bookingId, holder);
-                    setHolder('');
-                    return found;
-                  })
-                }
-                data-testid="wg-settings.mac.assign"
-              >
-                {t('wg-settings.mac.assign')}
-              </button>
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={busy || !minimumPassed || booking.state !== 'active'}
-                onClick={() =>
-                  void act(async () => {
-                    await endMacBooking(app.tasks, wg, booking.bookingId);
-                    return null;
-                  })
-                }
-                data-testid="wg-settings.mac.end"
-              >
-                {t('wg-settings.mac.end')}
-              </button>
-              {!minimumPassed && (
+              <ActionGroup
+                testId="wg-settings.mac.actions"
+                label={t('wg-settings.mac.actions')}
+                primary={{
+                  id: 'assign',
+                  label: t('wg-settings.mac.assign'),
+                  disabled: busy || holder === '',
+                  testId: 'wg-settings.mac.assign',
+                  onSelect: () =>
+                    void act(async () => {
+                      const found = await assignMac(app.tasks, wg, booking.bookingId, holder);
+                      setHolder('');
+                      return found;
+                    }),
+                }}
+                destructive={[
+                  {
+                    id: 'end',
+                    label: t('wg-settings.mac.end'),
+                    disabled: busy || !view.canEnd,
+                    testId: 'wg-settings.mac.end',
+                    onSelect: () => setEnding(true),
+                  },
+                ]}
+              />
+              {!view.canEnd && (
                 <p className="text-sm text-gray-700" data-testid="wg-settings.mac.end.hint">
                   {t('wg-settings.mac.end.hint', { time: time(booking.minimumUntil) })}
                 </p>
+              )}
+              {ending && (
+                <ActionDialog
+                  title={t('wg-settings.mac.end.title')}
+                  testId="wg-settings.mac.end.dialog"
+                  confirmLabel={t('wg-settings.mac.end')}
+                  danger
+                  run={async () => {
+                    await endMacBooking(app.tasks, wg, booking.bookingId);
+                    await load();
+                  }}
+                  onDone={() => setEnding(false)}
+                  onClose={() => setEnding(false)}
+                >
+                  <p data-testid="wg-settings.mac.end.text">
+                    {t('wg-settings.mac.end.confirm', { time: time(booking.endsAt) })}
+                  </p>
+                </ActionDialog>
               )}
             </>
           )}

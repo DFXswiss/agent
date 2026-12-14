@@ -10,7 +10,8 @@
 // - `endMacBooking`: `POST /v1/workgroups/{wg}/mac-booking/end {booking_id}` (`wg:write`).
 //
 // Every answer is checked by `parseView` (anything outside the contract is `response_invalid`). A refusal of the hub
-// with a reason (`conflict`: `exists`, `no_mac`, `other_device`, `minimum_not_passed`) is read with `refusalReason`.
+// with a reason (`conflict`: `exists`, `no_mac`, `other_device`, `booking_pending`, `minimum_not_passed`) is read with
+// `refusalReason`. Whether the booking can be ended now is the hub's answer (`canEnd`), never the client's computation.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext } from '../requests/client';
@@ -63,6 +64,8 @@ export interface MacAgent {
 
 export interface MacBookingView {
   readonly booking: MacBooking | null;
+  /** The hub's answer whether a member may end the booking now (active, its minimum period passed). */
+  readonly canEnd: boolean;
   readonly agents: readonly MacAgent[];
   readonly hours: { readonly minimum: number; readonly maximum: number };
   /** micro-USD of one Mac hour and of the minimum period, null while no price list is in force. */
@@ -142,11 +145,12 @@ function parseAgent(body: unknown): MacAgent {
 
 export function parseView(body: unknown): MacBookingView {
   if (!isRecord(body)) invalid();
-  const { booking, agents, hours, mac_hour_micro_usd: hour, minimum_charge_micro_usd: minimum } = body;
+  const { booking, can_end: canEnd, agents, hours, mac_hour_micro_usd: hour, minimum_charge_micro_usd: minimum } = body;
   if (!Array.isArray(agents) || !isRecord(hours) || !whole(hours.minimum) || !whole(hours.maximum)) invalid();
-  if (!optionalWhole(hour) || !optionalWhole(minimum)) invalid();
+  if (!optionalWhole(hour) || !optionalWhole(minimum) || typeof canEnd !== 'boolean') invalid();
   return {
     booking: booking === null ? null : parseBooking(booking),
+    canEnd,
     agents: agents.map(parseAgent),
     hours: { minimum: hours.minimum, maximum: hours.maximum },
     macHourMicroUsd: hour,

@@ -32,7 +32,13 @@ const agent = (session: string, number: number, takes = true) => ({
 
 const AGENTS = [agent(FIRST, 41), agent(SECOND, 42), agent(ELSEWHERE, 43, false)];
 const PRICES = { mac_hour_micro_usd: 864_000, minimum_charge_micro_usd: 20_736_000 };
-const EMPTY = { booking: null, agents: AGENTS, hours: { minimum: 24, maximum: 168 }, ...PRICES };
+const EMPTY = { booking: null, can_end: false, agents: AGENTS, hours: { minimum: 24, maximum: 168 }, ...PRICES };
+
+/** Opens the menu of the booking's actions, where the end stands apart in its destructive group. */
+function openActions() {
+  fireEvent.click(screen.getByTestId('wg-settings.mac.actions.more'));
+  return screen.getByTestId('wg-settings.mac.actions.destructive');
+}
 
 function booking(holder: string, minimumUntil = '2026-12-15T10:00:00.000Z', state = 'active') {
   return {
@@ -114,11 +120,21 @@ describe('the booking of a dedicated Mac', () => {
     const state = await screen.findByTestId('wg-settings.mac.state');
     expect(state).toHaveAttribute('data-state', 'pending');
     expect(t.client.of(`POST ${path}`)[0]!.body).toEqual({ session_id: SECOND, hours: 48 });
-    expect(screen.getByTestId('wg-settings.mac.holder')).toHaveTextContent('Task #42');
+    // the holder by its task's number; its session ID is no visible text, only behind "Copy ID"
+    const shown = screen.getByTestId('wg-settings.mac.holder');
+    expect(shown).toHaveTextContent('Task #42');
+    expect(shown.textContent).not.toContain(SECOND.slice(-8));
+    expect(within(shown).getByTestId('calm.copy-id')).toBeVisible();
+    for (const option of within(choice).queryAllByRole('option')) expect(option.textContent).not.toMatch(/[0-9a-f]{8}/);
     expect(screen.getByTestId('wg-settings.mac.minimum-until')).toHaveTextContent('24 hours');
     expect(screen.getByTestId('wg-settings.mac.minimum-charge')).toHaveTextContent('$20.74');
-    expect(screen.getByTestId('wg-settings.mac.end')).toBeDisabled();
+    // the end is the destructive action of the shared group, set apart, and the hub does not allow it yet
+    const destructive = openActions();
+    const end = within(destructive).getByTestId('wg-settings.mac.end');
+    expect(end).toHaveAttribute('data-destructive', 'true');
+    expect(end).toBeDisabled();
     expect(screen.getByTestId('wg-settings.mac.end.hint')).toBeVisible();
+    fireEvent.click(screen.getByTestId('wg-settings.mac.actions.more'));
     // give it to another agent of the device
     t.client.on(`PUT ${path}/holder`, () => ({ ...EMPTY, booking: booking(FIRST) }));
     const holder = screen.getByTestId('wg-settings.mac.assign.agent');
@@ -140,11 +156,25 @@ describe('the booking of a dedicated Mac', () => {
     expect(await screen.findByTestId('wg-settings.mac.failed')).toHaveTextContent('another device');
   });
 
-  it('ends a booking once its minimum period passed', async () => {
+  it('follows the hub’s answer whether the booking can end, never the clock', async () => {
+    const t = await taskWorld();
+    on(t);
+    // the minimum period passed long ago by the clock, but the hub says no
+    t.client.on(`GET /v1/workgroups/${t.wg}/mac-booking`, () => ({
+      ...EMPTY,
+      booking: booking(FIRST, '2020-01-01T00:00:00.000Z'),
+      can_end: false,
+    }));
+    page(t);
+    await screen.findByTestId('wg-settings.mac.state');
+    expect(within(openActions()).getByTestId('wg-settings.mac.end')).toBeDisabled();
+  });
+
+  it('ends a booking once the hub allows it, after a confirmation in the danger tone', async () => {
     const t = await taskWorld();
     on(t);
     const path = `/v1/workgroups/${t.wg}/mac-booking`;
-    let current: unknown = { ...EMPTY, booking: booking(FIRST, '2020-01-01T00:00:00.000Z') };
+    let current: unknown = { ...EMPTY, booking: booking(FIRST, '2020-01-01T00:00:00.000Z'), can_end: true };
     t.client.on(`GET ${path}`, () => current);
     t.client.on(`POST ${path}/end`, () => {
       const ended = {
@@ -156,10 +186,21 @@ describe('the booking of a dedicated Mac', () => {
       return { booking: { ...ended, ended_by: t.me.id } };
     });
     page(t);
-    const end = await screen.findByTestId('wg-settings.mac.end');
-    expect(end).toBeEnabled();
+    await screen.findByTestId('wg-settings.mac.state');
     expect(screen.queryByTestId('wg-settings.mac.end.hint')).toBeNull();
+    const end = within(openActions()).getByTestId('wg-settings.mac.end');
+    expect(end).toBeEnabled();
     fireEvent.click(end);
+    // nothing is ended before the confirmation; cancelling ends nothing
+    const dialog = await screen.findByTestId('wg-settings.mac.end.dialog');
+    expect(within(dialog).getByTestId('wg-settings.mac.end.text')).toHaveTextContent('the Mac is erased');
+    expect(within(dialog).getByTestId('wg-settings.mac.end.dialog.confirm').className).toContain('bg-red-800');
+    expect(t.client.of(`POST ${path}/end`)).toHaveLength(0);
+    fireEvent.click(within(dialog).getByTestId('wg-settings.mac.end.dialog.cancel'));
+    expect(screen.queryByTestId('wg-settings.mac.end.dialog')).toBeNull();
+    expect(t.client.of(`POST ${path}/end`)).toHaveLength(0);
+    fireEvent.click(within(openActions()).getByTestId('wg-settings.mac.end'));
+    fireEvent.click(await screen.findByTestId('wg-settings.mac.end.dialog.confirm'));
     expect(await screen.findByTestId('wg-settings.mac.none')).toBeVisible();
     expect(t.client.of(`POST ${path}/end`)[0]!.body).toEqual({ booking_id: BOOKING });
   });
@@ -174,8 +215,8 @@ describe('the booking of a dedicated Mac', () => {
     t.client.on(`GET /v1/workgroups/${read}/mac-booking`, () => ({ ...EMPTY, booking: booking(FIRST) }));
     page(t, read);
     expect(await screen.findByTestId('wg-settings.mac.state')).toHaveAttribute('data-state', 'active');
+    expect(screen.queryByTestId('wg-settings.mac.actions')).toBeNull();
     expect(screen.queryByTestId('wg-settings.mac.assign')).toBeNull();
-    expect(screen.queryByTestId('wg-settings.mac.end')).toBeNull();
     const off = await taskWorld();
     on(off, false);
     page(off);
@@ -186,10 +227,11 @@ describe('the booking of a dedicated Mac', () => {
   it('refuses an answer outside the contract and names every text in both languages', () => {
     expect(() => parseView({ ...EMPTY, agents: [{ ...AGENTS[0], takes_mac: 1 }] })).toThrow('response_invalid');
     expect(() => parseView({ ...EMPTY, booking: { ...booking(FIRST), state: 'odd' } })).toThrow('response_invalid');
+    expect(() => parseView({ ...EMPTY, can_end: 'yes' })).toThrow('response_invalid');
     expect(parseView({ ...EMPTY, mac_hour_micro_usd: null }).macHourMicroUsd).toBeNull();
     const catalogs = [en, de] as Record<string, string>[];
     for (const catalog of catalogs) {
-      for (const reason of ['exists', 'no_mac', 'other_device', 'minimum_not_passed']) {
+      for (const reason of ['exists', 'no_mac', 'other_device', 'booking_pending', 'minimum_not_passed']) {
         expect(catalog[`mac.${reason}`], reason).toBeTruthy();
       }
     }

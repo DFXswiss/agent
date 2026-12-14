@@ -8,7 +8,10 @@ registration decides as before and the runner orders a Mac per task or session (
   sees the parameters); without it the duration of ADR-325, 240 minutes.
 - `refusal` (before the decision is written): a `mac.request` of a workgroup whose live booking holds a box of
   another device is `rejected` with `workvm_unavailable` - the box is steered by the runner of the device whose stock
-  holds it, so only a session on that device can work on it.
+  holds it, so only a session on that device can work on it. So is a `mac.request` while the workgroup's booking is
+  `pending` on the `mac.request` that created it (`store.pending_request`): only that request holds a pending booking.
+  When it ends the booking is `active` (the next request takes it) or `void` (the next request books anew), so a
+  second session never holds a booking whose creator failed while the runner keeps its box.
 - `order` (after an accepted decision is written): for `mac.request` the workgroup's live booking, taken by the session
   (`store.take`), or a new one (`store.book`): `{booking_id, ends_at, minimum_hours, holder_seq}`; for `mac.release` of
   the session that holds the booked Mac `{booking_id}` (`store.release`), else none. The answer names it as
@@ -40,6 +43,9 @@ DEFAULT_MINUTES = 240
 """The duration of a `mac.request` that names none (ADR-325 section 2)."""
 ELSEWHERE = "workvm_unavailable"
 """The error code of a `mac.request` whose workgroup's booked box is in the stock of another device."""
+PENDING = "workvm_unavailable"
+"""The error code of a `mac.request` while the workgroup's booking waits for the `mac.request` that created it: the
+request is asked again (the existing retryable code of "no Mac now"; the closed list of error codes stays as it is)."""
 
 
 class MacFacts(Strict):
@@ -54,11 +60,16 @@ def applies(connection: Connection, operation_type: str, device: UUID, switches:
 
 
 def refusal(connection: Connection, session: store.Session, operation_type: str, now: datetime) -> str | None:
-    """`workvm_unavailable` for a `mac.request` whose workgroup's booked box is in another device's stock."""
+    """`workvm_unavailable` for a `mac.request` whose workgroup's booked box is in another device's stock, or whose
+    workgroup's booking is still pending on the `mac.request` that created it (module docstring)."""
     if operation_type != REQUEST:
         return None
     booking = store.live(connection, session.wg_id, now, lock=True)
-    return ELSEWHERE if booking is not None and booking.device_id != session.device_id else None
+    if booking is None:
+        return None
+    if booking.device_id != session.device_id:
+        return ELSEWHERE
+    return PENDING if store.pending_request(booking) else None
 
 
 def _request_answer(connection: Connection, booking: store.Booking, seq: int) -> dict[str, Any]:

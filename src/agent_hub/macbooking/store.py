@@ -153,6 +153,12 @@ def pending_booked(connection: Connection, wg_id: UUID, device_id: UUID) -> Book
     )
 
 
+def pending_request(booking: Booking) -> bool:
+    """The booking waits for the `mac.request` that created it (a member's booking has no such request): nobody else
+    takes or is given it until that request ended (`agent_hub.macbooking.registration.refusal`)."""
+    return booking.state == "pending" and booking.operation_id is not None
+
+
 def holders(connection: Connection, booking_id: UUID) -> list[Holder]:
     """Every holder of the booking, oldest first."""
     rows = connection.execute(

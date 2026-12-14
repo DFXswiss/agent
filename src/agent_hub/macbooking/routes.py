@@ -3,7 +3,8 @@
 from here (KONZEPT E-58): the client computes none.
 
 - `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`): the workgroup's live booking (`store.view`: state, device, minimum
-  period, end, whether the minimum was charged, every holder in order), `null` without one; the agents a member may
+  period, end, whether the minimum was charged, every holder in order), `null` without one; whether a member may end
+  it now (`can_end`: active and its minimum period passed - the client computes nothing); the agents a member may
   give the Mac to (`store.agents`); the bounds of a booking's hours; and the prices of the list in force now
   (`mac_hour_micro_usd`, `minimum_charge_micro_usd` - for the live booking its own minimum, else the minimum of a new
   booking; both null while no price list is in force: nothing is charged then). Read-logged
@@ -16,7 +17,8 @@ from here (KONZEPT E-58): the client computes none.
 - `PUT /v1/workgroups/{wg}/mac-booking/holder` (`wg:write`, body `{booking_id, session_id}`): a member gives the booked
   Mac to another agent of the workgroup at once (no new minimum, no erase; the previous agent's running jobs end).
   `409 conflict` with `other_device` for an agent on another device than the box's (the scheduler starts the
-  workgroup's sessions there while the booking lives, `agent_hub.scheduler.load.inputs`). Audited
+  workgroup's sessions there while the booking lives, `agent_hub.scheduler.load.inputs`), and with `booking_pending`
+  while the booking waits for the `mac.request` that created it (`store.pending_request`; asked again after it). Audited
   `mac_booking.assign`, also when the agent already holds it (nothing changes then).
 - `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`, body `{booking_id}`): a member ends the live booking now;
   only once its minimum period passed (`409 conflict`, reason `minimum_not_passed`, before). Audited
@@ -55,6 +57,7 @@ MINIMUM_NOT_PASSED = "minimum_not_passed"
 EXISTS = "exists"
 NO_MAC = "no_mac"
 OTHER_DEVICE = "other_device"
+BOOKING_PENDING = "booking_pending"
 MIN_HOURS = 24
 MAX_HOURS = 168
 """The longest booking a member makes at once: one week, the longest `mac.request`; a later request extends it."""
@@ -95,6 +98,7 @@ def _prices(connection: Any, booking: store.Booking | None, now: datetime) -> di
 def _answer(connection: Any, wg: UUID, booking: store.Booking | None, now: datetime) -> dict[str, Any]:
     return {
         "booking": None if booking is None else store.view(connection, booking),
+        "can_end": booking is not None and booking.state == "active" and now >= booking.minimum_until,
         "agents": store.agents(connection, wg, booking),
         "hours": {"minimum": store.minimum_hours(connection, now), "maximum": MAX_HOURS},
         **_prices(connection, booking, now),
@@ -159,6 +163,8 @@ def assign(context: HubContext, user: UUID, wg: UUID, body: AssignRequest) -> di
         session = _agent(connection, wg, UUID(body.session_id))
         if session.device_id != booking.device_id:
             raise HubError("conflict", detail={"reason": OTHER_DEVICE})
+        if store.pending_request(booking):
+            raise HubError("conflict", detail={"reason": BOOKING_PENDING})
         current = store.holder(connection, booking.id)
         if current is None or current.session_id != session.id:
             booking = store.take(connection, booking, session, duration=timedelta(0), now=now, user=user)

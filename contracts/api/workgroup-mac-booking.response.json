@@ -170,6 +170,10 @@
         }
       ]
     },
+    "can_end": {
+      "type": "boolean",
+      "description": "the live booking is active and its minimum period passed, so a member may end it now (false without one)"
+    },
     "agents": {
       "type": "array",
       "description": "the live sessions of the workgroup, newest first: takes_mac - the session can take the Mac now (on the booking's device; without a booking: on a device that carries one)",
@@ -265,6 +269,7 @@
   },
   "required": [
     "booking",
+    "can_end",
     "agents",
     "hours",
     "mac_hour_micro_usd",

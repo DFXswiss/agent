@@ -107,7 +107,8 @@ registration runs in one transaction:
 
 5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
    (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in
-   another device's stock is `rejected` (`workvm_unavailable`) before the decision is written; otherwise the accepted
+   another device's stock, or whose booking still waits for the `mac.request` that created it, is `rejected`
+   (`workvm_unavailable`, asked again) before the decision is written; otherwise the accepted
    operation books the workgroup's Mac, takes it for the session or releases the session's hold, and the answer names
    the order (`mac_booking`), also on a repetition.
 
@@ -808,7 +809,8 @@ def _mac_decision(
     now: datetime,
 ) -> tuple[str, str | None, mac_store.Session | None]:
     """Step 5c (ADR-1106, `agent_hub.macbooking.registration`): the decision, refused `workvm_unavailable` for a
-    `mac.request` whose workgroup's booked box is in another device's stock, with the session whose registration
+    `mac.request` whose workgroup's booked box is in another device's stock or whose booking is pending on the request
+    that created it (`registration.refusal`), with the session whose registration
     decides a booking (`registration.applies`); None for every other registration and every refused one."""
     state, error_code = decision
     if state != "accepted" or not mac_registration.applies(connection, request.type, device, switches):

@@ -177,7 +177,7 @@ BOOKING_KEYS = frozenset(
 )
 
 
-VIEW_KEYS = frozenset({"booking", "agents", "hours", "mac_hour_micro_usd", "minimum_charge_micro_usd"})
+VIEW_KEYS = frozenset({"booking", "can_end", "agents", "hours", "mac_hour_micro_usd", "minimum_charge_micro_usd"})
 MIN_HOURS, MAX_HOURS = 24, 168
 """The hours a member books at once (`agent_hub.macbooking.routes`; the hub checks them again)."""
 

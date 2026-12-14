@@ -93,19 +93,6 @@ def charges(bill: Bill) -> list[tuple[int, Json]]:
     return [(amount, quantity) for kind, amount, _version, quantity in bill.charges() if kind == "runtime"]
 
 
-def test_the_switch_is_on_in_development_and_off_in_staging_and_production(hub_config: Any) -> None:
-    from agent_hub.features import load  # noqa: PLC0415
-
-    found = load()
-    assert [found.of(name).enabled(MAC_BOOKING) for name in ("dev", "stg", "prd", "local")] == [
-        True,
-        False,
-        False,
-        True,
-    ]
-    assert hub_config.features.enabled(MAC_BOOKING)
-
-
 def test_the_first_request_books_the_mac_for_the_workgroup(bill: Bill, ops: Ops) -> None:
     scene(bill)
     _task, session = bill.meter.session()
@@ -120,7 +107,8 @@ def test_the_first_request_books_the_mac_for_the_workgroup(bill: Bill, ops: Ops)
     assert bookings(bill) == [("pending", 24, False, False, None)]
     assert holders(bill) == [(1, session, True, None)]
     assert bill.rows("SELECT operation_id::text, device_id::text FROM hub.mac_booking") == [(operation, bill.device.id)]
-    # a longer request books longer
+    # a longer request (once the booking started) books longer
+    ops.finish(operation)
     _other, longer = ask(ops, session, 1800)
     assert longer["mac_booking"]["booking_id"] == order["booking_id"]
     assert longer["mac_booking"]["ends_at"] > order["ends_at"]
@@ -224,6 +212,52 @@ def test_a_move_between_sessions_of_the_workgroup_needs_no_new_minimum(bill: Bil
     rows = bill.rows("SELECT org_id::text, wg_id::text, session_id::text FROM hub.charge ORDER BY at")
     assert [(org, wg) for org, wg, _session in rows] == [(bill.org, bill.meter.desk.wg)] * 2
     assert rows[1][2] == second
+
+
+def refused(ops: Ops, session: str) -> Json:
+    """The registration of a `mac.request` of `session`, which the hub refuses."""
+    body = ops.request(session, "mac.request")
+    body["mac_booking"] = {}
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def test_a_pending_booking_is_held_only_by_the_request_that_created_it(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, first = bill.meter.session()
+    _task_b, second = bill.meter.session()
+    # A creates the booking; B asks while it is pending and is refused with the retryable code
+    creating, made = ask(ops, first)
+    assert refused(ops, second) == {"state": "rejected", "error_code": registration.PENDING}
+    assert holders(bill) == [(1, first, True, None)]
+    # A fails: the booking is void; B asks again and books anew
+    ops.finish(creating, "failed")
+    assert bookings(bill) == [("void", 24, False, False, None)]
+    _again, anew = ask(ops, second)
+    assert anew["mac_booking"]["booking_id"] != made["mac_booking"]["booking_id"]
+    assert (anew["mac_booking"]["holder_seq"], holders(bill)[-1][1]) == (1, second)
+
+
+def test_after_the_creating_request_succeeded_the_next_request_takes_the_booking(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, first = bill.meter.session()
+    _task_b, second = bill.meter.session()
+    creating, made = ask(ops, first)
+    assert refused(ops, second)["error_code"] == registration.PENDING
+    # a member cannot give it away while it waits either
+    path = f"/v1/workgroups/{bill.meter.desk.wg}/mac-booking/holder"
+    early = bill.scene.writer.browser.put(
+        path, json={"booking_id": made["mac_booking"]["booking_id"], "session_id": second}
+    )
+    assert (early.status_code, early.json()["detail"]) == (409, {"reason": "booking_pending"})
+    # A succeeds: the booking is active and B takes it without a new booking or minimum
+    ops.finish(creating)
+    _taken, taken = ask(ops, second)
+    assert taken["mac_booking"]["booking_id"] == made["mac_booking"]["booking_id"]
+    assert taken["mac_booking"]["holder_seq"] == 2
+    assert bookings(bill) == [("active", 24, True, True, None)]
+    assert holders(bill) == [(1, first, False, "moved"), (2, second, True, None)]
 
 
 def test_a_session_on_another_device_is_refused_while_the_box_is_elsewhere(bill: Bill, ops: Ops) -> None:
@@ -632,10 +666,19 @@ def test_the_scheduler_prefers_the_device_of_the_workgroups_booking(bill: Bill, 
         after = load.inputs(connection, wg, now, 3600)
         # an operator's chosen device stays the preference
         chosen = load.inputs(connection, wg, now, 3600, pin=load.Pin(bill.scene.other_device.id, None))
+        # the switch covers the preference: off (passed, or bound by the app), the booking's device is none
+        passed_off = load.inputs(connection, wg, now, 3600, switches=Switches("prd"))
+        passed_on = load.inputs(connection, wg, now, 3600, switches=Switches("local", frozenset({MAC_BOOKING})))
+        load.bind(Switches("prd"))
+        try:
+            bound_off = load.inputs(connection, wg, now, 3600)
+        finally:
+            load.bind(bill.hub.config.features)
     assert bill.device.id in {candidate.device_id for candidate in after.candidates}
     assert before.preferred is None
     assert after.preferred == bill.device.id
     assert chosen.preferred != bill.device.id
+    assert (passed_off.preferred, bound_off.preferred, passed_on.preferred) == (None, None, bill.device.id)
 
 
 def test_an_empty_interval_carries_no_mac_runtime(bill: Bill, ops: Ops) -> None:

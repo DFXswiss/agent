@@ -52,6 +52,7 @@ Reason: on the platform, members, rights, devices and bookings of capacity are o
   Reason: the owner wants the workspace to book the Mac, not only an agent; an agent's `mac.request` stays the other way in.
 - The booking ends at `ends_at`: the request's duration from its start, never before the minimum period ends; a later `mac.request` of the workgroup extends it to its own duration from now.
 - A member with write access ends it earlier, but only once the minimum period passed (`POST /v1/workgroups/{wg}/mac-booking/end`, `409 conflict` with `minimum_not_passed` before).
+  The hub answers whether that is possible now (`can_end` of the read), and the web client offers the end only then, as the destructive action of its action group behind a confirmation; it computes nothing itself.
 - `mac.release` never ends a booking: it only lets the agent's hold go (section 3).
 - A request that failed or expired leaves the booking `void`; nothing is charged.
 
@@ -64,6 +65,8 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
 - **Move:** a `mac.request` of another session of the same workgroup moves the Mac to it at once, with no new booking, no new minimum period and the end only extended.
   Reason: the owner's „der wechsel innerhalb des workflows ist jederzeit möglich“; `mac.request` is the operation an agent already has, so no new operation type, no new right and no new tool are needed.
 - **Assignment by a member:** a member with write access gives the Mac to another agent of the workgroup in the web client or with `wg mac-booking --assign` (`PUT /v1/workgroups/{wg}/mac-booking/holder`), with the same effect as a move.
+- **A pending booking:** while a booking waits for the `mac.request` that created it, another session's `mac.request` is `rejected` with the retryable `workvm_unavailable` and a member's assignment is `409 conflict` `booking_pending`; when that request ends, the booking is `active` (the next request takes it) or `void` (the next request books anew).
+  Reason: otherwise a second session could hold a booking whose creator then fails, the booking is voided and the runner keeps a box for nobody; the existing retryable code keeps the closed list of error codes unchanged.
 - **Order of assignments:** every hold has the next number (`seq`); the hub names it as `holder_seq` in the order of a `mac.request` and in the device state, and the runner carries out only a number above the one it carried out last.
   Reason: a member's assignment reaches the runner with the next desired state and an agent's request with its registration; the number keeps a late message from moving the Mac back.
 - **What a move does to the Mac:** the running jobs of the previous holder are ended (TERM, then recorded; a job that does not end is `lost`), and the previous holder no longer reaches the Mac.
@@ -95,7 +98,7 @@ During a running booking the box never goes to another workgroup or organization
 
 ### 5a. The workgroup's sessions start where the Mac is
 
-While a workgroup has a live booking, the scheduler prefers the booking's device for every new or resumed session of the workgroup, like a device an operator chose (`agent_hub.scheduler.load.inputs`; an operator's choice still wins, and the device is a preference, never the only candidate).
+While the switch `mac_booking` is on and a workgroup has a live booking, the scheduler prefers the booking's device for every new or resumed session of the workgroup, like a device an operator chose (`agent_hub.scheduler.load.inputs`, with the switches a caller passes or those the app binds; an operator's choice still wins, and the device is a preference, never the only candidate).
 Reason: the owner's rule is that any agent of the workgroup may get the Mac at any time; only a session on the controller's device can work on it, so the workgroup's sessions are placed there.
 A session that already ran on another device before the booking keeps running there and takes the Mac only after it is resumed on the booking's device; the web client shows such an agent as one that cannot take the Mac now.
 
@@ -113,11 +116,11 @@ The runner no longer ends a booked Mac for idleness, and for used-up credit only
 
 ### 7. Feature switch
 
-The hub switch `mac_booking` (`src/agent_hub/features.json`, ADR-906 §11) is on in `dev` and `local` and off in `stg` and `prd`.
+The hub switch `mac_booking` (`src/agent_hub/features.json`, ADR-906 §11) decides where the booking is on.
 It switches the booking decisions of the registration, the device-state section, the scheduler's preference and the four routes, and the web client shows the booking only while it is on.
 The runner announces `mac.booking`, and the hub answers an order only to such a runner.
 While the switch is off, or towards an older runner, a Mac is ordered per task or session as ADR-325 built it.
-Reason: switches are hub-only and cannot switch runner code, so the runner's part is inert until the hub sends an order, and the new behaviour reaches staging and production only with a one-line change of the file.
+Reason: switches are hub-only and cannot switch runner code, so the runner's part is inert until the hub sends an order, and the new behaviour reaches another environment only with a one-line change of the file.
 
 ## Consequences
 

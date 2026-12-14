@@ -50,6 +50,7 @@ def booking(**changes: Any) -> dict[str, Any]:
 def view(held: dict[str, Any] | None, *agents: str) -> dict[str, Any]:
     return {
         "booking": held,
+        "can_end": False,
         "agents": [
             {
                 "session_id": agent,
