@@ -79,8 +79,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
   // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
   'src/ui/screens/landing/LandingScreen.tsx': {
-    count: 5,
-    reason: 'the static anchors, steps, feature cards and points of the landing page',
+    count: 7,
+    reason:
+      'the static anchors, the cards of parallelism and of the environments, steps, feature cards and points of the ' +
+      'landing page',
+  },
+  'src/ui/screens/landing/Offers.tsx': {
+    count: 3,
+    reason:
+      'the 12 sizes of a VM of the public route (ADR-1085 D14), the four RAM presets of the calculator and its six ' +
+      'figures',
   },
   'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
   'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },

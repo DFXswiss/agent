@@ -1,6 +1,8 @@
 // U-WEB-ui-landing: the public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42): visible without sign-in and
 // without the app shell, "Sign in" top right to `/login`, "Open app" on an unlocked browser to where `/app` leads, the
-// sections in both languages, the footer with the existing DFX pages in the page's language and the security page.
+// sections in both languages with parallelism first (KONZEPT E-83), the offers and the calculator from the public hub
+// route (simulated here with the answer shape of ADR-1085 D14), the footer with the existing DFX pages in the page's
+// language and the security page.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -8,7 +10,8 @@ import { register } from '../../src/core/account/register';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
 import { footerLinks } from '../../src/ui/screens/landing/LandingFooter';
 import { startTarget } from '../../src/ui/screens/login/StartRedirect';
-import { ORIGIN } from '../core/account/hub';
+import { formatMoney } from '../../src/core/i18n/format';
+import { HubFailure, ORIGIN } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
@@ -33,6 +36,64 @@ async function signedIn(made: Made, withOrg: boolean): Promise<string | null> {
 }
 
 const ENTRIES = ['landing.header', 'landing.hero', 'landing.cta'];
+/** The sections in the order of the page: parallelism first, then the environments, then the prices. */
+const SECTIONS = ['parallel', 'environments', 'offers', 'how', 'features', 'security', 'teams', 'cta'];
+const OFFERS = 'GET /api/public/vm-offers';
+/** The price of one package and hour in the answers of the simulated route (a test value, not the page's). */
+const PER_PACKAGE = 0.072;
+
+/** An amount as the page shows it, with the spaces the text matcher compares (`Intl` writes a no-break space). */
+const money = (usd: number, locale: 'de' | 'en'): string => formatMoney(usd, locale).replace(/\s/g, ' ');
+
+/** An answer of the public route as #1085 builds it: 12 packages and the estimate for `ram` GiB and `agents` agents. */
+function offersAnswer(ram: number, agents: number, mac: number | null = null) {
+  const perAgent = Math.ceil(ram / 2);
+  const perHour = perAgent * agents * PER_PACKAGE;
+  return {
+    per_package_hour_usd: PER_PACKAGE,
+    currency: 'USD',
+    billing_granularity: 'second',
+    charged: 'held_time',
+    offers: Array.from({ length: 12 }, (_, index) => ({
+      cores: index + 1,
+      memory_gib: 2 * (index + 1),
+      disk_gib: 15 * (index + 1),
+      price_per_hour_usd: (index + 1) * PER_PACKAGE,
+    })),
+    estimate: {
+      packages_per_agent: perAgent,
+      cores: perAgent,
+      memory_gib: 2 * perAgent,
+      disk_gib: 15 * perAgent,
+      packages_total: perAgent * agents,
+      cost_per_hour_usd: perHour,
+      cost_per_day_usd: perHour * 24,
+      cost_per_month_usd: perHour * 730,
+      hours_per_month: 730,
+    },
+    mac_per_hour_usd: mac,
+  };
+}
+
+/** The simulated route: answers for the values of the request it is asked with. */
+function serveOffers(made: Made, mac: number | null = null): void {
+  made.hub.override.set(OFFERS, () => {
+    const target = made.hub.log.filter((entry) => entry.target.startsWith('/api/public/vm-offers')).at(-1)!.target;
+    const query = new URL(target, ORIGIN).searchParams;
+    return offersAnswer(Number(query.get('agent_ram_gib')), Number(query.get('agents')), mac);
+  });
+}
+
+/** The requests the page sent to the route, as `[agent_ram_gib, agents]`. */
+function offerRequests(made: Made): [string | null, string | null][] {
+  return made.hub.log
+    .filter((entry) => entry.method === 'GET' && entry.target.startsWith('/api/public/vm-offers?'))
+    .map((entry) => {
+      const query = new URL(entry.target, ORIGIN).searchParams;
+      expect(entry.signed).toBe(false);
+      return [query.get('agent_ram_gib'), query.get('agents')];
+    });
+}
 
 describe('landing page', () => {
   it('shows the platform to an anonymous visitor, without the app shell, and signs in from the header', async () => {
@@ -40,9 +101,10 @@ describe('landing page', () => {
     expect(await screen.findByTestId('landing.page')).toBeInTheDocument();
     expect(screen.queryByTestId('shell.layout')).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      'Your AI agents at work – encrypted and always in view',
+      'Many AI agents at once – around the clock instead of a handful on your laptop',
     );
-    for (const section of ['how', 'features', 'security', 'teams', 'pricing', 'agents', 'cta']) {
+    for (const section of SECTIONS) expect(screen.getByTestId(`landing.${section}`)).toBeInTheDocument();
+    for (const section of ['pricing', 'agents']) {
       expect(screen.getByTestId(`landing.${section}`)).toBeInTheDocument();
     }
     for (const entry of ENTRIES) {
@@ -83,7 +145,7 @@ describe('landing page', () => {
     await renderApp('/', { languages: ['de-CH'] });
     expect(await screen.findByTestId('landing.header.signin')).toHaveTextContent('Anmelden');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-      'Ihre KI-Agenten bei der Arbeit – verschlüsselt und stets im Blick',
+      'Viele KI-Agenten gleichzeitig – rund um die Uhr statt einer Handvoll auf dem Laptop',
     );
     const footer = screen.getByTestId('landing.footer');
     expect(within(footer).getByTestId('landing.footer.imprint')).toHaveTextContent('Impressum');
@@ -116,6 +178,131 @@ describe('landing page', () => {
       );
     }
     expect(footerLinks('en').company[4]!.href).toBe('https://dfx.swiss/dfx-services-ag.html');
+  });
+
+  it('puts parallelism first, then the environments of an agent, then the prices', async () => {
+    await renderApp('/');
+    const main = await screen.findByRole('main');
+    const order = [...main.querySelectorAll(':scope > section[data-testid]')].map((section) =>
+      section.getAttribute('data-testid'),
+    );
+    expect(order).toEqual(SECTIONS.map((section) => `landing.${section}`));
+    // the hero (the only section without a test id) comes before all of them and names the main advantage
+    expect(main.firstElementChild).toContainElement(screen.getByRole('heading', { level: 1 }));
+    expect(screen.getByTestId('landing.hero.offers')).toHaveAttribute('href', '#offers');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sections' }))
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['#parallel', '#environments', '#offers', '#how', '#security']);
+    const parallel = screen.getByTestId('landing.parallel');
+    for (const card of ['many', 'clock', 'phone', 'team']) {
+      expect(within(parallel).getByTestId(`landing.parallel.${card}`)).toBeInTheDocument();
+    }
+    const environments = screen.getByTestId('landing.environments');
+    expect(within(environments).getByTestId('landing.environments.ubuntu')).toHaveTextContent(
+      'An Ubuntu VM on request',
+    );
+    expect(within(environments).getByTestId('landing.environments.mac')).toHaveTextContent('A whole Mac mini');
+    // the whole Mac mini carries no price there
+    expect(environments.textContent).not.toMatch(/\$|USD/);
+  });
+
+  it.each([
+    {
+      languages: ['en-US'],
+      locale: 'en' as const,
+      from: 'Usable from',
+      billing: 'Billed to the second. Only the time a VM is held is charged.',
+    },
+    {
+      languages: ['de-CH'],
+      locale: 'de' as const,
+      from: 'Nutzbar ab',
+      billing: 'Abgerechnet wird sekundengenau. Berechnet wird nur die Zeit, in der eine VM belegt ist.',
+    },
+  ])(
+    'shows the 12 offers and the price message of the route in $locale',
+    async ({ languages, locale, from, billing }) => {
+      let made: Made | null = null;
+      await renderApp('/', { languages }, async (app) => {
+        made = app;
+        serveOffers(app);
+        await app.app.restore();
+      });
+      const section = screen.getByTestId('landing.offers');
+      const offers = await within(section).findAllByTestId('landing.offer');
+      expect(offers).toHaveLength(12);
+      offers.forEach((offer, index) => {
+        const cores = index + 1;
+        expect(offer).toHaveAttribute('data-cores', String(cores));
+        expect(within(offer).getByTestId('landing.offer.cores')).toHaveTextContent(new RegExp(`^${cores}$`));
+        expect(within(offer).getByTestId('landing.offer.memory')).toHaveTextContent(`${2 * cores} GiB`);
+        expect(within(offer).getByTestId('landing.offer.disk')).toHaveTextContent(`${15 * cores} GiB`);
+        expect(within(offer).getByTestId('landing.offer.price')).toHaveTextContent(money(cores * PER_PACKAGE, locale));
+      });
+      expect(within(section).getByTestId('landing.offers.from')).toHaveTextContent(
+        `${from} ${money(PER_PACKAGE, locale)}`,
+      );
+      expect(within(section).getByTestId('landing.offers.from')).toHaveTextContent('2 GiB');
+      expect(within(section).getByTestId('landing.offers.from')).toHaveTextContent('15 GiB');
+      expect(within(section).getByTestId('landing.offers.billing')).toHaveTextContent(billing);
+      // no Mac price while the route names none
+      expect(within(section).queryByTestId('landing.offers.mac')).toBeNull();
+      // one anonymous request with the calculator's start values: 8 GiB, 10 agents
+      expect(offerRequests(made!)).toEqual([['8', '10']]);
+    },
+  );
+
+  it.each([
+    { languages: ['en-US'], locale: 'en' as const, month: '730 hours of continuous running' },
+    { languages: ['de-CH'], locale: 'de' as const, month: '730 Stunden Dauerbetrieb' },
+  ])('calculates with the route for the chosen RAM and agents in $locale', async ({ languages, locale, month }) => {
+    let made: Made | null = null;
+    await renderApp('/', { languages }, async (app) => {
+      made = app;
+      serveOffers(app, 0.864);
+      await app.app.restore();
+    });
+    const calc = await screen.findByTestId('landing.calc');
+    expect(within(calc).getByTestId('landing.calc.total')).toHaveTextContent(/^40$/);
+    fireEvent.change(within(calc).getByTestId('landing.calc.ram'), { target: { value: '16' } });
+    fireEvent.change(within(calc).getByTestId('landing.calc.agents'), { target: { value: '25' } });
+    fireEvent.click(within(calc).getByTestId('landing.calc.submit'));
+    await waitFor(() => expect(offerRequests(made!).at(-1)).toEqual(['16', '25']));
+    const answer = offersAnswer(16, 25).estimate;
+    await waitFor(() => expect(within(calc).getByTestId('landing.calc.total')).toHaveTextContent(/^200$/));
+    expect(within(calc).getByTestId('landing.calc.per-agent')).toHaveTextContent(/^8$/);
+    expect(within(calc).getByTestId('landing.calc.size')).toHaveTextContent('16 GiB');
+    expect(within(calc).getByTestId('landing.calc.size')).toHaveTextContent('120 GiB');
+    expect(within(calc).getByTestId('landing.calc.hour')).toHaveTextContent(money(answer.cost_per_hour_usd, locale));
+    expect(within(calc).getByTestId('landing.calc.day')).toHaveTextContent(money(answer.cost_per_day_usd, locale));
+    expect(within(calc).getByTestId('landing.calc.month')).toHaveTextContent(money(answer.cost_per_month_usd, locale));
+    expect(within(calc).getByTestId('landing.calc.month')).toHaveTextContent(month);
+    // the route names a Mac price: the page shows it as it is
+    expect(screen.getByTestId('landing.offers.mac')).toHaveTextContent(money(0.864, locale));
+    // a number outside the field's bounds is not sent
+    fireEvent.change(within(calc).getByTestId('landing.calc.agents'), { target: { value: '0' } });
+    expect(within(calc).getByTestId('landing.calc.submit')).toBeDisabled();
+    expect(within(calc).getByTestId('landing.calc.invalid')).toBeInTheDocument();
+    expect(offerRequests(made!)).toHaveLength(2);
+  });
+
+  it.each([
+    ['the route does not answer', null],
+    ['the route answers another shape', { offers: [] }],
+  ])('shows a neutral notice and no figure when %s', async (_name, answer) => {
+    await renderApp('/', {}, async (app) => {
+      if (answer === null) app.hub.override.set(OFFERS, new HubFailure(503, 'unavailable'));
+      else app.hub.override.set(OFFERS, () => answer);
+      await app.app.restore();
+    });
+    const notice = await screen.findByTestId('landing.offers.unavailable');
+    expect(notice).toHaveTextContent('The prices cannot be shown right now.');
+    const section = screen.getByTestId('landing.offers');
+    expect(within(section).queryAllByTestId('landing.offer')).toHaveLength(0);
+    expect(within(section).queryByTestId('landing.calc')).toBeNull();
+    expect(section.textContent).not.toMatch(/\$|USD/);
   });
 
   it('enters the app where /app does', () => {

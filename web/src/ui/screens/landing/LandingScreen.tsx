@@ -1,8 +1,11 @@
-// The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42, interpretation A23), in the look of dfx.swiss:
-// a navy header with the logo on the left and the sign-in on the right, the sections that present the platform, and the
-// DFX footer. Every statement names something the platform has built (spec/01-requirements.md); nothing of a user is
-// read before sign-in. The button top right is "Sign in" (→ `/login`), on an unlocked browser "Open app" (→ the landing
-// org, else the settings, like `/app`). The page renders without the app shell (`shell/layout.tsx`).
+// The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42 and E-83, interpretation A23), in the look of
+// dfx.swiss: a navy header with the logo on the left and the sign-in on the right, the sections that present the
+// platform, and the DFX footer. The page sells autonomous AI agents that run in high numbers and reliably, each with
+// everything it needs: parallelism comes first, then the environments an agent gets, then the prices and the
+// calculator (`Offers.tsx`, every figure from the hub's public route). Every statement names something the platform has
+// built (spec/01-requirements.md); nothing of a user is read before sign-in. The button top right is "Sign in"
+// (→ `/login`), on an unlocked browser "Open app" (→ the landing org, else the settings, like `/app`). The page renders
+// without the app shell (`shell/layout.tsx`).
 import '../../../core/i18n/lazy/landing';
 import { Link } from 'react-router-dom';
 import { CONTENT_ID, SkipLink } from '../../a11y/SkipLink';
@@ -14,8 +17,12 @@ import { OwnLook } from '../../theme/ownLook';
 import { startTarget } from '../login/StartRedirect';
 import { FeatureIcon, HeroArt, ICON_NAMES } from './art';
 import { LandingFooter, supportUrl } from './LandingFooter';
+import { VmOffers } from './Offers';
 
-const SECTIONS = ['how', 'features', 'security', 'teams'] as const;
+/** The sections the header links, in the order of the page. */
+const SECTIONS = ['parallel', 'environments', 'offers', 'how', 'security'] as const;
+const PARALLEL = ['many', 'clock', 'phone', 'team'] as const;
+const ENVIRONMENTS = ['ubuntu', 'mac', 'scale'] as const;
 const STEPS = ['1', '2', '3'] as const;
 const HIDDEN = ['content', 'names', 'credentials', 'keys'] as const;
 const TEAMS = ['rights', 'shared', 'whiteboards', 'devices', 'subscriptions', 'support'] as const;
@@ -52,7 +59,7 @@ function Header() {
           <DfxLogo label={t('shell.logo.alt')} light />
           <span className="text-lg font-bold tracking-tight">{t('shell.brand')}</span>
         </Link>
-        <nav aria-label={t('landing.nav.label')} className="hidden md:block">
+        <nav aria-label={t('landing.nav.label')} className="hidden lg:block">
           <ul className="flex gap-1">
             {SECTIONS.map((id) => (
               <li key={id}>
@@ -92,8 +99,8 @@ function Hero() {
         <p className={LEAD}>{t('landing.hero.lead')}</p>
         <div className="flex flex-wrap gap-3">
           <EntryButton className={PRIMARY} testId="landing.hero" />
-          <a className={OUTLINE} href="#how" data-testid="landing.hero.how">
-            {t('landing.hero.how')}
+          <a className={OUTLINE} href="#offers" data-testid="landing.hero.offers">
+            {t('landing.hero.offers')}
           </a>
         </div>
       </div>
@@ -133,10 +140,79 @@ function Heading({ id, children }: { readonly id: string; readonly children: Rea
   );
 }
 
+/** A panel with a title and a text, the card of the sections on the navy page. */
+function Panel({ title, body, testId }: { readonly title: string; readonly body: string; readonly testId: string }) {
+  return (
+    <div className="flex w-full flex-col gap-3 rounded-lg border border-dfx-line bg-dfx-panel p-6" data-testid={testId}>
+      <h3 className="text-xl font-semibold text-white">{title}</h3>
+      <p className="leading-relaxed text-gray-200">{body}</p>
+    </div>
+  );
+}
+
+/** The main advantage, first on the page: many agents at once, around the clock, from the phone, for the team. */
+function Parallel() {
+  const { t } = useI18n();
+  return (
+    <Section id="parallel" band>
+      <div className="flex max-w-3xl flex-col gap-4">
+        <Heading id="parallel">{t('landing.parallel.title')}</Heading>
+        <p className={LEAD}>{t('landing.parallel.lead')}</p>
+      </div>
+      <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        {PARALLEL.map((id) => (
+          <li key={id} className="flex">
+            <Panel
+              title={t(`landing.parallel.${id}.title`)}
+              body={t(`landing.parallel.${id}.body`)}
+              testId={`landing.parallel.${id}`}
+            />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/** Why the agents work on their own: an Ubuntu VM on request, a whole Mac mini, more than local hardware. */
+function Environments() {
+  const { t } = useI18n();
+  return (
+    <Section id="environments">
+      <div className="flex max-w-3xl flex-col gap-4">
+        <Heading id="environments">{t('landing.environments.title')}</Heading>
+        <p className={LEAD}>{t('landing.environments.lead')}</p>
+      </div>
+      <ul className="grid gap-6 md:grid-cols-3">
+        {ENVIRONMENTS.map((id) => (
+          <li key={id} className="flex">
+            <Panel
+              title={t(`landing.environments.${id}.title`)}
+              body={t(`landing.environments.${id}.body`)}
+              testId={`landing.environments.${id}`}
+            />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/** The prices and the calculator: everything from the hub's public route (`Offers.tsx`). */
+function OffersSection() {
+  const { t } = useI18n();
+  return (
+    <Section id="offers" band>
+      <Heading id="offers">{t('landing.offers.title')}</Heading>
+      <VmOffers />
+    </Section>
+  );
+}
+
 function How() {
   const { t } = useI18n();
   return (
-    <Section id="how" band>
+    <Section id="how">
       <Heading id="how">{t('landing.how.title')}</Heading>
       <ol className="grid gap-6 md:grid-cols-3">
         {STEPS.map((step) => (
@@ -156,12 +232,12 @@ function How() {
 function Features() {
   const { t } = useI18n();
   return (
-    <Section id="features">
+    <Section id="features" band>
       <div className="flex max-w-3xl flex-col gap-4">
         <Heading id="features">{t('landing.features.title')}</Heading>
         <p className={LEAD}>{t('landing.features.lead')}</p>
       </div>
-      <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
         {ICON_NAMES.map((id) => (
           <li
             key={id}
@@ -183,7 +259,7 @@ function Features() {
 function Security() {
   const { t } = useI18n();
   return (
-    <Section id="security" band>
+    <Section id="security">
       <div className="flex max-w-3xl flex-col gap-4">
         <Heading id="security">{t('landing.security.title')}</Heading>
         <p className={LEAD}>{t('landing.security.lead')}</p>
@@ -219,7 +295,7 @@ function Security() {
 function Teams() {
   const { t } = useI18n();
   return (
-    <Section id="teams">
+    <Section id="teams" band>
       <div className="flex max-w-3xl flex-col gap-4">
         <Heading id="teams">{t('landing.teams.title')}</Heading>
         <p className={LEAD}>{t('landing.teams.lead')}</p>
@@ -293,6 +369,9 @@ export function LandingScreen() {
       <Header />
       <main id={CONTENT_ID} tabIndex={-1} className="flex-1 focus:outline-none">
         <Hero />
+        <Parallel />
+        <Environments />
+        <OffersSection />
         <How />
         <Features />
         <Security />

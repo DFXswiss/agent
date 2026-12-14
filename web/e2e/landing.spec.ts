@@ -1,7 +1,10 @@
 // The public landing page at `/` (06-web.md section 2.4a, KONZEPT E-42) on the desktop and both phone projects: visible
 // without sign-in under the hub CSP, in English and German, with the layout, touch-target and accessibility checks of
 // the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the passkey sign-in and from
-// there into the app, an unlocked browser gets "Open app" instead.
+// there into the app, an unlocked browser gets "Open app" instead. Parallelism comes first (KONZEPT E-83); the offers
+// and the calculator show what the public hub route answers (ADR-1085 D14) - answered here by the browser with the
+// route's shape - and a neutral notice while the route does not answer.
+import type { Page } from '@playwright/test';
 import { CONTENT_SECURITY_POLICY } from './fixtures/headers.ts';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
@@ -9,14 +12,96 @@ import { layoutProblems } from './helpers/layout-checks.ts';
 import { navigateInApp, onboard } from './helpers/onboard.ts';
 
 const LANGUAGES = [
-  { locale: 'en-US', lang: 'en', signin: 'Sign in', title: 'Your AI agents at work – encrypted and always in view' },
+  {
+    locale: 'en-US',
+    lang: 'en',
+    signin: 'Sign in',
+    title: 'Many AI agents at once – around the clock instead of a handful on your laptop',
+  },
   {
     locale: 'de-CH',
     lang: 'de',
     signin: 'Anmelden',
-    title: 'Ihre KI-Agenten bei der Arbeit – verschlüsselt und stets im Blick',
+    title: 'Viele KI-Agenten gleichzeitig – rund um die Uhr statt einer Handvoll auf dem Laptop',
   },
 ] as const;
+
+/** A test value for the price of one package and hour (the page shows what the route answers). */
+const PER_PACKAGE = 0.072;
+
+/** Answers the public route in the browser with its shape, for the values of each request; returns those values. */
+async function serveOffers(page: Page): Promise<string[][]> {
+  const asked: string[][] = [];
+  await page.route('**/api/public/vm-offers?*', async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const ram = Number(query.get('agent_ram_gib'));
+    const agents = Number(query.get('agents'));
+    asked.push([String(ram), String(agents)]);
+    const perAgent = Math.ceil(ram / 2);
+    const perHour = perAgent * agents * PER_PACKAGE;
+    await route.fulfill({
+      json: {
+        per_package_hour_usd: PER_PACKAGE,
+        currency: 'USD',
+        billing_granularity: 'second',
+        charged: 'held_time',
+        offers: Array.from({ length: 12 }, (_, index) => ({
+          cores: index + 1,
+          memory_gib: 2 * (index + 1),
+          disk_gib: 15 * (index + 1),
+          price_per_hour_usd: (index + 1) * PER_PACKAGE,
+        })),
+        estimate: {
+          packages_per_agent: perAgent,
+          cores: perAgent,
+          memory_gib: 2 * perAgent,
+          disk_gib: 15 * perAgent,
+          packages_total: perAgent * agents,
+          cost_per_hour_usd: perHour,
+          cost_per_day_usd: perHour * 24,
+          cost_per_month_usd: perHour * 730,
+          hours_per_month: 730,
+        },
+        mac_per_hour_usd: null,
+      },
+    });
+  });
+  return asked;
+}
+
+test('parallelism comes first, the offers and the calculator show the route', async ({ page }) => {
+  const asked = await serveOffers(page);
+  await page.goto('/');
+  const sections = await page
+    .locator('main > section[data-testid]')
+    .evaluateAll((all) => all.map((section) => section.getAttribute('data-testid')));
+  expect(sections.slice(0, 3)).toEqual(['landing.parallel', 'landing.environments', 'landing.offers']);
+  const offers = page.getByTestId('landing.offer');
+  await expect(offers).toHaveCount(12);
+  await offers.last().scrollIntoViewIfNeeded();
+  await expect(offers.last().getByTestId('landing.offer.memory')).toHaveText('24 GiB');
+  await expect(offers.last().getByTestId('landing.offer.disk')).toHaveText('180 GiB');
+  await expect(page.getByTestId('landing.calc.total')).toHaveText('40');
+  await page.getByTestId('landing.calc.ram').selectOption('4');
+  await page.getByTestId('landing.calc.agents').fill('30');
+  await page.getByTestId('landing.calc.submit').click();
+  await expect(page.getByTestId('landing.calc.total')).toHaveText('60');
+  expect(asked).toEqual([
+    ['8', '10'],
+    ['4', '30'],
+  ]);
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
+test('without an answer of the route the prices show a neutral notice', async ({ page }) => {
+  await page.route('**/api/public/vm-offers?*', (route) =>
+    route.fulfill({ status: 503, json: { error: 'unavailable' } }),
+  );
+  await page.goto('/');
+  await expect(page.getByTestId('landing.offers.unavailable')).toBeVisible();
+  await expect(page.getByTestId('landing.offer')).toHaveCount(0);
+  await expect(page.getByTestId('landing.calc')).toHaveCount(0);
+});
 
 for (const { locale, lang, signin, title } of LANGUAGES) {
   test.describe(`in ${lang}`, () => {

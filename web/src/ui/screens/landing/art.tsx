@@ -1,5 +1,6 @@
 // The own drawings of the landing page (06-web.md section 2.4a): the hero picture – a main agent, its subagents and
-// the platform between them and the world – and the small icons of the feature cards. Decorative only
+// the platform between them and the world – and the small icons of the feature cards (the VMs and the phone have
+// sections of their own above them, without icons). Decorative only
 // (`aria-hidden`): every statement is in the text next to them. No mark other than DFX's.
 
 /** The hero picture: one main agent, three subagents, every action passing through the platform's checked line. */
@@ -67,19 +68,6 @@ const ICONS = {
       <circle cx="6" cy="19" r="2.5" />
       <circle cx="18" cy="8" r="2.5" />
       <path d="M6 7.5 V16.5 M18 10.5 C18 14 12 13 6.5 16.8" />
-    </>
-  ),
-  vms: (
-    <>
-      <rect x="3" y="4" width="18" height="12" rx="2" />
-      <path d="M7 9 L9.5 11 L7 13 M11.5 13 H15 M8 20 H16 M12 16 V20" />
-    </>
-  ),
-  live: (
-    <>
-      <rect x="7" y="2.5" width="10" height="19" rx="2" />
-      <path d="M11 18.5 H13" />
-      <circle cx="18.5" cy="5" r="2.5" />
     </>
   ),
   resume: (

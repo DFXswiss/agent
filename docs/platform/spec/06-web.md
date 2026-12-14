@@ -363,24 +363,34 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   #072440`), panels `dfx-panel #0f3a63`, Inter; the DFX accent red `#f5516c` only for large text (4.0:1 on navy) and
   marks, a darker red `#d42f4c` under white button text (4.8:1).
   The page has no app shell: its own sticky header with
-  the DFX logo in white letters and the word "Agent" on the left, anchors to the sections from `md`, and the button top
+  the DFX logo in white letters and the word "Agent" on the left, anchors to the first sections from `lg`, and the button top
   right; its own footer.
 - **Button.**
   "Sign in" → `/login` (after the sign-in `/app`); on an unlocked browser "Open app" → the landing org, else
   `/settings` – the target of `/app`.
   The page never redirects: an unlocked browser stays on it until the button is used.
   The same button stands in the hero and in the closing band.
+- **What the page sells** ([E-83](../KONZEPT.md#e-83)).
+  Autonomous AI agents that run in high numbers and reliably, each with everything it needs to work.
+  Parallelism is the main advantage and comes first: many agents at once instead of the handful a laptop runs, around the clock, steered from the phone, visible to the whole team.
 - **Sections, in this order.**
-  Hero (title, lead, the button and "How it works") · how it works (passkey sign-in, a
-  task per request, decide where it matters) · features (agents in roles, every action a checked operation, GitHub, work VM / test runs /
-  browser, live on the phone, resume) · security (what the server cannot read, where content is processed – the
-  execution devices –, link to the security page §10.5) · teams and own resources (rights, shared sessions, whiteboards,
-  devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and
-  VM seconds from prepaid credit in USD; agents as users) · closing band (access by invitation, button, DFX support).
-  Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown; each piece
-  of information is shown once (§12.3b): the hero names no single feature, the execution devices are named once in
-  security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in
-  the closing band.
+  Hero (title and lead of the main advantage, the button and "Prices and calculator").
+  Parallelism (`parallel`: many agents side by side, around the clock without the visitor's computer, steered from the phone, visible to the workgroup).
+  Environments (`environments`: an Ubuntu VM on request, a whole Mac mini as the dedicated Mac of ADR-325 without a price there, more than the visitor's own hardware).
+  Prices (`offers`, below).
+  How it works (passkey sign-in, a task per request, decide where it matters).
+  Features (agents in roles, every action a checked operation, GitHub, resume).
+  Security (what the server cannot read, where content is processed – the execution devices –, link to the security page §10.5).
+  Teams and own resources (rights, shared sessions, whiteboards, devices, subscriptions, support release; pricing: no DFX fee with own hardware and own AI access, otherwise tokens and the time a VM is held, from prepaid credit in USD; agents as users).
+  Closing band (access by invitation, button, DFX support).
+  Every statement names a built requirement of `01-requirements.md`; what is a concept only is not shown.
+  Each piece of information is shown once (§12.3b): the execution devices are named once in security (who holds the keys) and once in teams (where the capacity comes from), the access by invitation only in the closing band.
+- **Prices** (`Offers.tsx`, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D14).
+  Every figure is the answer of the public hub route `GET /api/public/vm-offers?agent_ram_gib=<n>&agents=<n>`, requested anonymously; the page checks the answer and formats it, and computes nothing ([E-58](../KONZEPT.md#e-58)).
+  The section shows the price of one package as "from … per hour" with the smallest package, the billing granularity the route names ("to the second") and that only the time a VM is held is charged.
+  It lists the 12 sizes with cores, RAM, disk space and price per hour, and the price of a whole Mac mini only when the route names one.
+  The calculator takes the RAM of one agent (2, 4, 8 or 16 GiB; 8 GiB is today's session VM) and the number of agents (1 to 1000) and shows the packages per agent, the VM per agent, the packages in total and the cost per hour, day and month of continuous running.
+  While the route does not answer, or answers another shape, the section shows a neutral notice and no figure.
 - **Footer.**
   As on dfx.swiss: Resources (Brand Kit, GitHub of this repository, Support, Status, and the security page),
   Company (Imprint, Privacy Policy, Disclaimer, Terms and Conditions, DFX Services AG) and the address of DFX AG.
@@ -393,7 +403,6 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
 - **Weight.**
   The page and its texts (area `landing`, `core/i18n/lazy/landing.ts`) are a chunk of their own
   (`build/chunks.ts`), loaded after the first load, without the screens chunk; nothing of a user is read before sign-in.
-
 ### 2.5 Internationalisation and messages
 
 - Locales `de` and `en`.
