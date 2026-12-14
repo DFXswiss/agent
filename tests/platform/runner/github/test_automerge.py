@@ -2691,7 +2691,7 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
         "web/README.md",
     ):
         assert automerge.change_class([path], own) == "none", path
-    both = ["tests/platform/hub/automerge/test_decision.py", "web/tests/a.test.ts", "tests/platform/runner/x/y.json"]
+    both = ["tests/platform/hub/tasks/test_prompts.py", "web/tests/a.test.ts", "tests/platform/runner/x/y.json"]
     assert automerge.change_class(both, own) == "tests"
     gate = (
         "CONTRIBUTING.md",
@@ -2715,6 +2715,13 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
         "web/tests/ui/setup.ts",
         "tests/platform/hub/test_schema.py",
         "tests/platform/contracts/test_ctr02.py",
+        "tests/test_a38_guard.py",
+        "tests/test_prd_publish.py",
+        "tests/platform/hub/automerge/test_decision.py",
+        "tests/platform/runner/github/test_automerge.py",
+        "tests/platform/runner/github/test_label_ci.py",
+        "tests/platform/runner/ci/test_controller.py",
+        "web/tests/scripts/list-markup.test.ts",
         "tests/platform/runner/crypto/copy_tool.py",
         "tests/platform/runner_decisions/allowed.json",
         "tests/platform/fixed_limits.json",
