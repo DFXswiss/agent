@@ -184,6 +184,13 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'page while the hub has `start_net_free` on (ADR-1189): one component with the same reads and figures, the ' +
       'start page shows nothing else of the subscriptions and links to their one place',
   },
+  ElsewhereList: {
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/Overview.tsx'],
+    reason:
+      "the other organizations with tasks of a situation and the hub's number of each: beside the tiles of the start " +
+      'page, and on the sub-page of the situation while the start page of net free shows no tile (ADR-1189) - one ' +
+      'component, the same counters, never both at once',
+  },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
   OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },

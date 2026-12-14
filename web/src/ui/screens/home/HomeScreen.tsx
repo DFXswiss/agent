@@ -36,12 +36,13 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
-import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
+import { FIRST_TILE, isTile, type Tile, TILE_FIELD, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { startNetFreeOn } from '../../../core/work/features';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
@@ -56,7 +57,7 @@ import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
 import { useSituationBack } from './hooks';
 import { MilestoneLine } from './MilestoneLine';
-import { type GroupBy, Overview } from './Overview';
+import { ElsewhereList, type GroupBy, Overview, useAcross } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
@@ -300,6 +301,20 @@ export function HomeScreen() {
   );
 }
 
+/** The other organizations with tasks of the situation `show` and the hub's number of each (`ElsewhereList` of the
+ *  start page's overview), each a link to the same situation there; nothing while there is none. */
+function SituationElsewhere({ org, show }: { readonly org: string; readonly show: Tile }) {
+  const across = useAcross();
+  return (
+    <ElsewhereList
+      org={org}
+      across={across}
+      count={(summary) => summary[TILE_FIELD[show]]}
+      to={(other) => `/o/${encodeURIComponent(other)}/situation?show=${show}`}
+    />
+  );
+}
+
 /** The orders of the full list of a situation: the hub's (the default) and by title. */
 const SITUATION_SORTS = ['hub', 'title'] as const;
 
@@ -320,6 +335,8 @@ export function HomeSituationScreen() {
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
   // back to the start page with this situation shown, or to the tasks while the start page of net free is on
   const back = useSituationBack(org, `?show=${show}`);
+  const { app } = useAppEnv();
+  const netFree = useStore(startNetFreeOn, app.store);
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}
@@ -332,6 +349,9 @@ export function HomeSituationScreen() {
     <FullListPage
       title={t(`attention.overview.list.${show}`)}
       back={back}
+      // the other organizations with tasks of this situation, which the start page named beside its tiles: here while
+      // the start page of net free is on (ADR-1189), whose page names none
+      {...(netFree && { intro: <SituationElsewhere org={org} show={show} /> })}
       search
       searchLabel={t('attention.search')}
       sorts={sorts}

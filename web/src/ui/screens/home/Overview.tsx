@@ -18,8 +18,9 @@
 import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
-import { TILE_FIELD, TILES, type Tile } from '../../../core/attention/tiles';
+import { TILE_FIELD, TILES, type Tile, tileCount } from '../../../core/attention/tiles';
 import { formatNumber } from '../../../core/i18n';
+import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { PERSON } from '../../../core/tasks/people';
 import { workManagementOn } from '../../../core/work/features';
@@ -123,11 +124,14 @@ export interface OverviewProps {
   readonly links?: ReactNode;
 }
 
-export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: OverviewProps) {
+/**
+ * The hub's counters over every org of the user (`attention.across`), kept current: read when shown, after every batch
+ * of `attention` frames of the shown org's live channel, after every reconnect and every `OTHER_ORGS_MS` for the other
+ * orgs – at most once a second (`refreshAcross`). The overview reads them, and while the start page of net free is on
+ * (ADR-1189) the situation links of the landing page of the tasks and the sub-page of a situation do.
+ */
+export function useAcross(): AttentionAcross | null {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const across = useStore((state) => state.attention.across, app.store);
-  const people = useStore(workManagementOn, app.store);
   const changes = useStore((state) => state.attention.changes, app.store);
   useEffect(() => {
     refreshAcross(app.tasks);
@@ -137,18 +141,62 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
     return () => clearInterval(timer);
   }, [app]);
   useLiveReload(app.store, () => refreshAcross(app.tasks));
-  const counts = across?.total ?? null;
-  // the other orgs with tasks of the tile; by person (the list shows the people of this org) named for the open tasks
+  return useStore((state) => state.attention.across, app.store);
+}
+
+/**
+ * The other organizations whose tasks a number counts (a detail of the summary, C6): behind one closed control, each
+ * with the hub's number of it (`count` of its counters; none listed at 0) as a link (`to`) to the same view there.
+ */
+export function ElsewhereList({
+  org,
+  across,
+  count,
+  to,
+}: {
+  readonly org: string;
+  readonly across: AttentionAcross | null;
+  readonly count: (summary: AttentionSummary) => number;
+  readonly to: (org: string) => string;
+}) {
+  const { t, locale } = useI18n();
   const elsewhere = (across?.orgs ?? [])
     .filter((entry) => entry.org_id !== org)
-    .map((entry) => ({
-      org: entry.org_id,
-      count: by === 'person' ? entry.summary.open_total : entry.summary[TILE_FIELD[show]],
-    }))
+    .map((entry) => ({ org: entry.org_id, count: count(entry.summary) }))
     .filter((item) => item.count > 0);
+  if (elsewhere.length === 0) return null;
+  return (
+    <Disclosure
+      summary={t('attention.overview.elsewhere', { count: formatNumber(elsewhere.length, locale) })}
+      testId="overview.elsewhere"
+    >
+      <ul className="flex flex-col text-sm" data-testid="overview.elsewhere.list">
+        {elsewhere.map((item) => (
+          <li key={item.org}>
+            <Link
+              className="flex min-h-11 items-center gap-1 underline"
+              to={to(item.org)}
+              data-testid="overview.elsewhere.org"
+              data-org={item.org}
+              data-count={item.count}
+            >
+              {t('attention.overview.other', { count: formatNumber(item.count, locale) })}: <OrgName org={item.org} />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Disclosure>
+  );
+}
+
+export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: OverviewProps) {
+  const { app } = useAppEnv();
+  const { t, locale } = useI18n();
+  const across = useAcross();
+  const people = useStore(workManagementOn, app.store);
+  const counts = across?.total ?? null;
   const pressed = (name: Tile) => by === 'situation' && show === name;
-  const countOf = (name: Tile): number | null =>
-    counts === null ? null : counts[TILE_FIELD[name]] + (name === 'decision' ? requests : 0);
+  const countOf = (name: Tile): number | null => tileCount(name, counts, requests);
   const tile = (name: Tile): TileProps => ({ name, count: countOf(name), pressed: pressed(name), onShow });
   return (
     <section className="flex flex-col gap-3" aria-labelledby="home-overview-title" data-testid="overview">
@@ -215,34 +263,16 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
           </ul>
         </Disclosure>
       </div>
-      {/* the other organizations whose tasks the numbers count: a detail of the summary (C6) */}
-      {elsewhere.length > 0 && (
-        <Disclosure
-          summary={t('attention.overview.elsewhere', { count: formatNumber(elsewhere.length, locale) })}
-          testId="overview.elsewhere"
-        >
-          <ul className="flex flex-col text-sm" data-testid="overview.elsewhere.list">
-            {elsewhere.map((item) => (
-              <li key={item.org}>
-                <Link
-                  className="flex min-h-11 items-center gap-1 underline"
-                  to={
-                    by === 'person'
-                      ? `/o/${encodeURIComponent(item.org)}`
-                      : `/o/${encodeURIComponent(item.org)}?show=${show}`
-                  }
-                  data-testid="overview.elsewhere.org"
-                  data-org={item.org}
-                  data-count={item.count}
-                >
-                  {t('attention.overview.other', { count: formatNumber(item.count, locale) })}:{' '}
-                  <OrgName org={item.org} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
-      )}
+      {/* the other organizations whose tasks the numbers count: a detail of the summary (C6); by person (the list shows
+          the people of this org) named for the open tasks */}
+      <ElsewhereList
+        org={org}
+        across={across}
+        count={(summary) => (by === 'person' ? summary.open_total : summary[TILE_FIELD[show]])}
+        to={(other) =>
+          by === 'person' ? `/o/${encodeURIComponent(other)}` : `/o/${encodeURIComponent(other)}?show=${show}`
+        }
+      />
     </section>
   );
 }

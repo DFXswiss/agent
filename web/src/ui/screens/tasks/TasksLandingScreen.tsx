@@ -28,7 +28,7 @@ import {
   SITUATIONS,
   situationList,
 } from '../../../core/attention/situation';
-import { TILES } from '../../../core/attention/tiles';
+import { tileCount, TILES } from '../../../core/attention/tiles';
 import { startNetFreeOn } from '../../../core/work/features';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
 import { Disclosure } from '../../calm/Disclosure';
@@ -48,6 +48,7 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { useSummary } from '../home/hooks';
+import { useAcross } from '../home/Overview';
 import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
@@ -211,8 +212,9 @@ export function TasksLandingScreen() {
 /**
  * What the start page offered beyond the figure of net free, while the hub has the start page of net free on (ADR-1189:
  * the start page shows that figure and its course only), so nothing becomes unreachable: the lists of the start page
- * by situation and by person on their sub-pages (`/o/:org/situation?show=…`, `/o/:org/people`), each situation behind
- * one closed control, and "Process analysis" of the whole organization for a user who writes in a workgroup.
+ * by situation and by person on their sub-pages (`/o/:org/situation?show=…`, `/o/:org/people`), each situation with
+ * the hub's number of its tile and the open total behind one closed control, and "Process analysis" of the whole
+ * organization for a user who writes in a workgroup – the start page's note for one who writes none.
  */
 function StartViews(props: {
   readonly org: string;
@@ -220,36 +222,56 @@ function StartViews(props: {
   readonly name: (id: string) => string;
 }) {
   const { org, writable } = props;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  // the counters of the start page's tiles over every org of the user, kept current as there (`useAcross`)
+  const across = useAcross();
+  const counts = across?.total ?? null;
+  const requests = across?.subscription_requests ?? 0;
   const base = `/o/${encodeURIComponent(org)}`;
   return (
     <div className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1" data-testid="tasks.start-views">
       <Disclosure summary={t('mainagent.switch.situation')} inline testId="tasks.situations">
+        {/* the hub's numbers of the start page's tiles (`tileCount`): the open tasks over every org of the user, and
+            each situation with its number – "Needs a decision" with the subscriptions that need their owner */}
+        <p className="text-sm text-gray-700" data-testid="tasks.situations.total" data-count={counts?.open_total ?? ''}>
+          {counts === null
+            ? t('attention.overview.scope')
+            : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
+        </p>
         <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('mainagent.switch.situation')}>
-          {TILES.map((tile) => (
-            <li key={tile}>
-              <Link
-                className={TEXT_LINK}
-                to={`${base}/situation?show=${tile}`}
-                data-testid="tasks.situation.link"
-                data-tile={tile}
-              >
-                {t(`attention.overview.${tile}`)}
-              </Link>
-            </li>
-          ))}
+          {TILES.map((tile) => {
+            const count = tileCount(tile, counts, requests);
+            return (
+              <li key={tile}>
+                <Link
+                  className={TEXT_LINK}
+                  to={`${base}/situation?show=${tile}`}
+                  data-testid="tasks.situation.link"
+                  data-tile={tile}
+                  data-count={count ?? ''}
+                >
+                  {t(`attention.overview.${tile}`)}: {count === null ? '–' : formatNumber(count, locale)}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       </Disclosure>
       <Link className={TEXT_LINK} to={`${base}/people`} data-testid="tasks.people">
         {t('mainagent.switch.person')}
       </Link>
-      {writable.length > 0 && (
+      {writable.length > 0 ? (
         <Disclosure summary={t('tasks.analysis')} inline testId="tasks.org-analysis">
           <div className="flex min-w-0 flex-col items-start gap-2">
             <p className="text-sm text-gray-700">{t('analysis.intro')}</p>
             <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={props.name} />
           </div>
         </Disclosure>
+      ) : (
+        // the note the start page gave a user who may write no workgroup, instead of "New task"
+        <p className="flex min-h-11 items-center text-sm text-gray-700" data-testid="home.read-only">
+          {t('home.read-only')}
+        </p>
       )}
     </div>
   );

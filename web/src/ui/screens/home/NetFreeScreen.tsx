@@ -13,13 +13,15 @@
 // further read, no figure of its own. Like "My subscriptions" the page says "Loading the subscriptions…" until the list
 // and its figures are there, a failed read with its reason and "Reload", a user without a subscription the empty text
 // of that page, and a locked session signs in again. An address of the situation view of before (`?show=…`,
-// `?by=person`) opens the sub-page of that list.
+// `?by=person`) opens the sub-page of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
 import { useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
 import { useChartCode } from '../../charts/Chart';
+import { writableWorkgroups } from '../../../core/tasks/send';
+import { useOrgView } from '../tasks/hooks';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { useTexts } from '../../subscriptions/texts';
@@ -34,6 +36,8 @@ export function HomeNetFreeScreen() {
   const [foresee, setForesee] = useState(true);
   const state = useSubscriptionsRead(rangeId, false);
   const free = useFreeFigure();
+  // the organization and the user, for the workgroup of "New task" (`?new=1`)
+  const view = useOrgView(org);
   // the chart's code is read beside its data, not after it (06-web.md section 12.2a), as on "My subscriptions"
   useChartCode();
   // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
@@ -42,6 +46,11 @@ export function HomeNetFreeScreen() {
   const show = search.get('show');
   if (show !== null) return <Navigate to={`${base}/situation?show=${encodeURIComponent(show)}`} replace />;
   if (search.get('by') === 'person') return <Navigate to={`${base}/people`} replace />;
+  // "New task" (`?new=1`) opens the composer of the workgroup the start page's composer preselected – the default
+  // workgroup first, else the first one the user may write – once the organization is read; one who may write none
+  // stays here
+  const wg = search.get('new') === '1' ? writableWorkgroups(view.state, view.userId)[0] : undefined;
+  if (wg !== undefined) return <Navigate to={`${base}/w/${encodeURIComponent(wg)}?new=1`} replace />;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   const { page } = state;
   return (

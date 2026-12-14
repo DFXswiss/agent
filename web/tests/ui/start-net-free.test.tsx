@@ -7,6 +7,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { START_NET_FREE } from '../../src/core/work/features';
@@ -110,6 +111,7 @@ const PAGES = [
   { path: '/login', element: <p data-testid="login">login</p> },
   { path: '/o/:org/situation', element: <p data-testid="situation">situation</p> },
   { path: '/o/:org/people', element: <p data-testid="people">people</p> },
+  { path: '/o/:org/w/:wg', element: <p data-testid="workgroup">workgroup</p> },
 ];
 
 const start = (t: CredWorld, locale: 'en' | 'de' = 'en') => mount(t, PAGES, `/o/${t.org}`, locale);
@@ -229,6 +231,32 @@ describe('the start page of net free', () => {
     fireEvent.click(screen.getByTestId('subscriptions.reload'));
     expect(await screen.findByTestId('home.netfree.overview.figure.free')).toHaveTextContent('8.1%');
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+  });
+
+  it('says the loading and the failed read in German, with the texts of "Meine Abos"', async () => {
+    const t = await world();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    t.client.on(SUMMARY, async () => {
+      await held;
+      throw new HubError('unavailable', 503);
+    });
+    start(t, 'de');
+    expect(await screen.findByTestId('subscriptions.loading')).toHaveTextContent(/^Abos werden geladen…$/);
+    await act(async () => release());
+    const failed = await screen.findByTestId('subscriptions.load-failed');
+    expect(failed).toHaveTextContent(/^Die Abos konnten nicht geladen werden: .+ Neu laden$/);
+    expect(screen.getByTestId('subscriptions.reload')).toHaveTextContent(/^Neu laden$/);
+  });
+
+  it('opens "New task" of the workgroup the old composer preselected for `?new=1`', async () => {
+    const t = await world();
+    // a second workgroup the user writes, whose ID sorts before the default one: the default workgroup still comes first
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-000000000001', epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    const { router } = mount(t, PAGES, `/o/${t.org}?new=1`);
+    expect(await screen.findByTestId('workgroup')).toBeInTheDocument();
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(`/o/${t.org}/w/${t.wg}?new=1`);
   });
 
   it('shows a failed read of the list with "Reload", which reads the list again', async () => {

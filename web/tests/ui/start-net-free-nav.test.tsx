@@ -13,13 +13,15 @@ import { createI18n } from '../../src/core/i18n';
 import { putSummary } from '../../src/core/store/slices/attention';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { setLog } from '../../src/core/store/slices/orgs';
-import { setActiveOrg } from '../../src/core/store/slices/session';
+import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { START_NET_FREE, startNetFreeOn } from '../../src/core/work/features';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
 import { nav as homeNav } from '../../src/ui/screens/home/nav';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
+import { StartScreen } from '../../src/ui/screens/home/routes';
+import { preloadScreens } from '../../src/ui/lazy/screen';
 import { nav as tasksNav } from '../../src/ui/screens/tasks/nav';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { TasksLandingScreen } from '../../src/ui/screens/tasks/TasksLandingScreen';
@@ -48,6 +50,9 @@ const SUMMARY = {
   open_total: 0,
 };
 
+/** Another organization of the user. */
+const OTHER = '0190f000-0000-7000-8000-0000000000e1';
+
 /** The hub's switch, as `GET /v1/config` publishes it: set by the test itself. */
 function switchTo(t: TaskWorld, on: boolean): void {
   t.store.update('config', (config) => ({
@@ -68,6 +73,7 @@ function wrap(t: TaskWorld, children: ReactNode, locale: 'en' | 'de' = 'en') {
 function mount(t: TaskWorld, path: string, locale: 'en' | 'de' = 'en') {
   const router = createMemoryRouter(
     [
+      { path: '/o/:org', element: <StartScreen /> },
       { path: '/o/:org/situation', element: <HomeSituationScreen /> },
       { path: '/o/:org/people', element: <HomePeopleScreen /> },
       { path: '/o/:org/tasks', element: <TasksLandingScreen /> },
@@ -106,6 +112,16 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
     total: 0,
   }));
   t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => SUMMARY);
+  // the counters over every org of the user, as the start page's tiles read them: this org and one other, whose tasks
+  // finished today (5) count in "Finished today"; two subscriptions need their owner
+  t.client.on('GET /v1/me/attention/summary', () => ({
+    total: { ...SUMMARY, open_answer: 1, open_decision: 4, closed_since: 7, open_total: 9 },
+    orgs: [
+      { org_id: t.org, summary: { ...SUMMARY, open_answer: 1, open_decision: 4, closed_since: 2, open_total: 9 } },
+      { org_id: OTHER, summary: { ...SUMMARY, closed_since: 5 } },
+    ],
+    subscription_requests: 2,
+  }));
   for (const scope of [t.org, t.wg])
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   return t;
@@ -182,11 +198,73 @@ describe('the sub-pages of the situation view', () => {
     expect(links.map((link) => link.getAttribute('href'))).toEqual(
       TILES.map((tile) => `/o/${t.org}/situation?show=${tile}`),
     );
-    expect(links.map((link) => link.textContent)).toContain('Finished today');
+    expect(links.map((link) => link.textContent)).toContain('Finished today: 7');
     fireEvent.click(within(views).getByTestId('tasks.people'));
     expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
     const people = await screen.findByTestId('home.people.back');
     expect(people).toHaveAttribute('href', `/o/${t.org}/tasks`);
+  });
+});
+
+describe('the numbers and the other organizations of the start page', () => {
+  it('names the open total and each situation with the hub number of its tile, in German too', async () => {
+    const t = await world(true);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => {
+      await held;
+      return served(body, target);
+    });
+    mount(t, `/o/${t.org}/tasks`, 'de');
+    const situations = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    // unknown counters: the scope, no number
+    expect(within(situations).getByTestId('tasks.situations.total')).toHaveTextContent(
+      /^Über alle deine Organizations und Workgroups$/,
+    );
+    const link = (tile: string) =>
+      within(situations)
+        .getAllByTestId('tasks.situation.link')
+        .find((node) => node.dataset.tile === tile)!;
+    expect(link('answer')).toHaveTextContent(/–$/);
+    await act(async () => release());
+    await waitFor(() =>
+      expect(within(situations).getByTestId('tasks.situations.total')).toHaveTextContent(
+        /^9 offen – über alle deine Organizations und Workgroups$/,
+      ),
+    );
+    expect(link('answer')).toHaveTextContent(/: 1$/);
+    // "Needs a decision" with the two subscriptions that need their owner, as its tile counts them
+    expect(link('decision')).toHaveAttribute('data-count', '6');
+    expect(link('done')).toHaveAttribute('data-count', '7');
+    expect(link('working')).toHaveAttribute('data-count', '0');
+  });
+
+  it('names the other organizations with tasks of the situation on its sub-page while the switch is on', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=done`);
+    const elsewhere = await screen.findByTestId('overview.elsewhere');
+    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
+    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
+    const [other] = within(elsewhere).getAllByTestId('overview.elsewhere.org');
+    expect(other).toHaveAttribute('href', `/o/${OTHER}/situation?show=done`);
+    expect(other).toHaveAttribute('data-count', '5');
+    expect(other).toHaveTextContent(/^5 in another organization: /);
+  });
+
+  it('names no other organization where none has tasks of the situation, and none while the switch is off', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.back');
+    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    cleanup();
+    const off = await world(false);
+    mount(off, `/o/${off.org}/situation?show=done`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    expect(off.client.of('GET /v1/me/attention/summary')).toHaveLength(0);
   });
 });
 
@@ -199,6 +277,7 @@ describe('the landing page of the tasks', () => {
     expect(within(views).getByTestId('tasks.people')).toHaveTextContent('Nach Person');
     const analysis = within(views).getByTestId('tasks.org-analysis');
     expect(analysis).toHaveAttribute('data-open', 'false');
+    expect(within(views).queryByTestId('home.read-only')).toBeNull();
     fireEvent.click(within(analysis).getByTestId('tasks.org-analysis.toggle'));
     expect(within(analysis).getByTestId('analysis.open')).toHaveAttribute('data-scope', 'org');
     // no task yet: how to create one, and the way to the composer of the default workgroup
@@ -227,6 +306,17 @@ describe('the landing page of the tasks', () => {
     const views = await screen.findByTestId('tasks.start-views');
     expect(within(views).queryByTestId('tasks.org-analysis')).toBeNull();
     expect(within(views).getByTestId('tasks.people')).toBeInTheDocument();
+    // the start page's note instead of "New task"
+    expect(within(views).getByTestId('home.read-only')).toHaveTextContent(
+      "You can read this organization's tasks but not create any here.",
+    );
+    // and "New task" of the start page's address leads nowhere for them: the start page stays
+    cleanup();
+    await preloadScreens();
+    setPhase(t.store, 'unlocked');
+    const router = mount(t, `/o/${t.org}?new=1`);
+    expect(await screen.findByTestId('home.netfree')).toBeInTheDocument();
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(`/o/${t.org}?new=1`);
   });
 
   it('is the page of before while the switch is off', async () => {
