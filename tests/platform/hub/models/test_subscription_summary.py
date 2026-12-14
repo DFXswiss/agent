@@ -365,10 +365,11 @@ def _held(actor: Actor, query: dict[str, str]) -> list[Json]:
 
 def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) -> None:
     """A record the provider refused (a `blocked` limit of the hub, a `401`/`403`, ADR-818 section 6) is usable again
-    only after a new login. `GET /v1/me/subscriptions` names that need (cause `provider_refused`, blocker `manual`,
-    since the first block that holds) - a further record by its ID, the primary record by its owner's key - unless the
-    measuring device stored a need of its own; it is never stored and ends with the block. The tile "Needs a decision"
-    counts it, and the summary names the record behind `held`."""
+    only after a new login or, for a further record whose block is not confirmed, once a reading or an answered request
+    shows its current version works after the block. `GET /v1/me/subscriptions` names that need (cause
+    `provider_refused`, blocker `manual`, since the first block that holds) - a further record by its ID, the primary
+    record by its owner's key - unless the measuring device stored a need of its own; it is never stored and ends with
+    the block. The tile "Needs a decision" counts it, and the summary names the record behind `held`."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     query = _scene(keys)
