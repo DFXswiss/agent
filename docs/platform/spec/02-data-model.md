@@ -262,6 +262,7 @@ Size limits from `04-crypto.md` E8.
 - Table: `session_transition` [AO]
   - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`
   - Notes: drives the countdown status list
+    The partial indexes `session_transition_working` (`session_id`, `received_at`) `INCLUDE (reason)` `WHERE state = 'working'` and `session_transition_first` (`session_id`) `INCLUDE (reason)` `WHERE seq = 1` serve the prompt routing from the index alone (`agent_hub.sessions.prompts.MAIN_SESSIONS_SQL`; built concurrently, migration `20261214164819_routing_indexes`).
 - Table: `session_access`
   - Columns: `session_id` PK (no FK), `seq` ≥ 1, `kind` NULL CHECK in (`subscription`,`api_key`,`platform`), `source` NULL CHECK in (`own`,`shared`,`file`), `key` NULL, `wait` jsonb NULL, `cause` jsonb, `applied` bool, `decided_at`, `placed_at` NULL (since when the session is on the subscription `key` names;
     a later order for the same subscription keeps it, so the session counts once as a start in flight, ADR-818 §4; NULL: `decided_at`); index (`key`) WHERE `key` IS NOT NULL AND `applied` (hub migration 20261210100509_access_decisions)
@@ -1097,7 +1098,10 @@ may only read and insert; 08-monitoring.md section 4.1).
     `main_agent`/`subagent`: ADR-095 §4), `action` text, `result` CHECK in (`ok`,`denied`,`rejected`,`duplicate`,`failed`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `target_kind`, `target_id`, `detail` jsonb, `event_id` NULL, `prev_hash` text, `hash` text, `agent_id` NULL (KOR-24: the agent whose request wrote the row;
     part of the hashed row only when set), `on_behalf_of` NULL (KOR-52: the person a `main_agent`/`subagent` actor acted for; part of the hashed row only when set)
   - Notes: `hash = sha256_hex("agent-audit-v1\n" ‖ seq ‖ "\n" ‖ canonical(row without hash fields) ‖ "\n" ‖ (prev_hash or "-"))`
-    The partial index `audit_prompt_refused` (`session_id`, `at`) `WHERE action = 'session.prompt_refused'` holds the refusals the prompt routing counts as steps (`agent_hub.sessions.prompts.main_sessions`), so the routing never reads a session's other audit rows (migration `20261214160731_audit_prompt_refused`, built concurrently).
+    The partial index `audit_session_action` (`session_id`, `action`, `at`) holds the rows of the actions `session.prompt_refused`, `session.control`, `task.moved` and `task.queue_wait`.
+    The prompt routing and the checks around it read these rows by session through it (`agent_hub.sessions.prompts`, `.failover`, `.retry`, `agent_hub.capacity.marks`), never a session's other audit rows.
+    The partial index `audit_pr_outcome` (`task_id`, `target_id`) holds the rows `pr.outcome` (`agent_hub.tasks.completion`).
+    Both are built concurrently (migration `20261214164819_routing_indexes`).
 - Table: `audit_checkpoint` [AO]
   - Columns: (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature`
   - Notes: hourly, text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<time>` signed with the hub key (format of `record/checkpoint.py`)

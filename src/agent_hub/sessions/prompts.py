@@ -244,10 +244,22 @@ MAIN_SESSIONS_SQL = (
     " false), s.redeliver_event_id"
     " FROM hub.session s WHERE s.task_id = ANY(%s) AND s.depth = 0 ORDER BY s.task_id, s.created_at, s.id"
 )
-"""The statement of `main_sessions`. A session's refusals are read through the partial index `audit_prompt_refused`
-(migration `20261214160731_audit_prompt_refused`), never through the session's other audit rows: `hub.audit` holds
-millions of rows, and reading every audit row of every main session of a device's tasks took seconds per request
-(2026-12-14, the hub's pool exhausted)."""
+"""The statement of `main_sessions`. Every read of it is an index probe (migration `20261214164819_routing_indexes`):
+a session's refusals through `audit_session_action`, never through the session's other audit rows (`hub.audit` holds
+millions of rows, and reading every audit row of every main session of a device's tasks took seconds per request,
+2026-12-14, the hub's pool exhausted), its `working` transitions through `session_transition_working` and the reason
+of its first transition through `session_transition_first`, both read from the index alone."""
+STOPPED_BY_PERSON_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
+    " AND detail->>'action' = 'stop')"
+)
+"""A person asked to stop the session (`session.control` `stop`): the session's control rows through
+`audit_session_action`, not its other audit rows (`carry_over`, `agent_hub.sessions.retry`)."""
+MOVED_ROW_SQL = (
+    f"SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = '{MOVED}' AND task_id = %s"
+    " AND detail->>'to_device' = %s)"
+)
+"""The `task.moved` row of the released session to that target exists (`moved_row`): through `audit_session_action`."""
 
 
 def main_sessions(connection: Connection, task_ids: Sequence[UUID | str]) -> dict[str, list[Main]]:
@@ -539,11 +551,7 @@ def moved_row(
     released session and target, none when the target is the device it left."""
     if to_device == move.device_id:
         return
-    found = connection.execute(
-        "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE task_id = %s AND action = %s AND session_id = %s"
-        " AND detail->>'to_device' = %s)",
-        (task.id, MOVED, ended, to_device),
-    ).fetchone()
+    found = connection.execute(MOVED_ROW_SQL, (ended, task.id, to_device)).fetchone()
     if bool(cast(tuple[bool], found)[0]):
         return
     connection.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", (now, task.id))
@@ -631,14 +639,7 @@ def carry_over(
             (task.id,),
         ).fetchone(),
     )
-    held = cast(
-        tuple[bool],
-        connection.execute(
-            "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE session_id = %s AND action = 'session.control'"
-            " AND detail->>'action' = 'stop')",
-            (session_id,),
-        ).fetchone(),
-    )[0]
+    held = cast(tuple[bool], connection.execute(STOPPED_BY_PERSON_SQL, (session_id,)).fetchone())[0]
     if str(newest[0]) != str(session_id) or held or (move is None and not by_device):
         return None
     if move is not None and move.cut_prompt is not None:

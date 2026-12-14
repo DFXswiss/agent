@@ -1,0 +1,355 @@
+"""U-HUB-sessions: the routing's reads of hub.audit and hub.session_transition through the indexes of migration
+`20261214164819_routing_indexes`.
+
+On 2026-12-14 the statement of `main_sessions` read every audit row of every main session it routed (through
+`audit_session`, then the table) to find the few refusals, and every transition of each session from the table: with
+millions of audit rows a request of a device's state took seconds and eight of them held the hub's whole pool. The
+checks around the routing had the same shape: whether a person stopped or interrupted a session (`session.control`),
+whether a move was audited (`task.moved`), whether the queue rule asked for a release (`task.queue_wait`), whether a
+pull request outcome was recorded (`pr.outcome`). These tests hold, on tables with many audit rows and many turns per
+session spread over the table as in production, that every such read is an index probe - asserted on the plan and its
+buffers, not on a clock -, that without the indexes the same statements read the sessions' rows, and that the migration
+builds the indexes concurrently, valid, harmless to run again and rebuilt after an interrupted build.
+"""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.capacity import marks
+from agent_hub.db import migrate
+from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.sessions import failover, prompts
+from agent_hub.tasks import completion
+from tests.platform.hub.conftest import HubDatabase
+
+STEM = "20261214164819_routing_indexes"
+DEFINITIONS = {
+    "audit_session_action": "CREATE INDEX audit_session_action ON hub.audit USING btree (session_id, action, at)"
+    " WHERE (action = ANY (ARRAY['session.prompt_refused'::text, 'session.control'::text, 'task.moved'::text,"
+    " 'task.queue_wait'::text]))",
+    "audit_pr_outcome": "CREATE INDEX audit_pr_outcome ON hub.audit USING btree (task_id, target_id)"
+    " WHERE (action = 'pr.outcome'::text)",
+    "session_transition_working": "CREATE INDEX session_transition_working ON hub.session_transition USING btree"
+    " (session_id, received_at) INCLUDE (reason) WHERE (state = 'working'::text)",
+    "session_transition_first": "CREATE INDEX session_transition_first ON hub.session_transition USING btree"
+    " (session_id) INCLUDE (reason) WHERE (seq = 1)",
+}
+TASKS = 40
+MAINS = 4
+"""Main sessions per task: 160 in the batch of all tasks."""
+TURNS = 60
+"""Turns per main session: a `working` and an `idle` transition each, after six of the start."""
+ROWS = 160_000
+"""Audit rows: three of four name one of the main sessions (about 750 each), spread over the table in time order."""
+REFUSAL_EVERY = 2_000
+"""One row in this many is a refusal (about 60)."""
+BUFFERS_PER_SESSION = 4
+"""What one session costs in one table through its index at most: a probe of a small index (and the heap page of a
+row whose detail is read). Without the indexes the statement reads the session's rows: about 750 audit buffers and
+over 100 transition buffers per session."""
+
+ORG, WG, OWNER, DEVICE = (f"0194c000-0000-7000-8000-00000000000{n}" for n in range(1, 5))
+OTHER_DEVICE = "0194c000-0000-7000-8000-000000000005"
+
+
+def task_id(index: int) -> str:
+    return f"0194a000-0000-7000-8000-{index:012x}"
+
+
+def session_id(task: int, main: int) -> str:
+    return f"0194b000-0000-7000-8000-{task * 100 + main:012x}"
+
+
+def _indexes(db: HubDatabase) -> dict[str, tuple[bool, str, int]]:
+    with db.admin() as admin:
+        rows = admin.execute(
+            "SELECT c.relname, i.indisvalid, pg_get_indexdef(i.indexrelid), c.oid FROM pg_index i"
+            " JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = 'hub' AND c.relname = ANY(%s)",
+            (list(DEFINITIONS),),
+        ).fetchall()
+    return {str(row[0]): (bool(row[1]), str(row[2]), int(row[3])) for row in rows}
+
+
+# --- the migration ---------------------------------------------------------------------------------------------------
+
+
+def test_the_migration_runs_outside_a_transaction_and_builds_valid_indexes(hub_db: HubDatabase) -> None:
+    migration = next(item for item in load_migrations() if item.stem == STEM)
+    assert migrate.outside_transaction(migration)
+    parts = [part.text.split(" ON ")[0].splitlines()[-1] for part in migrate.statements(migration)]
+    assert parts == [
+        line
+        for name in DEFINITIONS
+        for line in (f"DROP INDEX CONCURRENTLY IF EXISTS hub.{name};", f"CREATE INDEX CONCURRENTLY {name}")
+    ]
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    built = _indexes(hub_db)
+    assert {name: found[:2] for name, found in built.items()} == {
+        name: (True, definition) for name, definition in DEFINITIONS.items()
+    }
+    # again: nothing pending, the same indexes
+    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert _indexes(hub_db) == built
+
+
+def test_an_interrupted_build_is_built_again(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A transaction that writes hub.audit holds the build past the lock timeout: the build stops with an invalid index
+    and the version unrecorded (`failed lock`); the next run drops that index and builds every one again."""
+    source = Path(migrate.__file__).with_name("migrations")
+    before = tmp_path / "before"
+    before.mkdir()
+    for path in source.glob("*.sql"):
+        if path.stem != STEM:
+            shutil.copy(path, before / path.name)
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 1}", 0)
+    with hub_db.admin(autocommit=False) as writer:
+        writer.execute("LOCK TABLE hub.audit IN ROW EXCLUSIVE MODE")
+        assert run_migrate(hub_db.migrate_env(), lock_timeout_ms=300) == ("failed lock", 1)
+        left = _indexes(hub_db)
+        writer.rollback()
+    assert {name: found[:2] for name, found in left.items()} == {
+        "audit_session_action": (False, DEFINITIONS["audit_session_action"])
+    }
+    with hub_db.admin() as admin:
+        recorded = admin.execute("SELECT count(*) FROM hub.schema_version WHERE name = 'routing_indexes'")
+        assert recorded.fetchone() == (0,)
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    rebuilt = _indexes(hub_db)
+    assert {name: found[:2] for name, found in rebuilt.items()} == {
+        name: (True, definition) for name, definition in DEFINITIONS.items()
+    }
+    assert rebuilt["audit_session_action"][2] != left["audit_session_action"][2]
+
+
+# --- the statements at volume ----------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def volume(migrated_db: HubDatabase) -> HubDatabase:
+    """`TASKS` tasks with `MAINS` main sessions each and `TURNS` turns per session, and `ROWS` audit rows in time
+    order whose session is drawn at random, so each session's rows lie all over the table; a few rows of the other
+    actions. The probed session (`session_id(1, 1)`) has interrupts but no stop, a move to another device, a queue
+    wait before its open release request and an open `move_after_turn` of its task: every check reads its rows."""
+    with migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")  # rows the statements read, without their parents
+        admin.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+            " status_at, move_after_turn) SELECT ('0194a000-0000-7000-8000-' || lpad(to_hex(t), 12, '0'))::uuid,"
+            " %s, %s, %s, 'working', now(), now(), now(), 100000 + t, now(), now() FROM generate_series(1, %s) t",
+            (ORG, WG, OWNER, TASKS),
+        )
+        admin.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, device_id,"
+            " release_requested_at, release_cut, release_need_mib)"
+            " SELECT ('0194b000-0000-7000-8000-' || lpad(to_hex(t * 100 + m), 12, '0'))::uuid,"
+            " ('0194a000-0000-7000-8000-' || lpad(to_hex(t), 12, '0'))::uuid, %s, %s, %s, 0,"
+            " CASE WHEN m = %s THEN 'idle' ELSE 'stopped' END, '2026-09-01'::timestamptz + m * interval '1 day', %s,"
+            " now() - interval '1 hour', false, 0 FROM generate_series(1, %s) t, generate_series(1, %s) m",
+            (ORG, WG, OWNER, MAINS, DEVICE, TASKS, MAINS),
+        )
+        admin.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+            " SELECT s.id, q, CASE WHEN q <= 6 THEN (ARRAY['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready',"
+            " 'agent_starting', 'prompt_delivering'])[q] WHEN q %% 2 = 1 THEN 'working' ELSE 'idle' END,"
+            " s.created_at + q * interval '5 minutes', s.created_at + q * interval '5 minutes'"
+            " FROM hub.session s, generate_series(1, 6 + 2 * %s) q ORDER BY 5",
+            (TURNS,),
+        )
+        admin.execute(
+            "CREATE TEMPORARY TABLE pick AS SELECT row_number() OVER (ORDER BY id) - 1 AS no, id, task_id"
+            " FROM hub.session"
+        )
+        admin.execute("CREATE UNIQUE INDEX ON pick (no)")
+        last = admin.execute("SELECT COALESCE(max(seq), 0) FROM hub.audit").fetchone()
+        assert last is not None
+        admin.execute(
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, detail,"
+            " prev_hash, hash)"
+            " SELECT g, date_trunc('milliseconds', now() - interval '2 days' + g * interval '1 second'), 'device',"
+            " CASE WHEN p.id IS NOT NULL AND g %% %s = 1 THEN 'session.prompt_refused' ELSE 'session.usage' END,"
+            " 'ok', %s, p.task_id, p.id, jsonb_build_object('pad', repeat(md5(g::text), 6)),"
+            " CASE WHEN g > 1 THEN md5((g - 1)::text) || md5((-(g - 1))::text) END, md5(g::text) || md5((-g)::text)"
+            " FROM generate_series(%s::bigint + 1, %s::bigint + %s) g"
+            " CROSS JOIN LATERAL (SELECT CASE WHEN g %% 4 <> 0 THEN floor(random() * %s)::bigint END AS no) r"
+            " LEFT JOIN pick p ON p.no = r.no",
+            (REFUSAL_EVERY, ORG, last[0], last[0], ROWS, TASKS * MAINS),
+        )
+        probed, task = session_id(1, 1), task_id(1)
+        marks_rows = [
+            ("session.control", probed, task, '{"action": "interrupt"}', None),
+            ("session.control", session_id(2, 1), task_id(2), '{"action": "stop"}', None),
+            ("task.moved", probed, task, f'{{"to_device": "{OTHER_DEVICE}"}}', None),
+            ("task.queue_wait", probed, task, '{"outcome": "moving"}', None),
+            ("pr.outcome", None, task, '{"epoch": 1, "outcome": "merged"}', "pr-1"),
+        ]
+        for offset, (action, session, owner_task, detail, target) in enumerate(marks_rows, start=1):
+            seq = last[0] + ROWS + offset
+            admin.execute(
+                "INSERT INTO hub.audit (seq, at, actor_kind, action, result, task_id, session_id, target_kind,"
+                " target_id, detail, prev_hash, hash)"
+                " VALUES (%s, date_trunc('milliseconds', now() - interval '2 hours'), 'hub', %s, 'ok', %s, %s, %s, %s,"
+                " %s::jsonb, md5((%s - 1)::text) || md5((-(%s - 1))::text), md5(%s::text) || md5((-%s)::text))",
+                (seq, action, owner_task, session, None if target is None else "pr_link", target, detail, *[seq] * 4),
+            )
+        for table in ("hub.audit", "hub.session", "hub.session_transition"):
+            admin.execute(f"VACUUM ANALYZE {table}")
+    return migrated_db
+
+
+def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...]) -> dict[str, Any]:
+    """The executed plan of a statement with its buffers."""
+    row = connection.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + statement, params).fetchone()
+    assert row is not None
+    return dict(row[0][0]["Plan"])
+
+
+def _nodes(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield plan
+    for child in plan.get("Plans", []):
+        yield from _nodes(child)
+
+
+def _own_indexes(node: dict[str, Any]) -> set[str]:
+    """The indexes a scan reads itself: its own and those of the bitmap index scans below it, not those of a sub-plan
+    attached to it (an `InitPlan` or `SubPlan` of its condition)."""
+    found = {str(node["Index Name"])} if "Index Name" in node else set()
+    for child in node.get("Plans", []):
+        if child.get("Parent Relationship") not in ("InitPlan", "SubPlan"):
+            found |= _own_indexes(child)
+    return found
+
+
+def _reads(plan: dict[str, Any], table: str) -> tuple[set[tuple[str, str]], int, int]:
+    """How the plan reads a table: its scans (node type, index; a bitmap scan's index in its index scans below it,
+    none for a scan of the table), the rows they read and dropped again (filter and recheck, over all loops) and the
+    buffers they read."""
+    scans = [node for node in _nodes(plan) if node.get("Relation Name") == table]
+    kinds = {(str(scan["Node Type"]), ",".join(sorted(_own_indexes(scan)))) for scan in scans}
+    removed = sum(  # the plan gives rows per loop, buffers for all loops
+        (int(scan.get("Rows Removed by Filter", 0)) + int(scan.get("Rows Removed by Index Recheck", 0)))
+        * int(scan["Actual Loops"])
+        for scan in scans
+    )
+    buffers = sum(int(scan["Shared Hit Blocks"]) + int(scan["Shared Read Blocks"]) for scan in scans)
+    return kinds, removed, buffers
+
+
+def _refusals(connection: psycopg.Connection[Any]) -> dict[str, int]:
+    rows = connection.execute(
+        "SELECT session_id, count(*) FROM hub.audit WHERE action = 'session.prompt_refused' GROUP BY 1"
+    ).fetchall()
+    return {str(row[0]): int(row[1]) for row in rows}
+
+
+WRAP = "SELECT {} FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
+"""The SQL fragments of `agent_hub.capacity.marks` over one session and its task."""
+
+
+def _checks() -> dict[str, tuple[str, tuple[Any, ...], bool]]:
+    """The checks around the routing over the probed session: statement, parameters, whether the session's newest
+    `working` transition is read as well."""
+    probed, task = session_id(1, 1), task_id(1)
+    return {
+        "stopped": (prompts.STOPPED_BY_PERSON_SQL, (probed,), False),
+        "moved": (prompts.MOVED_ROW_SQL, (probed, task, DEVICE), False),
+        "held": (failover.HELD_SQL, (probed, probed, probed), True),
+        "person_stop": (WRAP.format(marks.PERSON_STOP_SQL), (probed,), False),
+        "queue_mark": (WRAP.format(marks.QUEUE_MARK_SQL), (probed,), False),
+        "queue_flag": (WRAP.format(marks.QUEUE_FLAG_SQL), (probed,), False),
+    }
+
+
+def test_the_routing_reads_through_its_indexes_for_one_task_and_a_batch(volume: HubDatabase) -> None:
+    tasks = [task_id(index) for index in range(1, TASKS + 1)]
+    with volume.connect(volume.writer_role) as writer:
+        refusals = _refusals(writer)
+        assert sum(refusals.values()) >= ROWS // REFUSAL_EVERY // 2
+        routing = (list(prompts.UNCOUNTED_TURNS), list(prompts.RETRY_REASONS))
+        for asked in ([tasks[0]], tasks):
+            plan = _plan(writer, prompts.MAIN_SESSIONS_SQL, (*routing, [UUID(task) for task in asked]))
+            sessions = MAINS * len(asked)
+            audit, removed, buffers = _reads(plan, "audit")
+            assert audit == {("Index Only Scan", "audit_session_action")}, plan
+            assert (removed, buffers <= BUFFERS_PER_SESSION * sessions) == (0, True), plan
+            transitions, removed, buffers = _reads(plan, "session_transition")
+            only = {("Index Only Scan", "session_transition_working"), ("Index Only Scan", "session_transition_first")}
+            assert transitions == only, plan
+            assert (removed, buffers <= 2 * BUFFERS_PER_SESSION * sessions) == (0, True), plan
+            assert {int(node.get("Heap Fetches", 0)) for node in _nodes(plan)} == {0}, plan
+            # the same steps as before: the counted `working` transitions and the session's refusals
+            found = prompts.main_sessions(writer, asked)
+            steps = {main.session_id: main.done + len(main.done_at or ()) for mains in found.values() for main in mains}
+            assert len(steps) == sessions
+            assert steps == {session: TURNS + refusals.get(session, 0) for session in steps}
+
+
+@pytest.mark.parametrize("name", list(_checks()))
+def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabase, name: str) -> None:
+    statement, params, transitions = _checks()[name]
+    with volume.connect(volume.writer_role) as writer:
+        plan = _plan(writer, statement, params)
+        audit, removed, buffers = _reads(plan, "audit")
+        assert {index for _kind, index in audit} == {"audit_session_action"}, plan
+        assert removed <= 2, plan
+        assert buffers <= 2 * BUFFERS_PER_SESSION, (buffers, plan)
+        if transitions:
+            kinds, _removed, buffers = _reads(plan, "session_transition")
+            assert kinds == {("Index Only Scan", "session_transition_working")}, plan
+            assert buffers <= BUFFERS_PER_SESSION, plan
+        answer = writer.execute(statement, params).fetchone()
+    # what each check answers for the probed session: no stop, an interrupt after its newest turn, a move audited to
+    # another device only, a queue wait before the release request, no `held` row at the flag's time
+    expected: dict[str, tuple[Any, ...]] = {
+        "stopped": (False,),
+        "moved": (False,),
+        "held": (False, True),
+        "person_stop": (False,),
+        "queue_mark": (False,),
+        "queue_flag": (False,),
+    }
+    assert answer == expected[name]
+
+
+def test_the_outcomes_of_pull_requests_are_read_through_their_index(volume: HubDatabase) -> None:
+    """`completion._WATCHED` asks for each watched link whether an outcome was recorded since the watch read it: the
+    sub-select reads the task's `pr.outcome` rows of that link through `audit_pr_outcome` (the plan; the volume has no
+    links, so it is explained, not run)."""
+    with volume.connect(volume.writer_role) as writer:
+        rows = writer.execute("EXPLAIN (FORMAT JSON) " + completion._WATCHED.format(scope="TRUE")).fetchone()
+    assert rows is not None
+    audit = [node for node in _nodes(rows[0][0]["Plan"]) if node.get("Relation Name") == "audit"]
+    assert [node.get("Index Name") for node in audit] == ["audit_pr_outcome"]
+
+
+def test_without_the_indexes_the_statements_read_every_row_of_the_sessions(volume: HubDatabase) -> None:
+    """The measure of the tests above: without the indexes (as before the migration) the same statements read the
+    sessions' audit rows through `audit_session` and their transitions through the primary key, hundreds of buffers
+    per session, and filter them."""
+    tasks = [UUID(task_id(index)) for index in range(1, TASKS + 1)]
+    with volume.admin() as admin:
+        for name in DEFINITIONS:
+            admin.execute(f"DROP INDEX hub.{name}")
+    with volume.connect(volume.writer_role) as writer:
+        writer.execute("SET LOCAL enable_seqscan = off")  # the plan the hub got at production size, on small tables too
+        routing = (list(prompts.UNCOUNTED_TURNS), list(prompts.RETRY_REASONS))
+        plan = _plan(writer, prompts.MAIN_SESSIONS_SQL, (*routing, tasks))
+        audit, removed, buffers = _reads(plan, "audit")
+        assert {index for _kind, index in audit} == {"audit_session"}
+        assert removed > ROWS // 2
+        assert buffers > 50 * BUFFERS_PER_SESSION * MAINS * TASKS
+        _kinds, removed, _buffers = _reads(plan, "session_transition")
+        assert removed > TURNS * MAINS * TASKS
+        for name, (statement, params, _transitions) in _checks().items():
+            _audit, _removed, buffers = _reads(_plan(writer, statement, params), "audit")
+            assert buffers > 50 * BUFFERS_PER_SESSION, (name, buffers)

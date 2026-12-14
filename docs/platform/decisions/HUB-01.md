@@ -13,6 +13,7 @@ Decisions taken where `02-data-model.md` sections 1, 2 and 6 were silent or open
 2. **One transaction per run.**
    All pending files and their `hub.schema_version` rows are applied in the transaction
    that holds the advisory lock `742180100`; a failing file rolls back every pending file of the run.
+   Correction of 2026-12-14: a file with the header `-- transaction: none` (an index built concurrently) runs after that transaction, one statement at a time under the advisory lock `742180105`, and stays pending until its last statement ran; a build it did not finish leaves an index (invalid, or valid but unrecorded) that the next run drops and builds again (`agent_hub.db.migrate`).
 3. **Output.**
    `applied <n>` / `unchanged <n>`: `n` is the number of migration files after the run (ADR-504 §3: with
    IDs the newest version is no count; before, it was the schema version, as the legacy `migrated <version>`).
