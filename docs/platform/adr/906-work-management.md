@@ -650,6 +650,10 @@ the contract changes `contracts/changes/WM-05.md`).
 
 - **The rank** is `task.rank`, a text of base-36 digits compared byte by byte, at most 40 characters and never ending
   in `0`, so a rank between any two always exists (`agent_hub.boards.rank`).
+  It is hub-internal, as the table above says (in clear for the hub): no answer, audit detail, frame or cursor names a
+  rank, so neither a rank nor the distance between two ranks reaches a reader (invariant 2); a client reads the order -
+  a list ordered by rank, a board's cards - and moves by anchor, which is all the order needs (WM-20's drag and drop,
+  WM-21's planning, the children by rank).
   It is unique per organization (the
   deferrable constraint `task_rank_unique`).
   The rank of a new task is a head (`hub.rank_head`): ten base-36 digits and `i`, the value being the moment of its
@@ -659,16 +663,13 @@ the contract changes `contracts/changes/WM-05.md`).
   The source is the organization's own row `hub.task_counter`, which the trigger `task_rank_assign` reads and writes
   for every writer and whatever the switch says (invariants 6 and 10) - the row of the task counter every insert of a
   task locks already (`task_number`), so a create takes no lock it did not take before.
-  So a rank tells nothing a reader could not read (invariant 2, without an exception): not another organization's
-  creates, since the source is the organization's own, and not the creates of a workgroup the reader cannot read,
-  since the difference of two heads is the time between their inserts and never a count of the creates between them -
-  also when the source stands ahead of the clock (a restore onto a clock that is behind, an explicit head ahead of the
-  clock written from outside, a clock stepped back; no route of the hub reaches that state by itself): only the first
+  The source being the organization's own, no rank depends on another organization's creates.
+  When the source stands ahead of the clock (a restore onto a clock that is behind, an explicit head ahead of the
+  clock written from outside, a clock stepped back; no route of the hub reaches that state by itself), only the first
   create after such a jump takes the value one above the last head, and every later one follows the clock plus the
   raised offset.
-  A difference of exactly one tells that no create took a head in between - as two creates in the same microsecond
-  do, and far less than `#<number>`, the organization's task number every reader of a task sees, tells already (the
-  numbering of invariant 2's first exception).
+  Inside the hub two heads can still differ by exactly one per create between them - creates that follow each other
+  within one microsecond, or a clock that stands still -; that is one reason more why no rank is ever answered.
   The row is exported and restored with the organization; a head written from outside - a restore, a statement with
   an explicit rank - raises the source to it in the same trigger (`hub.rank_value`), so after a restore the next create
   and a move to the end are answered as before and the new task stands last.
@@ -689,29 +690,35 @@ the contract changes `contracts/changes/WM-05.md`).
   and an older task stands after it only when it was moved behind it or behind a task created later.
   "At the end" means right after the last task the mover sees: a create that commits later sorts after the moved task.
   The gap of a move is the one between the tasks the mover reads, and a person's move appends three digits of the moved
-  task's own ID to the midpoint (`agent_hub.boards.ranks.salt`), so the rank answered depends on nothing the mover
-  cannot read; only where that rank is held all the same (a task of another workgroup moved there with the same three
-  digits) does the move take the midpoint below it.
+  task's own ID to the midpoint (`agent_hub.boards.ranks.salt`), so where the moved task stands among the tasks the
+  mover reads depends on nothing the mover cannot read; only where that rank is held all the same (a task of another
+  workgroup moved there with the same three digits) does the move take the midpoint below it.
   A spread keeps the order of every task in its band, readable or not, and shifts a run of them by one fixed distance
-  (`agent_hub.boards.rank.SHIFT`): every rank changes by that distance or not at all, so no rank and no distance
-  between two ranks tells a reader how many tasks they cannot read stand between them; a spread that spaced its tasks
-  evenly would.
+  (`agent_hub.boards.rank.SHIFT`).
+  Which tasks the run takes depends on every task of the band - it stops at the first with room behind it, so a
+  readable task further up is shifted exactly when the tasks before it, readable or not, stand packed -; the shift
+  therefore shows nowhere: nothing a client reads of a shifted task changes, it gets no frame, and its audit row is
+  listed to no client (below).
   Why the counter row and no sequence or lock: the first build ranked a new task after the last of its organization
   under the organization's lock, which every create then held from before its events to its commit, and the previous
   hub code, which takes the audit lock before its insert, deadlocked with a create of this release; one sequence of the
   hub told every organization how many tasks the others created.
 - **Moves.**
   One task: the write-only `rank {before_task_id | after_task_id}` of `PUT /v1/tasks/{task}/fields`, alone
-  or with `status_id`/`status` - the drop on a board is one request.
+  or with `status_id`/`status` - the drop on a board is one request; it answers the task row, without a rank.
   Several tasks of one organization:
   `POST /v1/tasks/rank` (1-100, in their new order), a route of its own because the fields route sets values of one
-  task and cannot express the order of several relative to an anchor in one transaction.
+  task and cannot express the order of several relative to an anchor in one transaction; it answers the moved task
+  rows in the order named.
+  The audit row of a moved task (`task.fields` with `rank` `moved`, or `task.rank` with `cause` `moved`) names the
+  anchor only where it stands in the task's own workgroup, so every reader of the row reads it; never a rank.
   A moved task needs
   `task:write`; the anchor `task:read` (an unreadable anchor is answered like an unknown one, invariant 2).
   A
   repetition changes nothing.
   The task list orders by rank with `order=rank` (the children of a task by rank are that
-  list with the query `parent = <task>`).
+  list with the query `parent = <task>`); its cursor, like the one of a board column's cards, names the page's last
+  task and never a rank.
 - **A spread.**
   A gap whose midpoint would pass 40 characters is widened: up to 1600 neighbours from the next task above the gap
   upwards - where the band up to the next head has no room, from the gap's lower end downwards - are shifted by the one
@@ -719,7 +726,8 @@ the contract changes `contracts/changes/WM-05.md`).
   take their ranks in the widened gap - the midpoints, or where a midpoint is a prefix of the rank above it and leaves
   no room for the next, the shortest rank of each of equal parts of the gap (`agent_hub.boards.rank.place`), so a move
   of several tasks fits whenever the gap holds as many ranks and `409 conflict` (`rank`) means no room; each neighbour whose rank changes gets an audit row `task.rank` (`cause`
-  `spread`) and its frame (invariant 5).
+  `spread`, no rank; invariant 5), kept in the chain, its verification and the export and listed to no client
+  (`agent_hub.audit.query.HIDDEN`), and no frame.
   This
   changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the
   container rule of invariant 1, recorded here as such; the answer names none of them (invariant 2).

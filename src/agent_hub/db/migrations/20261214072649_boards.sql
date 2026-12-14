@@ -11,9 +11,9 @@
 -- between any two always exists. A new task's rank is a head (`hub.rank_head`): the moment of its insert in
 -- microseconds since 1970 plus its organization's offset (`rank_offset`), as ten base-36 digits and `i`; where that
 -- does not pass the organization's last head (`rank_last`), one above it, and the offset rises by the difference, so
--- the next heads follow the clock again. The source is the organization's own row `hub.task_counter` - no rank tells
--- of another organization, and the difference of two heads is the time between their inserts (one microsecond at
--- least), never a count of the tasks of other workgroups (ADR-906 section 12, invariant 2). The migration gives every
+-- the next heads follow the clock again. The source is the organization's own row `hub.task_counter`, so no rank
+-- depends on another organization. The rank is hub-internal: no answer, audit detail, frame or cursor names one
+-- (ADR-906 section 3; section 12, invariant 2). The migration gives every
 -- existing task the head of its `created_at`, raised to one above the previous one of its organization where that is
 -- not later, and sets each organization's source to its highest head. From then on the trigger `task_rank_assign` ranks every new task, whoever
 -- inserts it - this release, the previous hub code during a rollout and after a rollback - and whatever the feature

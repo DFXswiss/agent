@@ -698,6 +698,7 @@ agent-platform task key --key SEC-12                                  # the task
 Boards and the rank (ADR-906 §3, behind the same switch).
 Every task has a rank, one order of its organization that
 the backlog, a board column and the children of a task follow; `task rank` moves tasks before or after another one.
+The rank itself is the hub's: the answers show the order (`position`), never a rank.
 A topic without a board has a computed one, `default-<topic_id>`, with one column per status of its workflow.
 A
 board's columns name statuses by category code (`todo`, `inProgress`, `completed`) for the default status of a

@@ -721,8 +721,8 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 
 Migration `20261214072649_boards` (`-- requires: 20261211180655_workflows`, `20261212172315_issue_types`).
 IDs, codes,
-numbers, times and the rank only; the names of a board and its columns and its quick filters are the sealed event
-`board.profile` of the organization.
+numbers, times and the rank only - the rank hub-internal, read by no client -; the names of a board and its columns
+and its quick filters are the sealed event `board.profile` of the organization.
 An organization, user or topic ID has no foreign key (as in §2.4.6).
 Nothing is
 deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on the three tables, and every overwritten value is kept
@@ -764,20 +764,23 @@ insert already, so it takes no other lock and reads no other task, whoever inser
 from the last head on, and for a `rank_last` at the type's maximum, it refuses with `task_rank_exhausted`.
 A head written explicitly - on insert (a restore) or on update - raises `rank_last` to it, so the next new task stands
 after it.
-No rank depends on another organization, and the difference of two heads is the time between their inserts, never a
-count of creates - also while the source stands ahead of the clock, which only an outside writer or a clock behind
-brings about (ADR-906 §3 and §12 invariant 2).
+No rank depends on another organization; after a jump of the source ahead of the clock, which only an outside writer
+or a clock behind brings about, the heads follow the clock plus the raised offset from the next create on.
+The rank is hub-internal: no answer, audit detail, frame or cursor names one (ADR-906 §3 and §12 invariant 2), so
+whatever two heads differ by - the time between their inserts, or one per create where creates follow each other
+within one microsecond or the clock stands still - reaches no client.
 A rank of another form written by a statement above every head stays above every later create; no route writes one.
 A move never takes a rank at or above the next head above its gap, and a spread never shifts a task across one
 (`agent_hub.boards.rank.limit`, `floor`, `ceiling`); a spread shifts every rank of its run by the one distance
-`agent_hub.boards.rank.SHIFT`, so no distance between two ranks counts the tasks between them.
+`agent_hub.boards.rank.SHIFT`.
 The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction (no
 read or write of a task until its commit), the one UPDATE writes a new version of every task row, one statement writes
 each organization's counter row, then SET NOT NULL scans the table and the unique constraint and the two indexes are
 built - measured 30.2 s for 200 000 tasks of 40 organizations on 4 CPUs, linear in the number of tasks.
 The history triggers `board_history`, `board_column_history`,
 `board_column_status_history` and `task_history_rank` (watching `rank` of `task`, created after the migration filled
-the column, so the migration writes no history row) keep every overwritten value (§2.10).
+the column, so the migration writes no history row) keep every overwritten value (§2.10); no route answers a row of
+`row_history`, so the kept ranks stay the hub's as well.
 
 ### 2.5 Operations
 
