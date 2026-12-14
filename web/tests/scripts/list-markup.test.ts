@@ -123,6 +123,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
   },
+  'src/ui/pulls/Person.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the responsible person of one pull-request link: the members of the org (its membership, ' +
+      'complete by design like the person of a task in TicketForm; PR-AGE-RESPONSIBLE)',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
