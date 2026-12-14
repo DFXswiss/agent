@@ -38,72 +38,80 @@ async function signedIn(made: Made, withOrg: boolean): Promise<string | null> {
 const ENTRIES = ['landing.header', 'landing.hero', 'landing.cta'];
 /** The sections in the order of the page: parallelism first, then the environments, then the prices. */
 const SECTIONS = ['parallel', 'environments', 'offers', 'how', 'features', 'security', 'teams', 'cta'];
-const OFFERS = 'GET /api/public/vm-offers';
-/** The price of one package and hour in the answers of the simulated route (a test value, not the page's). */
+const OFFERS_PATH = '/v1/public/vm-offers';
+const OFFERS = `GET ${OFFERS_PATH}`;
+/** The price of one package and hour in the answers of the simulated route (the price list of 2026-12-14, the hub's
+ *  `PER_PACKAGE_HOUR`; a test value, not the page's). */
 const PER_PACKAGE = 0.072;
 
 /** An amount as the page shows it, with the spaces the text matcher compares (`Intl` writes a no-break space). */
 const money = (usd: number, locale: 'de' | 'en'): string => formatMoney(usd, locale).replace(/\s/g, ' ');
 
-/** The RAM the simulated route names for the 12-core size: the whole VM memory of a Mac mini M6 today (a test value;
- *  the page shows what the route names). */
-const LARGEST_MEMORY = 28;
-
 /** The Mac mini of the simulated route: the hour of 12 packages and the 24-hour minimum of a booking (0.864, 20.736). */
 const MAC = { hour: 12 * PER_PACKAGE, hours: 24, charge: 24 * 12 * PER_PACKAGE };
 
-/** The sizes the simulated route offers, in cores (the owner's five sizes; class M6 only). */
+/** The start of a price list in force, as the hub formats it (a test value). */
+const VALID_FROM = '2027-01-01T00:00:00.000Z';
+
+/** The sizes the route offers, in cores (`agent_hub.vm_size.catalogue` of class M6: the owner's five sizes). */
 const SIZES = [1, 2, 4, 8, 12];
 
-/** An answer of the public route as #1085 builds it: the five sizes, the estimate for `ram` GiB and `agents` agents
- *  rounded up to the next size offered, and the whole Mac mini (`withMac` false: an answer that names no Mac price). */
-function offersAnswer(ram: number, agents: number, withMac = true, largestMemory: number | null = LARGEST_MEMORY) {
-  const memoryOf = (cores: number) => (cores === SIZES.at(-1) ? largestMemory : 2 * cores);
-  const need = Math.ceil(ram / 2);
+/**
+ * An answer of `GET /v1/public/vm-offers` in the shape of `contracts/api/public-vm-offers.response.json` and
+ * `src/agent_hub/offers/routes.py` on develop: the five sizes with 2 GiB RAM and 15 GiB disk per core (12 cores: 24 GiB,
+ * 180 GiB), the estimate for `ram` GiB and `agents` agents rounded up to the next size offered, the whole Mac mini, and
+ * billing off (`charged` false, no `price_list_valid_from`). `overrides` replaces top-level fields.
+ */
+function offersAnswer(ram: number, agents: number, overrides: Record<string, unknown> = {}) {
+  const need = Math.max(1, Math.ceil(ram / 2));
   const perAgent = SIZES.find((cores) => cores >= need) ?? SIZES.at(-1)!;
   const perHour = perAgent * agents * PER_PACKAGE;
-  return {
-    per_package_hour_usd: PER_PACKAGE,
+  const answer = {
+    vm_class: 'M6',
     currency: 'USD',
-    vm_billing_granularity: 'second',
-    charged: 'held_time',
+    per_package_hour_usd: PER_PACKAGE,
+    vm_billing_granularity: 'millisecond',
+    charged: false,
+    price_list_valid_from: null,
+    mac_per_hour_usd: MAC.hour,
+    mac_minimum_hours: MAC.hours,
+    mac_minimum_charge_usd: MAC.charge,
     offers: SIZES.map((cores) => ({
       cores,
-      memory_gib: memoryOf(cores),
+      memory_gib: 2 * cores,
       disk_gib: 15 * cores,
       price_per_hour_usd: cores * PER_PACKAGE,
     })),
     estimate: {
+      requested_packages: need,
+      rounded_up: perAgent !== need,
       packages_per_agent: perAgent,
       cores: perAgent,
-      memory_gib: memoryOf(perAgent),
+      memory_gib: 2 * perAgent,
       disk_gib: 15 * perAgent,
-      rounded_up: perAgent !== need,
       packages_total: perAgent * agents,
       cost_per_hour_usd: perHour,
       cost_per_day_usd: perHour * 24,
       cost_per_month_usd: perHour * 730,
       hours_per_month: 730,
     },
-    mac_per_hour_usd: withMac ? MAC.hour : null,
-    mac_minimum_hours: withMac ? MAC.hours : null,
-    mac_minimum_charge_usd: withMac ? MAC.charge : null,
   };
+  return Object.assign(answer, overrides);
 }
 
 /** The simulated route: answers for the values of the request it is asked with. */
-function serveOffers(made: Made, withMac = true): void {
+function serveOffers(made: Made, overrides: Record<string, unknown> = {}): void {
   made.hub.override.set(OFFERS, () => {
-    const target = made.hub.log.filter((entry) => entry.target.startsWith('/api/public/vm-offers')).at(-1)!.target;
+    const target = made.hub.log.filter((entry) => entry.target.startsWith(OFFERS_PATH)).at(-1)!.target;
     const query = new URL(target, ORIGIN).searchParams;
-    return offersAnswer(Number(query.get('agent_ram_gib')), Number(query.get('agents')), withMac);
+    return offersAnswer(Number(query.get('agent_ram_gib')), Number(query.get('agents')), overrides);
   });
 }
 
 /** The requests the page sent to the route, as `[agent_ram_gib, agents]`. */
 function offerRequests(made: Made): [string | null, string | null][] {
   return made.hub.log
-    .filter((entry) => entry.method === 'GET' && entry.target.startsWith('/api/public/vm-offers?'))
+    .filter((entry) => entry.method === 'GET' && entry.target.startsWith(`${OFFERS_PATH}?`))
     .map((entry) => {
       const query = new URL(entry.target, ORIGIN).searchParams;
       expect(entry.signed).toBe(false);
@@ -233,7 +241,7 @@ describe('landing page', () => {
       group: 'Ubuntu VMs',
       mac: 'as much as an Ubuntu VM with 12 CPU cores',
       minimum: 'Because of the macOS licence, a Mac mini is booked for at least 24 hours at a time',
-      wholeDevice: 'The VM with 12 CPU cores gets the whole memory of the device.',
+      notCharged: 'Billing has not started yet. The prices shown are those of the current price list.',
     },
     {
       languages: ['de-CH'],
@@ -243,11 +251,11 @@ describe('landing page', () => {
       group: 'Ubuntu-VMs',
       mac: 'so viel wie eine Ubuntu-VM mit 12 CPU-Kernen',
       minimum: 'Wegen der macOS-Lizenz wird ein Mac mini für mindestens 24 Stunden am Stück gebucht',
-      wholeDevice: 'Die VM mit 12 CPU-Kernen bekommt den ganzen Arbeitsspeicher des Geräts.',
+      notCharged: 'Die Abrechnung hat noch nicht begonnen. Die gezeigten Preise sind die der aktuellen Preisliste.',
     },
   ])(
     'shows exactly the offers, the price message and the Mac mini of the route in $locale',
-    async ({ languages, locale, from, billing, group, mac, minimum, wholeDevice }) => {
+    async ({ languages, locale, from, billing, group, mac, minimum, notCharged }) => {
       let made: Made | null = null;
       await renderApp('/', { languages }, async (app) => {
         made = app;
@@ -260,9 +268,8 @@ describe('landing page', () => {
       offers.forEach((offer, index) => {
         const cores = SIZES[index]!;
         expect(within(offer).getByTestId('landing.offer.cores')).toHaveTextContent(new RegExp(`^${cores}$`));
-        expect(within(offer).getByTestId('landing.offer.memory')).toHaveTextContent(
-          `${cores === 12 ? LARGEST_MEMORY : 2 * cores} GiB`,
-        );
+        // 2 GiB per core, the 12 cores included (24 GiB): what the route states today
+        expect(within(offer).getByTestId('landing.offer.memory')).toHaveTextContent(new RegExp(`^${2 * cores} GiB$`));
         expect(within(offer).getByTestId('landing.offer.disk')).toHaveTextContent(`${15 * cores} GiB`);
         expect(within(offer).getByTestId('landing.offer.price')).toHaveTextContent(money(cores * PER_PACKAGE, locale));
       });
@@ -271,7 +278,10 @@ describe('landing page', () => {
       );
       expect(within(section).getByTestId('landing.offers.from')).toHaveTextContent('2 GiB');
       expect(within(section).getByTestId('landing.offers.from')).toHaveTextContent('15 GiB');
+      // the route bills by the millisecond: "to the second" holds for it as well
       expect(within(section).getByTestId('landing.offers.billing')).toHaveTextContent(billing);
+      // billing is off on the route (charged false): the page says so instead of implying a charge
+      expect(within(section).getByTestId('landing.offers.not-charged')).toHaveTextContent(notCharged);
       // calm pages C3: the five sizes stand in one real table, no list of the page has more than ten rows
       const tables = within(section).getAllByTestId('landing.offers.group');
       expect(tables).toHaveLength(1);
@@ -284,8 +294,8 @@ describe('landing page', () => {
       }
       // the texts name no count of sizes and no range of cores
       expect(screen.getByTestId('landing.page').textContent).not.toMatch(/12 (sizes|Grössen)|1 (to|bis) 12/);
-      // the largest size takes the whole memory of the device, with the RAM the route names
-      expect(within(section).getByTestId('landing.offers.whole-device')).toHaveTextContent(wholeDevice);
+      // no claim of the whole device memory for the largest size: the route states 24 GiB until that is built
+      expect(screen.getByTestId('landing.page').textContent).not.toMatch(/whole memory|ganzen Arbeitsspeicher/);
       // the whole Mac mini: its hour, the 24-hour minimum and its charge, never "to the second"
       const macOffer = within(section).getByTestId('landing.offers.mac');
       expect(within(macOffer).getByTestId('landing.offers.mac.price')).toHaveTextContent(money(MAC.hour, locale));
@@ -317,7 +327,8 @@ describe('landing page', () => {
       let made: Made | null = null;
       await renderApp('/', { languages }, async (app) => {
         made = app;
-        serveOffers(app, false);
+        // a price list in force (charged), with a Mac hour other than the largest VM's
+        serveOffers(app, { charged: true, price_list_valid_from: VALID_FROM, mac_per_hour_usd: 1 });
         await app.app.restore();
       });
       const calc = await screen.findByTestId('landing.calc');
@@ -330,7 +341,7 @@ describe('landing page', () => {
       fireEvent.click(within(calc).getByTestId('landing.calc.submit'));
       await waitFor(() => expect(offerRequests(made!).at(-1)).toEqual(['12', '25']));
       const answer = offersAnswer(12, 25).estimate;
-      expect(answer.rounded_up).toBe(true);
+      expect([answer.requested_packages, answer.rounded_up]).toEqual([6, true]);
       await waitFor(() => expect(within(calc).getByTestId('landing.calc.total')).toHaveTextContent(/^200$/));
       expect(within(calc).getByTestId('landing.calc.per-agent')).toHaveTextContent(/^8$/);
       expect(within(calc).getByTestId('landing.calc.size')).toHaveTextContent('16 GiB');
@@ -342,8 +353,12 @@ describe('landing page', () => {
         money(answer.cost_per_month_usd, locale),
       );
       expect(within(calc).getByTestId('landing.calc.month')).toHaveTextContent(month);
-      // an answer without a Mac price shows no Mac offer, and invents none
-      expect(screen.queryByTestId('landing.offers.mac')).toBeNull();
+      // charged: no note that billing has not started
+      expect(screen.queryByTestId('landing.offers.not-charged')).toBeNull();
+      // a Mac hour other than that of the largest VM: its price alone, no comparison with a VM
+      const macPrice = screen.getByTestId('landing.offers.mac.price');
+      expect(macPrice).toHaveTextContent(money(1, locale));
+      expect(macPrice.textContent).not.toMatch(/Ubuntu/);
       // a number outside the field's bounds is not sent
       fireEvent.change(within(calc).getByTestId('landing.calc.agents'), { target: { value: '0' } });
       expect(within(calc).getByTestId('landing.calc.submit')).toBeDisabled();
@@ -353,30 +368,43 @@ describe('landing page', () => {
   );
 
   it.each([
-    { languages: ['en-US'], unknown: 'not known right now' },
-    { languages: ['de-CH'], unknown: 'gerade nicht bekannt' },
-  ])(
-    'shows a neutral text for the largest size while no device reports its memory ($languages)',
-    async ({ languages, unknown }) => {
-      await renderApp('/', { languages }, async (app) => {
-        app.hub.override.set(OFFERS, () => offersAnswer(8, 10, true, null));
-        await app.app.restore();
-      });
-      const offers = await screen.findAllByTestId('landing.offer');
-      expect(offers).toHaveLength(5);
-      expect(within(offers[4]!).getByTestId('landing.offer.memory')).toHaveTextContent(unknown);
-      expect(within(offers[3]!).getByTestId('landing.offer.memory')).toHaveTextContent('16 GiB');
-      expect(within(offers[4]!).getByTestId('landing.offer.memory').textContent).not.toMatch(/[0-9]/);
-    },
-  );
+    ['second', true],
+    ['millisecond', true],
+    ['minute', false],
+  ])('says "billed to the second" for the granularity %s: %s', async (granularity, toTheSecond) => {
+    await renderApp('/', {}, async (app) => {
+      serveOffers(app, { vm_billing_granularity: granularity });
+      await app.app.restore();
+    });
+    const billing = await screen.findByTestId('landing.offers.billing');
+    expect(billing).toHaveTextContent('Only the time a VM is held is charged.');
+    expect(billing.textContent!.includes('Ubuntu VMs are billed to the second.')).toBe(toTheSecond);
+  });
 
   it.each([
     ['the route does not answer', null],
     ['the route answers another shape', { offers: [] }],
+    ['the route names another class', offersAnswer(8, 10, { vm_class: 'M5' })],
+    ['the route names no Mac price', offersAnswer(8, 10, { mac_per_hour_usd: null })],
     [
       'the route names a Mac price without its minimum',
-      { ...offersAnswer(8, 10), mac_minimum_hours: null, mac_minimum_charge_usd: null },
+      offersAnswer(8, 10, { mac_minimum_hours: null, mac_minimum_charge_usd: null }),
     ],
+    // the shape before #1085: charged as a word, memory unknown
+    ['charged is no boolean', offersAnswer(8, 10, { charged: 'held_time' })],
+    [
+      'an offer names no memory',
+      offersAnswer(8, 10, {
+        offers: offersAnswer(8, 10).offers.map((offer) => ({ ...offer, memory_gib: null })),
+      }),
+    ],
+    [
+      'the estimate names no requested packages',
+      (({ estimate, ...rest }) => ({ ...rest, estimate: { ...estimate, requested_packages: undefined } }))(
+        offersAnswer(8, 10),
+      ),
+    ],
+    ['a price list date while not charged', offersAnswer(8, 10, { price_list_valid_from: VALID_FROM })],
     [
       'the estimate does not say whether it was rounded up',
       (({ estimate, ...rest }) => ({ ...rest, estimate: { ...estimate, rounded_up: undefined } }))(offersAnswer(8, 10)),

@@ -1,41 +1,46 @@
 // The offers and the calculator of the public page (KONZEPT E-83, ADR-1085 D14): everything they show is the answer of
-// the public hub route `GET /api/public/vm-offers?agent_ram_gib=<n>&agents=<n>` - the 12 packages with their prices and
-// the cost of running a number of agents. The hub computes every figure (rule E-58); the page only checks the answer
-// and formats it. An answer of another shape is no answer: the page then shows its neutral notice, nothing invented.
+// the public hub route `GET /v1/public/vm-offers?agent_ram_gib=<n>&agents=<n>` (`src/agent_hub/offers/routes.py`,
+// `contracts/api/public-vm-offers.response.json`) - the offered sizes of the class sold with their prices, the whole
+// Mac mini with its minimum and the cost of running a number of agents. The hub computes every figure (rule E-58); the
+// page only checks the answer and formats it. An answer of another shape is no answer: the page then shows its neutral
+// notice, nothing invented.
 import type { AnonRequest } from '../../../core/account/anon';
 import { isRecord } from '../../../core/registry';
 
-/** The route of the offers (anonymous, no sign-in). */
-export const OFFERS_PATH = '/api/public/vm-offers';
+/** The route of the offers (anonymous, no sign-in; the hub answers on the page's own origin like every `/v1` route). */
+export const OFFERS_PATH = '/v1/public/vm-offers';
 
 /**
  * The RAM one agent may need, in GiB, as the calculator offers it: from the smallest package (2 GiB) up, with 8 GiB,
  * what the platform gives a session VM today (one session VM of 8 GiB per session: `hot-55-guest-memory.md` line 5,
  * ADR-471 line 173; four packages, the cores a workgroup gets by default, ADR-1085), and steps between the sizes
- * offered, which the hub rounds up to the next size offered (`rounded_up`).
+ * offered, which the hub rounds up to the next size offered (`rounded_up`). The largest, 24 GiB, is the most the route
+ * takes (`agent_ram_gib` 1 to the RAM of its largest offer).
  */
 export const AGENT_RAM_PRESETS = [2, 4, 6, 8, 12, 16, 24] as const;
 /** The RAM the calculator starts with: today's session VM. */
 export const DEFAULT_AGENT_RAM_GIB = 8;
-/** The number of agents the calculator starts with, and the bounds of its field. */
+/** The number of agents the calculator starts with, and the bounds of its field (the route's `AGENTS_MAX`). */
 export const DEFAULT_AGENTS = 10;
 export const MIN_AGENTS = 1;
 export const MAX_AGENTS = 1000;
 
+/** The units of the VM runtime for which the page says "billed to the second": a finer unit is that as well. */
+export const TO_THE_SECOND: ReadonlySet<string> = new Set(['second', 'millisecond']);
+
 export interface VmOffer {
   readonly cores: number;
-  /** The RAM of the size; the largest size gets the whole VM memory of the device, and the hub names null while no
-   *  device reports it. */
-  readonly memoryGib: number | null;
+  readonly memoryGib: number;
   readonly diskGib: number;
   readonly pricePerHourUsd: number;
 }
 
 export interface VmEstimate {
+  /** The packages the agent's RAM needs, before the hub rounds them up to a size offered. */
+  readonly requestedPackages: number;
   readonly packagesPerAgent: number;
   readonly cores: number;
-  /** The RAM of the size per agent; null like an offer's while no device reports the memory of the largest size. */
-  readonly memoryGib: number | null;
+  readonly memoryGib: number;
   readonly diskGib: number;
   /** The hub rounded the need up to the next size offered. */
   readonly roundedUp: boolean;
@@ -55,46 +60,51 @@ export interface MacOffer {
 
 export interface OffersAnswer {
   readonly perPackageHourUsd: number;
-  /** How the runtime of the Ubuntu VMs is metered, as the hub names it (`second`, …); never the Mac's. */
+  /** How the runtime of the Ubuntu VMs is metered, as the hub names it (`millisecond` today); never the Mac's. */
   readonly vmBillingGranularity: string;
-  /** What is charged, as the hub names it. */
-  readonly charged: string;
+  /** Whether a price list with these prices is in force; false while billing is off (the advertised list). */
+  readonly charged: boolean;
+  /** Since when that price list is in force; null while `charged` is false. */
+  readonly priceListValidFrom: string | null;
   readonly offers: readonly VmOffer[];
   readonly estimate: VmEstimate;
-  /** The whole Mac mini; null while the hub names no price for it. */
-  readonly mac: MacOffer | null;
+  readonly mac: MacOffer;
 }
 
 const isAmount = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isPositive = (value: unknown): value is number => isCount(value) && value > 0;
 const isWord = (value: unknown): value is string => typeof value === 'string' && /^[a-z_]{1,40}$/.test(value);
+const isTime = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 40 && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$/.test(value);
 
 function offerOf(value: unknown): VmOffer | null {
   if (!isRecord(value)) return null;
   const { cores, memory_gib, disk_gib, price_per_hour_usd } = value;
-  const memory = memory_gib === null || isAmount(memory_gib);
-  if (!isCount(cores) || !memory || !isAmount(disk_gib) || !isAmount(price_per_hour_usd)) return null;
-  return { cores, memoryGib: memory_gib as number | null, diskGib: disk_gib, pricePerHourUsd: price_per_hour_usd };
+  if (!isPositive(cores) || !isPositive(memory_gib) || !isPositive(disk_gib) || !isAmount(price_per_hour_usd)) {
+    return null;
+  }
+  return { cores, memoryGib: memory_gib, diskGib: disk_gib, pricePerHourUsd: price_per_hour_usd };
 }
 
 function estimateOf(value: unknown): VmEstimate | null {
   if (!isRecord(value)) return null;
-  const counts = [value.packages_per_agent, value.cores, value.packages_total];
-  const amounts = [
+  const counts = [
+    value.requested_packages,
+    value.packages_per_agent,
+    value.cores,
+    value.memory_gib,
     value.disk_gib,
-    value.cost_per_hour_usd,
-    value.cost_per_day_usd,
-    value.cost_per_month_usd,
+    value.packages_total,
     value.hours_per_month,
   ];
-  const memory = value.memory_gib === null || isAmount(value.memory_gib);
-  if (!counts.every(isCount) || !amounts.every(isAmount) || !memory || typeof value.rounded_up !== 'boolean') {
-    return null;
-  }
+  const amounts = [value.cost_per_hour_usd, value.cost_per_day_usd, value.cost_per_month_usd];
+  if (!counts.every(isPositive) || !amounts.every(isAmount) || typeof value.rounded_up !== 'boolean') return null;
   return {
+    requestedPackages: value.requested_packages as number,
     packagesPerAgent: value.packages_per_agent as number,
     cores: value.cores as number,
-    memoryGib: value.memory_gib as number | null,
+    memoryGib: value.memory_gib as number,
     diskGib: value.disk_gib as number,
     roundedUp: value.rounded_up,
     packagesTotal: value.packages_total as number,
@@ -105,35 +115,39 @@ function estimateOf(value: unknown): VmEstimate | null {
   };
 }
 
-/** The answer of the route, checked field by field; null for anything else (another currency included). */
+/** The whole Mac mini of an answer: its hour, minimum hours and minimum charge, all three required. */
+function macOf(value: Record<string, unknown>): MacOffer | null {
+  const { mac_per_hour_usd, mac_minimum_hours, mac_minimum_charge_usd } = value;
+  if (!isAmount(mac_per_hour_usd) || !isCount(mac_minimum_hours) || !isAmount(mac_minimum_charge_usd)) return null;
+  return { perHourUsd: mac_per_hour_usd, minimumHours: mac_minimum_hours, minimumChargeUsd: mac_minimum_charge_usd };
+}
+
+/**
+ * The answer of the route, checked field by field against its contract; null for anything else (another currency or
+ * class, a missing estimate - the page always asks with both parameters - or a field of another type).
+ */
 export function parseOffers(value: unknown): OffersAnswer | null {
-  if (!isRecord(value) || value.currency !== 'USD' || !Array.isArray(value.offers)) return null;
-  const { per_package_hour_usd, vm_billing_granularity, charged } = value;
-  if (!isAmount(per_package_hour_usd) || !isWord(vm_billing_granularity) || !isWord(charged)) return null;
+  if (!isRecord(value) || value.currency !== 'USD' || value.vm_class !== 'M6' || !Array.isArray(value.offers)) {
+    return null;
+  }
+  const { per_package_hour_usd, vm_billing_granularity, charged, price_list_valid_from } = value;
+  if (!isAmount(per_package_hour_usd) || !isWord(vm_billing_granularity) || typeof charged !== 'boolean') return null;
+  const validFrom = price_list_valid_from === null || (charged && isTime(price_list_valid_from));
   const mac = macOf(value);
   const offers = value.offers.map(offerOf);
   const estimate = estimateOf(value.estimate);
-  if (mac === undefined || offers.length === 0 || offers.some((offer) => offer === null) || estimate === null) {
+  if (!validFrom || mac === null || offers.length === 0 || offers.some((offer) => offer === null) || !estimate) {
     return null;
   }
   return {
     perPackageHourUsd: per_package_hour_usd,
     vmBillingGranularity: vm_billing_granularity,
     charged,
+    priceListValidFrom: price_list_valid_from as string | null,
     offers: offers as VmOffer[],
     estimate,
     mac,
   };
-}
-
-/** The Mac of an answer: null without a price, undefined (no valid answer) for a price without its minimum. */
-function macOf(value: Record<string, unknown>): MacOffer | null | undefined {
-  const { mac_per_hour_usd, mac_minimum_hours, mac_minimum_charge_usd } = value;
-  if (mac_per_hour_usd === null) return null;
-  if (!isAmount(mac_per_hour_usd) || !isAmount(mac_minimum_hours) || !isAmount(mac_minimum_charge_usd)) {
-    return undefined;
-  }
-  return { perHourUsd: mac_per_hour_usd, minimumHours: mac_minimum_hours, minimumChargeUsd: mac_minimum_charge_usd };
 }
 
 /** The address of the route for `agentRamGib` GiB per agent and `agents` agents. */

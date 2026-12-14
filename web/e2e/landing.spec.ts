@@ -2,8 +2,9 @@
 // without sign-in under the hub CSP, in English and German, with the layout, touch-target and accessibility checks of
 // the other anonymous pages (text only, KONZEPT E-46: no screenshots); "Sign in" leads to the passkey sign-in and from
 // there into the app, an unlocked browser gets "Open app" instead. Parallelism comes first (KONZEPT E-83); the offers
-// and the calculator show what the public hub route answers (ADR-1085 D14) - answered here by the browser with the
-// route's shape - and a neutral notice while the route does not answer.
+// and the calculator show what the real public hub route `GET /v1/public/vm-offers` of the test hub answers (ADR-1085
+// D14; no price list in force there, so the prices of the list of 2026-12-14 with `charged` false), and a neutral
+// notice while the route does not answer.
 import type { Page } from '@playwright/test';
 import { CONTENT_SECURITY_POLICY } from './fixtures/headers.ts';
 import { expect, test } from './fixtures/test.ts';
@@ -26,61 +27,22 @@ const LANGUAGES = [
   },
 ] as const;
 
-/** A test value for the price of one package and hour (the page shows what the route answers). */
-const PER_PACKAGE = 0.072;
-/** The sizes the route offers, in cores (a test value: the owner's five sizes). */
-const SIZES = [1, 2, 4, 8, 12];
+/** The route of the offers on the hub. */
+const OFFERS_ROUTE = '**/v1/public/vm-offers?*';
 
-/** Answers the public route in the browser with its shape, for the values of each request; returns those values. */
-async function serveOffers(page: Page): Promise<string[][]> {
+/** Records the values of every request of the page to the real route, which answers unchanged. */
+function watchOffers(page: Page): string[][] {
   const asked: string[][] = [];
-  await page.route('**/api/public/vm-offers?*', async (route) => {
-    const query = new URL(route.request().url()).searchParams;
-    const ram = Number(query.get('agent_ram_gib'));
-    const agents = Number(query.get('agents'));
-    asked.push([String(ram), String(agents)]);
-    // the five sizes offered; the largest gets the whole VM memory of the device (a test value: 28 GiB on a Mac mini
-    // M6 today); the need is rounded up to the next size offered
-    const memoryOf = (cores: number) => (cores === SIZES.at(-1) ? 28 : 2 * cores);
-    const need = Math.ceil(ram / 2);
-    const perAgent = SIZES.find((cores) => cores >= need) ?? SIZES.at(-1)!;
-    const perHour = perAgent * agents * PER_PACKAGE;
-    await route.fulfill({
-      json: {
-        per_package_hour_usd: PER_PACKAGE,
-        currency: 'USD',
-        vm_billing_granularity: 'second',
-        charged: 'held_time',
-        offers: SIZES.map((cores) => ({
-          cores,
-          memory_gib: memoryOf(cores),
-          disk_gib: 15 * cores,
-          price_per_hour_usd: cores * PER_PACKAGE,
-        })),
-        estimate: {
-          packages_per_agent: perAgent,
-          cores: perAgent,
-          memory_gib: memoryOf(perAgent),
-          disk_gib: 15 * perAgent,
-          rounded_up: perAgent !== need,
-          packages_total: perAgent * agents,
-          cost_per_hour_usd: perHour,
-          cost_per_day_usd: perHour * 24,
-          cost_per_month_usd: perHour * 730,
-          hours_per_month: 730,
-        },
-        // the whole Mac mini: the hour of 12 packages and the 24-hour minimum of a booking
-        mac_per_hour_usd: 12 * PER_PACKAGE,
-        mac_minimum_hours: 24,
-        mac_minimum_charge_usd: 24 * 12 * PER_PACKAGE,
-      },
-    });
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname !== '/v1/public/vm-offers') return;
+    asked.push([url.searchParams.get('agent_ram_gib') ?? '', url.searchParams.get('agents') ?? '']);
   });
   return asked;
 }
 
 test('parallelism comes first, the offers and the calculator show the route', async ({ page }) => {
-  const asked = await serveOffers(page);
+  const asked = watchOffers(page);
   await page.goto('/');
   // the order is read once the page has rendered its sections
   await expect(page.getByTestId('landing.cta')).toBeAttached();
@@ -89,17 +51,24 @@ test('parallelism comes first, the offers and the calculator show the route', as
     .evaluateAll((all) => all.map((section) => section.getAttribute('data-testid')));
   expect(sections.slice(0, 3)).toEqual(['landing.parallel', 'landing.environments', 'landing.offers']);
   const offers = page.getByTestId('landing.offer');
+  // the five sizes of class M6 (1, 2, 4, 8 and 12 cores), 2 GiB RAM per core also for 12 cores
   await expect(offers).toHaveCount(5);
+  const cores = await offers.evaluateAll((all) => all.map((row) => row.getAttribute('data-cores')));
+  expect(cores).toEqual(['1', '2', '4', '8', '12']);
   await offers.last().scrollIntoViewIfNeeded();
-  await expect(offers.last().getByTestId('landing.offer.memory')).toHaveText('28 GiB');
-  await expect(page.getByTestId('landing.offers.whole-device')).toContainText('the whole memory of the device');
+  await expect(offers.last().getByTestId('landing.offer.memory')).toHaveText('24 GiB');
   await expect(offers.last().getByTestId('landing.offer.disk')).toHaveText('180 GiB');
+  await expect(offers.last().getByTestId('landing.offer.price')).toHaveText('$0.8640');
+  // the route bills by the millisecond (to the second as well) and charges nothing while no price list is in force
+  await expect(page.getByTestId('landing.offers.billing')).toContainText('Ubuntu VMs are billed to the second.');
+  await expect(page.getByTestId('landing.offers.not-charged')).toBeVisible();
   // calm pages C3: one table of the five sizes, each tbody at most ten rows
   await expect(page.getByTestId('landing.offers.group')).toHaveCount(1);
   for (const rows of await page.locator('main tbody').evaluateAll((all) => all.map((body) => body.children.length))) {
     expect(rows).toBeLessThanOrEqual(10);
   }
   await expect(page.getByTestId('landing.offers.mac.price')).toContainText('$0.8640');
+  await expect(page.getByTestId('landing.offers.mac.price')).toContainText('as much as an Ubuntu VM with 12 CPU cores');
   await expect(page.getByTestId('landing.offers.mac.minimum')).toContainText('24 hours');
   await expect(page.getByTestId('landing.offers.mac.minimum')).toContainText('$20.74');
   await expect(page.getByTestId('landing.calc.total')).toHaveText('40');
@@ -122,9 +91,7 @@ test('parallelism comes first, the offers and the calculator show the route', as
 });
 
 test('without an answer of the route the prices show a neutral notice', async ({ page }) => {
-  await page.route('**/api/public/vm-offers?*', (route) =>
-    route.fulfill({ status: 503, json: { error: 'unavailable' } }),
-  );
+  await page.route(OFFERS_ROUTE, (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await page.goto('/');
   await expect(page.getByTestId('landing.offers.unavailable')).toBeVisible();
   await expect(page.getByTestId('landing.offer')).toHaveCount(0);
