@@ -685,11 +685,16 @@ def test_serve_binds_ipv6_loopback() -> None:
 
 
 class _StoppableSocket:
-    """A real listening socket whose accept ends the serve loop once ``stop`` is set."""
+    """A real listening socket whose accept ends the serve loop once ``stop`` is set.
+
+    ``listening`` is set once ``listen`` returned: only then does a connect reach the bridge, while the port is known
+    already after ``bind``.
+    """
 
     def __init__(self, family: int, kind: int) -> None:
         self.real = socket.socket(family, kind)
         self.stop = threading.Event()
+        self.listening = threading.Event()
 
     def setsockopt(self, *args: Any) -> None:
         self.real.setsockopt(*args)
@@ -699,6 +704,7 @@ class _StoppableSocket:
 
     def listen(self, backlog: int) -> None:
         self.real.listen(backlog)
+        self.listening.set()
 
     def accept(self) -> tuple[socket.socket, Any]:
         if self.stop.is_set():
@@ -785,15 +791,12 @@ def test_bridge_over_loopback_runs_only_requests_with_the_owner_proof(
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
-    port = 0
-    while port == 0 and time.monotonic() < deadline:
-        if sockets:
-            try:
-                port = sockets[0].real.getsockname()[1]
-            except OSError:
-                port = 0
-        if port == 0:
-            time.sleep(0.01)
+    while not sockets and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sockets
+    # Connect only once serve() is listening: the port exists after bind, a connect before listen is refused.
+    assert sockets[0].listening.wait(timeout=max(0.0, deadline - time.monotonic()))
+    port = sockets[0].real.getsockname()[1]
     assert port != 0
     refused = "cli-bridge: proof missing or wrong"
     try:

@@ -61,7 +61,8 @@ const refused = (reason: string): VmSize => ({
 });
 
 /** The size of an input of cores (a number or the text of a form field) and, when given, of RAM and disk in GiB: the
- *  12 sizes pass, anything else is `vm_size_invalid` (`cores missing`, `size names are gone: <name>`,
+ *  sizes of the class sold (`VM_CPUS`: 1, 2, 4, 8, 12) with the RAM and disk of their row pass, anything else is
+ *  `vm_size_invalid` (`cores missing`, `size names are gone: <name>`,
  *  `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`). */
 export function checkVmSize(cores: unknown, memoryGib?: unknown, disk?: unknown): VmSize {
   if (cores === undefined || cores === null || (typeof cores === 'string' && cores.trim() === ''))

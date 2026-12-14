@@ -446,9 +446,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
-        # Mac bookings (ADR-1106, 20261214091252_mac_booking): a request extends the end, the start moves the minimum
-        # period, a member's end overwrites the end (macbooking/store.py)
-        "mac_booking": (Kept(WG, ("id",), watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by")),),
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking, 20261214170512_mac_booking_duration): a request extends
+        # the end and the longest requested duration, the start moves the minimum period and the end, a member's end
+        # overwrites the end (macbooking/store.py)
+        "mac_booking": (
+            Kept(
+                WG,
+                ("id",),
+                watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by", "duration_minutes"),
+            ),
+        ),
         "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
@@ -478,6 +485,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq")),),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
+        # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
+        # keeps nothing; `core_pull_revert` is append-only
+        "core_pull_stage": (Kept(ORG, ("id",), bumped=("checked_at", "branch_sha")),),
         # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
         # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
         # (agents/defaults.py)
@@ -768,8 +779,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "access_limit": (
             "kept",
-            "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
-            " (20261210100510_access_limits, models/limits.py)",
+            "never deleted; ended_at is set once by a newer fact (a reading, an answered request, a new login) with the"
+            " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
+            " 20261214163844_access_limit_ended_by, models/limits.py)",
         ),
     }
 )

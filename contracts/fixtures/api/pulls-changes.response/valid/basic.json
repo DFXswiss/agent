@@ -1,0 +1,18 @@
+{
+  "changes": [
+    {
+      "id": "01a2742e-0000-7000-8000-000000000001",
+      "repo": "dfxswiss/agent",
+      "alias": null,
+      "number": 7,
+      "at": "2026-12-14T12:00:00.000Z",
+      "kind": "ci",
+      "from": "pending",
+      "to": "success",
+      "cause": "delivery",
+      "delivery_seq": 12
+    }
+  ],
+  "more": false,
+  "next": null
+}

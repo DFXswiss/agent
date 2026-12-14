@@ -282,6 +282,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
+        "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -319,6 +321,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "mac_booking": (
+            "entity",
+            "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
+            " kept (ADR-1106, E-66)",
+        ),
+        "mac_booking_holder": (
+            "entity",
+            "one per assignment of a booked Mac to a session, at most one open per booking; past ones kept (ADR-1106,"
+            " E-66)",
+        ),
         "operation": ("entity", "one per operation of a session"),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
@@ -414,7 +426,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "GitHub's webhook deliveries, routed fields only, about one row per CI job (ADR-798 addendum 1, E-66)",
         ),
-        "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
+        "github_delivery_count": (
+            "record",
+            "GitHub's deliveries per UTC day: received by event, refused by reason, stored ones whose hand-off failed"
+            " by event (handoff_failed)",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

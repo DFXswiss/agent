@@ -295,7 +295,7 @@ access_decision: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_i
 access_observation: tasks | id:uuid session_id:uuid seq:number org_id:uuid device_id:uuid access_key:code
   status:code model:code effect:code at:time received_at:time
 access_limit: tasks | id:uuid access_key:code kind:code model:code identity:code at:time until:time ended_at:time
-  org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code
+  org_id:uuid session_id:uuid device_id:uuid created_at:time reason:code ended_by:code
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
@@ -313,7 +313,7 @@ task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uu
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
-  wait_until:time
+  wait_until:time asked_since:time
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
 token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number

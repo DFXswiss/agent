@@ -74,7 +74,7 @@ from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
 from agent_runner.sessions import bootkey, failure, harness, profiles, records
-from agent_runner.sessions.desired import Desired, program_fields, vm_choice
+from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_size_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.extensions import InitialPrompt
@@ -399,7 +399,7 @@ class Starter:
                 session_id=sid,
                 avoid=[old],
                 task_id=desired.task_id,
-                cpus=desired.vm_cpus,
+                **vm_size_choice(desired),
             )
         except RunnerError as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.code}")
