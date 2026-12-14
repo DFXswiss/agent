@@ -22,6 +22,7 @@ from agent_hub.models.limits import Limit
 from agent_hub.scheduler import settings
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
@@ -89,6 +90,12 @@ def _held(keys: Keys, key: str) -> list[tuple[Any, ...]]:
     return keys.rows(
         "SELECT kind, until, ended_at FROM hub.access_limit WHERE access_key = %s ORDER BY created_at, at, id", key
     )
+
+
+def _ended_by(keys: Keys, key: str) -> list[str | None]:
+    """The newer fact that ended each limit ever made for an access (`ended_by`), oldest first."""
+    rows = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s ORDER BY created_at, at, id", key)
+    return [row[0] for row in rows]
 
 
 def _state(keys: Keys, key: str) -> Limit | None:
@@ -425,6 +432,7 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     read = _now(keys)
     snapshot(_file("max-01", 10, fetched_at=format_time(read)), _file("max-02", 40))
     assert _held(keys, "operator:max-01") == [("blocked", None, read)]
+    assert _ended_by(keys, "operator:max-01") == ["reading"]
     assert _state(keys, "operator:max-01") is None
     assert _placed(keys, device)[1] == Order("subscription", FILE, "operator:max-01")
     # an older snapshot changes nothing
@@ -490,6 +498,203 @@ def test_a_refusal_right_after_a_renewal_does_not_block_a_record_of_the_organiza
     assert _observe(keys, third, "403", device=keys.issuer) == ("ok", None)
     assert _effects(keys, third) == ["blocked"]
     assert keys.rows("SELECT kind, identity FROM hub.access_limit WHERE access_key = %s", other) == [("blocked", None)]
+
+
+def _record_reading(keys: Keys, record: str, fetched: datetime, *, unavailable: bool = False) -> None:
+    """A reading of the further subscription `record` of `writer` taken at `fetched`, pushed now by the polling
+    device: readable with a five-hour window 20 % full, or one the usage endpoint refused."""
+    meter, owner = keys.bill.meter, keys.bill.scene.writer.id
+    meter.desk.online(meter.low)  # the polling device is online at its reading
+    if unavailable:
+        body: Json = {"owner_id": owner, "unavailable": True, "fetched_at": format_time(fetched)}
+    else:
+        body = meter.quota_body(owner, window("five_hour", 20, format_time(LATER)), fetched=format_time(fetched))
+    assert meter.status("quota", {**body, "subscription_id": record}, meter.low) == ("ok", None)
+
+
+def _answered(keys: Keys, session: str, device: Actor, at: datetime | None, record: str | None = None) -> None:
+    """A `usage` item of an answered request (output tokens) of the session, made at `at` (None: an older runner that
+    names no time) on the record `record` (None: the item names none)."""
+    body = usage_body(session, output_tokens=7)
+    if at is not None:
+        body["at"] = format_time(at)
+    if record is not None:
+        body["subscription_id"] = record
+    assert keys.bill.meter.status("usage", body, device) == ("ok", None)
+
+
+def test_a_block_of_a_record_ends_at_a_reading_that_shows_its_version_works(keys: Keys) -> None:
+    """Measured 2026-12-11 to 2026-12-14: 54 blocks of records of the organization, each from one `401` of a request
+    that still carried the token a renewal had just revoked, held for hours while the record had free quota, until a
+    person logged in again. A readable reading of the record taken after the block and after its current version was
+    written ends the block by itself (`ended_by` `reading`), and the hub places the session without an access on the
+    record again. A reading taken before the block, one the usage endpoint refused and one taken before the record's
+    last write end nothing."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session, order = _placed(keys, device)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 120)
+    before = _now(keys)
+    assert _observe(keys, session, "401", device=device) == ("ok", None)
+    blocked = _now(keys)
+    assert _held(keys, record) == [("blocked", None, None)]
+    assert _current(keys, session)[1:4] == (None, None, None)
+    # a reading taken before the block, pushed after it: the block is newer
+    _wait(keys, 30)
+    _record_reading(keys, record, before)
+    # a reading the usage endpoint refused is no working reading
+    _record_reading(keys, record, _wait(keys, 30), unavailable=True)
+    # a reading taken after the block but before a later write of the record (that kept its version) is not of the
+    # record as it is now
+    taken = _wait(keys, 30)
+    _wait(keys, 1)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", _now(keys), record)
+    _record_reading(keys, record, taken)
+    assert _held(keys, record) == [("blocked", None, None)]
+    assert _ended_by(keys, record) == [None]
+    assert _state(keys, record) is not None
+    assert _current(keys, session)[1:4] == (None, None, None)
+    # a readable reading taken after the block and after the write: the block ends, the session is placed again
+    fetched = _wait(keys, 30)
+    _record_reading(keys, record, fetched)
+    assert fetched > blocked
+    assert _held(keys, record) == [("blocked", None, fetched)]
+    assert _ended_by(keys, record) == ["reading"]
+    assert _state(keys, record) is None
+    assert _mine(keys, record)["state"]["usable"] is True
+    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
+    assert _log(keys, session)[-1][1] == "reading"
+    assert _placed(keys, device)[1] == Order("subscription", SHARED, record)
+
+
+def test_a_block_of_an_older_version_is_not_ended_by_a_reading(keys: Keys) -> None:
+    """A block holds only while its record has the version it was made for; a reading taken between the block and a
+    new version is about the version the block named and ends nothing: the block's row keeps no end of a reading."""
+    writer = keys.bill.scene.writer.id
+    record, _other = _further(keys, writer, 20), _further(keys, writer, 25)
+    session, _order = _placed(keys)
+    _wait(keys, 120)
+    assert _observe(keys, session, "401") == ("ok", None)
+    taken = _wait(keys, 10)
+    _wait(keys, 10)
+    keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", _now(keys), record)
+    _record_reading(keys, record, taken)
+    assert _held(keys, record) == [("blocked", None, None)]
+    assert _state(keys, record) is None  # the new version ended it, without a write
+
+
+def test_a_block_of_a_record_ends_at_an_answered_request_after_it(keys: Keys) -> None:
+    """An answered request (a `usage` item with output tokens and the time of its request) of a session the hub ordered
+    onto the record, made after the block and after the record's current version was written, ends the block
+    (`ended_by` `success`) and the hub decides again with the trigger `observation`. A request made before the block,
+    an item without the time of its request, and an item that names a record the hub never ordered onto the session
+    end nothing."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session, _order = _placed(keys, device)
+    stranger = _session(keys, device)
+    _wait(keys, 120)
+    early = _now(keys)
+    assert _observe(keys, session, "401", device=device) == ("ok", None)
+    assert _current(keys, session)[1:4] == (None, None, None)
+    _wait(keys, 5)
+    _answered(keys, session, device, early, record)  # a late report of a request made before the block
+    _answered(keys, session, device, None, record)  # an older runner: the time of the request is unknown
+    _answered(keys, stranger, device, _now(keys), record)  # never ordered onto the record
+    _answered(keys, session, device, _now(keys))  # names no record: the session runs on none now
+    assert _held(keys, record) == [("blocked", None, None)]
+    # a request of the session on the record after the block: the record works
+    answered = _wait(keys, 5)
+    _answered(keys, session, device, answered, record)
+    assert _held(keys, record) == [("blocked", None, answered)]
+    assert _ended_by(keys, record) == ["success"]
+    assert _state(keys, record) is None
+    assert _current(keys, session)[1:4] == ("subscription", SHARED, record)
+    assert _log(keys, session)[-1][1] == "observation"
+    # the request's time is the device's, never later than the hub's
+    _wait(keys, 600)
+    seq = _current(keys, session)[0]
+    assert _observe(keys, session, "401", seq=seq, device=device) == ("ok", None)
+    _answered(keys, session, device, _now(keys) + timedelta(hours=1), record)
+    end = _held(keys, record)[-1][2]
+    assert end is not None
+    assert end <= _now(keys)
+
+
+def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys: Keys) -> None:
+    """The usage endpoint may answer while the provider refuses the record's model requests: a reading would end
+    each block, and the next session placed there would be refused again. A block made within 24 hours after a reading
+    ended a block of the same version is confirmed: no reading ends it, an answered request does. An end by a success
+    confirms nothing, and a block of a new version or more than 24 hours later is not confirmed."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session, _order = _placed(keys, device)
+    assert limits.CONFIRMED_WITHIN == timedelta(hours=24)
+
+    def refused() -> datetime:
+        """A `401` of the session on the record, 600 s after its last act."""
+        seq = _current(keys, session)[0]
+        assert _current(keys, session)[3] == record
+        _wait(keys, 600)
+        assert _observe(keys, session, "401", seq=seq, device=device) == ("ok", None)
+        assert _held(keys, record)[-1] == ("blocked", None, None)
+        return _now(keys)
+
+    refused()
+    ended = _wait(keys, 60)
+    _record_reading(keys, record, ended)
+    assert _ended_by(keys, record) == ["reading"]
+    # the same version refused again within 24 hours: the block holds against readings
+    refused()
+    _record_reading(keys, record, _wait(keys, 60))
+    assert _held(keys, record)[-1] == ("blocked", None, None)
+    assert _state(keys, record) is not None
+    assert _current(keys, session)[1:4] == (None, None, None)
+    # an answered request ends it
+    answered = _wait(keys, 5)
+    _answered(keys, session, device, answered, record)
+    assert _held(keys, record)[-1] == ("blocked", None, answered)
+    assert _ended_by(keys, record) == ["reading", "success"]
+    # 24 hours after the reading's end a block is no longer confirmed by it, and an end by a success confirms nothing
+    _wait(keys, (ended + limits.CONFIRMED_WITHIN - _now(keys)).total_seconds() - 601)
+    blocked = refused()
+    assert blocked - ended == limits.CONFIRMED_WITHIN
+    _record_reading(keys, record, _wait(keys, 1))
+    assert _ended_by(keys, record) == ["reading", "success", "reading"]
+    # a block of a new version within 24 hours after a reading ended one of the former version is not confirmed
+    keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", _now(keys), record)
+    _wait(keys, 61)
+    refused()
+    _record_reading(keys, record, _wait(keys, 1))
+    assert _ended_by(keys, record) == ["reading", "success", "reading", "reading"]
+    assert _state(keys, record) is None
+
+
+def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> None:
+    """The ends of a record that works again concern the records of the organization: the block of an owner's own
+    subscription ends by its stored record alone, not by a reading or an answered request."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    meter.subscribe(writer)
+    own = limits.own_key(writer.id)
+    session, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    _wait(keys, 120)
+    assert _observe(keys, session, "401") == ("ok", None)
+    assert _held(keys, own) == [("blocked", None, None)]
+    meter.desk.online(meter.low)
+    fetched = format_time(_wait(keys, 5))
+    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=fetched) == ("ok", None)
+    [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    _answered(keys, session, keys.device, _wait(keys, 5))
+    _answered(keys, session, keys.device, _wait(keys, 5), primary)
+    assert _held(keys, own) == [("blocked", None, None)]
 
 
 def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: Keys) -> None:

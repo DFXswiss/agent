@@ -309,8 +309,14 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
-  new version of the record.
+  new version of the record or when its current version is shown to work after the block (below).
   A `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
+  A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session the hub ordered onto it, comes after the block and after the record's current version was written (amendment 2026-12-14).
+  A reading the usage endpoint refused (`unavailable`) ends nothing, and a usage item without the time of its request ends nothing either.
+  The end is kept with its cause in `hub.access_limit.ended_by` (`reading` or `success`); nothing is deleted.
+  A block made within 24 hours after a reading ended an earlier block of the same record version is confirmed: no reading ends it, only an answered request or a new version.
+  This bounds the flapping of a record whose usage endpoint answers while the provider refuses its model requests to two refused sessions per version.
+  A forged success of the untrusted guest ends only the block of a record the hub ordered onto its session; the next session placed there is refused and blocks it again.
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
   (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the

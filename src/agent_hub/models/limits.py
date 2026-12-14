@@ -27,9 +27,10 @@ of it as `effect`):
   guest: one session acts against at most one of them within `ONE_ACT` (a forged observation cannot take the whole pool
   away). A `429` defers it for new placements until `at + DEFER` (`deferred`) and counts towards its streak; further
   `429` of the session that deferred it count as well (`counted`), any other observation of a session that acted
-  within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`): a record until its version changes (a
-  new login), a token file until a reading of it taken after the block (`read`) - the hub knows no identity of a
-  file's content, and only a working content is read. A `401`/`403` of a record written within `GRACE` before the
+  within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`): a token file until a reading of it
+  taken after the block (`read`) - the hub knows no identity of a file's content, and only a working content is read
+  -, a record until its version changes (a new login) or until its current version is shown to work after the block
+  ("A record that works again" below). A `401`/`403` of a record written within `GRACE` before the
   refusal or after it is nothing (`none`), as for an own subscription: it makes no limit and is no act of the session.
   The guard compares the hub's write time: a request that still carried the former token later than `GRACE` after
   the write blocks the record as before;
@@ -50,7 +51,37 @@ of it as `effect`):
 A limit ends by its `until`, by a new version of its record, or by a newer fact (`read`: a reading that shows the
 access used up carries the provider's own release, so it replaces a streak mark; a streak mark that a reading does not
 confirm keeps its probe time, because the figures may lag; a mark from a provider's `retry_after` ends at a reading
-that shows the access free). Nothing is deleted (E-66).
+that shows the access free). A newer fact sets `ended_at` and names itself in `ended_by` (`reading`, `success`; NULL
+for an end made before the column existed and for the end of an own subscription's block by its stored record).
+Nothing is deleted (E-66).
+
+**A record that works again.** A block of a subscription record of the organization ends by itself, without a person,
+when the record's current version is shown to work after the block (measured 2026-12-11 to 2026-12-14: 54 blocks, each
+from one `401`, almost all of a request that still carried the token a renewal had just revoked, held 1.5 to 7.5 hours
+while the record had free quota):
+
+- a readable reading of the record (`read`; a reading the usage endpoint refused, `unavailable`, never reaches it)
+  taken after the block and after the record's current version was written (`updated_at`): the usage endpoint
+  accepted the token of that version;
+- an answered request (`worked`, from a `usage` item with output tokens and the request's time `at`) of a session the
+  hub ordered onto the record, made after the block and after the current version was written. An item without `at`
+  (an older runner) ends nothing: it may report a request made before the block.
+
+The block holds only while its `identity` is the record's version (`_ACTIVE`), so the end concerns that version
+alone. **Bounded flapping**: the usage endpoint may accept a token whose model requests the provider refuses. Then a
+reading would end each block and the next session placed there would be refused again, at the cost of a session each
+time. A block made within `CONFIRMED_WITHIN` (24 hours) after an earlier block of the same record version was ended
+by a reading is **confirmed**: no reading ends it, only a success or a new version. The rule reads stored rows only
+(`ended_by`, `identity`, `at`, `ended_at`): the hub answers from its database. 24 hours is longer than one version of
+a record lives between two automatic renewals (measured up to 7.5 hours), so a really refused version costs at most
+two sessions, while a block of the race after a renewal is never confirmed: it names the new version, whose earlier
+blocks were none.
+
+A success is the untrusted guest's word: the `usage` item is made from what the gateway of the session journaled.
+A guest that forges an answered request after a real refusal ends the block of a record its session was ordered onto,
+and nothing else: the next session placed there is refused, which blocks the record again (`_pool`); the damage is one
+refused session per forged success, the same as one wrong placement, and the guest cannot end the block of a record
+the hub never ordered for it, nor a block of an own subscription, a token file or a DFX key.
 
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
@@ -110,6 +141,11 @@ REFUSED_MODEL_TIME = timedelta(hours=6)
 RUNNER_REFUSED_TIME = timedelta(seconds=300)
 """An access the runner of a device refused is no access on that device for this time (the time after which the
 runner tried an own record that did not open again, `agent_hub.models.access.RECHECK`)."""
+CONFIRMED_WITHIN = timedelta(hours=24)
+"""A block of a record made within this time after a reading ended an earlier block of the same version is confirmed:
+no reading ends it (module docstring, "A record that works again")."""
+ENDED_BY_READING, ENDED_BY_SUCCESS = "reading", "success"
+"""The newer facts that end a limit (`ended_by`)."""
 RECORD_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 """An access key that is the ID of a subscription record."""
 
@@ -499,25 +535,70 @@ def success(connection: Connection, session: UUID, now: datetime) -> bool:
     return True
 
 
+_WORKS = (
+    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
+    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
+    " AND c.id = %(record)s AND l.identity = c.version::text AND c.updated_at < %(at)s"
+)
+"""End the blocks of a record whose current version worked at `at` (module docstring, "A record that works again"):
+made before `at`, of that version, which was written before `at`."""
+_UNCONFIRMED = (
+    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
+    " AND p.identity = l.identity AND p.ended_by = 'reading' AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s)"
+)
+"""Only a block that is not confirmed: no reading ended a block of the same version within `CONFIRMED_WITHIN` before
+it."""
+
+
+def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
+    """End the blocks of the record `key` whose current version worked at `at` (`_WORKS`), for a reading only those
+    that are not confirmed (`_UNCONFIRMED`); the number ended."""
+    query = _WORKS + (_UNCONFIRMED if cause == ENDED_BY_READING else "")
+    values = {"at": at, "cause": cause, "key": key, "record": UUID(key), "within": CONFIRMED_WITHIN}
+    return connection.execute(query, values).rowcount
+
+
 def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
     """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a token
-    file made before it, when it shows the access used up (`full`) a streak mark made before it, and when it shows the
+    file made before it, the block of a record that is not confirmed and was made before it of the record's version
+    written before it, when it shows the access used up (`full`) a streak mark made before it, and when it shows the
     access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
     kinds = [*([BLOCKED] if key.startswith(OPERATOR) else []), *([EXHAUSTED] if full else [])]
     ended = 0
     if kinds:
         ended += connection.execute(
-            "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = ANY(%s) AND ended_at IS NULL"
-            " AND at < %s",
-            (fetched, key, kinds, fetched),
+            "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = ANY(%s)"
+            " AND ended_at IS NULL AND at < %s",
+            (fetched, ENDED_BY_READING, key, kinds, fetched),
         ).rowcount
     if not full:
         ended += connection.execute(
-            "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = %s AND reason = %s"
-            " AND ended_at IS NULL AND at < %s",
-            (fetched, key, EXHAUSTED, RETRY_AFTER, fetched),
+            "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = %s"
+            " AND reason = %s AND ended_at IS NULL AND at < %s",
+            (fetched, ENDED_BY_READING, key, EXHAUSTED, RETRY_AFTER, fetched),
         ).rowcount
+    if RECORD_RE.fullmatch(key):
+        ended += _works(connection, key, fetched, ENDED_BY_READING)
     return ended
+
+
+_ORDERED_ONTO = "SELECT 1 FROM hub.access_decision WHERE session_id = %s AND chosen = %s AND applied LIMIT 1"
+
+
+def worked(connection: Connection, session: UUID, at: datetime, record: str | None) -> str | None:
+    """An answered request of a session made at `at` on the record `record` (the item's `subscription_id`; None: the
+    access the session runs on now) ends the blocks of that record of the organization that its current version
+    shows wrong (module docstring, "A record that works again") - only for a record the hub ordered onto the session.
+    The access key whose blocks ended, None when none did."""
+    key = record
+    if key is None:
+        row = connection.execute(_PLACED, (session,)).fetchone()
+        key = None if row is None else row[3]
+    if key is None or not RECORD_RE.fullmatch(key):
+        return None
+    if connection.execute(_ORDERED_ONTO, (session, key)).fetchone() is None:
+        return None
+    return key if _works(connection, key, at, ENDED_BY_SUCCESS) else None
 
 
 _SESSIONS = (

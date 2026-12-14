@@ -802,6 +802,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_id", U),
         ("created_at", TS),
         ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
+        ("ended_by", T),  # migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`
     ],
     "vm": [
         ("id", T),
