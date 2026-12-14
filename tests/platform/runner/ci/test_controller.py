@@ -184,6 +184,9 @@ class FakeGitHub:
         self.gates: list[tuple[int, str]] = []
         """Every start of the gate of GitHub Actions: `(number, ref)`."""
         self.gate_outcome = "dispatched"
+        self.due = True
+        """Whether the comment's gate cannot have started the light checks (`AppGitHub.gate_due`)."""
+        self.due_asked: list[tuple[int, str, bool]] = []
 
     def _fail(self, call: str) -> None:
         failing = self.fail.get(call)
@@ -207,6 +210,11 @@ class FakeGitHub:
     async def gate_started(self, repository: Repository, sha: str) -> bool:
         self._fail("gate_started")
         return sha in self.dispatch_runs
+
+    async def gate_due(self, repository: Repository, number: int, sha: str, draft: bool) -> bool:
+        self._fail("gate_due")
+        self.due_asked.append((number, sha, draft))
+        return self.due
 
     async def dispatch_gate(self, repository: Repository, number: int, ref: str) -> str:
         self._fail("dispatch_gate")

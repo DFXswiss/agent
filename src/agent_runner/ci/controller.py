@@ -13,9 +13,12 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`AppGitHub.first_review`) gets the gate `.github/workflows/ci-after-review-1.yml` started once per pull request
    and head (`AppGitHub.dispatch_gate`, kept in the ledger as `gated`) - also when a person set the label on GitHub
    after the comment, which no workflow trigger sees, and for a comment whose spaced JSON the gate's job condition
-   skipped. It is not started when a run of a dispatch exists for the head already (`AppGitHub.gate_started`: the
-   comment event started the gate, which dispatched the light checks). A repository without the gate answers `404`
-   (`absent`); every outcome is logged (`ci.gate`).
+   skipped. It is not started when a light workflow has a run on the head already (`AppGitHub.gate_started`: the
+   gate dispatched them), and only when the comment's own gate cannot have started them (`AppGitHub.gate_due`: the
+   label `ci` came after the Review 1 comment, or the gate's run of the comment event has ended without a dispatch),
+   so never in the window between the comment and the dispatch of its gate - also not for the platform's own Review 1,
+   whose label comes right before the comment. A repository without the gate answers `404` (`absent`); every outcome
+   is logged (`ci.gate`).
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited when it is refused (`ci.job` `refused` under the repository's fixed task,
@@ -375,6 +378,8 @@ class GitHub(Protocol):
     async def first_review(self, repository: Repository, number: int, sha: str) -> bool: ...
 
     async def gate_started(self, repository: Repository, sha: str) -> bool: ...
+
+    async def gate_due(self, repository: Repository, number: int, sha: str, draft: bool) -> bool: ...
 
     async def dispatch_gate(self, repository: Repository, number: int, ref: str) -> str: ...
 
@@ -1164,10 +1169,12 @@ class Controller:
         """Step 1b of the module docstring (ADR-1145): the gate of the light checks of GitHub Actions for a pull request
         whose light checks may start (`light_allowed`: no draft, or a draft that carries the label `ci`) and whose
         current head has the defect-free Review 1 comment the A38 guard counts (`first_review`), once per pull request
-        and head (`gated`, kept in the ledger). It is not started when a run of a dispatch exists for the head already
-        (`gate_started`: the comment event started the gate). For a head the controller follows, its own finding of
-        the Review 1 comment counts (`Head.reviewed`); for any other, GitHub's comments are read at most once per
-        `poll_seconds` per head while no Review 1 is found."""
+        and head (`gated`, kept in the ledger). It is not started when a light workflow has a run on the head already
+        (`gate_started`: the gate dispatched them), and only when the comment's own gate cannot have started them
+        (`gate_due`: the label `ci` came after the Review 1 comment, or the gate's run of the comment event ended
+        without a dispatch) - never in the window between the comment and the dispatch of its gate. For a head the
+        controller follows, its own finding of the Review 1 comment counts (`Head.reviewed`); GitHub is read at most
+        once per `poll_seconds` per head while the gate is not due."""
         key = (repository.key, pull.number, pull.head_sha)
         if not light_allowed(pull) or key in self.gated:  # the label compared as the gate compares it
             return
@@ -1179,25 +1186,35 @@ class Controller:
             return  # the controller reads the Review 1 comment of a head it follows itself (`_reviewed`)
         now = self.clock()
         read_at = self.gate_read_at.get(key)
-        if not known and read_at is not None and now - read_at < self.config.poll_seconds:
+        if read_at is not None and now - read_at < self.config.poll_seconds:
             return
         self.gate_read_at[key] = now
-        try:
-            if not known and not await self.github.first_review(repository, pull.number, pull.head_sha):
-                return
-            if await self.github.gate_started(repository, pull.head_sha):
-                outcome = "ran"
-            else:
-                outcome = await self.github.dispatch_gate(repository, pull.number, pull.base_ref)
-        except GitHubUnavailable as error:
-            self.metrics.github["gate"] += 1
-            self.log(f"ci.github_failed call=gate error={error.kind}")
+        outcome = await self._gate_outcome(repository, pull, known)
+        if outcome is None:
             return
         self.gated[key] = None
         self.gate_read_at.pop(key, None)
         while len(self.gated) > ORDERS_SEEN_MAX:
             del self.gated[next(iter(self.gated))]
         self.log(f"ci.gate number={pull.number} sha={pull.head_sha[:12]} outcome={outcome}")
+
+    async def _gate_outcome(self, repository: Repository, pull: Pull, known: bool) -> str | None:
+        """The reads and the start of `_gate` at GitHub: `ran` (a light workflow has a run on the head), `dispatched`
+        or `absent` (`dispatch_gate`); None when nothing is to be started now - no Review 1 comment of the head (read
+        here for a head the controller does not follow), the comment's gate may still dispatch (`gate_due`), or GitHub
+        did not answer (logged)."""
+        try:
+            if not known and not await self.github.first_review(repository, pull.number, pull.head_sha):
+                return None
+            if await self.github.gate_started(repository, pull.head_sha):
+                return "ran"
+            if not await self.github.gate_due(repository, pull.number, pull.head_sha, pull.draft):
+                return None  # asked again on a later poll
+            return await self.github.dispatch_gate(repository, pull.number, pull.base_ref)
+        except GitHubUnavailable as error:
+            self.metrics.github["gate"] += 1
+            self.log(f"ci.github_failed call=gate error={error.kind}")
+            return None
 
     async def _supersede(self, repository: Repository, pull: Pull) -> None:
         """End the head the controller follows for `pull` when the pull request has a newer head (`superseded`)."""

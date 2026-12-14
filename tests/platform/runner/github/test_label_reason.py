@@ -106,7 +106,7 @@ def test_a_review_1_comment_of_the_current_head_lets_ci_through() -> None:
         ("github.update_pull_request", {"present": False, "review1": False}, {}, "current head of pull request"),
         ("github.update_pull_request", {"present": False, "review1": False}, {"head": HEAD, "reviewed": []}, "has no"),
         ("github.update_issue", {"present": False, "review1": False}, {}, "never adds ci to an issue"),
-        ("github.create_issue", {"present": False, "review1": False}, None, "never adds ci to an issue"),
+        ("github.create_issue", {"present": False, "review1": False}, None, f"a new issue in {REPO} never gets ci"),
         ("web.request", {"present": None, "review1": False}, None, "a web request never adds the label ci"),
     ],
 )
@@ -116,6 +116,19 @@ def test_every_refusal_of_the_label_names_its_reason(
     text = label_ci.message(op_type, {"requested": True, **facts}, detail, REPO, 1128)
     assert text.startswith("Label ci not added: ")
     assert reason in text
+
+
+def test_a_new_issue_names_no_number() -> None:
+    """Review 1 of #1145 at 3178c4b4: a new issue has no number yet - the message named `#None`."""
+    text = label_ci.message(
+        "github.create_issue", {"requested": True, "present": False, "review1": False}, None, REPO, None
+    )
+    assert "#None" not in text
+    assert f"a new issue in {REPO} never gets ci" in text
+    update = label_ci.message(
+        "github.update_issue", {"requested": True, "present": False, "review1": False}, {}, REPO, 7
+    )
+    assert f"issue {REPO}#7 does not carry ci" in update
 
 
 def test_comments_that_do_not_read_leave_the_reason_unknown() -> None:

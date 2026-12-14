@@ -79,6 +79,6 @@ A Review 1 comment of the current head - which the platform posts with the label
 
 - The incident of #1105 is refused: the second Review 1 of `8379f042` with `defects` 0 next to the first one.
 - A runner older than this change, registering at a hub with this change, has every `github.comment` and `web.request` refused (`params_invalid`) until it is updated: fail closed.
-- The hub migration `20261214153012_review_claims` adds the table `hub.review_claim`; the previous hub code names none of it.
+- The hub migration `20261214142621_review_claims` adds the table `hub.review_claim`; the previous hub code names none of it.
 - The pre-check of a review comment reads the pull request and up to ten pages of its comments.
 - A review comment whose machine block names no number of defects is refused as well; the guard would not count it either.

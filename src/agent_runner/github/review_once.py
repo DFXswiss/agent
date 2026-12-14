@@ -283,6 +283,14 @@ def message(facts: object, repo: object, number: object) -> str:
         for item in (posted if isinstance(posted, list) else [])
         if isinstance(item, Mapping) and item.get("defects") in (defects, None)
     ]
+    known_run = known.get("run") in KINDS
+    if isinstance(head, str) and isinstance(defects, int) and known_run and isinstance(posted, list) and not same:
+        # every fact read and no posted comment matched: the hub's claim (`hub.review_claim`) holds it for another
+        # operation of the workgroup that is posting, or just posted, this review
+        return (
+            f"Not posted: another operation of this workgroup is already posting (or just posted) this {kind} comment"
+            f" for head {head[:12]} of pull request {repo}#{number} with the same result ({defects} defects)." + rule
+        )
     if not isinstance(head, str) or not isinstance(defects, int) or not same:
         return (
             f"Not posted: whether pull request {repo}#{number} already holds this {kind} comment could not be read at"

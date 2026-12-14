@@ -216,6 +216,8 @@ def message(op_type: str, facts: object, detail: object, repo: object, number: o
     head = more.get("head")
     if op_type == WEB:
         reason = "a web request never adds the label ci; add it with github.update_pull_request after Review 1."
+    elif op_type == "github.create_issue":
+        reason = f"a new issue in {repo} never gets ci; the platform never adds ci to an issue."
     elif op_type != "github.update_pull_request":
         reason = f"issue {repo}#{number} does not carry ci, and the platform never adds ci to an issue."
     elif known.get("present") is None:

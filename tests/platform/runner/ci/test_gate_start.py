@@ -9,12 +9,17 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
 
 from agent_runner.ci.controller import Controller
-from agent_runner.ci.github import Pull
+from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
 
-from .kit import SHA
+from .kit import REPO, SHA, config
 from .test_controller import NEW, _controller, _tick
+from .test_github import PEM
 
 
 def labelled(sha: str = SHA, *, number: int = 7, draft: bool = True, labels: tuple[str, ...] = ("CI",)) -> Pull:
@@ -147,6 +152,37 @@ def test_a_ledger_entry_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
     assert list(control.gated) == [(key, 7, SHA)]
 
 
+@pytest.mark.parametrize("draft", [True, False])
+def test_no_start_while_the_comment_s_own_gate_may_still_dispatch(tmp_path: Path, draft: bool) -> None:
+    """Review 1 of #1145 at 3178c4b4: a non-draft, or a draft labelled before the comment (also the platform's own
+    Review 1, whose label comes right before it), whose comment gate is still queued gets no second gate; once that run
+    ended without a dispatch the controller starts it, on a later poll."""
+    control, _link, github, clock, _logs = _controller(tmp_path)
+    repository = control.config.repositories[0]
+    pull = labelled(NEW, number=9, draft=draft, labels=("CI",) if draft else ())
+    github.reviewed.add(NEW)
+    github.due = False  # `gate_due`: the label came first and the comment's gate run is still queued
+    asyncio.run(control._gate(repository, pull))
+    assert github.gates == []
+    assert github.due_asked == [(9, NEW, draft)]
+    assert control.gated == {}
+    asyncio.run(control._gate(repository, pull))
+    assert github.due_asked == [(9, NEW, draft)]  # within the poll interval GitHub is not read again
+    github.due = True  # the run ended without a dispatch (the light workflows have no run)
+    clock[0] += control.config.poll_seconds
+    asyncio.run(control._gate(repository, pull))
+    assert github.gates == [(9, "develop")]
+
+
+def test_light_runs_on_the_head_need_no_due_check(tmp_path: Path) -> None:
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    github.reviewed.add(NEW)
+    github.dispatch_runs.add(NEW)
+    asyncio.run(control._gate(control.config.repositories[0], labelled(NEW, number=9)))
+    assert github.due_asked == []
+    assert github.gates == []
+
+
 def test_a_pull_request_that_is_no_draft_and_whose_comment_did_not_start_the_gate_gets_it(tmp_path: Path) -> None:
     """A Review 1 comment whose spaced JSON the gate's job condition skipped (the CI controller's parser reads it)."""
     control, link, github, _clock, _logs = _controller(tmp_path)
@@ -155,3 +191,136 @@ def test_a_pull_request_that_is_no_draft_and_whose_comment_did_not_start_the_gat
     _tick(control)
     _tick(control)
     assert github.gates == [(7, "develop")]
+
+
+# --- the reads at GitHub (`AppGitHub.gate_started`, `AppGitHub.gate_due`) ------------------------------------------
+
+AUTHOR = 77
+REVIEWED_AT = "2026-12-14T12:00:00Z"
+
+
+def review_comment(head: str = SHA, at: str = REVIEWED_AT, user: int = AUTHOR) -> dict[str, Any]:
+    block = json.dumps({"schema": "a38-review/v1", "head": head, "passes": 2, "defects": 0, "lanes": []})
+    body = f"EN:\nFirst review with x\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"
+    return {"id": 1, "body": body, "user": {"id": user, "login": "a", "type": "User"}, "created_at": at}
+
+
+class Actions:
+    """GitHub's answers for the gate's reads; `None` for a route answers `404`."""
+
+    def __init__(self) -> None:
+        self.comments: list[Any] = [review_comment()]
+        self.events: list[Any] = []
+        self.gate_runs: list[Any] | None = []
+        self.light: dict[str, int | None] = {"platform-pr-check.yml": 0, "platform-static.yml": 0}
+        self.asked: list[str] = []
+
+    def answers(self) -> dict[str, Any]:
+        """Path -> JSON answer (`None`: `404`)."""
+        runs = None if self.gate_runs is None else {"total_count": len(self.gate_runs), "workflow_runs": self.gate_runs}
+        found: dict[str, Any] = {
+            f"/repos/{REPO}/issues/9/comments": self.comments,
+            f"/repos/{REPO}/pulls/9": {"user": {"id": AUTHOR}},
+            f"/repos/{REPO}/issues/9/events": self.events,
+            f"/repos/{REPO}/actions/workflows/ci-after-review-1.yml/runs": runs,
+        }
+        for workflow, count in self.light.items():
+            light = None if count is None else {"total_count": count, "workflow_runs": []}
+            found[f"/repos/{REPO}/actions/workflows/{workflow}/runs"] = light
+        return found
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.asked.append(f"{path}?{request.url.query.decode()}")
+        if path.endswith("/access_tokens"):
+            return httpx.Response(201, json={"token": "t", "expires_at": "2099-01-15T09:00:00Z"})
+        found = self.answers().get(path)
+        return httpx.Response(404, json={"message": "Not Found"}) if found is None else httpx.Response(200, json=found)
+
+
+def app_of(actions: Actions) -> AppGitHub:
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    return AppGitHub(
+        config(), lambda: PEM, transport=httpx.MockTransport(actions), wall=lambda: 1_800_000_000.0, sleep=sleep
+    )
+
+
+def due(actions: Actions, *, draft: bool = True) -> bool:
+    return asyncio.run(app_of(actions).gate_due(config().repositories[0], 9, SHA, draft))
+
+
+def labeled(at: str, name: str = "ci") -> dict[str, Any]:
+    return {"event": "labeled", "label": {"name": name}, "created_at": at}
+
+
+def test_a_label_added_after_the_comment_makes_the_gate_due() -> None:
+    actions = Actions()
+    actions.events = [labeled("2026-12-14T11:00:00Z"), labeled("2026-12-14T12:05:00Z", "CI")]
+    assert due(actions) is True
+    assert not any("ci-after-review-1.yml" in asked for asked in actions.asked)  # the label decides, no run read
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_a_comment_gate_still_queued_or_running_is_no_due_start(draft: bool) -> None:
+    """The label came before the comment (or the pull request is no draft): its gate dispatches the light checks
+    itself, so nothing is due while a run of the comment event has not ended - or has not even been listed yet."""
+    actions = Actions()
+    actions.events = [labeled("2026-12-14T11:59:00Z")]
+    for status in ("queued", "in_progress"):
+        actions.gate_runs = [{"status": status}, {"status": "completed"}]
+        assert due(actions, draft=draft) is False
+    actions.gate_runs = []
+    assert due(actions, draft=draft) is False
+    actions.gate_runs = [{"status": "completed"}]
+    assert due(actions, draft=draft) is True  # it ended without a dispatch: the light workflows have no run
+    assert any(
+        "event=issue_comment" in asked and "created=%3E%3D2026-12-14T12%3A00%3A00Z" in asked for asked in actions.asked
+    )
+    assert any(asked.startswith(f"/repos/{REPO}/issues/9/events") for asked in actions.asked) is draft
+
+
+def test_no_review_1_of_the_author_for_the_head_is_never_due() -> None:
+    actions = Actions()
+    actions.gate_runs = [{"status": "completed"}]
+    for comments in ([], [review_comment(NEW)], [review_comment(user=5)], [{"id": 2, "body": "hi", "user": None}]):
+        actions.comments = comments
+        assert due(actions) is False
+
+
+def test_a_repository_without_the_gate_is_due_and_bad_answers_fail() -> None:
+    actions = Actions()
+    actions.gate_runs = None
+    assert due(actions) is True
+    actions = Actions()
+    actions.gate_runs = [{"status": "completed"}]
+    actions.comments = [review_comment(at="not a time")]
+    assert due(actions) is False
+
+
+def started(actions: Actions) -> bool:
+    return asyncio.run(app_of(actions).gate_started(config().repositories[0], SHA))
+
+
+def test_only_runs_of_the_light_workflows_count_as_started() -> None:
+    """Review 1 of #1145 at 3178c4b4: a heavy suite a person started on the head is no start of the gate."""
+    actions = Actions()
+    assert started(actions) is False
+    assert not any(asked.startswith(f"/repos/{REPO}/actions/runs") for asked in actions.asked)  # no run of any workflow
+    actions.light["platform-static.yml"] = 1
+    assert started(actions) is True
+    actions = Actions()
+    actions.light = {"platform-pr-check.yml": None, "platform-static.yml": None}  # a repository without them
+    assert started(actions) is False
+
+
+def test_an_answer_without_a_count_is_unavailable() -> None:
+    class Broken(Actions):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/platform-pr-check.yml/runs"):
+                return httpx.Response(200, json={"workflow_runs": []})
+            return super().__call__(request)
+
+    with pytest.raises(GitHubUnavailable):
+        started(Broken())

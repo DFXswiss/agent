@@ -428,6 +428,54 @@ async def _none() -> Any:
     return frozenset()
 
 
+CLAIMED = (
+    f"Not posted: another operation of this workgroup is already posting (or just posted) this Review 1 comment for"
+    f" head 8379f0420000 of pull request {REPO}#1105 with the same result (0 defects)."
+)
+
+
+def test_a_claim_of_another_operation_is_named_as_such() -> None:
+    """Review 1 of #1145 at 3178c4b4: every fact read and no posted comment matched - the hub refused on its claim
+    (`hub.review_claim`), which the message names instead of an unread fact."""
+    for posted in ([], [{"comment_id": 4, "defects": 2}]):
+        text = review_once.message(facts(posted=posted), REPO, 1105)
+        assert text.startswith(CLAIMED)
+        assert "could not be read" not in text
+
+
+def test_through_the_pipeline_a_claimed_review_names_the_other_operation(
+    store_dsn: str, github: Double, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub refuses on its claim (two registrations close together): the pre-check read no posted review, so the
+    answer says that another operation is posting it."""
+    monkeypatch.setattr(text_gate, "review_models", lambda _request: _none())
+    monkeypatch.setattr(text_gate, "judge", lambda *_args: _none())
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": 3}}
+        world = github.double.world
+        with world.lock:
+            repo = world.repo("octo-org", "hello")
+            assert repo is not None
+            head = repo.head_of(repo.pulls[1])
+            assert head is not None
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "review_duplicate"})
+        op = await kit.run(
+            sid, "github.comment", {"repo": REPO, "number": 1, "body": review_body(head), "a38_review": True}
+        )
+        assert (op.state, op.error_code) == ("rejected", "review_duplicate")
+        (registration,) = kit.hub.requests
+        assert registration[review_once.DATA]["posted"] == []
+        assert op.answer is not None
+        assert op.answer["error"]["message"].startswith(
+            "Not posted: another operation of this workgroup is already posting (or just posted) this Review 1 comment"
+            f" for head {head[:12]} of pull request {REPO}#1 with the same result (0 defects)."
+        )
+
+    pipeline_run(store_dsn, github, body)
+
+
 def test_the_message_names_the_comment_or_says_what_could_not_be_read() -> None:
     named = review_once.message(facts(posted=[{"comment_id": FIRST, "defects": 0}]), REPO, 1105)
     assert named == (
@@ -439,7 +487,7 @@ def test_the_message_names_the_comment_or_says_what_could_not_be_read() -> None:
     second = review_once.message(facts(run="second", defects=2, posted=[{"comment_id": 9, "defects": None}]), REPO, 1)
     assert "a Review 2 comment" in second
     assert "#issuecomment-9" in second
-    for unknown in (facts(posted=None), facts(head=None), facts(defects=None), facts(posted=[]), None):
+    for unknown in (facts(posted=None), facts(head=None), facts(defects=None), facts(run=None), None):
         text = review_once.message(unknown, REPO, 1105)
         assert text.startswith(f"Not posted: whether pull request {REPO}#1105 already holds this")
         assert len(text) <= 1024

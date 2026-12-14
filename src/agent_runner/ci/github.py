@@ -63,8 +63,14 @@ written anywhere and never leave the controller.
   controller applies the judged commands of an incomplete read, but forgets no handled command and ends no seeding
   with it (Review 1 of #900 at b4030829).
 
-- `gate_started` (ADR-1145): `GET /repos/{repo}/actions/runs?head_sha=<sha>&event=workflow_dispatch` -> whether a run
-  of a dispatch exists for the head (the gate dispatched its light checks; Actions read);
+- `gate_started` (ADR-1145): `GET /repos/{repo}/actions/workflows/<light workflow>/runs?head_sha=<sha>` for each of
+  `LIGHT_WORKFLOWS` -> whether a light workflow has a run on the head (the gate dispatched it; a heavy suite a person
+  started does not count; Actions read);
+- `gate_due` (ADR-1145): the comments and the author of the pull request, for a draft its issue events
+  (`GET /repos/{repo}/issues/{number}/events`, the newest `labeled` of `ci`), then the gate's runs of the comment event
+  since the Review 1 comment (`GET /repos/{repo}/actions/workflows/ci-after-review-1.yml/runs?event=issue_comment&
+  created=>=<time>`) -> whether the comment's gate cannot have started the light checks: the label came after the
+  comment, or every such run has ended (none yet: not due);
 - `dispatch_gate` (ADR-1145): `POST /repos/{repo}/actions/workflows/ci-after-review-1.yml/dispatches` with `ref` (the
   pull request's base branch) and `inputs.pr` -> `dispatched`, or `absent` when GitHub answers `404` (no such workflow;
   Actions write).
@@ -102,7 +108,7 @@ from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
 from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
-from agent_runner.github.client import GitHubClient, GitHubError, RateGate, TextRefused
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubResponse, RateGate, TextRefused
 
 __all__ = [
     "JWT_AHEAD_S",
@@ -162,6 +168,9 @@ COMMENT_PAGES = 10
 GATE = "ci-after-review-1.yml"
 """The gate of the light checks of GitHub Actions (ADR-902) the controller starts for a label `ci` that came after the
 Review 1 comment (`dispatch_gate`, ADR-1145)."""
+LIGHT_WORKFLOWS = ("platform-pr-check.yml", "platform-static.yml")
+"""The light workflows the gate dispatches (its `LIGHT`): a run of one of them on a head means the gate ran for it
+(`gate_started`); a heavy suite a person started on the head does not count."""
 """At most 1000 comments of a pull request are read for its Review 1 comment."""
 ORDER_PAGE = 100
 """The newest comments of a repository `orders` reads per poll."""
@@ -296,6 +305,44 @@ def _block_ok(body: str, sha: str) -> bool:
         return False
     defects = payload.get("defects")
     return payload.get("head") == sha and isinstance(defects, int) and not isinstance(defects, bool) and defects == 0
+
+
+def _at(text: object) -> datetime | None:
+    """A GitHub time (`2026-12-14T11:07:52Z`) in UTC, None when it does not read."""
+    if not isinstance(text, str):
+        return None
+    try:
+        found = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _ci_labeled(events: list[Any]) -> list[datetime]:
+    """When the label `ci` (compared without case, as the gate compares it) was added to the issue (`labeled`
+    events of `GET /repos/{repo}/issues/{number}/events`)."""
+    found: list[datetime] = []
+    for event in events:
+        if not isinstance(event, dict) or event.get("event") != "labeled":
+            continue
+        label = event.get("label")
+        name = label.get("name") if isinstance(label, dict) else None
+        moment = _at(event.get("created_at"))
+        if isinstance(name, str) and name.lower() == "ci" and moment is not None:
+            found.append(moment)
+    return found
+
+
+def _count(answer: GitHubResponse) -> int:
+    """`total_count` of a list of workflow runs (`invalid_response` when it has none)."""
+    count = answer.data.get("total_count") if isinstance(answer.data, dict) else None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        raise GitHubError("invalid_response", status=answer.status)
+    return count
 
 
 async def _author(client: GitHubClient, repo: str, number: int) -> int:
@@ -785,18 +832,68 @@ class AppGitHub:
         return found
 
     async def gate_started(self, repository: Repository, sha: str) -> bool:
-        """Whether a run of a `workflow_dispatch` exists for the commit `sha` (module docstring, `gate_started`)."""
+        """Whether a light workflow (`LIGHT_WORKFLOWS`, the ones the gate dispatches) has a run on the commit `sha`
+        (module docstring, `gate_started`); a heavy suite a person started there does not count."""
 
         async def read(client: GitHubClient) -> bool:
-            answer = await client.request(
-                "GET",
-                f"/repos/{repository.repo}/actions/runs",
-                params={"head_sha": sha, "event": "workflow_dispatch", "per_page": 1},
-            )
-            count = answer.data.get("total_count") if isinstance(answer.data, dict) else None
-            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            for workflow in LIGHT_WORKFLOWS:
+                try:
+                    answer = await client.request(
+                        "GET",
+                        f"/repos/{repository.repo}/actions/workflows/{workflow}/runs",
+                        params={"head_sha": sha, "per_page": 1},
+                    )
+                except GitHubError as error:
+                    if error.kind == "not_found":
+                        continue  # the repository has no such workflow
+                    raise
+                if _count(answer) > 0:
+                    return True
+            return False
+
+        found: bool = await self._call(repository, read)
+        return found
+
+    async def gate_due(self, repository: Repository, number: int, sha: str, draft: bool) -> bool:
+        """Whether the comment's own gate cannot have started the light checks of `sha` (module docstring,
+        `gate_due`): the Review 1 comment of the head is the newest comment of the pull request's author whose block
+        names `sha` with 0 defects (`_block_ok`; the guard's count was made before, `first_review`); the gate is due
+        when a draft's label `ci` was added after it (a `labeled` event of the issue), or when every run of the gate
+        for the comment event since it has ended (it found nothing to dispatch: the light workflows have no run, which
+        the caller asked first). No such run yet: not due. A repository without the gate (`404`): due, so the start
+        is `absent`."""
+
+        async def read(client: GitHubClient) -> bool:
+            items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
+            author = await _author(client, repository.repo, number)
+            posted = [
+                moment
+                for found in map(_comment, items)
+                if found is not None and found[1] == author and _block_ok(found[0], sha)
+                for moment in [_at(found[2])]
+                if moment is not None
+            ]
+            if not posted:
+                return False
+            review_at = max(posted)
+            if draft:
+                events = await client.items(f"/repos/{repository.repo}/issues/{number}/events", max_pages=COMMENT_PAGES)
+                if any(labeled > review_at for labeled in _ci_labeled(events)):
+                    return True
+            try:
+                answer = await client.request(
+                    "GET",
+                    f"/repos/{repository.repo}/actions/workflows/{GATE}/runs",
+                    params={"event": "issue_comment", "created": f">={_iso(review_at)}", "per_page": 20},
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return True  # no gate in this repository: the start answers `absent`
+                raise
+            runs = answer.data.get("workflow_runs") if isinstance(answer.data, dict) else None
+            if not isinstance(runs, list):
                 raise GitHubError("invalid_response", status=answer.status)
-            return count > 0
+            return bool(runs) and all(isinstance(run, dict) and run.get("status") == "completed" for run in runs)
 
         found: bool = await self._call(repository, read)
         return found
