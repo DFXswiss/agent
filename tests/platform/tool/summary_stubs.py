@@ -63,19 +63,20 @@ def seed(hub: HubFake, account: User) -> None:
 
 def _settle(variant: Json, section: Json) -> None:
     """The figures of a section the tool reads, as the hub's `totals` gives them from its subscriptions: the mean of the
-    counted figures (`headline`), in "DFX Workspace" how many are counted and usable, and the soonest release of one
-    that is not usable (`next_release`)."""
+    counted figures (`headline`), in "DFX Workspace" how many are counted (every verified one) and usable (their state
+    `usable`), and the soonest release of one that is not usable (`next_release`)."""
     items = {item["key"]: item for item in variant["subscriptions"]}
+    members = [items[part["key"]] for part in section["subscriptions"]]
     figures = [items[part["key"]]["figure"] for part in section["subscriptions"] if part["left"] is None]
     headline = None if not figures else {**section["headline"], "accounts": len(figures)}
     if headline is not None:
         headline["free_percent"] = sum(figure["free_percent"] for figure in figures) / len(figures)
     releases = [figure["at"] for figure in figures if not figure["usable"] and figure["at"] is not None]
-    workspace = section["category"] == "workspace"
+    counted = [item for item in members if item["verdict"] == "verified"] if section["category"] == "workspace" else []
     section.update(
         headline=headline,
-        counted=len(figures) if workspace else 0,
-        usable=sum(1 for figure in figures if figure["usable"]) if workspace else 0,
+        counted=len(counted),
+        usable=sum(1 for item in counted if item["state"] == "usable"),
         next_release=min(releases) if releases else None,
     )
     group = section["groups"][0]

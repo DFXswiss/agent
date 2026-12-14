@@ -604,7 +604,8 @@ describe('situation view', () => {
         );
         w.client.on(`GET /v1/subscriptions/${id}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
       }
-      // the hub's rows: both own records, verified and not read, in its order; it names only `NAMED`
+      // the hub's rows: both own records, verified and not read, in its order; it names only `NAMED`; the section
+      // ("DFX Workspace", two counted, no headline) and the line of the preview as the hub gives them (`variant`)
       const general = variant(T0, [hubRow(NAMED), hubRow(UNNAMED)]);
       const found = named ? asked(T0, [NAMED], general) : hubAnswer(T0, general);
       assertListPair(list, found);
@@ -615,10 +616,12 @@ describe('situation view', () => {
         await gate;
         return found;
       });
+      // the tile: every hub that sends `subscription_requests` counts `NAMED` (a verified record whose need names a
+      // blocker, read at the same instant as the summary), also the older one whose summary names no keys
       const across = w.client.routes.get('GET /v1/me/attention/summary')!;
       w.client.on('GET /v1/me/attention/summary', async (body, target) => ({
         ...((await across(body, target)) as object),
-        subscription_requests: named ? 1 : 0,
+        subscription_requests: 1,
       }));
       cleanupAll();
       mount(w, `/o/${w.org}?show=decision`);

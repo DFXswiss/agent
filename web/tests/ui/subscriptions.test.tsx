@@ -42,6 +42,7 @@ import {
   section,
   SUMMARY,
   totals,
+  unchecked,
   variant,
   window as uncounted,
 } from '../core/subscriptions/answer';
@@ -331,7 +332,9 @@ async function oneWorld(body: Record<string, unknown>, figures: Record<string, u
   t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured() })] }));
   await serveRecord(t, 1, body);
   const of = variant(NOW, [sub(id(1), figures)], { sections: [section('workspace', [part(id(1), 70)])] });
-  summary(t, answer(NOW, of));
+  // kept as it was, no answer the hub sends (`unchecked`): the section has the part 70 % but no headline and counts
+  // nothing; its test reads only the row, written before the check of `answer`
+  summary(t, unchecked(NOW, of));
   return t;
 }
 
@@ -648,9 +651,14 @@ describe('the page', () => {
       part(id(2), null, 'unmeasured'),
       part(id(3), null, 'unmeasured'),
     ];
+    // kept as it was, no answer the hub sends (`unchecked`): the section counts the three verified records not
+    // (`counted` 0); written before the check of `answer`
     summary(
       t,
-      answer(NOW, variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3))], { sections: [section('workspace', unmeasured)] })),
+      unchecked(
+        NOW,
+        variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3))], { sections: [section('workspace', unmeasured)] }),
+      ),
     );
     page();
     expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
@@ -659,10 +667,11 @@ describe('the page', () => {
     expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
     expect(within(account(id(3))).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
     cleanup();
-    // measured, but no figure: "no data" on the line and on the subscription with windows
+    // measured, but no figure: "no data" on the line and on the subscription with windows (kept as it was, `unchecked`
+    // as above: nothing counted)
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,
@@ -1329,9 +1338,11 @@ describe('the page', () => {
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Bo', use: POOL });
     const parts = [part(id(1), 50), part(id(3), 10)];
+    // kept as it was, no answer the hub sends (`unchecked`): figures without a reading; the test reads which rows the
+    // page shows, written before the check of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(NOW, [sub(id(1), { figure: figure(50, true) }), sub(id(3), { figure: figure(10, true) })], {
           sections: [section('workspace', parts, { headline: headline(30, 2, FRESH), counted: 2, usable: 2 })],
@@ -1979,10 +1990,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two', use: POOL }, later);
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three', use: POOL });
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four', use: POOL }, later);
-    // every one verified and not read: no state, no figure, its part "unmeasured"
-    const subs = [sub(id(1)), sub(id(2)), sub(id(3)), sub(id(4))];
-    const parts = [1, 2, 3, 4].map((n) => part(id(n), null, 'unmeasured'));
-    const general = variant(NOW, subs, { sections: [section('workspace', parts)] });
+    // every one verified and not read: no state, no figure, its part "unmeasured"; the section ("DFX Workspace", four
+    // counted, none usable, no headline) and the line of the preview (no figure) as the hub gives them (`variant`)
+    const general = variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3)), sub(id(4))]);
     summary(t, named ? asked(NOW, [id(1), id(2), id(4)], general) : answer(NOW, general));
     await assertServedPair(t.client);
     return t;
@@ -2599,9 +2609,12 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         entry: entry('team-c', { state: 'blocked', fetched_at: iso(FRESH) }),
       }),
     ];
+    // kept as it was, no answer the hub sends (`unchecked`): every part 0 % although Bo has no reading
+    // ("unmeasured") and the token file's row is counted; the test reads the (i) of each row, written before the check
+    // of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(NOW, subs, {
           sections: [
@@ -2676,9 +2689,12 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'o1', use: POOL });
     const claude = totals([part(id(1), 80)], { headline: headline(80, 1, FRESH), counted: 1, usable: 1 });
     const openai = totals([part(id(2), 40)], { headline: headline(40, 1, FRESH), counted: 1, usable: 1 });
+    // kept as it was, no answer the hub sends (`unchecked`): today's hub groups every row under one provider
+    // (`groups`), and these figures have no reading; the page's layout for a second provider is tested ahead of it,
+    // written before the check of `answer`
     summary(
       t,
-      answer(
+      unchecked(
         NOW,
         variant(
           NOW,

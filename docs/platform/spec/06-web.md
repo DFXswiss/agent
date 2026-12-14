@@ -1020,7 +1020,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
      being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
      platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
      for a login); the provider line names how many of them ask their owner ("action needed: 2", the ones the hub names
-     in `owner_requests`, §12.3 above) instead of "n not readable", and such a line is never marked old.
+     in `owner_requests`, by the rule of this section above, `ownerAsks`) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page: automatic for a subscription with its own mailbox, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
      in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).

@@ -15,7 +15,7 @@ import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/Subscrip
 import { HoursChart } from '../../src/ui/subscriptions/HoursChart';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { account, answer, part, preview, section, SUMMARY, variant } from '../core/subscriptions/answer';
+import { account, answer, part, preview, section, SUMMARY, unchecked, variant } from '../core/subscriptions/answer';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
@@ -94,7 +94,9 @@ async function world(): Promise<CredWorld> {
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
   // the hub's figures of the page: the one subscription, not measured yet
   const figures = variant(NOW, [account(SUB)], { sections: [section('workspace', [part(SUB, null, 'unmeasured')])] });
-  t.client.on(SUMMARY, () => answer(NOW, figures));
+  // kept as it was, no answer the hub sends (`unchecked`): the section counts the verified record not (`counted` 0),
+  // which these charts of the course and the hours do not read; written before the check of `answer`
+  t.client.on(SUMMARY, () => unchecked(NOW, figures));
   // the app's clock within an hour, so the span holds a started hour
   t.clock.now = NOW;
   return t;
@@ -195,7 +197,8 @@ describe('the token use per hour', () => {
         lines: [{ ...line, values: times.map(() => 50) }],
       },
     });
-    t.client.on(SUMMARY, () => answer(NOW, figures));
+    // kept as it was (`unchecked`, see `world`)
+    t.client.on(SUMMARY, () => unchecked(NOW, figures));
     t.client.on(HOURS, () => hours());
     page(t);
     const chart = await within(await screen.findByTestId('subscriptions.hours')).findByTestId('uplot');
@@ -230,7 +233,8 @@ describe('the token use per hour', () => {
         lines: [{ ...line, values: [50] }],
       },
     });
-    t.client.on(SUMMARY, () => answer(NOW, figures));
+    // kept as it was (`unchecked`, see `world`)
+    t.client.on(SUMMARY, () => unchecked(NOW, figures));
     t.client.on(HOURS, () => hours());
     page(t);
     const chart = await within(await screen.findByTestId('subscriptions.hours')).findByTestId('uplot');

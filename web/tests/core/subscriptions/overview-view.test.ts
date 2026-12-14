@@ -11,7 +11,20 @@ import {
 } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
-import { account, answer, asked, entry, factor, figure, headline, iso, part, ranked, section, variant } from './answer';
+import {
+  account,
+  asked,
+  entry,
+  factor,
+  figure,
+  headline,
+  iso,
+  part,
+  ranked,
+  section,
+  unchecked,
+  variant,
+} from './answer';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 
@@ -52,27 +65,41 @@ function page() {
     row('refused', 'login_needed', { need: { ...NEED, cause: 'provider_refused' } }),
     row('renewed', 'renewing', { need: { ...NEED, cause: 'token_expiring', blocker: null } }),
   ];
+  const read = iso(NOW - 600_000);
+  const reset = NOW + 3600_000;
+  /** A read record the hub counts usable: its figure the free share of its one counted window (`account_free`). */
+  const usable = (key: string, free: number, extra: Record<string, unknown> = {}) =>
+    account(key, {
+      measured_at: read,
+      state: 'usable',
+      figure: figure(free, true, reset),
+      factors: [factor('five_hour', 100 - free, reset, free)],
+      ...extra,
+    });
   const subs = [
-    account('usable', { figure: figure(60, true, NOW) }),
-    account('unusable', { figure: figure(0, false, null) }),
-    account('view', { category: 'view', figure: figure(90, true, NOW) }),
-    account('broken', { verdict: 'unverifiable', figure: figure(50, true) }),
+    usable('usable', 60),
+    // read and used up for the week without a known release: 0 % (`account_free` of an exhausted one)
+    account('unusable', {
+      measured_at: read,
+      state: 'exhausted',
+      figure: figure(0, false, null),
+      factors: [factor('seven_day', 100, null, 0)],
+    }),
+    usable('view', 90, { category: 'view' }),
+    // a record the hub does not verify: no reading of it counts, no figure, its part "unverifiable"
+    account('broken', { verdict: 'unverifiable' }),
     account('asking'),
     account('renewing'),
-    account('windows', { factors: [factor('five_hour', 10, NOW, 90)] }),
+    // read, but without the hub's state: its windows, no figure, its part "no-figure"
+    account('windows', { measured_at: read, factors: [factor('five_hour', 10, reset, 90)] }),
     account('new'),
-    account('checked', { figure: figure(30, true) }),
+    usable('checked', 30),
     // as the hub sends one the provider refused before any reading: no reading (so no used-up window), not usable
     // without a release, the figure 0 % (`account_free` of an exhausted one), but no part of the headline
     // ("unmeasured") and never held
     account('refused', { state: 'exhausted', release: null, figure: figure(0, false, null) }),
     // the platform renews a login that ends soon; its reading is usable
-    account('renewed', {
-      measured_at: iso(NOW),
-      state: 'usable',
-      figure: figure(50, true, NOW + 3600_000),
-      factors: [factor('five_hour', 50, NOW + 3600_000, 50)],
-    }),
+    usable('renewed', 50),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
     // after every record (the hub's rows: records, then token files): a token file no device has read, not readable,
@@ -80,20 +107,29 @@ function page() {
     // (`operatorRow`): it asks for a login by its status, without a need
     account('operator:file', { source: 'operator', state: 'usable', entry: entry('file', { readable: false }) }),
   ];
-  const workspace = section(
-    'workspace',
-    subs
-      .filter((found) => found.category !== 'view')
-      .map((found) =>
-        found.key === 'refused' || found.key === 'operator:file'
-          ? part(String(found.key), null, 'unmeasured')
-          : found.key === 'renewed'
-            ? part('renewed', 50)
-            : part(String(found.key), 10),
-      ),
-    { headline: headline(41.5, 3, NOW), counted: 6, usable: 2, next_release: null },
-  );
-  const view = section('view', [part('view', 90), part('unlisted', null, 'unmeasured')]);
+  // the sections as the hub's `totals` gives them for these rows: "DFX Workspace" with the parts of its eleven rows -
+  // a figure of usable (60), unusable (0), checked (30) and renewed (50), so the headline 35 % of 4; ten counted (all
+  // but the one it does not verify), four usable (usable, checked, renewed and the token file); no release -, and
+  // "View only" with the 90 % of view and the unlisted one not read
+  const parts = (keys: readonly string[]) =>
+    keys.map((key) => {
+      const found = subs.find((sub) => sub.key === key)!;
+      if (found.verdict !== 'verified') return part(key, null, 'unverifiable');
+      if (found.measured_at === null) return part(key, null, 'unmeasured');
+      const share = (found.figure as { free_percent: number } | null)?.free_percent ?? null;
+      return share === null ? part(key, null, 'no-figure') : part(key, share);
+    });
+  const own = subs.filter((found) => found.category !== 'view').map((found) => String(found.key));
+  const workspace = section('workspace', parts(own), {
+    headline: headline(35, 4, NOW - 600_000),
+    counted: 10,
+    usable: 4,
+    unverifiable: 1,
+  });
+  const view = section('view', parts(['view', 'unlisted']), { headline: headline(90, 1, NOW - 600_000), view_only: 2 });
+  // the hub's orders: "least free" by the figure ascending, one without a figure last; "usable again" the usable
+  // ones first, then the ones not usable without a known time, then the ones without a figure (`orders`)
+  const unfigured = ['broken', 'asking', 'renewing', 'windows', 'new', 'unlisted', 'operator:file'];
   // the hub's `owner_requests` in the order of its rows (own records, token files): every own record it verifies
   // whose need names a blocker - also the one the browser has not listed yet - and the token file that cannot be read
   const summary = parseSummary(
@@ -103,8 +139,8 @@ function page() {
       variant(NOW, subs, {
         sections: [workspace, view],
         orders: {
-          least_free: ranked(['unusable', ['usable', 'view'], 'checked']),
-          usable_again: ranked([]),
+          least_free: ranked([['unusable', 'refused'], 'checked', 'renewed', 'usable', 'view', unfigured]),
+          usable_again: ranked([['usable', 'view', 'checked', 'renewed'], ['unusable', 'refused'], unfigured]),
         },
       }),
     ),
@@ -115,20 +151,27 @@ function page() {
 describe('the rows of the overview', () => {
   it("come in the hub's order, the least free first, by name within one rank and the unranked ones last", () => {
     const { found, variant: general } = page();
+    // 0 % (refused and unusable, one rank: by name), 30, 50, 60, 90 %, then the ones without a figure, one rank
     expect(leastFreeFirst(found, general).map((entry) => entry.row.key)).toEqual([
+      'refused',
       'unusable',
+      'checked',
+      'renewed',
       'usable',
       'view',
-      'checked',
       'asking',
       'broken',
       'operator:file',
       'new',
-      'refused',
-      'renewed',
       'renewing',
       'windows',
     ]);
+    // robustness only - the hub ranks every row it sends (`orders`): the rows an order does not name come after the
+    // ones it names, none left out
+    const partial = { ...general, orders: { ...general.orders, leastFree: new Map([['usable', 0]]) } };
+    const ordered = leastFreeFirst(found, partial).map((entry) => entry.row.key);
+    expect(ordered[0]).toBe('usable');
+    expect(new Set(ordered)).toEqual(new Set(found.keys()));
   });
 
   it('say in one word whether a subscription can be used', () => {
@@ -137,7 +180,7 @@ describe('the rows of the overview', () => {
     expect(state('usable')).toBe('usable');
     expect(state('unusable')).toBe('unusable');
     expect(state('view')).toBe('view');
-    // never usable, whatever the hub's figure says
+    // never usable: a record that does not verify
     expect(state('broken')).toBe('unverifiable');
     expect(state('asking')).toBe('needs');
     // one that asks its owner says what it needs, also with a usable figure of the hub
@@ -175,10 +218,10 @@ describe('the subscriptions waiting for their owner', () => {
     // the hub's keys the page lists (the record the browser has not listed yet is left out, as `entries` leaves it
     // out), in the order of the page; the browser adds none of its own
     expect(waiting(found, general, asking).map((entry) => entry.row.key)).toEqual([
+      'refused',
       'checked',
       'asking',
       'operator:file',
-      'refused',
     ]);
     // the summary is read apart from the list: a need that arrived or ended between both reads is the hub's word
     // all the same
@@ -189,10 +232,10 @@ describe('the subscriptions waiting for their owner', () => {
   it('are the rows whose status asks when an older hub names none', () => {
     const { found, variant: general } = page();
     expect(waiting(found, general, null).map((entry) => entry.row.key)).toEqual([
+      'refused',
       'checked',
       'asking',
       'operator:file',
-      'refused',
     ]);
   });
 });
@@ -202,7 +245,7 @@ describe('the figures of the overview', () => {
     const { found, variant: general, asking } = page();
     const counts = overviewCounts(found, general, asking);
     expect(counts.all).toBe(12);
-    expect(counts.workspace).toMatchObject({ counted: 6, usable: 2, headline: { freePercent: 41.5 } });
+    expect(counts.workspace).toMatchObject({ counted: 10, usable: 4, headline: { freePercent: 35 } });
     // one only to look at is listed; the one the browser has not listed yet is not counted
     expect(counts.view).toBe(1);
     // "Action needed" is the number of the waiting list's entries, whatever the hub names
@@ -214,7 +257,9 @@ describe('the figures of the overview', () => {
   });
 
   it('has neither a total nor a count without the sections', () => {
-    const summary = parseSummary(answer(NOW, variant(NOW, [account('a')])));
+    // robustness only, no answer the hub sends (`sections` gives a section for every category of the rows): the page
+    // must stand without one all the same
+    const summary = parseSummary(unchecked(NOW, variant(NOW, [account('a')], { sections: [] })));
     const found = entries([row('a')], summary.general!);
     expect(overviewCounts(found, summary.general!, summary.asking)).toEqual({
       all: 1,

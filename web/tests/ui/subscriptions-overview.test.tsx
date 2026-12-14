@@ -23,8 +23,10 @@ import {
   figure,
   headline,
   part,
+  preview,
   section,
   SUMMARY,
+  unchecked,
   variant,
 } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
@@ -101,8 +103,11 @@ async function manyWorld(): Promise<CredWorld> {
         next_release: fable ? null : iso(NOW + 1.5 * H),
       },
     );
+  // kept as it was, no answer the hub sends (`unchecked`): its rows carry no factors, every part is 10 % and the
+  // headline is not their mean; the tests of this world read the hub's figures as they are, written before the check
+  // of `answer`
   t.client.on(SUMMARY, () =>
-    answer(
+    unchecked(
       NOW,
       variant(NOW, subs(false), { sections: [workspace(false)] }),
       variant(NOW, subs(true), { sections: [workspace(true)] }),
@@ -337,29 +342,20 @@ describe('My subscriptions: the landing page', () => {
         state: 'usable',
         figure: figure(100, true, NOW + 4 * H),
       }),
-      sub(id(2), { measured_at: iso(FRESH), state: 'exhausted', figure: figure(0, false) }),
+      // used up before any reading: exhausted at 0 % without a release, its part "unmeasured" (`account_free`, `_part`)
+      sub(id(2), { state: 'exhausted', figure: figure(0, false) }),
       sub(id(3), { measured_at: iso(FRESH), unreadable: true }),
       sub(id(4), { measured_at: iso(FRESH), unreadable: true }),
+      // read, but without the hub's state: no figure, its part "no-figure"
       sub(id(5), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + H, 90)] }),
       sub(id(6)),
       sub(id(7)),
       sub(id(8), { verdict: 'unverifiable' }),
     ];
-    const parts = subs.slice(1).map((found) => part(String(found.key), null, 'unmeasured'));
     // the hub names Night as asking its owner (a verified record whose need names a blocker); not Auto, which the
-    // platform renews, nor the record it does not verify
-    t.client.on(SUMMARY, () =>
-      asked(
-        NOW,
-        [id(3)],
-        variant(NOW, subs, {
-          sections: [
-            section('workspace', parts, { counted: 6, usable: 0 }),
-            section('view', [part(id(1), 100)], { headline: headline(100, 1, FRESH), view_only: 1 }),
-          ],
-        }),
-      ),
-    );
+    // platform renews, nor the record it does not verify; the sections and lines as the hub gives them for these rows
+    // (`variant`): "DFX Workspace" with six counted and no figure, "View only" with Look's 100 %
+    t.client.on(SUMMARY, () => asked(NOW, [id(3)], variant(NOW, subs)));
     await assertServedPair(t.client);
     const { router } = mount(t, PAGES, '/subscriptions');
     // the ones that ask their owner for a login or a check (the figure "Action needed") stand in the open, below the
@@ -469,7 +465,11 @@ describe('My subscriptions: the landing page', () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
     await serve(t, 1, 'Look', { use: { pool: false, orgs: [] } });
-    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [sub(id(1), { category: 'view' })])));
+    // kept as it was, no answer the hub sends (`unchecked`): without any section and line, which the hub sends for
+    // the category of every row; the page must say "–" for the figures of DFX Workspace all the same
+    t.client.on(SUMMARY, () =>
+      unchecked(NOW, variant(NOW, [sub(id(1), { category: 'view' })], { sections: [], preview: preview(NOW) })),
+    );
     mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
     await opened();
