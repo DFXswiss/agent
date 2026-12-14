@@ -47,11 +47,14 @@ ARCHIVES = tuple(f"{table}_removed" for table in SIX)
 Connection = psycopg.Connection[Any]
 
 
-def _directory(target: Path, *, drop: bool, restore: bool) -> Path:
-    """The package migrations in `target`: the drop only with `drop`, `ARCHIVES_RESTORED_BY` only with `restore`."""
+def _directory(target: Path, *, drop: bool, restore: bool, without: tuple[str, ...] = ()) -> Path:
+    """The package migrations in `target`: the drop only with `drop`, `ARCHIVES_RESTORED_BY` only with `restore`, none
+    of the stems `without`."""
     target.mkdir()
     for path in MIGRATIONS.glob("*.sql"):
         if (path.stem == DROP and not drop) or (path.stem == ARCHIVES_RESTORED_BY and not restore):
+            continue
+        if path.stem in without:
             continue
         shutil.copy(path, target / path.name)
     return target
@@ -271,6 +274,44 @@ def test_the_release_records_the_drop_and_keeps_every_archive_row(
     _a_nonce_moves(hub_db, "after-the-release")
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 3}
+    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+
+
+OUTSIDE = "20261214164819_routing_indexes"
+"""A migration outside a transaction (`-- transaction: none`, `agent_hub.db.migrate`), applied after the transaction
+of the other pending files."""
+
+
+def _drop_row(owner: Connection) -> list[tuple[Any, ...]]:
+    return owner.execute(
+        "SELECT version, name, checksum FROM hub.schema_version WHERE version = 20261214104832"
+    ).fetchall()
+
+
+def test_the_release_records_the_drop_while_a_migration_outside_a_transaction_is_pending(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """The drop is recorded without running and a pending migration outside a transaction runs after the transaction:
+    every archive row stays, the indexes of that migration are built, the run prints `applied`."""
+    before = _directory(tmp_path / "before", drop=False, restore=False, without=(OUTSIDE,))
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {_count(before)}", 0)
+    kept = tuple(f"{table}_removed" for table in ARCHIVED)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        for table in kept:
+            owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+        counts = _counts(owner, kept)
+    count = len(load_migrations())
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert _counts(owner, kept) == counts
+        assert _drop_row(owner) == [(20261214104832, "drop_unneeded_archives", DROP_CHECKSUM)]
+        valid = owner.execute(
+            "SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid"
+            " WHERE c.relname = 'audit_session_action' AND i.indisvalid"
+        ).fetchone()
+        assert valid == (1,)
+        outside = owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = 20261214164819").fetchone()
+        assert outside == (1,)
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
 
 
