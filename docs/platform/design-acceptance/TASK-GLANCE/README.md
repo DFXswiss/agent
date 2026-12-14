@@ -5,6 +5,8 @@ The pictures of the head of the task page with the task at a glance
 [06-web.md sections 12.3a and 12.3c](../../spec/06-web.md#123a-visual-design-dfx-work)), before and after.
 A record of its time: the pictures show the web client as pull request #1175 built it and are not kept up to date
 afterwards.
+They were made again after the fixes of its Review 2: a pull request's identity is the line of its row on the tab
+"Pull requests" (`owner/name#n` and the title), and a stage not reached says when the hub last checked it.
 
 **How they were made.**
 With Playwright (Chromium) in a work VM, against the hub test server of the web client's end-to-end suite (a real hub
@@ -14,6 +16,7 @@ Each task was started on the person's device and reported as working by the devi
 stages are the rows the pull reader and the job `glance.stages` would write, seeded with the director route
 `POST /tasks/<id>/glance` (`scripts/hub_test_glance.py`): the repository `dfxswiss/agent`, author `glance-e2e`, neutral
 titles.
+The tasks have neutral titles too, for example "Show the build time in the footer".
 The question of picture 07 is a `human.question` operation of the task's session.
 "Before" is the page as it is on `develop`, without a glance: the browser's read of `GET /v1/tasks/{task}/glance` was
 answered with a failure, so the page keeps the head and the tab "Details" of before (the same page a hub without the
@@ -41,7 +44,7 @@ the bottom), on the tab "Details" that the plain link of a task opens.
 - Pictures: `04-merged-on-develop-before`, `04-merged-on-develop-after`
   - Screen: a merged pull request contained in `develop` only
   - What it shows: the stepper `develop` contained, `staging` not yet with the open release pull request, `main` not
-    yet without one
+    yet without one, each stage not reached with the time of its last check
 - Pictures: `05-on-staging-before`, `05-on-staging-after`
   - Screen: a merged pull request contained in `staging`
   - What it shows: `develop` and `staging` contained (with the release), `main` not yet
