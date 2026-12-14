@@ -78,11 +78,12 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
         : t('pulls.task.unverifiable', { code: title.code });
   return (
     <Link
-      className={`-my-3 ${LINK}`}
+      // one line: a long title is cut, the whole stands on the task's page
+      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline sm:-my-3"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
-      {t('pulls.task', { title: text })}
+      <span className="min-w-0 truncate">{t('pulls.task', { title: text })}</span>
     </Link>
   );
 }
@@ -202,7 +203,9 @@ function StateWord({ display }: { readonly display: PullDisplay }) {
   const state = stateOf(display);
   return (
     <span
-      className="inline-flex shrink-0"
+      // "Open" is what every row of the workgroup's list is: said to a screen reader, not shown on each row; the
+      // conflict state beside it carries what differs
+      className={state === 'open' ? 'sr-only' : 'inline-flex shrink-0'}
       data-testid="pulls.state"
       data-state={state}
       data-at={display.kind === 'ended' ? display.at : undefined}
@@ -226,13 +229,24 @@ function PullName({ link, display }: { readonly link: PullLink; readonly display
   const { t } = useI18n();
   const { pull } = link;
   const url = display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
+  // a long address breaks after the owner's slash, not inside a word
+  const [owner, rest] =
+    pull === null ? ['', ''] : [`${pull.repo.split('/')[0]}/`, pullLabel(pull).slice(pull.repo.indexOf('/') + 1)];
   const name = (
-    <span className="break-all font-mono text-sm" data-testid="pulls.name">
-      {pull === null ? t('pulls.unavailable') : pullLabel(pull)}
+    <span className="font-mono text-sm [overflow-wrap:anywhere]" data-testid="pulls.name">
+      {pull === null ? (
+        t('pulls.unavailable')
+      ) : (
+        <>
+          {owner}
+          <wbr />
+          {rest}
+        </>
+      )}
     </span>
   );
   return (
-    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3">
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
       {url === null ? (
         name
       ) : (
@@ -329,66 +343,72 @@ export function PullRow({
       data-conflict={conflict ?? ''}
       data-source={display.kind === 'kept' ? 'platform' : display.kind === 'found' ? 'device' : ''}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        {pull !== null && <StateWord display={display} />}
-        {conflict !== null && (
-          <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
-            <StateLabel
-              label={t(`pulls.conflict.${conflict}`)}
-              tone={CONFLICT_TONE[conflict]!}
-              code={conflict}
-              testId="pulls.conflict.label"
-            />
-          </span>
-        )}
+      {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
+          lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
         <PullName link={link} display={display} />
         {(primary !== undefined || more.length + destructive.length > 0) && (
-          <ActionGroup
-            {...(primary !== undefined && { primary })}
-            more={more}
-            destructive={destructive}
-            label={t('pulls.actions', { name: pull === null ? t('pulls.unavailable') : pullLabel(pull) })}
-            testId="pulls.actions"
-          />
-        )}
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
-        {display.kind === 'kept' && !display.current && display.failed === null && (
-          <span data-testid="pulls.kept-updating" data-at={display.at}>
-            {t('pulls.kept.updating')}
-          </span>
-        )}
-        {display.kind === 'kept' && display.failed !== null && (
-          <span data-testid="pulls.kept-failed" data-code={display.failed}>
-            {t('pulls.state.failed', { reason: reason(display.failed) })}
-          </span>
-        )}
-        {display.kind === 'missing' && (
-          <span data-testid="pulls.missing" data-code={display.code}>
-            {t(`pulls.missing.${display.code}`)}
-          </span>
-        )}
-        {pull === null && (
-          <span data-testid="pulls.unavailable" data-code={link.code!}>
-            {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}
-          </span>
-        )}
-        {showTask && <TaskLink org={org} task={task} />}
-        {shownCheck(migrations) && <MigrationSummary check={migrations} />}
-        {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
-        <AutoMergeBlock link={link} writer={writer} part="line" />
-        <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
-          <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
-            {display.kind === 'found' && display.openedBy !== null && (
-              <p className="break-all text-gray-700" data-testid="pulls.opened-by">
-                {t('pulls.opened-by', { login: display.openedBy })}
-              </p>
-            )}
-            {shownCheck(migrations) && <MigrationLines check={migrations} />}
-            <AutoMergeBlock link={link} writer={writer} part="settings" />
-            <Involved org={org} link={link} />
+          <div
+            className={`row-span-2 flex self-start justify-end ${primary === undefined ? '' : 'max-sm:order-last max-sm:col-span-2 max-sm:row-span-1 max-sm:justify-start'}`}
+          >
+            <ActionGroup
+              {...(primary !== undefined && { primary })}
+              more={more}
+              destructive={destructive}
+              label={t('pulls.actions', { name: pull === null ? t('pulls.unavailable') : pullLabel(pull) })}
+              testId="pulls.actions"
+            />
           </div>
-        </Disclosure>
+        )}
+        <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-3">
+          {pull !== null && <StateWord display={display} />}
+          {conflict !== null && (
+            <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
+              <StateLabel
+                label={t(`pulls.conflict.${conflict}`)}
+                tone={CONFLICT_TONE[conflict]!}
+                code={conflict}
+                testId="pulls.conflict.label"
+              />
+            </span>
+          )}
+          {display.kind === 'kept' && !display.current && display.failed === null && (
+            <span data-testid="pulls.kept-updating" data-at={display.at}>
+              {t('pulls.kept.updating')}
+            </span>
+          )}
+          {display.kind === 'kept' && display.failed !== null && (
+            <span data-testid="pulls.kept-failed" data-code={display.failed}>
+              {t('pulls.state.failed', { reason: reason(display.failed) })}
+            </span>
+          )}
+          {display.kind === 'missing' && (
+            <span data-testid="pulls.missing" data-code={display.code}>
+              {t(`pulls.missing.${display.code}`)}
+            </span>
+          )}
+          {pull === null && (
+            <span data-testid="pulls.unavailable" data-code={link.code!}>
+              {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}
+            </span>
+          )}
+          {showTask && <TaskLink org={org} task={task} />}
+          {shownCheck(migrations) && <MigrationSummary check={migrations} />}
+          {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
+          <AutoMergeBlock link={link} writer={writer} part="line" />
+          <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
+            <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
+              {display.kind === 'found' && display.openedBy !== null && (
+                <p className="break-all text-gray-700" data-testid="pulls.opened-by">
+                  {t('pulls.opened-by', { login: display.openedBy })}
+                </p>
+              )}
+              {shownCheck(migrations) && <MigrationLines check={migrations} />}
+              <AutoMergeBlock link={link} writer={writer} part="settings" />
+              <Involved org={org} link={link} />
+            </div>
+          </Disclosure>
+        </div>
       </div>
       {fixed !== null && (
         <p role="status" className="text-sm text-green-800" data-testid="pulls.fixed" data-commit={fixed.commit}>

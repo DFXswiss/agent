@@ -10,7 +10,7 @@
   "list.label": "Pull requests, what needs you first",
   "all.title": "All pull requests of {wg}",
   "all.back": "Pull requests",
-  "all.search": "Search by owner/repository#number",
+  "all.search": "Search pull requests",
   "filter.state": "State",
   "filter.state.conflict": "Conflict",
   "filter.state.untold": "Not told or not read",

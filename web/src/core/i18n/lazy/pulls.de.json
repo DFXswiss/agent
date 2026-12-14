@@ -10,7 +10,7 @@
   "list.label": "Pull Requests, was dich braucht zuerst",
   "all.title": "Alle Pull Requests von {wg}",
   "all.back": "Pull Requests",
-  "all.search": "Suche nach owner/repository#nummer",
+  "all.search": "Pull Requests durchsuchen",
   "filter.state": "Zustand",
   "filter.state.conflict": "Konflikt",
   "filter.state.untold": "Nicht gemeldet oder nicht gelesen",
