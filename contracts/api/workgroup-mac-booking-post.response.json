@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-mac-booking-post.response.json",
   "title": "POST /v1/workgroups/{wg}/mac-booking response",
-  "description": "Body of a successful response to POST /v1/workgroups/{wg}/mac-booking (ADR-1106): as the read, the workgroup's live booking of a dedicated Mac with its holders (null without one), the agents a member may give it to, the bounds of the hours and the prices of the list in force (mac_hour_micro_usd, minimum_charge_micro_usd: of the live booking, else of a new one; null while no price list is in force).",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/mac-booking (ADR-1106): as the read, the workgroup's live booking of a dedicated Mac with its newest 100 holders (null without one), the agents a member may give it to, the bounds of the hours and the prices of the list in force (mac_hour_micro_usd, minimum_charge_micro_usd: of the live booking, else of a new one; null while no price list is in force).",
   "type": "object",
   "properties": {
     "booking": {

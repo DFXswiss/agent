@@ -66,7 +66,7 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   The box is erased (section 6) only then.
 - **Never another workgroup:** the hub reads a booking by the session's workgroup only; the runner's `records.set_holder` matches the workgroup and an order for a Mac of another workgroup fails `rights_denied`.
 - **Members:** in the workgroup settings of the web client (`MacBookingSection`) and with `agent-platform wg mac-booking`:
-  `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`) shows the live booking with its holders, whether it can be ended now (`can_end`), the agents that can take it, the bounds of the hours and the prices;
+  `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`) shows the live booking with its newest 100 holders and whether older ones exist (`holders_truncated`), whether it can be ended now (`can_end`), the agents that can take it, the bounds of the hours and the prices;
   `POST /v1/workgroups/{wg}/mac-booking` (`wg:write`) books it for an agent for 24 to 168 hours (`409 conflict` `exists` or `no_mac`), audited `mac_booking.book`;
   `PUT /v1/workgroups/{wg}/mac-booking/holder` (`wg:write`) gives it to another agent (`409 conflict` `other_device`, or `booking_pending` while the creating request runs), audited `mac_booking.assign`;
   `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`) ends it once the minimum period passed (`409 conflict` `minimum_not_passed` before), audited `mac_booking.end`.
