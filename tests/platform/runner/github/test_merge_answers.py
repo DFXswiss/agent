@@ -109,8 +109,6 @@ def test_a_release_is_refused_in_the_pre_check(
 
     async def body(r: R10) -> None:
         op = await r.run(await r.session(), "github.merge", MERGE)
-        if code == "upstream_error":
-            op = await r.ok.gave_up(op)
         assert refused(op) == code
         if code == "merge_release_base":
             assert op.answer is not None
@@ -139,12 +137,14 @@ def test_a_pull_request_that_is_no_release_is_merged(store_dsn: str, tmp_path: P
 
 def test_the_executor_reads_the_release_again_right_before_the_merge_call(store_dsn: str, tmp_path: Path) -> None:
     """A pull request retargeted onto main after its pre-check passed: the executor's own read right before the merge
-    call refuses it, and the merge call is never made."""
+    call refuses it (the operation fails, it is not rejected), and the merge call is never made."""
     calls: list[str] = []
 
     async def body(r: R10) -> None:
         op = await r.run(await r.session(), "github.merge", MERGE)
-        assert refused(op) == "merge_release_base"
+        assert op.answer is not None
+        assert op.answer["status"] == "failed", op.answer
+        assert op.answer["error"]["code"] == "merge_release_base"
 
     def record(request: httpx.Request) -> httpx.Response:
         calls.append(f"{request.method} {request.url.path}")

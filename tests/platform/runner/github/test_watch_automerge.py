@@ -32,6 +32,8 @@ from .test_keeper import SIGNED, guest
 from .test_merge_base import world
 from .test_watch import Hub, assign, checked_out, with_hub
 
+pytestmark = pytest.mark.usefixtures("main_is_no_release")
+
 HEAD = "a" * 40
 OTHER = "b" * 40
 IDENTITY = "01930005-0000-7000-8000-00000000000d"
@@ -126,7 +128,8 @@ class World:
 
             async def request(self, method: str, path: str, *, body: Any = None, **_: Any) -> Any:
                 if method == "GET":
-                    pull = {"state": "open", "head": {"sha": world.head}, "base": {"ref": "develop"}}
+                    head = {"sha": world.head, "ref": "feature"}
+                    pull = {"state": "open", "head": head, "base": {"ref": "develop"}}
                     return type("Answer", (), {"data": pull, "status": 200})()
                 world.merges.append((method, path, body))
                 return type("Answer", (), {"data": {"merged": True}, "status": 200})()

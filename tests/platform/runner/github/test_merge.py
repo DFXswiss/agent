@@ -31,6 +31,8 @@ from . import run10_kit
 from .conftest import REPO, seed
 from .run10_kit import R10, refused, run10
 
+pytestmark = pytest.mark.usefixtures("main_is_no_release")
+
 REVIEW = {"name": "review", "operations": ["review.verdict", "github.list_reviews"], "reads": "all"}
 SUMMARY = "The change is correct."
 READER_OPS = ["github.list_reviews", "github.get_checks", "security.report"]

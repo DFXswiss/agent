@@ -30,6 +30,8 @@ from .conftest import REPO
 from .run10_kit import R10, MockDouble, known_user, refused, run10
 from .test_merge_base import advance, repo, world
 
+pytestmark = pytest.mark.usefixtures("main_is_no_release")
+
 DECLARATION = json.dumps({"series": [{"name": "hub", "dir": "db"}]})
 MINE = "db/0002_mine.sql"
 HUB = (Series("hub", "db"),)
@@ -570,7 +572,13 @@ def test_no_check_without_a_fitting_declaration(
 # --- GitHub fails while the check reads --------------------------------------------------------------------------
 
 HEAD = "a" * 40
-PULL = {"state": "open", "merged": False, "draft": False, "head": {"sha": HEAD}, "base": {"ref": "main"}}
+PULL = {
+    "state": "open",
+    "merged": False,
+    "draft": False,
+    "head": {"sha": HEAD, "ref": "feature"},
+    "base": {"ref": "main"},
+}
 UNREAD = "GitHub could not be read for the merge."
 
 

@@ -13,6 +13,7 @@ import pytest
 
 from agent_doubles.common.client import DoubleClient
 from agent_doubles.github.server import GitHubDouble
+from agent_runner.github import merge
 from agent_runner.store.migrate import migrate
 
 from ..credentials.kit import github_port
@@ -103,6 +104,15 @@ class GitHub:
 
     def failures(self) -> list[str]:
         return self.double.failures
+
+
+@pytest.fixture
+def main_is_no_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For the suites of `github.merge`'s other gates, whose worlds merge pull request #1 into `main` (`seed`): `main`
+    counts as no release base there (`merge.RELEASE_BASES` keeps `staging`), so those gates are reached. The release
+    refusal itself (`merge.release_refusal`) still runs on every merge and has its own tests (`test_merge_answers.py`,
+    `test_automerge.py`), with the shipped bases."""
+    monkeypatch.setattr(merge, "RELEASE_BASES", merge.RELEASE_BASES - {"main"})
 
 
 @pytest.fixture
