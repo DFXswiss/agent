@@ -1,4 +1,4 @@
--- 20261214171500_pr_watch_text_lines: the codes of the lines of a pull request text's sections
+-- 20261214164540_pr_watch_text_lines: the codes of the lines of a pull request text's sections
 -- requires: 20261214113029_pr_watch_text
 --
 -- Owner decision of 2026-12-14 on pull request 1184 (CONTRIBUTING.md "Pull request text", ADR-702 second amendment of

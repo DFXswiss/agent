@@ -34,7 +34,7 @@ ANSWERS = {
     "Customers and partners": "a session gets the refusal with every line it must still answer.",
     "Data changes": "none - no table changes its rows, only the check of a column widens.",
     "Deploy concerns": "the hub before the runners, as for every new code of the watch.",
-    "Who has to act after the merge": "nobody.",
+    "Who has to act after the merge": "nobody - the hub and the runners apply it themselves.",
     "Companion PRs": "none - this change ships alone and needs no other pull request.",
     "PRs touching the same files or functions": "#1145 touches the same gate module near the same place.",
     "Merge order": "any - neither pull request needs the other first.",
@@ -143,21 +143,73 @@ def test_a_line_without_an_answer_is_refused(answer: str) -> None:
     assert "Production impact / Deploy concerns" in found[0].text
 
 
-@pytest.mark.parametrize("answer", ["none", "none.", "None", "none - hub only", "**none**", "none (no reason)"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "none",
+        "none.",
+        "None",
+        "none - hub only",
+        "**none**",
+        "none (no reason)",
+        "no",
+        "No.",
+        "nothing",
+        "nobody.",
+        "Nobody - hub only",
+        "nein",
+        "kein",
+        "keine",
+        "nichts.",
+    ],
+)
 def test_none_without_a_reason_is_refused(answer: str) -> None:
     found = broken(text({"Companion PRs": answer, "Data changes": answer}))
     assert [item.code for item in found] == ["section_line_none_reason"]
     assert found[0].text.startswith(
-        "These lines answer `none` without a reason of at least 3 words: Production impact / Data changes;"
-        " Depends on / Companion PRs; write `none - <the reason>`"
+        "These lines answer `none`, `no`, `nobody` or the like without a reason of at least 3 words: Production impact"
+        " / Data changes; Depends on / Companion PRs; write `none - <the reason>`"
     )
 
 
 @pytest.mark.parametrize(
-    "answer", ["none - no process reads it", "None: the hub alone changes.", "none of the runners change"]
+    "answer",
+    [
+        "none - no process reads it",
+        "None: the hub alone changes.",
+        "none of the runners change",
+        "no migration and no changed column",
+        "nobody - the hub applies it",
+        "keine - der Hub allein ändert sich",
+        "notable rows change in the table",  # a word that only starts with `no` is no negative
+    ],
 )
 def test_none_with_a_reason_of_three_words_is_accepted(answer: str) -> None:
     assert codes(text({"Data changes": answer})) == []
+
+
+def test_the_answer_may_follow_as_the_items_sub_item_or_continuation() -> None:
+    """Review 1 of #1196: a line whose answer follows its colon as a sub-item or an indented continuation line is
+    answered, and its label line counts no line of the section's limit."""
+    answer = ANSWERS["Running processes"]
+    sub = GOOD.replace(f"- Running processes: {answer}", f"- Running processes:\n  - {answer}")
+    assert codes(sub) == []
+    continued = GOOD.replace(f"- Running processes: {answer}", f"- Running processes:\n  {answer}")
+    assert codes(continued) == []
+    every = text({name: f"\n  - {value}" for name, value in ANSWERS.items()})
+    assert codes(every) == []  # eight labels and eight sub-items: the sections stay within their limit
+    # the continuation ends at the next item of the same level: an empty label stays empty
+    assert codes(text({"Running processes": "", "Customers and partners": "\n  - TODO"})) == ["section_line_empty"]
+    # a sub-item answers with the same rules as an answer after the colon
+    nobody = GOOD.replace(f"- Running processes: {answer}", "- Running processes:\n  - nobody.")
+    assert codes(nobody) == ["section_line_none_reason"]
+
+
+def test_the_name_may_be_in_underscore_emphasis() -> None:
+    """Review 1 of #1196: `- _Running processes_: ...` names the line."""
+    answer = ANSWERS["Running processes"]
+    assert codes(GOOD.replace(f"- Running processes: {answer}", f"- _Running processes_: {answer}")) == []
+    assert codes(GOOD.replace(f"- Running processes: {answer}", f"- _Running processes:_ {answer}")) == []
 
 
 def test_each_refusal_names_every_line_it_concerns() -> None:
@@ -188,7 +240,8 @@ PROSE_1184 = (
     "#1183 fixes the second way a healthy subscription gets blocked; each works without the other.\n\n"
     "<details>\n<summary>Details</summary>\n\n### The defect\n\nThe details.\n\n</details>\n"
 )
-# #1184's text as it stands on GitHub now: every line answered
+# #1184's text as it stands on GitHub now, every line answered; its bare `nobody.` got a reason here, as the widened
+# rule of bare negatives asks (Review 1 of #1196)
 TEXT_1184 = (
     "EN:\nA `401`/`403` of a subscription record of the organization whose record was written within 60 s before the"
     " refusal or after it no longer blocks the record for everybody; it is kept as an observation with effect `none`,"
@@ -205,7 +258,7 @@ TEXT_1184 = (
     " are.\n"
     "- Deploy concerns: hub only, no feature switch, no change of a device, the guest or the protocol; blocks that"
     " exist at the deploy are not lifted by it and end with the next version of their record.\n"
-    "- Who has to act after the merge: nobody.\n\n"
+    "- Who has to act after the merge: nobody - the hub applies the change by itself.\n\n"
     "## Depends on / conflicts with\n"
     "- Companion PRs: #1183 (the gateway's own refusal is no observation of the provider's access) fixes the second way"
     " a healthy subscription gets blocked; each works without the other.\n"

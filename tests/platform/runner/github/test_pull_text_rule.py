@@ -20,7 +20,7 @@ IMPACT_LINES = (
     "- Customers and partners: a session gets the refusal with the fix.\n"
     "- Data changes: none - no table or row changes.\n"
     "- Deploy concerns: none - any order of hub and runners works.\n"
-    "- Who has to act after the merge: nobody.\n"
+    "- Who has to act after the merge: nobody - no manual step.\n"
 )
 DEPENDS_LINES = (
     "- Companion PRs: none - this change ships alone.\n"

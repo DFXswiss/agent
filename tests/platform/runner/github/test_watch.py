@@ -950,7 +950,7 @@ RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf
 KEPT = (
     "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
     "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
-    "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody.\n\n"
+    "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody - no manual step.\n\n"
     "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
     "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
 )

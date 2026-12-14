@@ -43,11 +43,14 @@ before.
 **Required lines** (owner decision of 2026-12-14 on #1184, ADR-702 second amendment; `lines_of`, `unanswered`): a
 repository whose `CONTRIBUTING.md` also states the lines `Lines of `Production impact`: `<name>`, ...` and `Lines of
 `Depends on`: `<name>`, ...` (`_LINES_RULE`, the names of its pull request template) requires each named line in its
-section: a list item `- <name>: <answer>` (`-`, `*` or `+`; the name may be in bold), shown exactly once in that section
-(`section_line_missing`, `section_line_repeated`), with an answer after the colon on the same line that is no
-placeholder - nothing, an HTML comment (the template's own), only punctuation, `TODO`, `TBD`, `TBA` or `n/a`
-(`section_line_empty`, `_PLACEHOLDER`) - and an answer that starts with the word `none` gives its reason in at least
-`NONE_REASON` more words (`section_line_none_reason`, `none - no process reads the table`). A section that is missing
+section: a list item `- <name>: <answer>` (`-`, `*` or `+`; the name may be in bold or in `_..._`), shown exactly once
+in that section (`section_line_missing`, `section_line_repeated`), with an answer after the colon on the same line -
+or, when nothing follows the colon, the item's continuation: its indented sub-items or lazy lines up to the next item at
+the same level (`_continuation`) - that is no placeholder - nothing, an HTML comment (the template's own), only
+punctuation, `TODO`, `TBD`, `TBA` or `n/a` (`section_line_empty`, `_PLACEHOLDER`) - and an answer that starts with a
+bare negative (`none`, `no`, `nothing`, `nobody`, `nein`, `kein`, `keine`, `nichts`; `_NONE`) gives its reason in at
+least `NONE_REASON` more words (`section_line_none_reason`, `none - no process reads the table`). A section that is
+missing
 or empty is `section_missing` alone. A Markdown-only pull request needs no `Production impact` lines (its docs-only
 line stands for them), and a `Production impact` that is the docs-only line is judged by `docs_only_impact` alone; a
 `Depends on` a Markdown-only pull request shows answers its lines. Each refusal names every line it concerns, as
@@ -147,7 +150,8 @@ SECTION_LIMIT = 6
 template, `Production impact`, has five bullets of one sentence each; one more leaves room for a `none` with its
 reason, and more belongs into `<details>` like a long summary. The required lines (module docstring "Required lines")
 fit: five of `Production impact` and three of `Depends on`, each one sentence, with room for one more sentence or line;
-the limit stays the same for both sections."""
+the limit stays the same for both sections. A list item that is only a label and its colon (`- Running processes:`,
+`_labelled_item`) counts nothing: the sub-items that answer it count instead."""
 PRODUCTION_IMPACT = "Production impact"
 DEPENDS_ON = "Depends on"
 _SECTION = re.compile(
@@ -657,8 +661,8 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
         elif counted and _heading(raw, line_above, block_above):
             found.append(_underlined(_text(line_above)) if _UNDERLINE.match(line) else _unknown(_text(line)))
         elif current is not None:
-            counted[current] += sentences([line])
-            texts[current].append(line)
+            counted[current] += 0 if _labelled_item(line) else sentences([line])
+            texts[current].append(raw.rstrip())  # with its indent: a required line's answer may be its sub-item
         else:
             summary_lines.append(line)
     if early and summary_lines:
@@ -932,21 +936,59 @@ _BULLET = re.compile(r"^[-*+][ \t]+")
 _PLACEHOLDER = re.compile(r"^(?:[\W_]*|todo|tbd|tba|n/?a)[\W_]*$", re.IGNORECASE)
 """An answer that is no answer: nothing (also what is left of an HTML comment, the template's placeholder), only
 punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`."""
-_NONE = re.compile(r"^none\b", re.IGNORECASE)
+_NONE = re.compile(r"^(?:none|no|nothing|nobody|nein|keine?|nichts)\b", re.IGNORECASE)
+"""A bare negative at the start of an answer, which needs its reason (`NONE_REASON`)."""
 _WORD = re.compile(r"[^\W_]+")
 NONE_REASON = 3
-"""The fewest words of the reason after an answer's `none` (`none - no process reads the table`)."""
+"""The fewest words of the reason after an answer's bare negative (`none - no process reads the table`)."""
+
+
+_LABEL = re.compile(r"[^:]{1,80}:")
+"""A list item that is only a label and its colon (`- Running processes:`): its sub-items carry its text."""
+
+
+def _labelled_item(line: str) -> bool:
+    """True for a stripped visible list item that is only a label ending in `:`, which counts no sentence of its section
+    (`SECTION_LIMIT`): its sub-items or continuation lines count instead."""
+    return _LIST_ITEM.match(line) is not None and _LABEL.fullmatch(_item_text(line)) is not None
+
+
+def _indent(raw: str) -> int:
+    return len(raw.expandtabs(4)) - len(raw.expandtabs(4).lstrip())
+
+
+def _item_text(raw: str) -> str:
+    """A visible line as a person reads it, without its list marker."""
+    line = raw.strip()
+    item = _LIST_ITEM.match(line)
+    return _text(line[item.end() :] if item else line)
+
+
+def _continuation(lines: list[str], at: int) -> str:
+    """The text of the list item `lines[at]`'s continuation: its indented sub-items and lazy lines, up to the next item
+    at the same level or above (the answer of a required line whose colon has nothing after it)."""
+    level = _indent(lines[at])
+    found: list[str] = []
+    for raw in lines[at + 1 :]:
+        if _LIST_ITEM.match(raw.strip()) and _indent(raw) <= level:
+            break
+        found.append(_item_text(raw))
+    return " ".join(part for part in found if part)
 
 
 def _answers(texts: Mapping[str, list[str]], section: str, name: str) -> list[str]:
-    """The answers of the shown line `name` of `section`: the text after its colon, once per list item that holds it."""
-    pattern = re.compile(r"^" + r"\s+".join(map(re.escape, name.split())) + r"\s*:(.*)$", re.IGNORECASE)
+    """The answers of the shown line `name` of `section`, once per list item that holds it: the text after its colon,
+    else the item's continuation (`_continuation`). The name may be in bold or in `_..._`."""
+    named = r"\s+".join(map(re.escape, name.split()))
+    pattern = re.compile(rf"^_?{named}_?\s*:_?(.*)$", re.IGNORECASE)
+    lines = texts.get(section, [])
     found: list[str] = []
-    for line in texts.get(section, []):
-        bullet = _BULLET.match(line)
-        matched = pattern.match(_text(line[bullet.end() :])) if bullet else None
+    for at, raw in enumerate(lines):
+        bullet = _BULLET.match(raw.strip())
+        matched = pattern.match(_text(raw.strip()[bullet.end() :])) if bullet else None
         if matched is not None:
-            found.append(matched.group(1).strip())
+            answer = matched.group(1).strip()
+            found.append(answer if answer else _continuation(lines, at))
     return found
 
 
@@ -988,8 +1030,8 @@ _LINE_TEXTS = {
         + _LINE_FORM
     ),
     "section_line_none_reason": (
-        f"These lines answer `none` without a reason of at least {NONE_REASON} words: {{lines}}; write `none - <the"
-        " reason>`, as {source} requires."
+        f"These lines answer `none`, `no`, `nobody` or the like without a reason of at least {NONE_REASON} words:"
+        " {lines}; write `none - <the reason>`, as {source} requires."
     ),
 }
 """The sentence of each refusal of a required line (`unanswered`)."""

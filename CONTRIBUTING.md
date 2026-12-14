@@ -479,9 +479,11 @@ No other heading may be visible after the first section.
 Required lines: each section answers the lines of the pull request template [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), whose names are those of the team's pull request template.
 Lines of `Production impact`: `Running processes`, `Customers and partners`, `Data changes`, `Deploy concerns`, `Who has to act after the merge`.
 Lines of `Depends on`: `Companion PRs`, `PRs touching the same files or functions`, `Merge order`.
-Each line is a list item `- <name>: <answer>` in its section (`-`, `*` or `+`; the name may be in bold), shown exactly once there, with its answer after the colon on the same line.
+Each line is a list item `- <name>: <answer>` in its section (`-`, `*` or `+`; the name may be in bold or in `_..._`), shown exactly once there, with its answer after the colon on the same line.
+When nothing follows the colon, the answer may follow as the item's sub-item or continuation lines, up to the next item at the same level.
+Such an item counts no line of the section's limit; its sub-items count instead.
 No answer: nothing after the colon, an HTML comment (the template's placeholder), only punctuation, `TODO`, `TBD`, `TBA` or `n/a`.
-An answer that starts with the word `none` gives its reason in at least three more words, for example `none - no process reads the table`.
+An answer that starts with a bare negative - `none`, `no`, `nothing`, `nobody`, `nein`, `kein`, `keine` or `nichts` - gives its reason in at least three more words, for example `none - no process reads the table`.
 Further lines may follow the required ones within the limit of six sentences or lines per section.
 The refusal codes are `section_line_missing`, `section_line_repeated`, `section_line_empty` and `section_line_none_reason`, each naming every line it concerns.
 

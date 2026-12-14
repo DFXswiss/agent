@@ -189,21 +189,23 @@ The team's norm requires the bullet lines of the template, each answered, `none`
    `.github/PULL_REQUEST_TEMPLATE.md` holds both sections with the lines of the team's template: `Running processes`, `Customers and partners`, `Data changes`, `Deploy concerns`, `Who has to act after the merge` under `## Production impact`, and `Companion PRs`, `PRs touching the same files or functions`, `Merge order` under `## Depends on / conflicts with`.
    Each line's placeholder is an HTML comment, which the check reads as no answer, so the template left unedited is refused.
 2. **The lines are written in `CONTRIBUTING.md`.**
-   The lines `Lines of `Production impact`: ...` and `Lines of `Depends on`: ...` of the section "Pull request text" name them (`text_rules.lines_of`, read with the other lines by `text_rules.repo_rule`), so the single binding rule stays the one file; a repository whose `CONTRIBUTING.md` requires the sections but names no lines keeps the amendment above unchanged.
+   The lines ``Lines of `Production impact`: ...`` and ``Lines of `Depends on`: ...`` of the section "Pull request text" name them (`text_rules.lines_of`, read with the other lines by `text_rules.repo_rule`), so the single binding rule stays the one file; a repository whose `CONTRIBUTING.md` requires the sections but names no lines keeps the amendment above unchanged.
    The template is not read by the check (rejected below).
-3. **What a line needs** (`text_rules._lines`).
-   Each named line is a list item `- <name>: <answer>` (`-`, `*` or `+`, the name in any case, also in bold) in its own section, shown exactly once there (`section_line_missing`, `section_line_repeated`).
-   Its answer follows the colon on the same line and is no placeholder: nothing, an HTML comment, only punctuation, `TODO`, `TBD`, `TBA` or `n/a` (`section_line_empty`).
-   An answer that starts with the word `none` gives its reason in at least three more words (`NONE_REASON`; `section_line_none_reason`).
+3. **What a line needs** (`text_rules.unanswered`).
+   Each named line is a list item `- <name>: <answer>` (`-`, `*` or `+`, the name in any case, also in bold or in `_..._`) in its own section, shown exactly once there (`section_line_missing`, `section_line_repeated`).
+   Its answer follows the colon on the same line or, when nothing follows the colon, is the item's continuation: its indented sub-items or lazy lines up to the next item at the same level.
+   The answer is no placeholder: nothing, an HTML comment, only punctuation, `TODO`, `TBD`, `TBA` or `n/a` (`section_line_empty`).
+   An answer that starts with a bare negative - `none`, `no`, `nothing`, `nobody`, `nein`, `kein`, `keine` or `nichts` - gives its reason in at least three more words (`NONE_REASON`; `section_line_none_reason`).
    Further lines may follow within the section's limit.
    A missing or empty section stays `section_missing` alone.
 4. **Markdown-only.**
    The single line `Production impact: none - docs only` stands for the lines of `Production impact`; `Depends on` stays optional there, and when it is shown it answers its lines like any other.
 5. **The limit stays six.**
    Five lines of `Production impact` and three of `Depends on`, each one sentence, fit `SECTION_LIMIT`; an answer of two sentences uses the one spare sentence.
+   A list item that is only a label and its colon (`- Running processes:` with its answer as a sub-item) counts nothing; its sub-items count instead.
 6. **Refusals.**
    Four new codes follow `section_missing` in `text_rules.CODES`; each refusal names every line it concerns as `<section> / <name>` and the fix.
-   They take effect wherever the amendment above judges a text: create, update, merge (pre-check and executor), auto-merge and the watch, whose codes the hub keeps (`pr_text_codes`, `watch.TEXT_CODES`; hub migration `20261214171500_pr_watch_text_lines` widens the check of `hub.pr_link_watch.text_codes`).
+   They take effect wherever the amendment above judges a text: create, update, merge (pre-check and executor), auto-merge and the watch, whose codes the hub keeps (`pr_text_codes`, `watch.TEXT_CODES`; hub migration `20261214164540_pr_watch_text_lines` widens the check of `hub.pr_link_watch.text_codes`).
    Release pull requests stay exempt.
 
 *Rejected:* reading the line names from the template (one more GitHub read per text and a second place of the rule; `CONTRIBUTING.md` names them once); accepting a section of prose that mentions the names (the norm asks for the lines, and the owner for a hard check); a switch (it is a fix).
