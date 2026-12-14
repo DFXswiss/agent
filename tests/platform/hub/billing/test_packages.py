@@ -6,6 +6,7 @@ owner rule of 2026-12-14)."""
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ import pytest
 from agent_hub import vm_size
 from agent_hub.billing import prices
 from tests.platform.hub.billing.support import Bill, package_list, price_list
+from tests.platform.hub.orgs.support import new_id
 
 HOUR_MS = 3_600_000
 REPO = Path(__file__).resolve().parents[4]
@@ -202,6 +204,64 @@ def test_a_vm_of_an_m5_device_is_never_charged(bill: Bill, cpus: int) -> None:
     assert bill.charges() == []
     held = bill.rows("SELECT resource, quantity FROM hub.reservation_counter WHERE vm_id = 'wvm-0a1b2c3d'")
     assert {resource for resource, _quantity in held} >= {"held", "vcpu", "memory"}
+    assert bill.runtime(session, HOUR_MS, vm_kind="mac", vm_id="mac-0a1b2c3d", size="mac") == ("ok", None)
+    assert [amount for _k, amount, _v, _q in bill.charges()] == [12 * PER]
+
+
+def _mac_request(bill: Bill, session: str, assigned: datetime) -> str:
+    """A succeeded `mac.request` of the session's task, assigned (finished) at `assigned`."""
+    operation = new_id()
+    bill.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at, finished_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'mac.request',"
+        " 'succeeded', %s, %s FROM hub.session WHERE id = %s",
+        operation,
+        assigned,
+        assigned,
+        session,
+    )
+    return operation
+
+
+@pytest.mark.parametrize(
+    ("assigned_ago", "charged_ms"),
+    [
+        (timedelta(hours=2), 0),  # the whole hour lies within the 24 h the minimum paid
+        (timedelta(hours=24, minutes=30), HOUR_MS // 2),  # half of it after them
+        (timedelta(hours=25), HOUR_MS),  # all of it after them
+    ],
+)
+def test_a_dedicated_mac_costs_its_minimum_hours_once(bill: Bill, assigned_ago: timedelta, charged_ms: int) -> None:
+    """A dedicated Mac costs at least `mac_minimum_hours` (24 h at 12 packages x 0.072 = 20.736 USD): the first item of
+    its assignment (a succeeded `mac.request`) books the minimum once, and only Mac time beyond those hours is charged
+    on top."""
+    document = package_list()
+    document["runtime"]["mac_minimum_hours"] = 24
+    session = _scene(bill, document)
+    now = bill.hub.clock()
+    request = _mac_request(bill, session, now - assigned_ago)
+    mac = {"vm_kind": "mac", "vm_id": "mac-0a1b2c3d", "size": "mac"}
+    assert bill.runtime(session, HOUR_MS, **mac) == ("ok", None)
+    assert bill.runtime(session, 1000, **mac) == ("ok", None)  # a later item never books the minimum again
+    charges = bill.charges()
+    minimum = [quantity for _k, _a, _v, quantity in charges if "mac_request" in quantity]
+    assert minimum == [
+        {
+            "runtime_ms": 24 * HOUR_MS,
+            "vm_kind": "mac",
+            "vm_id": "mac-0a1b2c3d",
+            "mac_minimum_hours": 24,
+            "mac_request": request,
+        }
+    ]
+    assert [amount for _k, amount, _v, quantity in charges if "mac_request" in quantity] == [20_736_000]
+    rest = sum(quantity["runtime_ms"] for _k, _a, _v, quantity in charges if "mac_request" not in quantity)
+    assert rest == charged_ms + (0 if assigned_ago < timedelta(hours=24) else 1000)
+
+
+def test_a_mac_without_a_minimum_or_a_request_is_charged_by_its_hours(bill: Bill) -> None:
+    session = _scene(bill, package_list())  # no mac_minimum_hours
+    _mac_request(bill, session, bill.hub.clock() - timedelta(hours=2))
     assert bill.runtime(session, HOUR_MS, vm_kind="mac", vm_id="mac-0a1b2c3d", size="mac") == ("ok", None)
     assert [amount for _k, amount, _v, _q in bill.charges()] == [12 * PER]
 
