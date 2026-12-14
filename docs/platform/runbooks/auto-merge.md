@@ -98,8 +98,7 @@ every pull request without auto-merge.
   - Remedy: a person merges
 - Shown: `guard` with the fact `guard` `missing` for a pull request of a repository in `a38.guard_removed` (audit `pr.auto_merge` `waiting`)
   - Meaning: no gate has posted `agent/approval` on the head, because the phase-3 addendum of ADR-871 is not done yet: the rest of section 8 step 2 (follow-up 7: the App's active webhook and its permission Variables read), a DEV platform device that runs as the central executor and reads the webhook feed (ADR-538 P2, #1028) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device).
-    STG and production, which run `staging` and `main` (ADR-758) and still read the guard's status `A38 / report (develop)`, report `guard` `missing` until the release carries `guard_removed` (ADR-871 phase-3 addendum, "Until the release reaches STG and production"; #1028).
-  - Remedy: an operator finishes the steps of the ADR-871 phase-3 addendum named above, and the release brings `guard_removed` to STG and production.
+  - Remedy: an operator finishes the steps of the ADR-871 phase-3 addendum named above.
     Until then a person merges after checking the review comments and light checks of the head.
 - Shown: `guard`, `review2`, `checks`, `migrations`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
