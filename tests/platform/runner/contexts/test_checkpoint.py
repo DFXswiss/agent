@@ -809,6 +809,37 @@ def test_an_upload_expired_during_an_identical_export_is_taken_as_a_new_object(
     run(rig, body)
 
 
+def test_a_request_marked_during_an_identical_export_keeps_the_hash(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1172: only a request that forgot the hash keeps it forgotten. A turn's end marked during an
+    identical export (no `forget`) stays due, and the take writes the hash, so the next round finds the unchanged
+    archive identical and uploads no new object."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        before = len(await objects(ck))
+        export = ck.guest.export_context
+
+        async def turn_ends_meanwhile(sid_: str, write: Any, **limits: Any) -> None:
+            await export(sid_, write, **limits)
+            if exports(ck) == 2:  # the identical export of the next request: the turn ends, the archive unchanged
+                await observe(ck, sid_, state="idle", at=AT)
+
+        monkeypatch.setattr(ck.guest, "export_context", turn_ends_meanwhile)
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        async with env.pool.connection() as conn:
+            assert await store.pending(conn, sid)  # the turn's end stays due ...
+        assert await worker.round() == 1
+        assert sum("checkpoint_identical" in line for line in ck.lines) == 2  # ... and its export is identical
+        assert sum("checkpoint_taken" in line for line in ck.lines) == 1
+        assert len(await objects(ck)) == before
+
+    run(rig, body)
+
+
 def test_a_drop_clears_only_the_request_it_read(rig: Rig) -> None:
     """`drop_due` like `taken`: a request marked after the dropped one was read stays due; every mark - `mark_due`,
     `mark_periodic`, `mark_vm_due` - is a new request."""
