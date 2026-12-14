@@ -146,9 +146,11 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1027 (feature `multi_agent` on, the test hub's state): every model names its `provider_family` - a catalog
-    model `claude` when a Claude access may serve it, else `openrouter` -, and the models of the relayed families
-    come from their one table (`programs.FAMILY_MODELS`) with the family's context window and the caller's own API key
-    record of the family as their only access."""
+    model `claude` when a Claude access may serve it, else `openrouter` -, and the models of the further programs'
+    families come from their one table (`programs.FAMILY_MODELS`) with the family's context window and the caller's
+    own records of the family as their accesses: for `openai` its API key and subscription under `CK` like the first
+    program's (the owner decision of 2026-12-14), for the relayed `google` only its API key sealed to the central
+    executor."""
     found = _models(keys)
     families = {item["model_id"]: item["provider_family"] for item in found["models"]}
     assert families == {
@@ -157,17 +159,18 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
     }
     assert "openrouter" in families.values()  # the test catalog has a model of DFX access only
     windows = {item.model_id: item.context_window for items in programs.FAMILY_MODELS.values() for item in items}
-    for model in RELAYED:
-        [entry] = [item for item in found["models"] if item["model_id"] == model]
-        assert (entry["label"], entry["context_window"]) == (model, windows[model])
-        assert (entry["retires"], entry["max_output"], entry["price_per_mtok"]) == (None, None, None)
-        assert _access(found, model) == {
-            "subscription": (False, "not_offered", None),
-            "operator": (False, "not_offered", None),
-            "api_key": (False, "no_access", None),
-            "platform": (False, "not_offered", None),
-        }
-        assert _summary(found, model) == ("no_access", None, False)
+    for family, items in programs.FAMILY_MODELS.items():
+        for model in (item.model_id for item in items):
+            [entry] = [item for item in found["models"] if item["model_id"] == model]
+            assert (entry["label"], entry["context_window"]) == (model, windows[model])
+            assert (entry["retires"], entry["max_output"], entry["price_per_mtok"]) == (None, None, None)
+            assert _access(found, model) == {
+                "subscription": (False, "no_access" if family == "openai" else "not_offered", None),
+                "operator": (False, "not_offered", None),
+                "api_key": (False, "no_access", None),
+                "platform": (False, "not_offered", None),
+            }
+            assert _summary(found, model) == ("no_access", None, False)
     asked: list[tuple[str, str]] = []
 
     def usable(_connection: Any, owner: Any, combination: Any, _root_key: bytes) -> bool:
@@ -175,14 +178,20 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
         return str(combination.family) == "google"
 
     monkeypatch.setattr(relay, "has_record", usable)
+    writer = str(keys.bill.scene.writer.id)
+    _record(keys, writer, "openai_subscription")
     found = _models(keys)
-    # the caller's own record of exactly the family's API key (`relay.has_record`), asked once per family
-    assert asked == [(str(keys.bill.scene.writer.id), family) for family in programs.FAMILY_MODELS]
+    # the relayed family: the caller's own record of exactly its API key (`relay.has_record`), asked once; the second
+    # program's family: its own records under `CK`, never the central store
+    assert asked == [(writer, "google")]
     for family, items in programs.FAMILY_MODELS.items():
         for item in items:
-            google = family == "google"
-            assert _summary(found, item.model_id) == ("available" if google else "no_access", None, google)
-            assert _access(found, item.model_id)["api_key"] == (google, None if google else "no_access", None)
+            assert _summary(found, item.model_id) == ("available", None, True)
+            access = _access(found, item.model_id)
+            if family == "google":
+                assert (access["api_key"], access["subscription"]) == ((True, None, None), (False, "not_offered", None))
+            else:
+                assert (access["api_key"], access["subscription"]) == ((False, "no_access", None), (True, None, None))
 
 
 def test_off_the_list_is_the_catalogs_without_families(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

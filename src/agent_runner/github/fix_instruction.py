@@ -1,8 +1,9 @@
 """The platform instruction "fix merge conflicts", version 2 (ADR-1088 section 9, amending ADR-084 section 3).
 
-This module is the agent tool's copy of the text: `agent_platform.pulls` (`pr fix-conflicts`) imports it, and no code
-of the device uses it. The hub has its own copy, `agent_hub/autofix/instruction.py`, because the hub imports nothing of
-the runner and the tool nothing of the hub; the web's `web/src/core/pulls/instruction.ts` is the third.
+This module is the agent tool's copy of the text: `agent_platform.pulls` (`pr fix-conflicts`) imports it; the device
+uses only its `INSTRUCTION_VERSION`, for the body of the chat event (`agent_runner.github.autofix.chat`), never the
+text. The hub has its own copy, `agent_hub/autofix/instruction.py`, because the hub imports nothing of the runner and
+the tool nothing of the hub; the web's `web/src/core/pulls/instruction.ts` is the third.
 `tests/platform/test_fix_instruction_twins.py` keeps all three equal.
 
 - `INSTRUCTION`: the text a person's `pr fix-conflicts` and the web's "Fix conflicts" send (`instruction`), with

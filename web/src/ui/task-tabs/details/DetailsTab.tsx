@@ -11,31 +11,36 @@
 // (`TaskModel`, ADR-641; the model the main session runs on is shown once, in the head of the conversation); for a
 // task whose monitor exists, the monitor block with pause and resume for writers (`TaskMonitor`, ADR-940 P4); how
 // the task is handled, changed by a writer of an open task (`TaskHandling`, ADR-1012); last the milestones the task
-// belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on).
+// belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on). While the head of the page
+// shows the task at a glance (`screens/task/glance/`), the summary leaves out what the head shows (number, title,
+// workgroup, the agent's state, creator and creation; 06-web.md section 12.3b), and the consumption line leaves out the
+// runtime and the total of the charges is left out (the head shows them as "Runtime" and "Cost so far",
+// `charges.ts`). Creation and last change are
+// relative times with the exact local time on demand (calm pages C7: never milliseconds).
 // Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
 // as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
 // and wrap long values, so the tab never scrolls sideways.
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router-dom';
-import { formatRuntime, formatUsd, loadTaskChargesPage } from '../../../core/billing/billing';
+import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber } from '../../../core/i18n';
+import { TimeLabel } from '../../calm/TimeLabel';
 import '../../../core/i18n/lazy/consumption';
 import { formatBytes, formatDuration } from '../../../core/monitoring/units';
 import { useConsumption } from '../consumption/ConsumptionTab';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
 import { lastChange } from '../../../core/tasks/details';
-import { sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
-import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { TaskMilestones } from '../../milestones/TaskMilestones';
 import { knownPersonName } from '../../names/names';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { AgentStateLine } from '../../screens/home/AgentStateLine';
+import { useGlanceShown } from '../../screens/task/glance/context';
 import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
@@ -44,13 +49,8 @@ import '../../../core/i18n/lazy/tasks';
 import { TaskHandling } from './TaskHandling';
 import { TaskModel } from './TaskModel';
 import { TaskMonitor } from './TaskMonitor';
+import { chargesLink, HIDDEN, useTaskCharges } from './charges';
 import '../../../core/i18n/lazy/tickets';
-
-/** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
-const HIDDEN = new Set(['forbidden', 'not_found']);
-
-const chargesLink = (org: string, task: string) =>
-  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}?tab=charges`;
 
 /** One field of the summary: its label and value. */
 function Item({
@@ -74,48 +74,15 @@ function Item({
   );
 }
 
-type Charges =
-  | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly micro: number }
-  | { readonly status: 'hidden' }
-  | { readonly status: 'error'; readonly code: string };
-
-const LOADING: Charges = { status: 'loading' };
-
 /**
- * The total of the task's charges with a link to the tab "Costs" (module comment): read when the tab opens, again when
- * the task changes its state (a turn ended, the task was closed), after a reconnect and with "Reload" after a failure;
- * the last total stays shown while it is read again and when that read fails.
+ * The total of the task's charges with a link to the tab "Costs" (module comment, `charges.ts`), with "Reload" after a
+ * failure.
  */
 function ChargesTotal({ row }: { readonly row: TaskRow }) {
-  const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const reason = useReason();
-  const { task_id: taskId, org_id: orgId, state_at: stateAt } = row;
-  const [reload, setReload] = useState(0);
-  useLiveReload(app.store, () => setReload((n) => n + 1));
-  // the answer of the task it was read for: another task's (the tab shows the next task) is loading again
-  const [read, setRead] = useState<{ readonly task: string; readonly charges: Charges } | null>(null);
-  const charges: Charges = read?.task === taskId ? read.charges : LOADING;
-  useEffect(() => {
-    let live = true;
-    const done = (value: Charges) => {
-      // a failed re-read shows its failure: the total of an earlier read is no longer what the database holds (owner
-      // rule 2026-12-10)
-      if (live) setRead({ task: taskId, charges: value });
-    };
-    loadTaskChargesPage(app.tasks, taskId, null).then(
-      // the newest page always names the total (`loadTaskChargesPage` refuses one without it)
-      (page) => done({ status: 'ready', micro: page.totalMicroUsd! }),
-      (failure: unknown) => {
-        const code = sendErrorCode(failure);
-        done(HIDDEN.has(code) ? { status: 'hidden' } : { status: 'error', code });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, taskId, stateAt, reload]);
+  const { task_id: taskId, org_id: orgId } = row;
+  const [charges, again] = useTaskCharges(row);
   if (charges.status === 'hidden') return null;
   return (
     <Item label={t('billing.tab')} testId="task.details.charges" state={charges.status}>
@@ -129,7 +96,7 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
           <button
             type="button"
             className="min-h-11 rounded border border-gray-400 px-4"
-            onClick={() => setReload((n) => n + 1)}
+            onClick={again}
             data-testid="task.details.charges.reload"
           >
             {t('billing.reload')}
@@ -159,6 +126,8 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
   const reason = useReason();
   const [read, again] = useConsumption(row.task_id, row.state_at, row.state === 'working');
+  // the head with the task at a glance shows the runtime: not again here
+  const glance = useGlanceShown();
   if (read.status === 'error' && HIDDEN.has(read.code)) return null;
   return (
     <Item label={t('consumption.glance.label')} testId="task.details.consumption" state={read.status}>
@@ -184,7 +153,7 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
           to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
           data-testid="task.details.consumption.link"
         >
-          {t('consumption.glance', {
+          {t(glance ? 'consumption.glance.rest' : 'consumption.glance', {
             equivalent: formatUsd(read.found.total.equivalent.totalMicroUsd, locale),
             tokens: formatNumber(read.found.total.tokens, locale),
             value: formatUsd(read.found.total.valueMicroUsd, locale),
@@ -208,7 +177,7 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
  * (`ConsumptionGlance`; module comment). */
 function Summary({ row, directory }: { readonly row: TaskRow; readonly directory: Directory }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const id = useId();
   const title = useTitle(row);
   const owner = useOwner(row);
@@ -216,7 +185,8 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
   const agent = record?.agent_state;
   const changed = lastChange(row);
-  const time = (value: string) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
+  // the head of the page shows the task at a glance: its fields are not repeated here (06-web.md section 12.3b)
+  const glance = useGlanceShown();
   return (
     <section
       className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
@@ -227,32 +197,41 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
         {t('task.details.heading')}
       </h2>
       <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-        <Item label={t('task.details.number')} testId="task.details.number">
-          {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
-        </Item>
-        <Item label={t('task.details.title')} testId="task.details.title" state={title.status}>
-          {title.status === 'verified' && title.text}
-          {title.status === 'missing' && t('tasks.title.loading')}
-          {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}
-        </Item>
-        <Item label={t('task.details.workgroup')} testId="task.details.workgroup">
-          {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
-        </Item>
-        <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
-          {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
-          <AgentStateLine attention={record} now={now} testId="task.details.agent" />
-        </Item>
-        <Item label={t('task.details.created-by')} testId="task.details.created-by">
-          {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
-        </Item>
-        <Item label={t('task.details.created')} testId="task.details.created">
-          <time dateTime={row.created_at}>{time(row.created_at)}</time>
-        </Item>
+        {!glance && (
+          <>
+            <Item label={t('task.details.number')} testId="task.details.number">
+              {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
+            </Item>
+            <Item label={t('task.details.title')} testId="task.details.title" state={title.status}>
+              {title.status === 'verified' && title.text}
+              {title.status === 'missing' && t('tasks.title.loading')}
+              {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}
+            </Item>
+            <Item label={t('task.details.workgroup')} testId="task.details.workgroup">
+              {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
+            </Item>
+            <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
+              {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
+              <AgentStateLine attention={record} now={now} testId="task.details.agent" />
+            </Item>
+            <Item label={t('task.details.created-by')} testId="task.details.created-by">
+              {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
+            </Item>
+            <Item label={t('task.details.created')} testId="task.details.created">
+              <TimeLabel at={parseTime(row.created_at)} testId="task.details.created.time" />
+            </Item>
+          </>
+        )}
         <Item label={t('task.details.changed')} testId="task.details.changed">
           {/* the hub's `last_change_at`; an older hub sends none */}
-          {changed === null ? t('tickets.panel.none') : <time dateTime={changed}>{time(changed)}</time>}
+          {changed === null ? (
+            t('tickets.panel.none')
+          ) : (
+            <TimeLabel at={parseTime(changed)} testId="task.details.changed.time" />
+          )}
         </Item>
-        <ChargesTotal row={row} />
+        {/* with the glance the head shows the charges total as "Cost so far" */}
+        {!glance && <ChargesTotal row={row} />}
         <ConsumptionGlance row={row} />
       </dl>
     </section>

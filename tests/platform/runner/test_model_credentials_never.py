@@ -1,8 +1,14 @@
-"""The runner never touches the model-access records of the families `openai` and `google` (ADR-1027; ADR-538
-sections 1 to 4, rule E-62, owner decision 1 of 2026-12-12: no exception).
+"""The runner never touches the model-access records of the family `google` (ADR-1027; ADR-538 sections 1 to 4, rule
+E-62, owner decision 1 of 2026-12-12: no exception).
 
-The kinds `openai_api_key`, `openai_subscription`, `google_api_key` and `google_subscription` are sealed only to the
-central executors' device keys (`agent_hub.model_credentials`); their check (`model.check`) and subscription login
+Since the owner decision of 2026-12-14 the second agent program's credentials (`openai_api_key`,
+`openai_subscription`) are handled exactly like the first program's: records under the owner's `CK` that every device
+the owner's `CK` reaches opens (`agent_runner.crypto.credential.KINDS`, `test_the_second_program_kinds_are_ck_records`).
+The net below keeps the family `google` where it was.
+
+The kinds `google_api_key` and `google_subscription` (and the rows of the family `openai` written before that decision)
+are sealed only to the central executors' device keys (`agent_hub.model_credentials`); their check (`model.check`) and
+subscription login
 (`model.login`) go to a central executor only. A central executor is a runner process with `CENTRAL_EXECUTOR=on`
 (ADR-538 step P2), so the code that opens, checks and stores such a record lives in the runner package - but only in
 the modules of `CENTRAL_ONLY`, each of which refuses on any other device before it reads anything. A runner device
@@ -41,10 +47,13 @@ from agent_runner.model import provision
 from agent_runner.sync import ws
 
 ROOT = Path(__file__).resolve().parents[3]
-KINDS = ("openai_api_key", "openai_subscription", "google_api_key", "google_subscription")
+KINDS = ("google_api_key", "google_subscription")
+CK_KINDS = ("openai_api_key", "openai_subscription")
+"""The second agent program's kinds: records under the owner's `CK` like the first program's (owner decision of
+2026-12-14)."""
 REQUEST_KINDS = ("model.check", "model.login")
 FORBIDDEN = re.compile(
-    r"openai_api_key|openai_subscription|google_api_key|google_subscription|model\.check|model\.login"
+    r"google_api_key|google_subscription|model\.check|model\.login"
     r"|model-credentials|central_credential|credential\.openai|credential\.google|model_credentials"
 )
 PACKAGES = ("agent_runner", "agent_guest")
@@ -93,6 +102,15 @@ def test_the_closed_lists_of_the_runner_stay_without_them() -> None:
         assert kind not in provision.CREDENTIAL_KINDS.values()
         assert kind not in provision.SECRET_FIELDS
     assert not any(FORBIDDEN.search(feature) for feature in ws.FEATURES)
+
+
+def test_the_second_program_kinds_are_ck_records() -> None:
+    """The reader set of the second program's records is exactly the first program's: the runner opens them under the
+    owner's `CK` like `anthropic_api_key` and `claude_subscription` (owner decision of 2026-12-14)."""
+    for kind in CK_KINDS:
+        assert kind in runner_credential.KINDS
+        assert not FORBIDDEN.search(f'x = "{kind}"'), kind
+    assert {"anthropic_api_key", "claude_subscription"} <= runner_credential.KINDS
 
 
 def _handled_kinds() -> set[str]:

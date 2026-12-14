@@ -5054,6 +5054,25 @@
       "owner": "ADR-940"
     },
     {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/glance",
+      "name": "task-glance",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-glance.request.json",
+      "response": "api/task-glance.response.json",
+      "read_resource": "task.glance",
+      "streaming": false,
+      "owner": "TASK-GLANCE"
+    },
+    {
       "method": "PUT",
       "path": "/v1/tasks/{task}/monitor",
       "name": "task-monitor-put",

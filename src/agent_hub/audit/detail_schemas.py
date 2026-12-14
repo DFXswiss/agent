@@ -434,6 +434,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "kas",
                         "cloudflare_pages",
                         "telegram_bot",
+                        "openai_api_key",
+                        "openai_subscription",
                     ],
                 }
             ],
@@ -460,6 +462,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "kas",
                         "cloudflare_pages",
                         "telegram_bot",
+                        "openai_api_key",
+                        "openai_subscription",
                     ],
                 }
             ],
@@ -553,6 +557,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -578,6 +583,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -603,6 +609,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -628,6 +635,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -653,6 +661,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -2961,6 +2970,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.consumption": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
+    "read.task.glance": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},

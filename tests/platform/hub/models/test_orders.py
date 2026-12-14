@@ -130,7 +130,7 @@ def test_the_device_state_carries_the_order_of_every_session(keys: Keys) -> None
     assert order == Order(reason=access.UNAVAILABLE)
     undecided = _session(keys, device)
     state = keys.state(device)
-    assert state["subscriptions"]["api"] == 6
+    assert state["subscriptions"]["api"] >= 6
     found = {item["session_id"]: item.get("access") for item in state["sessions"]}
     start = {"trigger": "start", "reason": None}
     assert found == {

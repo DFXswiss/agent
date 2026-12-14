@@ -44,6 +44,7 @@ ALL = frozenset(
         "milestones",
         "mac_booking",
         "referral",
+        "task_glance",
         "vm_classes",
         "auto_fix_conflicts",
     }
@@ -107,6 +108,7 @@ def test_the_features_the_hub_knows() -> None:
         "milestones",
         "mac_booking",
         "referral",
+        "task_glance",
         "vm_classes",
         "auto_fix_conflicts",
     )
@@ -158,8 +160,8 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: auto_fix_conflicts, cost_monitoring, device_retirement, direct_messages,"
-            " mac_booking, milestones, multi_agent, referral, repo_overview, task_handling, vm_classes,"
-            " work_management, workspace_usage",
+            " mac_booking, milestones, multi_agent, referral, repo_overview, task_glance, task_handling,"
+            " vm_classes, work_management, workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
         (changed(("features", "vm_classes"), drop=True), "features misses keys: vm_classes"),
@@ -270,6 +272,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "milestones",
                 "mac_booking",
                 "referral",
+                "task_glance",
                 "vm_classes",
                 "auto_fix_conflicts",
             }

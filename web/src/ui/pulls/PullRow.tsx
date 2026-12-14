@@ -32,7 +32,7 @@
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { pullLabel } from '../../core/pulls/address';
+import { pullLabel, type PullRef } from '../../core/pulls/address';
 import { fixConflicts } from '../../core/pulls/fix';
 import { linkErrorCode, refreshCounts, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
@@ -233,16 +233,36 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
   );
 }
 
-/** The pull request: `owner/name#n` as the link to GitHub where its address is known, and its title once read. */
-function PullName({ link, display }: { readonly link: PullLink; readonly display: PullDisplay }) {
+/** The URL a row links to: the pull request's page where its address is known. */
+const urlOf = (display: PullDisplay): string | null =>
+  display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
+
+/**
+ * The identity of a pull request, its one rendering in the app: `owner/name#n` as the link to GitHub where its address
+ * is known, and its title once known (null: not shown). The rows of this module and the cards of the task at a glance
+ * (`screens/task/glance/GlancePulls.tsx`, which add the hub's facts of a core pull request) render it, each with its
+ * own test IDs (`testId`: `<testId>.name`, `.github`, `.title`).
+ */
+export function PullName({
+  pull,
+  url,
+  title,
+  testId = 'pulls',
+  titleId,
+}: {
+  readonly pull: PullRef | null;
+  readonly url: string | null;
+  readonly title: string | null;
+  readonly testId?: string;
+  /** The ID of the title, for a card that names itself by it (`aria-labelledby`). */
+  readonly titleId?: string;
+}) {
   const { t } = useI18n();
-  const { pull } = link;
-  const url = display.kind === 'found' || display.kind === 'ended' || display.kind === 'kept' ? display.url : null;
   // a long address breaks after the owner's slash, not inside a word
   const [owner, rest] =
     pull === null ? ['', ''] : [`${pull.repo.split('/')[0]}/`, pullLabel(pull).slice(pull.repo.indexOf('/') + 1)];
   const name = (
-    <span className="font-mono text-sm [overflow-wrap:anywhere]" data-testid="pulls.name">
+    <span className="font-mono text-sm [overflow-wrap:anywhere]" data-testid={`${testId}.name`}>
       {pull === null ? (
         t('pulls.unavailable')
       ) : (
@@ -265,14 +285,14 @@ function PullName({ link, display }: { readonly link: PullLink; readonly display
           target="_blank"
           rel="noopener noreferrer"
           aria-label={t('pulls.github.named', { name: pullLabel(pull!) })}
-          data-testid="pulls.github"
+          data-testid={`${testId}.github`}
         >
           {name}
         </a>
       )}
-      {display.kind === 'found' && (
-        <span className="min-w-0 break-words font-medium" data-testid="pulls.title">
-          {display.title}
+      {title !== null && (
+        <span className="min-w-0 break-words font-medium" id={titleId} data-testid={`${testId}.title`}>
+          {title}
         </span>
       )}
     </span>
@@ -364,7 +384,7 @@ export function PullRow({
       {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
           lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
-        <PullName link={link} display={display} />
+        <PullName pull={pull} url={urlOf(display)} title={display.kind === 'found' ? display.title : null} />
         {(primary !== undefined || more.length + destructive.length > 0) && (
           <div
             className={`row-span-2 flex self-start justify-end ${primary === undefined ? '' : 'max-sm:order-last max-sm:col-span-2 max-sm:row-span-1 max-sm:justify-start'}`}

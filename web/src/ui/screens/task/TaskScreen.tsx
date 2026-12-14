@@ -22,6 +22,11 @@
 // Below the header the ticket fields with "Edit", the status as a choice and, for a task without an agent, "Start
 // agent" (`TaskFields.tsx`, E-41, ADR-107 section 7) – on every tab but "Details", which shows them itself (06-web.md
 // section 5.2b).
+// While the hub answers the task at a glance (`GET /v1/tasks/{task}/glance`, feature `task_glance`) the head is the
+// glance instead (`glance/TaskGlance.tsx`): where the task belongs, title and starter, what it waits for with its next
+// step, its state with the last step and its figures, and its pull requests with their stages; the parts of the head
+// above (agent, analysis badge, placement, combination, identity, profile, modes, menu) stay in it. Without a glance
+// (switch off, an older hub, the first read failed) the head is exactly as described above.
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { closeTask, loadChat } from '../../../core/chat/actions';
@@ -50,6 +55,9 @@ import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
 import { TaskMoveNote } from './TaskMoveNote';
 import { TaskAgent } from './TaskAgent';
+import { GlanceShown } from './glance/context';
+import { TaskGlance } from './glance/TaskGlance';
+import { useGlance } from './glance/useGlance';
 import { TaskFields } from './TaskFields';
 import { activeTab, Tabs } from './Tabs';
 import { TaskIdentity } from './TaskIdentity';
@@ -246,6 +254,8 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   const may = (action: TaskAction) => writer && taskAction(row, action);
   // the task's attention record for its one state in the head (absent: the main session and the row decide)
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
+  // the task at a glance, read again on the task's frames (`glance/useGlance.ts`); without it the head is as before
+  const glance = useGlance(row, record);
   const now = useNow(false);
   // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
   // shared chat (ADR-1027), also when an address asks for the terminal
@@ -279,19 +289,57 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       </ProtocolPage>
     );
   }
-  return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="task.screen">
+  const renamedLine = renamed && (
+    <span className="text-xs text-gray-600" data-testid="task.renamed">
+      {t('operations.renamed')}
+    </span>
+  );
+  const agentLine = <TaskAgent row={row} writer={may('rename_agent')} />;
+  // where the task runs, what it is pinned to, its GitHub identity, profile and modes: the same parts in both heads
+  const rest = (
+    <>
+      <TaskPlacement row={row} />
+      <TaskCombination row={row} />
+      <div className="flex flex-wrap items-start gap-x-4">
+        <TaskIdentity row={row} writer={may('set_identity')} orgName={directory.orgName} />
+        <TaskProfile row={row} writer={writer} />
+      </div>
+      <TaskModes row={row} writer={may('set_modes')} directory={directory} />
+    </>
+  );
+  const menu = writer && <TaskMenu task={row} />;
+  const head =
+    glance.read.status === 'ready' ? (
+      // the task at a glance (`glance/TaskGlance.tsx`): it replaces the head below while the hub answers it
+      <TaskGlance
+        row={row}
+        glance={glance.read.glance}
+        attention={record ?? glance.read.glance.attention}
+        failed={glance.read.failed}
+        again={glance.again}
+        userId={userId}
+        writer={writer}
+        assign={state !== null && userId !== null && (state.isAdmin(userId) || (state.private && writer))}
+        directory={directory}
+        heading={heading}
+        under={
+          <>
+            {renamedLine}
+            {agentLine}
+            <AnalysisBadge row={row} testId="task.analysis" />
+          </>
+        }
+        menu={menu}
+        rest={<div className="flex flex-col gap-1">{rest}</div>}
+      />
+    ) : (
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-1">
           <h1 className="text-xl font-semibold" data-testid="task.title">
             {heading}
           </h1>
-          {renamed && (
-            <span className="text-xs text-gray-600" data-testid="task.renamed">
-              {t('operations.renamed')}
-            </span>
-          )}
-          <TaskAgent row={row} writer={may('rename_agent')} />
+          {renamedLine}
+          {agentLine}
           <span className="flex flex-wrap items-center gap-2">
             {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
@@ -300,16 +348,18 @@ function TaskView({ row }: { readonly row: TaskRow }) {
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>
           <TaskRuntime row={row} />
-          <TaskPlacement row={row} />
-          <TaskCombination row={row} />
-          <div className="flex flex-wrap items-start gap-x-4">
-            <TaskIdentity row={row} writer={may('set_identity')} orgName={directory.orgName} />
-            <TaskProfile row={row} writer={writer} />
-          </div>
-          <TaskModes row={row} writer={may('set_modes')} directory={directory} />
+          {rest}
         </div>
-        {writer && <TaskMenu task={row} />}
+        {menu}
       </header>
+    );
+  return (
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4"
+      data-testid="task.screen"
+      data-glance={glance.read.status}
+    >
+      {head}
       {/* the tab "Details" holds the fields panel itself: the page never shows it twice */}
       {active.id !== 'details' && <TaskFields row={row} writer={writer} directory={directory} />}
       <ContextNotice sessionId={row.main_session_id} />
@@ -322,7 +372,10 @@ function TaskView({ row }: { readonly row: TaskRow }) {
         // task list; the tab waits for the key itself where it reads sealed content (its pull requests)
         <>
           <Unlocking org={row.org_id} wg={row.wg_id} />
-          <active.Component orgId={row.org_id} taskId={row.task_id} />
+          {/* with the glance in the head the tab leaves out what the head shows (`glance/context.ts`) */}
+          <GlanceShown.Provider value={glance.read.status === 'ready'}>
+            <active.Component orgId={row.org_id} taskId={row.task_id} />
+          </GlanceShown.Provider>
         </>
       ) : (
         <Unlocking org={row.org_id} wg={row.wg_id}>
