@@ -501,9 +501,9 @@ ARCHIVED: tuple[str, ...] = (
 """Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
 
 ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
-"""The migration that creates the six archives again that the retired drop of #1133 had dropped on DEV and STG
-(`20261214104832_drop_unneeded_archives`, a no-op since the owner's decision B of 2026-12-14; ADR-111 addendum
-2026-12-14); on a database that kept them it changes nothing."""
+"""The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
+them (DEV, STG, and production unless the operator step of ADR-111 addendum 2026-12-14 kept the drop from running
+there); on a database that kept them it changes nothing."""
 
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """The append-only keep tables themselves."""

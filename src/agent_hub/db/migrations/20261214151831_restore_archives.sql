@@ -1,20 +1,21 @@
--- 20261214151831_restore_archives: create again the six archives the retired drop of #1133 dropped on DEV and STG; on production a no-op (ADR-111 addendum 2026-12-14)
+-- 20261214151831_restore_archives: create again the six archives of 20261210092541_removed_archives wherever they are missing; a no-op where they exist (ADR-111 addendum 2026-12-14)
 -- requires: 20261214104832_drop_unneeded_archives
 -- requires: 20261210092541_removed_archives
 --
--- The owner retired the full drop of #1133 on 2026-12-14 (decision B, a narrower cleanup instead), verbatim: „der hub
--- speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“.
--- `20261214104832_drop_unneeded_archives` is a no-op since; DEV and STG had run its former text and lost the archives
--- of the chunks of checkpoints,
--- logs and attachments, the outbox receipts, the raw samples, the rollups and the request nonces with their AFTER DELETE
--- triggers and trigger functions. This migration creates each of them again exactly as `20261210092541_removed_archives`
--- did: the same columns, the export index, the trigger function (SECURITY DEFINER, fixed search_path), the AFTER DELETE
+-- The owner decided on 2026-12-14 (decision B, a narrower cleanup instead of the full drop of #1133), verbatim: „der
+-- hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“.
+-- `20261214104832_drop_unneeded_archives` stays as merged (a migration on develop never changes): it drops the archives
+-- of the chunks of checkpoints, logs and attachments, the outbox receipts, the raw samples, the rollups and the request
+-- nonces with their AFTER DELETE triggers and trigger functions wherever it runs - DEV and STG ran it, and production
+-- runs it with the release that carries #1133 unless the operator step of the runbook hub-storage (section 8) marks it
+-- applied there beforehand. This migration creates each archive again exactly as `20261210092541_removed_archives` did:
+-- the same columns, the export index, the trigger function (SECURITY DEFINER, fixed search_path), the AFTER DELETE
 -- trigger on the live table, the append-only triggers (`hub.refuse_change()`, ENABLE ALWAYS) and the grants.
 --
--- Idempotent: on production, where the archives exist with their rows, no table is created or rewritten and every row
--- stays (CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS, CREATE OR REPLACE FUNCTION, DROP TRIGGER IF EXISTS
--- before each CREATE TRIGGER, REVOKE and GRANT again). On DEV and STG the archives start empty and fill again from the
--- next delete; the rows removed while the drop stood are lost.
+-- Idempotent: where the archives exist with their rows (production after the operator step), no table is created or
+-- rewritten and every row stays (CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS, CREATE OR REPLACE FUNCTION,
+-- DROP TRIGGER IF EXISTS before each CREATE TRIGGER, REVOKE and GRANT again). Where the drop ran, the archives start
+-- empty and fill again from the next delete; the rows the drop removed are lost.
 
 CREATE TABLE IF NOT EXISTS hub.context_chunk_removed (
   removed_seq bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

@@ -29,7 +29,7 @@ from agent_hub.community import store as community
 from agent_hub.config import load_config
 from agent_hub.credentials import records
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.db.migrate import OWNER_VARIABLE, RETIRED, WRITER_VARIABLE, load_migrations, run_migrate
+from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, load_migrations, run_migrate
 from agent_hub.http import nonces
 from agent_hub.log.entries import entry_hash
 from agent_hub.push import store as push_store
@@ -116,8 +116,6 @@ def test_restore_into_an_unmigrated_or_differently_migrated_database_is_refused(
 
 
 DROP_STEM = "20261214104832_drop_unneeded_archives"
-RETIRED_DROP = next(iter(RETIRED[20261214104832]))
-"""The checksum of the drop's text that DEV and STG applied (`agent_hub.db.migrate.RETIRED`)."""
 
 
 def _checksum_of(stem: str) -> str:
@@ -134,27 +132,18 @@ def _schema(change: Callable[[list[str]], list[str]]) -> Change:
 
 
 def _written_while_dropped(schema: list[str]) -> list[str]:
-    """The applied migrations of DEV or STG while the drop of #1133 stood: the drop's retired text, no
-    `ARCHIVES_RESTORED_BY`."""
-    drop, restored = _checksum_of(DROP_STEM), _checksum_of(ARCHIVES_RESTORED_BY)
-    return [RETIRED_DROP if checksum == drop else checksum for checksum in schema if checksum != restored]
+    """The applied migrations of a hub while the drop of #1133 stood: the drop, no `ARCHIVES_RESTORED_BY`."""
+    return [checksum for checksum in schema if checksum != _checksum_of(ARCHIVES_RESTORED_BY)]
 
 
-def test_a_file_written_on_dev_or_stg_while_the_drop_stood_restores(estate: Estate, target: HubDatabase) -> None:
-    """The owner retired the drop of #1133 on 2026-12-14 (ADR-111 addendum 2026-12-14): a file of DEV or STG names the
-    drop's retired text and, written before the release that creates the archives again, lacks
-    `ARCHIVES_RESTORED_BY`; it restores as it is (it has no archive rows), as does a file written after that release."""
+def test_a_file_written_while_the_drop_stood_restores(estate: Estate, target: HubDatabase) -> None:
+    """ADR-111 addendum 2026-12-14: a file written after the drop of #1133 and before the release that creates the
+    archives again lacks `ARCHIVES_RESTORED_BY`; it restores as it is (it has no archive rows)."""
     data = estate.export(estate.other_org)
     assert _checksum_of(DROP_STEM) in _file_header(data)["schema"]
     assert _checksum_of(ARCHIVES_RESTORED_BY) in _file_header(data)["schema"]
     dropped = resign(data, estate.hub, _schema(_written_while_dropped))
     assert run(target, [dropped]) == f"restored {len(lines(data)) - 2}"
-    retired = _schema(lambda schema: [RETIRED_DROP if c == _checksum_of(DROP_STEM) else c for c in schema])
-    later = resign(data, estate.hub, retired)
-    with fresh_database() as plain:
-        line, code = run_migrate(plain.migrate_env())
-        assert code == 0, line
-        assert run(plain, [later]).startswith("restored ")
 
 
 @pytest.mark.parametrize(

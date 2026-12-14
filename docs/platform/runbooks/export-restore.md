@@ -108,7 +108,7 @@ Only into an **empty, migrated** database:
    Output `restored <rows>` or `failed <step>`; a non-empty target database
    is refused.
    The files must name the target's applied migrations (`failed schema` otherwise).
-   A file of DEV or STG names the retired text of `20261214104832_drop_unneeded_archives` and restores like one that names its no-op text; one written there while the drop of #1133 stood also lacks `20261214151831_restore_archives`, has no archive rows and restores as it is ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+   One difference is allowed: a file written while the drop of #1133 stood (`20261214104832_drop_unneeded_archives` applied, `20261214151831_restore_archives` not yet) lacks only the latter, has no archive rows and restores as it is ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
    The restore streams as well: it reads each file line by line, copies the rows into staging tables of
    its transaction and lets the database merge and insert them; it verifies events and the audit chain in the same
    bounded blocks as the export.

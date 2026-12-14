@@ -10,9 +10,10 @@ The owner decided on 2026-12-14: the six archives of rows nothing reads are drop
 #1133 (`5f0a51b0a`) recorded the decision and added the migration `20261214104832_drop_unneeded_archives` ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
 The archives are dropped on develop since #1133 (merged 2026-12-14); in production from the release that carries it (the release pull request #1152, staging to main, was still a draft on 2026-12-14).
 Merged since: #1128 (decision d), #1144 (follow-up of #1135), #1046 (no workspace or log objects at the hub) and #1133; #1129 (decision a) is closed as superseded.
-**Retired on 2026-12-14 (later the same day):** the owner retired the full drop of #1133 by decision B, a narrower cleanup instead („der hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“).
-Migration `20261214104832_drop_unneeded_archives` is a no-op since, `20261214151831_restore_archives` creates the six archives again on DEV and STG, and production keeps every archive row ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
-The narrower cleanup follows in its own pull request; every statement below that the archives are dropped describes the retired change.
+**Superseded on 2026-12-14 (later the same day):** the owner chose decision B, a narrower cleanup instead of the full drop of #1133 („der hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“).
+The drop is not retired: migration `20261214104832_drop_unneeded_archives` stays as merged and drops the archives wherever it runs, and `20261214151831_restore_archives` creates them again, empty, wherever they are missing ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+Production keeps its archive rows only through the manual operator step before the release that carries #1133 ([runbook hub storage](../runbooks/hub-storage.md) §8), or not at all; the owner decides.
+The narrower cleanup follows in its own pull request.
 Dates in the notes are those of a decision or a merge, not of the effect in production.
 Sections 2.1, 2.4, 3, 4 and 6 carry notes "Update of 2026-12-14"; sections 1.1, 2.3, 4a and 5 were updated in place.
 

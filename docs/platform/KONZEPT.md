@@ -2552,13 +2552,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Speicher: ohne Löschen wächst
   die Datenbank, am stärksten mit den Kontext-Archiven (Zahlen und Quellen in ADR-111 §7 und unter
   [Offene Abweichungen](#d-offen)).
-- **Ergänzung vom 2026-12-14, am selben Tag zurückgenommen:** Der volle Abbau von sechs Archiven (#1133, Migration
-  `20261214104832_drop_unneeded_archives`) ist am 2026-12-14 durch den Entscheid B des Auftraggebers zurückgenommen;
-  an seine Stelle tritt eine engere Bereinigung.
+- **Ergänzung vom 2026-12-14, am selben Tag abgelöst:** An die Stelle des vollen Abbaus von sechs Archiven (#1133)
+  tritt nach dem Entscheid B des Auftraggebers eine engere Bereinigung.
   Wortlaut: „der hub speichert alles was der hub bekommt, nicht was local passiert“ und „diese Dinge löschen“.
-  Die Migration ist seither wirkungslos, und `20261214151831_restore_archives` legt die sechs Archive wieder an, wo sie
-  fehlen; die Produktion hat den Abbau nie ausgeführt und behält jede Archivzeile.
-  DEV und STG haben ihre Archivzeilen von vor der Rücknahme verloren.
+  Der Abbau ist nicht zurückgenommen: Die Migration `20261214104832_drop_unneeded_archives` steht auf develop und
+  bleibt, wie sie ist; sie löscht die sechs Archive mit ihren Zeilen überall, wo sie läuft.
+  DEV und STG haben sie ausgeführt und ihre Archivzeilen von vorher verloren.
+  `20261214151831_restore_archives` legt die sechs Archive wieder an, wo sie fehlen, und ändert nichts, wo sie bestehen.
+  Die Produktion schützt nur ein Handschritt des Betreibers vor dem Release, das #1133 in die Produktion bringt, oder
+  nichts: Der Auftraggeber entscheidet (R2; [Runbook hub-storage](runbooks/hub-storage.md) §8).
   Die engere Bereinigung folgt in einem eigenen Pull Request
   ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
 

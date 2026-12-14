@@ -237,3 +237,30 @@ the export as `row_history` rows and are restored with it.
   A runner keeps the limit a refusal named for that
   session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
   the limit at the hub, restart the runners, or those sessions' larger checkpoints stay local.
+
+## 8. Operator step of 2026-12-14: before the release that carries #1133 to production
+
+Only if the owner decides so (R2, [ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged: it drops six archives with all their rows wherever `agent-hub migrate` runs it.
+DEV and STG ran it.
+Without this step the production release that carries #1133 runs it too, and `20261214151831_restore_archives` then creates the six archives again empty: their rows of before the release are lost.
+This step marks the drop as applied on production without running it, so `agent-hub migrate` skips it and `20261214151831_restore_archives` changes nothing there: every archive row stays.
+
+When: during that release, after the previous hub is stopped and the release took its restore point, right before `agent-hub migrate` of the new release.
+Not earlier: the previous release knows no file of this version, so its `agent-hub migrate` (and `--plan`) would refuse the database (`failed checksum`) while the row exists.
+A rollback to the restore point takes the row back as well.
+
+As the owner role (`AGENT_HUB_OWNER_DATABASE`), in one transaction:
+
+```sql
+BEGIN;
+SELECT pg_catalog.pg_advisory_xact_lock(742180100);
+INSERT INTO hub.schema_version (version, name, checksum, applied_at)
+  VALUES (20261214104832, 'drop_unneeded_archives', '0a120e49f47b8dee70c9eb9215d3998fc353982e069ce2aa96eba8710dd4969e', pg_catalog.now());
+COMMIT;
+```
+
+- `742180100` is the advisory lock of `agent-hub migrate` (`agent_hub.db.migrate.MIGRATE_LOCK`): no run migrates meanwhile.
+- `version` is the ID of the file name, `name` the part after it (as `agent-hub migrate` stores it), `checksum` the hex SHA-256 of the file's bytes on develop (`agent_hub.db.migration_files.read_file`; `sha256sum src/agent_hub/db/migrations/20261214104832_drop_unneeded_archives.sql`).
+- Check before the migration: `agent-hub migrate --plan --list` no longer lists `20261214104832` and lists `20261214151831` as pending.
+- Check after it: `SELECT count(*) FROM hub.context_chunk_removed;` (and the other five archives) shows the rows of before; `tests/platform/hub/storage/test_restored_archives.py` runs the same path.

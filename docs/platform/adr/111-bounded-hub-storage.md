@@ -777,21 +777,22 @@ checkpoint carries (the transcript with its tool results and tool inputs, [ADR-0
    The two rules contradict each other for this content; this addendum
    does not decide between them and changes no code for it - the owner decides.
 
-## Addendum 2026-12-14: what nothing reads is deleted (retired the same day)
+## Addendum 2026-12-14: what nothing reads is deleted (superseded the same day)
 
-**Retired on 2026-12-14.**
-The full drop of the six archives that this addendum describes (DFXswiss/agent#1133) was retired on 2026-12-14 by the owner's decision B, a narrower cleanup instead of the full drop.
+**Superseded on 2026-12-14.**
+Later the same day the owner chose decision B, a narrower cleanup instead of the full drop of the six archives that this addendum describes (DFXswiss/agent#1133).
 The owner's words, verbatim: „der hub speichert alles was der hub bekommt, nicht was local passiert“ and „diese Dinge löschen“.
-What the hub received is kept: the six archives exist again with their AFTER DELETE triggers (migration `20261214151831_restore_archives`), and the retention of the six live tables moves its rows into them as before (section 7, E-66).
-Migration `20261214104832_drop_unneeded_archives` keeps its name and is a no-op now; a database that applied its former text migrates on (`agent_hub.db.migrate.RETIRED`).
-Production never ran the drop and keeps every archive row.
-DEV and STG ran it and lost the archive rows of before the retirement; their archives start empty and fill again from the release on.
-An export file written on DEV or STG while the drop stood has no archive rows and restores as it is.
+The drop is not retired: migration `20261214104832_drop_unneeded_archives` is on develop and stays as merged, since a merged migration never changes.
+It drops the six archives with their rows wherever it runs; DEV and STG ran it and lost the archive rows of before.
+Migration `20261214151831_restore_archives` creates the six archives again with their AFTER DELETE triggers wherever they are missing, and changes nothing where they exist; from then on the retention of the six live tables moves its rows into them as before (section 7, E-66).
+Production is protected only by a manual step of the operator before the release that carries #1133 to production, or not at all: the owner decides (R2).
+The step marks the drop as applied without running it ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8); without it, that release drops the archives of production and their rows of before are lost too.
+An export file written while the drop stood has no archive rows and restores as it is.
 The narrower cleanup follows in its own pull request.
-The rest of this addendum describes the change as #1133 made it and the measurement it was based on; none of the change holds any more.
+The rest of this addendum describes the change as #1133 made it and the measurement it was based on; its code beyond the migration is reverted.
 
 The owner's decision of 2026-12-14 (about 10:10 UTC), verbatim: „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
-It amended [E-66](../KONZEPT.md#e-66) (KONZEPT, amendment of 2026-12-14, retired the same day).
+It amended [E-66](../KONZEPT.md#e-66) (KONZEPT, amendment of 2026-12-14, superseded the same day).
 
 **Measured** on the production hub on 2026-12-14 at 10:05 UTC (read-only): the backup disk (200 GiB) no longer holds a backup, and the owner decided not to enlarge it.
 Database `agent_hub` 110 GB: `hub.context_chunk_removed` 45 GB (27 488 rows), `hub.context_chunk` 28 GB (53 752 rows), `hub.event` 21 GB, `hub.audit` 9277 MB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB, `hub.outbox_receipt` 883 MB, `hub.outbox_receipt_removed` 781 MB, `hub.metric_rollup` 438 MB, `hub.metric_sample` 403 MB.
