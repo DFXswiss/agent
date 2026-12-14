@@ -13,8 +13,11 @@ tool's.
 - `subscriptions summary [--fable] [--sort name|least-free|usable-again]`: per category of the page ("DFX Workspace":
   what sessions may use, "View only": measure only) its line as the page shows it (`lines`: the number of
   subscriptions, "usable now: x of y", "net x% free", the next release, when it is 50, 75 and 100 % free again without
-  further use, and the subscriptions that do not recover without an action per reason - "not recovering without an
-  action (left out of the preview): ...") and its figures (`categories`, with `free_again` and `not_recovering`), with
+  further use, and the subscriptions that do not recover without an action per reason, each named - "not recovering
+  without an action (left out of the preview): 2 refused by the provider (a new login: Zeta, seat-b)") and its figures
+  (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
+  `subscriptions` - each `id` (the hub's key) and `name` as in `accounts`, and for an own further record the provider
+  refused `next`, the command that logs it in again; none for a token file, a shared one or the primary record), with
   every subscription: its net free figure, usable or not and when
   (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
   switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
@@ -27,8 +30,8 @@ tool's.
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
   measurement; with `--preview` also the next 7 days without further use and when each line is 50, 75 and 100 % free
-  (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`; in `summary`
-  each category's `not_recovering` and the end of its line).
+  (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`, named as
+  `not_recovering` of `summary` names them; in `summary` each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its label of `subscriptions list` (`shared_label`: `shared-` and the
   last eight characters of its ID), never by its owner, and marked `shared`; every one counts (the hub cuts none,
@@ -223,17 +226,63 @@ def _milestones(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
     return next((line["milestones"] or [] for line in lines if line["category"] == category), [])
 
 
-HELD_TEXTS = {
-    "blocked": "refused by the provider (a new login)",
-    "unknown_release": "not usable without a known end",
+Json = dict[str, Any]
+HELD_BLOCKED = "blocked"
+HELD_TEXTS: dict[str, tuple[str, str | None]] = {
+    HELD_BLOCKED: ("refused by the provider", "a new login"),
+    "unknown_release": ("not usable without a known end", None),
 }
-"""Why a subscription does not recover without further use (the hub's `held` of a line of the preview)."""
+"""Why a subscription does not recover without further use (the hub's `held` of a line of the preview): the text and
+the action it needs, if any."""
 
 
 def _held(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
     """The subscriptions of a category that do not recover without an action, per reason (an older hub: none)."""
     lines = variant.get("preview", {}).get("lines", [])
     return next((line.get("held", []) for line in lines if line["category"] == category), [])
+
+
+def _held_one(key: str, reason: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
+    """One subscription behind a reason of `held`: its key and its name as `_name` gives it (a key the hub's list does
+    not hold is named like a record that is not listed), and for an own further record the provider refused the command
+    that logs it in again (`next`, as `subscriptions list` names it) - never for a token file, a shared one, the
+    primary record, one that does not verify or another reason."""
+    item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
+    found: Json = {"id": key, "name": _name(item, entries)}
+    # only the own records of `subscriptions list` are entries: a token file or a shared one never is
+    entry = entries.get(key, {})
+    own = item["verdict"] == "verified" and entry.get("primary") is False
+    if reason == HELD_BLOCKED and own and entry.get("status") != "unverifiable":
+        found["next"] = f"agent-platform subscriptions login --id {key}"
+    return found
+
+
+def _not_recovering(
+    held: list[dict[str, Any]], items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]
+) -> list[Json]:
+    """`held` as the tool shows it: per reason its count and, from a hub that names them, the subscriptions behind it
+    in the hub's order (`_held_one`); an older hub names none, so the item has no `subscriptions`. Keys that are not a
+    list of texts are `response_invalid`."""
+    found: list[Json] = []
+    for item in held:
+        shown: Json = {"reason": item["reason"], "count": item["count"]}
+        keys = item.get("subscriptions")
+        if keys is not None:
+            if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
+                raise unverified("response_invalid")
+            shown["subscriptions"] = [_held_one(key, item["reason"], items, entries) for key in keys]
+        found.append(shown)
+    return found
+
+
+def _held_text(item: dict[str, Any]) -> str:
+    """One reason of the line: its count and text, then in brackets the action it needs and the names of the
+    subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b, shared-0000b0b0)"; a reason the
+    tool does not know as the hub names it."""
+    text, action = HELD_TEXTS.get(item["reason"], (item["reason"], None))
+    names = ", ".join(part["name"] for part in item.get("subscriptions", []))
+    details = [part for part in (action, names) if part]
+    return f"{item['count']} {text}" + (f" ({': '.join(details)})" if details else "")
 
 
 def _sentence(
@@ -256,7 +305,7 @@ def _sentence(
     if held:
         parts.append(
             "not recovering without an action (left out of the preview): "
-            + ", ".join(f"{item['count']} {HELD_TEXTS.get(item['reason'], item['reason'])}" for item in held)
+            + ", ".join(_held_text(item) for item in held)
         )
     return f"{CATEGORY_NAMES.get(section['category'], section['category'])}: " + ", ".join(parts)
 
@@ -271,7 +320,7 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
         keys = _order([part["key"] for part in section["subscriptions"]], variant, sort, by_id)
         headline = section["headline"]
         milestones = _milestones(variant, section["category"])
-        held = _held(variant, section["category"])
+        held = _not_recovering(_held(variant, section["category"]), items, by_id)
         categories.append(
             {
                 "category": section["category"],
@@ -356,6 +405,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
     result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
     if ahead:
+        items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _named(entries)
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart
         # (its `ahead`, as long as the range; a written exception of `docs/platform/agent-parity.md`)
         preview = variant["preview"]
@@ -367,7 +417,8 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
                     **_line(line),
                     "points": _points(preview["x"], line["values"]),
                     "milestones": line["milestones"] or [],
-                    "held": line.get("held", []),
+                    # as `not_recovering` of `summary`: with the subscriptions behind each reason
+                    "held": _not_recovering(line.get("held", []), items, by_id),
                 }
                 for line in preview["lines"]
             ],
@@ -387,7 +438,7 @@ def register(tree: Tree) -> None:
         _summary,
         'how much is left of the subscriptions, exactly as the page "My subscriptions" shows it: per category'
         ' "usable now: x of y", "net x% free", the next release, when it is free again, the subscriptions that do not'
-        " recover without an action, and every subscription",
+        " recover without an action, by name, and every subscription",
         example="agent-platform subscriptions summary",
         words=(
             "restguthaben rest übrig wie viel frei netto nutzbar abos cloud-abos kontingent zusammenfassung sortiert"
@@ -415,5 +466,5 @@ def register(tree: Tree) -> None:
         "--preview",
         action="store_true",
         help="also the next 7 days without further use: the steps of each line, when it is 50, 75 and 100 %% free and"
-        " which subscriptions do not recover without an action (held)",
+        " which subscriptions do not recover without an action (held, by name)",
     )

@@ -350,9 +350,11 @@ agent-platform subscriptions summary            # add --fable for what is left f
 
 and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
 hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, the
-subscriptions that do not recover without an action - "not recovering without an action (left out of the preview):
-3 refused by the provider (a new login), 1 not usable without a known end", as data `not_recovering` - and every
-subscription with its own figure).
+subscriptions that do not recover without an action, by name - "not recovering without an action (left out of the
+preview): 2 refused by the provider (a new login: Team, seat-b), 1 not usable without a known end (Review)", as data
+`not_recovering`: per reason `reason`, `count` and `subscriptions`, each with `id`, `name` and, for an own further
+subscription the provider refused, `next` with the command that logs it in again - and every subscription with its own
+figure).
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
@@ -2154,8 +2156,12 @@ You cannot change them.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
-`relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
-its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`.
+`relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
+`check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
+The last three come with the hub's `need` (`cause`, `blocker`) and `since`; a subscription the provider refuses (cause
+`provider_refused`) is `login_needed` since the block.
+There is no `not_readable` any more: a token the provider refuses to read is `login_needed` as well.
+The primary one gets no `next`: log it in with `claude login`.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
