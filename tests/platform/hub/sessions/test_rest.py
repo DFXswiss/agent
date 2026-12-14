@@ -53,18 +53,53 @@ def idle(desk: Desk) -> tuple[str, str]:
     return task, first
 
 
-def child_of(desk: Desk, parent: str) -> str:
-    """A subagent of the main session on its device, idle."""
+def child_of(desk: Desk, parent: str, *states: str) -> str:
+    """A subagent of `parent` on its device, idle (or walked through `states`)."""
     child = new_id()
     desk.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth,"
-        " state, agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1,"
+        " state, agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, depth + 1,"
         " 'vm_assigning', agent_kind, created_at FROM hub.session WHERE id = %s",
         child,
         parent,
     )
-    desk.walk(child, "prompt_delivering", "working", "idle")
+    desk.walk(child, *(states or ("prompt_delivering", "working", "idle")))
     return child
+
+
+def operation_of(desk: Desk, session: str, state: str, *, finished: bool = False) -> str:
+    """An operation of `session` in `state`; `finished`: it became final now (hub time)."""
+    operation = new_id()
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at, decided_at, finished_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id,"
+        " 'github.get_checks', %s, %s, %s, %s FROM hub.session WHERE id = %s",
+        operation,
+        state,
+        now,
+        now,
+        now if finished else None,
+        session,
+    )
+    return operation
+
+
+def fails_from_rest(desk: Desk, first: str) -> None:
+    """The case's end of the main session: its VM stopped while it rested, then the guest reported its agent gone."""
+    desk.hub.clock.advance(1)
+    desk.transition(first, "suspended", "device_restart")
+    desk.transition(first, "failed", "agent_exited")
+
+
+def assert_failed(desk: Desk, task: str, first: str) -> None:
+    """The task is `failed` as before the rest rule (attention `blocked`), it never turned `idle` after the failure,
+    and no attempt was made."""
+    assert desk.task(task)["state"] == "failed"
+    assert attention(desk, task)[0] == "blocked"
+    assert task_states(desk, task)[-1] == "failed"
+    assert rests(desk, task, first) is False
+    assert mains(desk, task) == [first]
 
 
 @pytest.mark.parametrize(
@@ -113,6 +148,80 @@ def test_the_idle_subagent_that_fails_with_it_keeps_the_task_waiting(desk: Desk)
     assert (desk.session(child)["state"], desk.session(child)["state_reason"]) == ("failed", "agent_exited")
     assert desk.task(task)["state"] == "idle"
     assert mains(desk, task) == [first]
+
+
+@pytest.mark.parametrize("case", ["working", "starting", "cut", "finished_later", "grandchild"])
+def test_a_subagent_at_work_keeps_the_task_failed(desk: Desk, case: str) -> None:
+    """Review 2 of #1198, defect 1: the main session ended its turn to wait for a subagent that still works. The
+    restart cuts the child's turn too, the runner stops a child whose parent ended and its end pings no ended parent,
+    so nothing would ever wake the task. While a child works the task reads `working` (any working session); once the
+    child ended (here the guest's report of its agent, as in the case) the task is `failed` as before, never `idle`.
+    Each case: a child `working`, one whose first instruction was not taken yet, one whose turn the platform cut
+    (`device_restart`), one whose turn ended only after the main session's rest began (its `subagent.finished` woke
+    nobody), and an idle child whose own subagent works."""
+    task, first = idle(desk)
+    if case == "working":
+        below = child_of(desk, first, "prompt_delivering", "working")
+    elif case == "starting":
+        below = child_of(desk, first, "prompt_delivering")
+    elif case == "cut":
+        below = child_of(desk, first, "prompt_delivering", "working")
+        desk.transition(below, "idle", "device_restart")
+    elif case == "finished_later":
+        desk.hub.clock.advance(1)
+        below = child_of(desk, first)
+    else:
+        below = child_of(desk, child_of(desk, first), "prompt_delivering", "working")
+    fails_from_rest(desk, first)
+    assert rests(desk, task, first) is False
+    desk.hub.clock.advance(1)
+    desk.transition(below, "failed", "agent_exited")
+    assert_failed(desk, task, first)
+
+
+def test_a_subagent_that_ended_before_the_rest_does_not_hold_the_task(desk: Desk) -> None:
+    """A child that failed in its turn before the main session's turn ended told the main session, which went on and
+    ended its turn after it: nothing is open, the task waits (the bound of `recovery.open_below`)."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    child = child_of(desk, first, "prompt_delivering", "working")
+    desk.transition(child, "failed", "agent_exited")
+    desk.hub.clock.advance(1)
+    desk.transition(first, "idle")
+    fails_from_rest(desk, first)
+    assert rests(desk, task, first) is True
+    assert desk.task(task)["state"] == "idle"
+
+
+@pytest.mark.parametrize("case", ["executing", "accepted", "child", "finished_later"])
+def test_an_operation_at_work_keeps_the_task_failed(desk: Desk, case: str) -> None:
+    """Review 2 of #1198, defect 1: the main session ended its turn to wait for an operation. The runner goes on with
+    it after the failure, but its `operation.finished` wakes only a live session, so its result would reach nobody:
+    the task stays `failed`. Each case: the main session's operation `executing` or `accepted`, one of an idle child,
+    and one that became final only after the rest began (the same answer before and after it ended)."""
+    task, first = idle(desk)
+    if case == "child":
+        operation_of(desk, child_of(desk, first), "executing")
+    elif case == "finished_later":
+        desk.hub.clock.advance(1)
+        operation_of(desk, first, "succeeded", finished=True)
+    else:
+        operation_of(desk, first, case)
+    fails_from_rest(desk, first)
+    assert_failed(desk, task, first)
+
+
+def test_an_operation_that_ended_in_the_turn_does_not_hold_the_task(desk: Desk) -> None:
+    """An operation that became final before the main session's turn ended was answered in that turn: the task waits
+    (the bound of `recovery.open_below`)."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    operation_of(desk, first, "succeeded", finished=True)
+    desk.hub.clock.advance(1)
+    desk.transition(first, "idle")
+    fails_from_rest(desk, first)
+    assert rests(desk, task, first) is True
+    assert desk.task(task)["state"] == "idle"
 
 
 @pytest.mark.parametrize("case", ["other_reason", "plain_pause", "model_retry", "stopped_by_user"])

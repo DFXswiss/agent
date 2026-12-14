@@ -224,14 +224,60 @@ _BEFORE_FAILED = (
 """SQL: whether the session is a main session that failed `RESTS` with no continuation of a model error due, and
 whether the transition before its failure was `idle` or a `suspended` of `CUT_REASONS` (`rests`)."""
 
+OPEN_OPERATIONS = ("received", "accepted", "executing")
+"""Operation states that are not final (`hub.operation.state`)."""
+_OPEN_BELOW = (
+    "WITH RECURSIVE tree (id) AS (SELECT %(session)s::uuid UNION ALL"
+    " SELECT c.id FROM hub.session c JOIN tree ON c.parent_session_id = tree.id),"
+    " rest (at) AS (SELECT COALESCE((SELECT n.received_at FROM hub.session_transition w"
+    " JOIN hub.session_transition n ON n.session_id = w.session_id AND n.seq = w.seq + 1"
+    " WHERE w.session_id = %(session)s AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1), '-infinity'::timestamptz))"
+    " SELECT EXISTS (SELECT 1 FROM rest, tree JOIN hub.session c ON c.id = tree.id WHERE c.id <> %(session)s"
+    " AND (c.ended_at IS NULL OR c.ended_at > rest.at) AND NOT EXISTS (SELECT 1 FROM hub.session_transition w"
+    " JOIN hub.session_transition n ON n.session_id = w.session_id AND n.seq = w.seq + 1 WHERE w.session_id = c.id"
+    " AND w.seq = (SELECT max(x.seq) FROM hub.session_transition x WHERE x.session_id = c.id AND x.state = 'working')"
+    " AND n.state = 'idle' AND NOT COALESCE(n.reason, '') = ANY(%(cut)s) AND n.received_at <= rest.at)),"
+    " EXISTS (SELECT 1 FROM rest, tree JOIN hub.operation o ON o.session_id = tree.id"
+    " WHERE o.state = ANY(%(open)s) OR o.finished_at > rest.at)"
+)
+"""SQL: whether work of the session or of a session below it was open when its rest began (`open_below`): a
+descendant whose newest turn did not end, and an operation that was not final. Reads the descendants through the index
+`session_parent`, their transitions through the primary key of `hub.session_transition` and the operations through
+`operation_session`."""
+
+
+def open_below(connection: Connection, session_id: UUID) -> bool:
+    """Whether the main session left work open below it when it rested (`rests`); its rest began with the transition
+    after its newest `working` (an `idle` that ended the turn, `rests` checked that it was no cut), hub time.
+
+    - **A subagent at work**: a session of its tree below it whose newest turn had not ended when the rest began - no
+      `working` yet (its first instruction is unanswered), the transition after its newest `working` is no `idle`
+      that ended the turn (it still works, it failed or was stopped from `working`, or the platform cut it,
+      `CUT_REASONS`), or that `idle` came after the rest began (its `subagent.finished` came too late to wake the main
+      session) - and that had not ended before the rest began (one that ended earlier told the main session, which
+      worked again after it). When the parent fails, the runner stops its children
+      (`agent_runner.subagents.turns.Turns.parent_ended`) and a child's end pings only a parent that has not ended, so
+      such a turn is lost; the answer stays the same after the child ended, because it reads the child's history, not
+      its state.
+    - **An operation at work**: an operation of the tree that is not final, or that became final after the rest began.
+      The runner goes on executing it when its session failed, but its `operation.finished` wakes only an `idle` or
+      `suspended` main session (`agent_runner.pings.wake`), so nobody reads its result; the answer stays the same after
+      it became final (`finished_at` is later than the rest). One that became final before the rest was answered in
+      the turn (or woke it for a later turn), so its result is in the conversation the next session restores."""
+    row = connection.execute(
+        _OPEN_BELOW, {"session": session_id, "cut": sorted(CUT_REASONS), "open": list(OPEN_OPERATIONS)}
+    ).fetchone()
+    return bool(row is not None and (row[0] or row[1]))
+
 
 def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     """Whether the failed main session only rests (addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after
     its turn had ended - it was `idle`, or `suspended` because its VM stopped or vanished (`CUT_REASONS`), in either
     order of the guest's report and the runner's pause - and nothing of it is open: its newest turn was not cut off
-    (`cut_by_platform`), no prompt of it is undelivered and the runner owes it no continuation of a turn a model error
+    (`cut_by_platform`), no prompt of it is undelivered, the runner owes it no continuation of a turn a model error
     ended (`session.retry_wait_until`, which the hub keeps as it was when the session ended,
-    `agent_hub.models.outbox.LIVE_ONLY`). The task then waits like an idle task
+    `agent_hub.models.outbox.LIVE_ONLY`), and no subagent or operation below it was at work (`open_below`). The task
+    then waits like an idle task
     (`agent_hub.sessions.derive.task_state`), and its next prompt or a conflict notice of the pull request watch
     (`agent_hub.contexts.watch`) starts a new main session restored from the newest checkpoint; the session row keeps
     `failed` and its reason. Every other failure keeps the task `failed`."""
@@ -246,7 +292,9 @@ def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     # request watch reads as a person's stop (`failover.held`), so a conflict notice then waits for a person.
     if not (failed and ended) or cut_by_platform(connection, session_id) is not None:
         return False
-    return not prompts.routing(connection, [task_id])[str(session_id)].pending
+    if prompts.routing(connection, [task_id])[str(session_id)].pending:
+        return False
+    return not open_below(connection, session_id)
 
 
 TURN_DONE_SQL = (
