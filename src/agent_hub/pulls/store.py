@@ -11,7 +11,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `write_branch`: a listed branch's head, CI and checks.
-- `stored_pulls`: the state fields of the stored pull requests of a repository, for the reconciliation's comparison.
+- `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`), for
+  the reconciliation's comparison.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows.
 
@@ -210,12 +211,15 @@ class Stored:
     pending: bool
     ci: str
     comments: int
+    base: str
+    head: str
+    counted: bool
 
 
 def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
     rows = connection.execute(
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
-        " ci, comments FROM hub.core_pull WHERE repo_id = %s",
+        " ci, comments, base, head, counted FROM hub.core_pull WHERE repo_id = %s",
         (repo.id,),
     ).fetchall()
     return {row[0]: Stored(*row[1:]) for row in rows}

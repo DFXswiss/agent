@@ -600,6 +600,40 @@ def test_the_job_makes_one_reader_from_the_configuration(
     assert job.run is reader.read_pulls
 
 
+def test_a_repository_listing_only_main_counts_from_its_first_pass(scene: Scene) -> None:
+    # the docs repository lists only `main`: its counting base is the default branch, which its first reconciliation
+    # writes in the same pass that reads the pull request
+    docs = scene.github.repos["dfxswiss/invented-docs"]
+    docs.pulls[5] = FakePull(5, OTHER, base="main", contexts=[check_run("test", 7)])
+    scene.run()
+    assert scene.repo("dfxswiss/invented-docs").default_branch is None
+    scene.run(30)
+    assert scene.pull(5, "counted, ci, written_by") == (True, "success", "reconcile")
+    reads = scene.operations().count("pull")
+    for _ in range(5):
+        scene.run(60)
+    assert scene.pull(5, "counted") == (True,)
+    # nothing differs: the pull request is not read again
+    assert scene.operations().count("pull") == reads
+
+
+def test_a_changed_counting_base_reads_an_unchanged_pull_request_again(scene: Scene) -> None:
+    docs = scene.github.repos["dfxswiss/invented-docs"]
+    docs.pulls[5] = FakePull(5, OTHER, base="main", contexts=[check_run("test", 7)])
+    scene.run()
+    scene.run(30)
+    assert scene.pull(5, "counted") == (True,)
+    # the default branch moves at GitHub; the pull request itself is unchanged
+    docs.default_branch = "trunk"
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 1
+    assert scene.pull(5, "counted") == (False,)
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert "pull" not in scene.operations()[count:]
+
+
 def test_a_listed_branch_github_does_not_have_keeps_its_head(scene: Scene) -> None:
     scene.run()
     del scene.github.repos[NAME].branches["develop"]

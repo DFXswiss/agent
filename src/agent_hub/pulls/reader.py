@@ -12,9 +12,11 @@ pass at a time. A pass:
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
    listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
    it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key); it puts every pull request
-   whose state fields differ from the stored ones, and every one the hub holds open that GitHub no longer lists, into
-   the dirty queue (`queue.QUEUE`, reason `reconcile`);
-3. reads what the dirty queue holds due: a pull request in full (all pages of its comments and checks), written by
+   whose state fields differ from the stored ones or whose stored `counted` the repository's counting base (its
+   listed branches and the default branch just read) no longer gives, and every one the hub holds open that GitHub
+   no longer lists, into the dirty queue (`queue.QUEUE`, reason `reconcile`);
+3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
+   holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
 4. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
@@ -40,7 +42,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import core_repos, frames, store
+from agent_hub.pulls import core_repos, derive, frames, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -113,6 +115,10 @@ class Reader:
         readable = [repo for repo in repos if repo.full_name is not None]
         try:
             await self._reconcile_due(context, readable, now.timestamp(), changed)
+            # read the repositories again: a reconciliation of this pass may have written a repository's default
+            # branch (its first read), and a pull request read below derives `counted` from it
+            with transaction(context.pool) as connection:
+                readable = [repo for repo in store.listed(connection) if repo.full_name is not None]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
         except Held:
             self.was_held = True
@@ -164,6 +170,7 @@ class Reader:
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         seen: set[int] = set()
         cursor: str | None = None
+        counting_base: str | None = None
         changed = False
         while True:
             first = cursor is None
@@ -186,9 +193,10 @@ class Reader:
             page = parse_page(answer, first=first, guard=guard and first, branches=repo.branches)
             if first:
                 changed = self._write_first(context, repo, page, now) or changed
+                counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed):
+                if _differs(stored.get(listed.number), listed, counting_base):
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
                 break
@@ -298,9 +306,12 @@ class Reader:
         self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
 
 
-def _differs(stored: store.Stored | None, listed: Listed) -> bool:
-    """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3)."""
+def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | None) -> bool:
+    """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), or its stored
+    `counted` from the one the repository's current counting base gives (a changed default branch or listing)."""
     if stored is None or stored.state != "open":
+        return True
+    if stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True
     if (stored.updated_at, stored.head_sha, stored.ci, stored.comments) != (
         listed.updated_at,

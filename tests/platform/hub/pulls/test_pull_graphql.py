@@ -260,6 +260,9 @@ def stored(**change: Any) -> store.Stored:
         "pending": False,
         "ci": "success",
         "comments": 0,
+        "base": "develop",
+        "head": "feat/invented",
+        "counted": True,
     }
     values.update(change)
     return store.Stored(**values)
@@ -279,16 +282,23 @@ def listed(**change: Any) -> graphql.Listed:
 
 
 def test_what_makes_a_listed_pull_request_differ() -> None:
-    assert not reader._differs(stored(), listed())
-    assert reader._differs(None, listed())
-    assert reader._differs(stored(state="closed"), listed())
-    assert reader._differs(stored(), listed(comments=1))
-    assert reader._differs(stored(), listed(rollup="FAILURE"))
-    assert reader._differs(stored(), listed(mergeable="CONFLICTING"))
-    assert reader._differs(stored(mergeable_current=False), listed())
+    base = "develop"
+    assert not reader._differs(stored(), listed(), base)
+    assert reader._differs(None, listed(), base)
+    assert reader._differs(stored(state="closed"), listed(), base)
+    assert reader._differs(stored(), listed(comments=1), base)
+    assert reader._differs(stored(), listed(rollup="FAILURE"), base)
+    assert reader._differs(stored(), listed(mergeable="CONFLICTING"), base)
+    assert reader._differs(stored(mergeable_current=False), listed(), base)
     # GitHub still computes: only a merge state nobody waits for is read
-    assert reader._differs(stored(), listed(mergeable="UNKNOWN"))
-    assert not reader._differs(stored(pending=True), listed(mergeable="UNKNOWN"))
+    assert reader._differs(stored(), listed(mergeable="UNKNOWN"), base)
+    assert not reader._differs(stored(pending=True), listed(mergeable="UNKNOWN"), base)
+    # a stored `counted` the counting base no longer gives is read again (a wrongly derived row heals)
+    assert reader._differs(stored(), listed(), "main")
+    assert reader._differs(stored(), listed(), None)
+    assert reader._differs(stored(counted=False), listed(), base)
+    assert not reader._differs(stored(counted=False, base="main"), listed(), base)
+    assert not reader._differs(stored(counted=False, head="develop", base="main"), listed(), "main")
 
 
 def test_a_copy_of_an_answer_is_parsed_alike() -> None:

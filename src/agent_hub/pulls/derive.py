@@ -162,8 +162,13 @@ def derive(facts: Facts, counting_base: str | None, *, one_review: bool = False)
         pull_class = "merge_ready"
     else:
         pull_class = "waiting"
-    counted = not release and counting_base is not None and facts.base == counting_base
-    return Derived(pull_class, counted, merge_ready, release, on1, on2)
+    return Derived(pull_class, counts(facts.base, facts.head, counting_base), merge_ready, release, on1, on2)
+
+
+def counts(base: str, head: str, counting_base: str | None) -> bool:
+    """`counted` of a pull request into `base` from `head`: no release pull request, and into the repository's
+    counting base (None while the hub knows none: nothing is counted)."""
+    return head not in RELEASE_HEADS and counting_base is not None and base == counting_base
 
 
 def counting_base(branches: Iterable[str], default_branch: str | None) -> str | None:
