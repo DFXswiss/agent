@@ -9,7 +9,8 @@ They were made again after the fixes of its Review 2: a pull request's identity 
 "Pull requests" (`owner/name#n` and the title), and a stage not reached says when the hub last checked it.
 The "after" pictures were made once more with pull request #1245 (the Review 2 findings of the merged #1175).
 The figures show no model any more, since its one place is the head of the conversation.
-A card shows no state, conflict state or author of its pull request, since the tab "Pull requests" is their one place.
+A card shows the state, conflict state and author of its pull request only while the tab "Pull requests" does not list it; for one the tab lists, the tab is their one place.
+The pull requests of the pictures are linked to their tasks in the hub's tables only, not on the tab, so their cards show these facts.
 More than ten pull requests lead to their full list through "Show all {n}" (pictures 08 and 09).
 The "before" pictures are unchanged.
 
@@ -42,10 +43,10 @@ the bottom), on the tab "Details" that the plain link of a task opens.
     none yet"
 - Pictures: `02-one-open-pull-before`, `02-one-open-pull-after`
   - Screen: a task with one open pull request
-  - What it shows: Review 1 passed on its head, Review 2 not yet, CI running (the conflict is the tab's)
+  - What it shows: Review 1 passed on its head, Review 2 not yet, CI running, a conflict
 - Pictures: `03-several-pulls-before`, `03-several-pulls-after`
   - Screen: a task with three pull requests
-  - What it shows: a draft, one ready to merge (CI passed, both reviews) and a closed one
+  - What it shows: a draft, one ready to merge (CI passed, both reviews, no conflict) and a closed one
 - Pictures: `04-merged-on-develop-before`, `04-merged-on-develop-after`
   - Screen: a merged pull request contained in `develop` only
   - What it shows: the stepper `develop` contained, `staging` not yet with the open release pull request, `main` not
