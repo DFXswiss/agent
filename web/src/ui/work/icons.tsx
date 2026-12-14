@@ -6,7 +6,7 @@
 // arrow; priority is a signal of one to four bars. No icon, name or colour of another product is used.
 //
 // `TYPE_PATHS` holds one drawing per code of the hub's closed list of icon codes (`ICONS` of `core/work/codes.ts`,
-// `issue_icon` of `contracts/common.json`); `tests/ui/work/icons.test.tsx` fails for a code without a drawing and for a
+// `issue_icon` of `contracts/common.json`); `tests/ui/work/parts.test.tsx` fails for a code without a drawing and for a
 // drawing without a code, so a new code is added in both places in one pull request.
 import type { IconCode, UrgencyCode } from '../../core/work/codes';
 

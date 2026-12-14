@@ -31,7 +31,13 @@ function Words({ task, title }: { readonly task: string; readonly title: string 
 
 function Labeler({ org, row }: { readonly org: string; readonly row: TaskRow }) {
   const labelOf = useLabeler(org);
-  return <span data-testid="labeler">{keyedWords(labelOf(row), 'Title', '#42 Title')}</span>;
+  const label = labelOf(row);
+  return (
+    <>
+      <span data-testid="labeler">{keyedWords(label, 'Title', '#42 Title')}</span>
+      <span data-testid="labeler.kind">{label === null ? 'null' : label.kind}</span>
+    </>
+  );
 }
 
 describe('the part that names a task', () => {
@@ -110,6 +116,8 @@ describe('the part that names a task', () => {
       expect(screen.getByTestId('words')).toHaveTextContent(/^Fix$/);
       expect(screen.getByTestId('label')).toHaveTextContent('null');
       expect(screen.getByTestId('labeler')).toHaveTextContent('#42 Title');
+      // off, the labeler names no label at all - not even the handle - so every place keeps its own words
+      expect(screen.getByTestId('labeler.kind')).toHaveTextContent('null');
       // nothing of the feature is read
       expect(t.client.calls).toHaveLength(0);
       view.unmount();
