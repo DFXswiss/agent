@@ -157,7 +157,8 @@ During the transition (ADR-1085 D10) a check may still name a former size `size`
 `legacy_names` of its device's class (on M5 `xlarge` is 16 cores, on M6 12), and the controller logs
 `ci.definition_deprecated` for it.
 A check without either, with `size` next to `cpus` or with another name fails with `vm_size_invalid` on `agent/ci`.
-This repository's checks keep their names until pull request #1173 names `cpus` (`platform` 16 on its M5 device).
+This repository's checks name `cpus` (pull request #1173): `platform` 16, a size of its M5 CI device only, `legacy` 8,
+`static` 4, `web` 8.
 The former option `size=` of `--repository` is refused with `vm_size_invalid`.
 A configuration written by an earlier install keeps running: the controller ignores an entry's `size` and reads a
 `build_size` as the cores the catalogue gives its old name, and logs `agent-ci: warning: configuration ...` for

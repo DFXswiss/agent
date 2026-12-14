@@ -702,9 +702,9 @@ Its message is the fixed sentence of `vm_size`, which lists the sizes of the cla
 (`cores missing`, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from
 the cores`, `size names are gone: <name>`).
 
-The checks of this repository still name their former sizes in this change (`platform` `xlarge`, `legacy` `large`,
-`static` `standard`, `web` `large`; a separate pull request, #1173, switches them to `cpus`): on a device of class M5
-the `platform` check gets 16 cores, 48 GiB RAM and 200 GiB disk, on M6 12 cores and 180 GiB.
+The checks of this repository name their cores (`platform` 16, `legacy` 8, `static` 4, `web` 8; pull request #1173).
+They run on the operator's CI device of class M5, where the `platform` check gets 16 cores, 48 GiB RAM and 200 GiB
+disk; 16 is no size of M6, so a device of that class refuses the `platform` check with `vm_size_invalid`.
 
 - The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest
   worker - measured [OPS] (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with
