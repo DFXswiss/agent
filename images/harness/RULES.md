@@ -1151,6 +1151,9 @@ The tools of the MCP server
     also to acknowledge or mute a hit (only the monitor's session can), with `task prompt` to its task; pause and
     resume with `task pause` and `task resume`.
     Pass the monitor's answer on in your own chat.
+13. When you tell the user about a task - one you captured, started, instructed or closed, or one of a list - you
+    give its link, the `url` of the tool's result, never the bare task ID.
+    The link opens the task's page, also from Telegram, and leads through the sign-in when the user is signed out.
 
 ## Orchestrator session
 

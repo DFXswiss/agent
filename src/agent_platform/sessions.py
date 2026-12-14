@@ -1,7 +1,8 @@
 """Tasks and sessions beyond chat (11-agent-access.md section 8.4; twins of `web/src/core/chat/actions.ts`,
 `operations/load.ts`, `store/slices/sessions.ts` and `tasks/overview.ts`).
 
-- `task close`: `POST /v1/tasks/{task}/close {}`; the answer's row must be the task.
+- `task close`: `POST /v1/tasks/{task}/close {}`; the answer's row must be the task, and carries its link `url`
+  (`agent_platform.weblinks`), as every row of `task overview` does.
 - `task operations`: the task's operations newest first (`GET /v1/tasks/{task}/operations`, a hub must not slip in
   another task's row) with their `operation.params`/`operation.result` events opened and verified; with
   `--operation` one operation with its transitions (`GET /v1/operations/{id}`) and its events (`ref=<operation>`).
@@ -44,7 +45,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import customfields, grouping, identities, tickets
+from agent_platform import customfields, grouping, identities, tickets, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -76,11 +77,13 @@ def task_row(account: Account, task: str) -> dict[str, Any]:
 
 
 def task_close(account: Account, task: str) -> dict[str, Any]:
+    """`task close`: the hub's row of the closed task (it must name the task and its workgroup, as `task_row`) with
+    its link (`url`), the organization resolved from that workgroup."""
     answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", {})
     row = answer.get("task")
-    if not isinstance(row, dict) or row.get("task_id") != task:
+    if not isinstance(row, dict) or row.get("task_id") != task or not isinstance(row.get("wg_id"), str):
         raise unverified("response_invalid")
-    return {"task": row}
+    return {"task": {**row, **weblinks.linked(account, find_org(account, row["wg_id"]), row)}}
 
 
 def _operation_events(account: Account, wg: str, operation: str) -> tuple[list[dict[str, Any]], int]:
@@ -357,6 +360,7 @@ def _org_rows(
             title, owner = metas_of.get(task, (None, None))
             found = {
                 "task_id": row.get("task_id"),
+                **weblinks.linked(account, org, row),
                 "number": row.get("number"),
                 "org_id": org,
                 "wg_id": wg,

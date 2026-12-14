@@ -43,7 +43,7 @@ from typing import Any
 
 import httpx
 
-from agent_platform import githubapp, involvement, pulls
+from agent_platform import githubapp, involvement, pulls, weblinks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.taskkeys import Keys
@@ -206,9 +206,7 @@ def _responsible_task(found: dict[str, Any]) -> str | None:
 
 
 def _linked_task(account: Account, task: dict[str, Any]) -> dict[str, Any]:
-    # the web client is served by the hub itself (`agent_hub.static_routes`): the task's page at the hub's origin
-    url = f"{account.origin.rstrip('/')}/o/{task['org_id']}/t/{task['task_id']}"
-    return {**_task(task, Keys(account)), "url": url}
+    return {**_task(task, Keys(account)), **weblinks.linked(account, task["org_id"], task)}
 
 
 def _person_text(person: dict[str, Any] | None, error: str | None) -> str:

@@ -45,6 +45,7 @@ A result with
 
 A typical task: `task create --wg <wg_id> --text -` (prompt on stdin), then
 `task follow --task <task_id> --after <next_after>` until the answer is there.
+Tell your user a task by its `url` (the link of its page), never by the bare ID.
 
 **Keep answers short**
 
@@ -414,7 +415,7 @@ reason, `diagnose --task` the next step) and starts by itself.
 When your user says "put this into agent.dfx.swiss as a task":
 
 ```sh
-agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id and title
+agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id, url and title
 # an admin's task in a workgroup without a computer assigns one first (assigned_device); a task that failed for want
 # of model access goes on by itself once `claude connect` stored the subscription
 # a failed create names its task_id: repeat the same command with `--id <task_id>`, never without it - the task may
@@ -432,6 +433,11 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
+Every result that names one task carries `url` beside its `task_id`: the link of the task's page, for example
+`https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
+When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
+link, never the bare ID.
+The link opens the task for everyone who may read it; a person who is signed out signs in first and lands on the task.
 Prompts and answers are encrypted on this computer; the hub never sees them.
 A task is created even
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg

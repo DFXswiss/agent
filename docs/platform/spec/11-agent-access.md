@@ -565,6 +565,10 @@ Other writes name nothing beyond the `request_id` every device
 request names when it may exist (`devicereq.submit`): a repeated `task prompt` after such a
 failure may post the prompt twice, so the caller reads `task show` first.
 
+Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+These are the answers of `task create`, `task capture`, `task start`, `task prompt`, `task show` (in `task`), `task follow`, `task wait`, `task edit`, `task replies` and `task close` (in `task`), and every task row of `task list`, `task overview`, `task search`, `task children`, `agents list` and `pr responsible`.
+An agent gives its user this link when it reports a task, never the bare ID; the next step of `task create`, `task capture` and `task start` says so.
+
 ### 8.4 Commands
 
 Parity (rules E-04 and E-19 of KOR-42): every action and view of the web client has a row in
