@@ -110,6 +110,7 @@ An old device setting (`WORKVM_MAX_SIZE`) and, during the transition, a check of
 - class M5: `standard` = 4, `large` = 8, `xlarge` = 16.
 
 This repository's checks keep their names in this pull request; its CI device is of class M5, so `xlarge` stays 16 cores (D10).
+Note of 2026-12-14: since #1173 the checks name `cpus` (`platform` 8, `legacy` 8, `static` 4, `web` 8), sizes every class offers ([E-78](../KONZEPT.md#e-78)).
 Reason: stored records and device files written before this change must stay readable with what they had, and a translated name gives the nearest size its class allows.
 
 ### D5 - The session VM takes the cores of its workgroup
@@ -156,8 +157,8 @@ Reason: they are requested by the platform for itself, and naming N there makes 
 Every check of `.agent/ci.json` names `cpus`, a size of the table of the class of the device that runs it.
 During the transition a check may still name a former size `size`: the runner reads it by the `legacy_names` of its device's class (class M6: `standard` 4, `large` 8, `xlarge` 12; class M5: `standard` 4, `large` 8, `xlarge` 16), and the controller logs a deprecation notice for it (`ci.definition_deprecated`).
 A check names cores that the class of the device running the CI offers: a refused size names that class and its sizes (`cores not offered on class M5: 12 (offered: 1, 2, 4, 8, 16)`), while the fixed sentence of D2 stays the offer of the class sold.
-This repository's CI device is of class M5, so its checks name sizes of M5.
-This repository's own `.agent/ci.json` keeps its former names in this pull request (on M5 `xlarge` is 16); pull request #1173 switches it to `platform` 16, `legacy` 8, `static` 4, `web` 8.
+This repository's own `.agent/ci.json` keeps its former names in this pull request (on M5 `xlarge` is 16).
+Note of 2026-12-14: pull request #1173 switches it to `platform` 8, `legacy` 8, `static` 4, `web` 8, sizes every class offers, so every check runs on any runner device ([E-78](../KONZEPT.md#e-78)).
 The CI controller's keys are `cpus` and `build_cpus`; old names in a device's controller file are translated with a warning (D4).
 The RAM of a handover is 2048·N MiB, and the hub's memory hint `HINT_MIB` is 24576 (the largest package).
 Reason: a CI run is treated like every other VM („CI Läufe für Github wird alles identisch behandelt“).
@@ -364,7 +365,7 @@ The guest tools change with the runner, because the guest is part of the runner'
 - [ADR-080](080-test-runs-as-operations.md): `test.run` takes `cpus` instead of `size` (D1, D8).
 - [ADR-062](062-prepaid-credit-and-usage-billing.md): runtime is priced per package and hour (D11).
 - [ADR-085](085-browser-as-platform-operation.md): the browser VM is requested with 4 cores (D9).
-- [ADR-817](817-ci-never-queues-for-hours.md): the checks name `cpus` of the CI device's class, former names are read by its `legacy_names` during the transition (D10; on this repository's M5 device the `platform` check keeps 16 cores).
+- [ADR-817](817-ci-never-queues-for-hours.md): the checks name `cpus` of the CI device's class, former names are read by its `legacy_names` during the transition (D10; this repository's checks name sizes every class offers, `platform` 8, E-78).
 - [ADR-1010](1010-cost-monitoring.md): the rate of a VM hour is packages × `per_package_hour` for a price list in the new format (D11).
 - [ADR-059](059-work-vm-on-request.md): the implicit start has no standard size (D8).
 - [ADR-538](538-a-runner-is-only-hardware.md) and [ADR-820](820-a-device-decides-nothing.md): the device cap is `WORKVM_MAX_CPUS` (D7).
