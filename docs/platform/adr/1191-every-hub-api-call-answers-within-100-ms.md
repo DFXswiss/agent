@@ -24,7 +24,7 @@ The incident that led to it, as measured on 2026-12-14:
 - These requests held the whole connection pool of the hub process (10 connections).
 - For about a minute every other request that needed a connection waited and ended in a pool timeout after 30 s.
 
-What exists at the time of this decision and bears on the rule:
+What exists at the snapshot of section 6 and bears on the rule:
 
 - The pool of the hub process, opened by `agent_hub.app` with `agent_hub.db.pool.open_pool`: 10 connections (the default `max_size` of `open_pool`) and 30 s of waiting for one (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, passed to `open_pool` as `timeout`, which is the pool's wait for a connection as well as the wait of its opening).
 - The hub's own time of an API answer to a signed-in caller of a route that needs a signed caller in the header `Server-Timing: hub;dur=<ms>` (`agent_hub.http.headers`): it runs from the request's arrival at that middleware until the response starts, before the body is sent; an anonymous answer and every answer of a route open to anonymous callers name none (06-web.md section 12.2a).
@@ -92,7 +92,7 @@ Four kinds of calls cannot answer within 100 ms by their nature: a live channel 
 Only the owner decides an exemption for such a call; for a call to another system the way of section 4 (accept and return, or a job) is the proposal, and nothing here implies an exemption.
 No exemption is granted by this decision.
 Until the owner decides, each call listed below is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-87.
-The list of each kind is derived from the code with the searches named in the pull request that wrote it.
+The list of each kind is derived from the code of the snapshot of section 6 with the searches named in the pull request that wrote it.
 The live channels come from the streaming and WebSocket routes, the held requests from the waits inside requests, the large transfers from every route with a body limit above the default of 1 MiB, the chunk routes, every route that answers a file and the answers bounded in bytes, and the calls to another system from the outbound clients.
 The calls of these kinds:
 
@@ -131,8 +131,8 @@ The calls of these kinds:
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
-This section lists the calls of these kinds that exist on `develop` when this rule is anchored, which is when the pull request that writes this decision is merged; after that, only a decision of the owner adds a call to it (section 6).
-A call of one of these kinds that existed then and is found later is reported for the owner's decision: the pull request that finds it adds a row of its own under rule E-87 to [part D of the concept file](../KONZEPT.md#d-offen), in the form of that list and closed by the owner's decision, and does not list the call here.
+This section lists the calls of these kinds that exist at the snapshot of section 6.
+A call of one of these kinds that is found later or enters `develop` after the snapshot is reported for the owner's decision: the pull request that finds it adds a row of its own under rule E-87 to [part D of the concept file](../KONZEPT.md#d-offen), in the form of that list and closed by the owner's decision, and does not list the call here.
 A pull request that adds a call of one of these kinds does not list it here either; only the owner decides an exemption for it, asked before the call is built.
 
 ### 6. A violation is a bug
@@ -143,7 +143,8 @@ It is never repaired behind a feature switch, and the repair never waits for ano
 This section alone states which calls are open and what a pull request that touches a call must show; every other document refers to it.
 
 Open calls are exactly the calls section 5 lists by name.
-After this rule is anchored, only a decision of the owner adds a call to section 5 or a place to section 9, never a pull request by its own listing, whether the call or place is new or existed then and is found later; until the owner has listed it, such a call has the full duty below and such a bound, wait, lock, timeout, alarm or test is no place.
+Sections 5 and 9 are a snapshot: they list what exists on `develop` at commit `fc514f6a84e08204ab09ad45e6d65669b2ae58dd`.
+A call or a place that enters `develop` after that commit, or that is found later, is not listed by this decision: such a call has the full duty below, such a bound, wait, lock, timeout, alarm or test is no place and gives no call any room, and only a decision of the owner adds a call to section 5 or a place to section 9, never a pull request by its own listing.
 Nothing else is an open call, also not a call that a place of section 9 names or that passes through such a place.
 
 A pull request that touches an open call shows the call's figures before and after, must not make it slower, and repairs it, so that it holds the bound, where the pull request's topic is that call.
@@ -165,7 +166,7 @@ The rule requires the following; this decision states them as requirements, not 
 - A view for the operator of the routes and statements that broke the bound recently, with their figures.
 - A test in CI that fails when a single request of a route, or a statement behind it, takes longer than 100 ms, measured as section 2 says, at a volume like production's.
 - A statement timeout and pool settings that fit the rule: no statement runs longer than 100 ms, and no call waits for a connection so long that it cannot answer within 100 ms.
-- A bound on every wait for a lock inside a request, also for the advisory locks the hub takes with `pg_advisory_xact_lock`: no request path sets a `lock_timeout` today, so such a wait has no bound (section 9).
+- A bound on every wait for a lock inside a request, also for the advisory locks the hub takes with `pg_advisory_xact_lock`: at the snapshot of section 6 no request path sets a `lock_timeout`, so such a wait has no bound (section 9).
 - A bound on identical work that runs at the same time: the same expensive request of several callers does not run several times side by side.
 - An inventory in the repository that lists every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
 
@@ -175,9 +176,9 @@ The rule "Every page within 100 ms" (`CONTRIBUTING.md`; 06-web.md section 12.2a)
 Where it applies it is the stricter rule: a request a held page waits for answers within 50 ms at the hub.
 This rule covers every call of the hub, also the calls no page waits for: the device API, the agent tool, the synchronization, the live channels and the operator's calls.
 
-### 9. Texts that state otherwise today
+### 9. Texts that state otherwise at the snapshot
 
-These texts, settings and tests state a bound, wait, lock, timeout, alarm or test of the hub that does not fit the rule; each keeps its behaviour and is open as a place (section 6) until the owner decides or its repair is merged.
+These texts, settings and tests of the snapshot of section 6 state a bound, wait, lock, timeout, alarm or test of the hub that does not fit the rule; each keeps its behaviour and is open as a place (section 6) until the owner decides or its repair is merged.
 
 Texts:
 
@@ -220,7 +221,7 @@ Settings of the hub without a text of the specification:
   Also `TASK_CREATE_LOCK` events/store.py:298, the CI check key events/store.py:410, `hub.host.<id>` hostbridge/service.py:213, `hub.loki.query` loki/service.py:60, `PLATFORM_LOG_LOCK` platform/log.py:221, the sync key pulls/sync.py:136, `hub.repo_watch` repos/store.py:194, `OWNER_LOCK` sessions/model_retry.py:56 and the day key telemetry/store.py:77.
   Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:46 and :74, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
   A lock taken only by a job still makes a request that takes the same lock wait (section 3).
-  The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at commit fc514f6 of `develop`, which this pull request merged and whose `src/` it carries unchanged, and the lock keys and modules stay the way to find them when lines move.
+  The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at the snapshot of section 6, whose `src/` this pull request carries unchanged, and the lock keys and modules stay the way to find them when lines move.
 
 Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; the Python tests are marked `timing` except `tests/platform/hub/stream/test_latency.py`, and the end-to-end specs of `e2e/platform/perf` are Playwright specs:
 
