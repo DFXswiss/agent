@@ -1866,9 +1866,9 @@
       "action": "Choose one of the sizes the form offers and save again."
     },
     "de": {
-      "title": "Diese VM-Größe gibt es nicht",
-      "body": "Eine VM-Größe ist eine Anzahl CPU-Kerne aus der Liste der angebotenen Größen; RAM und Speicher ergeben sich aus den Kernen.",
-      "action": "Wähle eine der angebotenen Größen und speichere noch einmal."
+      "title": "Diese VM-Grösse gibt es nicht",
+      "body": "Eine VM-Grösse ist eine Anzahl CPU-Kerne aus der Liste der angebotenen Grössen; RAM und Speicher ergeben sich aus den Kernen.",
+      "action": "Wähle eine der angebotenen Grössen und speichere noch einmal."
     }
   },
   "vm_start_failed": {

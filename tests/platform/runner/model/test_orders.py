@@ -1618,3 +1618,31 @@ def test_the_model_of_a_child_is_parsed_strictly_and_kept_with_its_order() -> No
     found = orders.memory(context)
     assert (len(found.children), len(found.models)) == (orders.MAX_CHILDREN, orders.MAX_CHILDREN)
     assert "oldest" not in found.models
+
+
+def test_the_size_a_registration_answer_named_is_kept_bounded_and_dropped() -> None:
+    """ADR-1085 (Review 1 of #1226): the size of a child's new VM (`child_vm_cpus`) is kept per child until its start,
+    replaced by a later answer, dropped with its operation and bounded by `MAX_CHILDREN` (oldest first); without a
+    daemon context nothing is kept."""
+    orders.remember_cpus(None, "child", 8)
+    assert orders.remembered_cpus(None, "child") is None
+    context = SimpleNamespace()
+    assert orders.remembered_cpus(context, "child") is None
+    orders.remember_cpus(context, "child", 8)
+    assert orders.remembered_cpus(context, "child") == 8
+    orders.remember_cpus(context, "child", 16)
+    assert orders.remembered_cpus(context, "child") == 16
+    orders.drop(context, "child")
+    assert orders.remembered_cpus(context, "child") is None
+    orders.remember_cpus(context, "oldest", 4)
+    orders.remember_cpus(context, "second", 2)
+    for n in range(orders.MAX_CHILDREN - 1):
+        orders.remember_cpus(context, f"child-{n}", 12)
+    found = orders.memory(context).cpus
+    assert len(found) == orders.MAX_CHILDREN
+    assert (orders.remembered_cpus(context, "oldest"), orders.remembered_cpus(context, "second")) == (None, 2)
+    # a later answer for a kept child makes it the newest: it outlives the next eviction
+    orders.remember_cpus(context, "second", 1)
+    orders.remember_cpus(context, "newest", 8)
+    assert len(found) == orders.MAX_CHILDREN
+    assert (orders.remembered_cpus(context, "second"), orders.remembered_cpus(context, "child-0")) == (1, None)
