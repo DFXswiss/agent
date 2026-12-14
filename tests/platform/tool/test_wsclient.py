@@ -421,13 +421,47 @@ def test_blocking_frames_that_end_the_connection(frames: bytes) -> None:
             ws.recv(timeout=5)
 
 
+BEHIND = b"\x82\x01b"
+"""A complete message that arrived behind the end of the connection."""
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        b"\x88\x02\x03\xe8",  # the server's close
+        b"\x83\x00",  # a refused frame: an unknown kind
+        b"\x81\x02\xff\xfe",  # a refused frame: a text that is no UTF-8
+    ],
+)
+def test_nothing_behind_the_end_of_a_blocking_connection_is_handed_out(ending: bytes) -> None:
+    """Review 2 of #1105 at 8379f042: the message behind the end was returned by the next `recv`."""
+    with socket_pair(buffer=ending + BEHIND) as (ws, _):
+        with pytest.raises(Closed, match=r"^refused$"):
+            ws.recv(timeout=5)
+        with pytest.raises(Closed, match=r"^refused$"):
+            ws.recv(timeout=5)  # not b"b"
+        with pytest.raises(Closed, match=r"^refused$"):
+            ws.send(b"late")
+        assert ws.buffer == bytearray(BEHIND)  # still unread
+
+
+def test_nothing_read_before_the_own_close_is_handed_out_after_it() -> None:
+    with socket_pair(buffer=b"\x82\x01a" + BEHIND) as (ws, _):
+        ws.close()
+        for _ in range(2):
+            with pytest.raises(Closed, match=r"^closed$"):
+                ws.recv(timeout=0)
+
+
 def test_a_blocking_connection_the_server_ends() -> None:
     with socket_pair() as (ws, theirs):
         theirs.close()
-        with pytest.raises(Closed):
+        with pytest.raises(Closed, match=r"^ended$"):
             ws.recv(timeout=5)
         assert ws.closed
-        with pytest.raises(Closed):
+        with pytest.raises(Closed, match=r"^ended$"):
+            ws.recv(timeout=5)
+        with pytest.raises(Closed, match=r"^ended$"):
             ws.send(b"late")
 
 
@@ -453,10 +487,12 @@ class GoneSocket:
 def test_a_gone_peer_ends_the_blocking_connection_and_close_is_quiet() -> None:
     reading = GoneSocket()
     ws = BlockingSocket(reading, 100)  # type: ignore[arg-type]
-    with pytest.raises(Closed):
+    with pytest.raises(Closed, match=r"^lost$"):
         ws.recv(timeout=1)
     assert ws.closed
     assert reading.closed == 1
+    with pytest.raises(Closed, match=r"^lost$"):
+        ws.recv(timeout=1)
     writing = BlockingSocket(GoneSocket(), 100)  # type: ignore[arg-type]
     with pytest.raises(Closed):
         writing.send("x")
