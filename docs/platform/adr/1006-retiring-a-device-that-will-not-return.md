@@ -183,8 +183,7 @@ out; the org's admins see the owed removal instead (§4).
 
 ### 6. Feature switch
 
-The route, the web action and the CLI command belong to the feature `device_retirement` (on in `dev` and `local`, off
-in `stg` and `prd`).
+The route, the web action and the CLI command belong to the feature `device_retirement` (`src/agent_hub/features.json`).
 What only acts on stored retirements (the refusal, the list filter, the sweep rule, the projection
 guards, the field `retired`) is not switched: with the feature off no new retirement can be made, and a stored one keeps
 its effect.
@@ -200,8 +199,7 @@ element is reused as it is.
 - `src/agent_hub/features.py`: `DEVICE_RETIREMENT = "device_retirement"`, added to `FEATURES`.
   No entry in
   `KIND_FEATURES` (no sealed event kind).
-- `src/agent_hub/features.json`: `"device_retirement": {"environments": {"dev": true, "local": true, "stg": false,
-  "prd": false}}`.
+- `src/agent_hub/features.json`: the switch `device_retirement`, one line per environment.
 - `GET /v1/config` publishes it: `features: {"work_management": bool, "device_retirement": bool}`.
   The hub always
   sends `device_retirement`; in `contracts/api/config.response.json` it is optional, because a hub older than the
@@ -533,7 +531,7 @@ An own device uninstalls itself only on a verified `remove` in every org
   `browser`, right `platform:operator`), `contracts/common.json#/$defs/device_retirement`, the optional `retired` of
   `contracts/api/org-devices.response.json`, the audit contract and enum of C8, fixtures, and
   `contracts/changes/DEVICE-RETIRE.md`.
-- Rollout: the migration, then the hub (feature on in `dev`, `local`), then the CLI and the web.
+- Rollout: the migration, then the hub (behind its switch), then the CLI and the web.
   An older hub answers
   the route `404`; an older client shows a retired org device as a log member with state `removed` and no presence.
 
