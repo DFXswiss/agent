@@ -332,6 +332,8 @@ const VIEW_NAME =
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/subscriptions': [
+    // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
+    // (ADR-1189): "Show all {n} subscriptions that need you"
     'src/ui/screens/home/HomeScreen.tsx',
     // the start page of net free (ADR-1189): the figure and its course, then the way to their one place
     'src/ui/screens/home/NetFreeScreen.tsx',

@@ -459,18 +459,66 @@ describe('the full list of the tasks without a task', () => {
 });
 
 describe('the numbers of a situation on its sub-page', () => {
-  it('split the number of the tile into here and the other organizations while the switch is on, in German too', async () => {
+  it('split the number into here and the other organizations without naming a tile, which the page has not', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation?show=done`);
     const scope = await screen.findByTestId('home.situation.scope');
-    expect(scope).toHaveTextContent(/^2 here, 5 in other organizations – 7 together, as in the tile$/);
+    expect(scope).toHaveTextContent(/^2 here, 5 in other organizations – 7 together$/);
     expect(scope).toHaveAttribute('data-count', '2');
     expect(screen.getByTestId('home.situation.intro')).toContainElement(scope);
     cleanup();
     mount(t, `/o/${t.org}/situation?show=done`, 'de');
     expect(await screen.findByTestId('home.situation.scope')).toHaveTextContent(
-      /^2 hier, 5 in anderen Organizations – zusammen 7 wie in der Kachel$/,
+      /^2 hier, 5 in anderen Organizations – zusammen 7$/,
     );
+  });
+
+  it('account for the subscriptions that "Needs a decision" counts on the tasks with the link to them, in German too', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/tasks`);
+    const situations = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    const decision = within(situations)
+      .getAllByTestId('tasks.situation.link')
+      .find((node) => node.dataset.tile === 'decision')!;
+    await waitFor(() => expect(decision).toHaveAttribute('data-count', '6'));
+    fireEvent.click(decision);
+    // the four tasks here and the two subscriptions that need their owner: the six of the link
+    const scope = await screen.findByTestId('home.situation.scope');
+    expect(scope).toHaveAttribute('data-count', '4');
+    const link = await screen.findByTestId('home.situation.subscriptions');
+    expect(link).toHaveTextContent(/^Show all 2 subscriptions that need you$/);
+    expect(link).toHaveAttribute('href', '/subscriptions');
+    expect(link).toHaveAttribute('data-total', '2');
+    expect(screen.getByTestId('home.situation.intro')).toContainElement(link);
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=decision`, 'de');
+    expect(await screen.findByTestId('home.situation.subscriptions')).toHaveTextContent(
+      /^Alle 2 Abos anzeigen, die dich brauchen$/,
+    );
+    cleanup();
+    // another situation counts no subscription
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.scope');
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+  });
+
+  it('name no subscription where none needs its owner, and none while the switch is off', async () => {
+    const t = await world(true);
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+      ...((await served(body, target)) as object),
+      subscription_requests: 0,
+    }));
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    expect(await screen.findByTestId('home.situation.scope')).toHaveTextContent(/^4 in this organization$/);
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+    cleanup();
+    const off = await world(false);
+    mount(off, `/o/${off.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+    expect(screen.queryByText(/subscriptions that need you/)).toBeNull();
   });
 
   it("name the hub's number of this organization where no other has tasks of the situation", async () => {

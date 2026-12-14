@@ -292,22 +292,35 @@ export function HomeScreen() {
 /**
  * What the start page said at the list of the situation `show` and beside its tiles, for its sub-page while the start
  * page of net free is on (ADR-1189), with the same hub counters (`useAcross`): the split of the tile's number into this
- * organization and the others where the others have some (`tileScope`), else the hub's number of the situation's tasks
- * here, which "Show all {n}" named (nothing while the counters are unknown); then the other organizations with tasks of
- * the situation and the hub's number of each (`ElsewhereList` of the start page's overview), each a link to the same
- * situation there – nothing while there is none.
+ * organization and the others where the others have some (`tileScope`, worded without the tile, which this page has
+ * not), else the hub's number of the situation's tasks here, which "Show all {n}" named (nothing while the counters are
+ * unknown); for "Needs a decision" the link to the user's subscriptions that need their owner with the hub's number of
+ * them, which the situation's link on the tasks counts beside the tasks and this list does not list (their one place is
+ * "My subscriptions", rule E-61); then the other organizations with tasks of the situation and the hub's number of each
+ * (`ElsewhereList` of the start page's overview), each a link to the same situation there – nothing while there is none.
  */
 function SituationScope({ org, show }: { readonly org: string; readonly show: Tile }) {
   const { t, locale } = useI18n();
   const across = useAcross();
-  const { line, here } = tileScope(t, locale, show, org, across);
+  const { line, here } = tileScope(t, locale, show, org, across, true);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
+  const requests = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
   return (
     <>
       {text !== null && (
         <p className="text-sm text-gray-700" data-testid="home.situation.scope" data-count={here}>
           {text}
         </p>
+      )}
+      {requests > 0 && (
+        <Link
+          className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+          to="/subscriptions"
+          data-testid="home.situation.subscriptions"
+          data-total={requests}
+        >
+          {t('attention.subscriptions.all', { count: formatNumber(requests, locale) })}
+        </Link>
       )}
       <ElsewhereList
         org={org}

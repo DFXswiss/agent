@@ -107,7 +107,7 @@ export const tileHint = (t: I18n['t'], name: Tile): string => t(`attention.overv
  * subscriptions that need their owner count on both sides of "Needs a decision", as in its tile), else null; `here` is
  * the hub's number of the situation's tasks in `org` (null while unknown). The start page names both at its list – the
  * line below the heading, the number in "Show all {n}" – and, while the start page of net free is on (ADR-1189), the
- * sub-page of the situation.
+ * sub-page of the situation, where no tile stands: there `tileless` words the line without the tile.
  */
 export function tileScope(
   t: I18n['t'],
@@ -115,13 +115,14 @@ export function tileScope(
   show: Tile,
   org: string,
   across: AttentionAcross | null,
+  tileless = false,
 ): { readonly line: string | null; readonly here: number | null } {
   const lead = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
   const split = tileSplit(show, org, across, lead);
   return {
     line:
       split !== null && split.total > split.here
-        ? t('attention.overview.list.scope', {
+        ? t(tileless ? 'attention.overview.list.split' : 'attention.overview.list.scope', {
             here: formatNumber(split.here, locale),
             other: formatNumber(split.total - split.here, locale),
             total: formatNumber(split.total, locale),

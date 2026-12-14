@@ -2,7 +2,7 @@
 // (`needs_decision_mine` of the counters); nothing while it is zero or unknown. Shown in the sidebar, on the icon of the
 // icon rail and in the phone's bottom bar, on the navigation entry Home (`AttentionBadge`). While the hub has the start
 // page of net free on (`start_net_free`, ADR-1189) the start page lists no task, so the same badge stands on the entry
-// "Tasks" instead (`TasksAttentionBadge`), whose landing page lists these tasks under the situation "Needs my decision"
+// "Tasks" instead (`TasksAttentionBadge`), whose landing page lists these tasks under the situation "Waiting for me"
 // (`?situation=mine`, the same counter); never on both.
 import { badgeText } from '../../../core/attention/view';
 import { startNetFreeOn } from '../../../core/work/features';
