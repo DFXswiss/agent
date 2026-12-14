@@ -37,8 +37,9 @@ one commit of the task at a time, the commit deletes the complete checkpoints of
 `AGENT_HUB_CONTEXT_KEEP` (default 1, HOT-37). Never deleted are the one just committed and a checkpoint the hub pinned
 for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
 complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
-A deleted checkpoint, log or upload moves with its chunks to `hub.context_object_removed` and
-`hub.context_chunk_removed` (rule E-66, migration `20261210092541_removed_archives`), where no reader looks.
+A deleted checkpoint, log or upload moves to `hub.context_object_removed` (rule E-66, migration
+`20261210092541_removed_archives`), where no reader looks; its chunks are deleted without a copy (owner's decision of
+2026-12-14, migration `20261214104832_drop_unneeded_archives`).
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
@@ -987,8 +988,9 @@ def unlink(
 
 
 def expire(connection: Connection, now: datetime) -> int:
-    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move with their
-    chunks to the archives (rule E-66). A workspace copy stays (KONZEPT E-66): `handover.expire` releases a stale
+    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move to
+    `hub.context_object_removed` (rule E-66); their chunks are deleted without a copy (owner's decision of
+    2026-12-14). A workspace copy stays (KONZEPT E-66): `handover.expire` releases a stale
     one (`agent_hub.handover.runs.release_orphans`)."""
     removed = connection.execute(
         "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s AND kind <> %s RETURNING id",

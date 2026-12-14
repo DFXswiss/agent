@@ -302,6 +302,7 @@ It is visible: the link's `watch.checked_at` stops moving, and
 - **GitHub webhooks to the hub**: the hub cannot read which pull request a link names and holds no GitHub credential
   of the workgroup ([KONZEPT E-50](../KONZEPT.md#e-50) keeps credentials central but sealed); a webhook would have to name repositories in
   clear.
+  Changed by rule E-83 (2026-12-14) for the core repositories: the hub reads their webhooks and pull requests itself with a read-only GitHub App and keeps them in the clear ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)); the links of this ADR stay sealed.
   Rejected for now; a device-side webhook could shorten the poll later without changing the hub's part.
 - **The hub polls through device requests** (`github.pull_status`, as `pr list` did): one request per 50 links, with
   timeouts that blank every link; it also needs a person's session.

@@ -77,6 +77,9 @@ export interface TaskRow {
   /** How the task is handled: `todo`, `session` or `orchestrator` (ADR-1012, `core/tasks/handling.ts`); absent from an
    *  older hub. */
   readonly handling?: string;
+  /** The state of the task's monitor as the hub names it (ADR-940 section 8; `core/monitors` `rowMonitorState`); absent
+   *  for a task that never had the mode monitor and from an older hub. */
+  readonly monitor_state?: string;
   /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
    *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
   readonly combination?: unknown;

@@ -56,6 +56,7 @@ Hub ihnen vorgibt.“
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)), and the
   runner trusts only the sealed use of a subscription ([ADR-090](090-every-subscription-logged-in-centrally.md) §3).
   Neither changes.
+  (Rule E-83 of 2026-12-14 lets the hub read the pull requests of the core repositories itself, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md); it changes nothing for subscriptions.)
 
 ## Decision
 
