@@ -151,6 +151,16 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
         "token": "tok",
         "expires_at": "2026-12-31T12:00:00.000Z",
     }
+    # `credentials list` shows of the subscription login only its expiry (`creds.summary`), never the token
+    code, answer = tool.run("credentials", "list")
+    assert code == 0, answer
+    listed = {row["kind"]: row for row in answer["credentials"]}
+    assert set(listed) == {"openai_api_key", "openai_subscription"}
+    login = listed["openai_subscription"]
+    assert login["status"] == "verified"
+    assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {"expires_at"}
+    assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
+    assert "tok" not in json.dumps(login)
     assert tool.run("credentials", "set-subscription", "--family", "openai", "--expires-at", "x", stdin="t2")[0] != 0
     assert tool.run("credentials", "set-api-key", "--family", "openai", stdin="has space")[0] != 0
     assert json.dumps(hub.credentials[(account.id, "openai_subscription")]).count("t2") == 0

@@ -111,6 +111,64 @@ describe('the second agent program’s subscription login', () => {
     noSecrets();
   });
 
+  it('keeps the token and shows the reason when the hub refuses the save', async () => {
+    const t = await shown();
+    let puts = 0;
+    t.client.on('PUT /v1/me/credentials/openai_subscription', () => {
+      puts += 1;
+      throw new HubError('forbidden', 403);
+    });
+    const input = await screen.findByTestId('openai-subscription.input');
+    fireEvent.change(input, { target: { value: TOKEN } });
+    fireEvent.click(screen.getByTestId('openai-subscription.save'));
+    const failed = await screen.findByTestId('openai-subscription.failed');
+    expect(failed).toHaveAttribute('role', 'alert');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(puts).toBe(1);
+    // nothing was stored, the field keeps the token for another try, and no "saved" is shown
+    expect(t.hub.records.has('openai_subscription')).toBe(false);
+    expect(input).toHaveValue(TOKEN);
+    expect(screen.queryByTestId('openai-subscription.saved')).toBeNull();
+    expect(screen.getByTestId('openai-subscription.save')).toBeEnabled();
+  });
+
+  it('sends nothing when the form is submitted with a body out of form', async () => {
+    const t = await shown();
+    let puts = 0;
+    t.client.on('PUT /v1/me/credentials/openai_subscription', () => {
+      puts += 1;
+      return {};
+    });
+    const input = await screen.findByTestId('openai-subscription.input');
+    fireEvent.change(input, { target: { value: 'has space' } });
+    // the button is disabled, but a submit of the form (Enter in a field) reaches `save` all the same
+    expect(screen.getByTestId('openai-subscription.save')).toBeDisabled();
+    fireEvent.submit(input.closest('form')!);
+    fireEvent.change(input, { target: { value: TOKEN } });
+    fireEvent.change(screen.getByTestId('openai-subscription.expires'), { target: { value: '2026-12-31' } });
+    fireEvent.submit(input.closest('form')!);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(puts).toBe(0);
+    expect(t.hub.records.has('openai_subscription')).toBe(false);
+    expect(screen.queryByTestId('openai-subscription.saved')).toBeNull();
+    expect(screen.queryByTestId('openai-subscription.failed')).toBeNull();
+    expect(input).toHaveValue(TOKEN);
+  });
+
+  it('lists a login stored without expiry with no expiry element', async () => {
+    const t = await programWorld();
+    await seed(t, 'openai_subscription', { token: TOKEN });
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: false } } as unknown as PlatformConfig);
+    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+    const item = await screen.findByTestId('credentials.item.openai_subscription');
+    expect(item).toBeVisible();
+    expect(screen.getByTestId('credentials.item.openai_subscription.delete')).toBeVisible();
+    expect(screen.queryByTestId('credentials.item.openai_subscription.expiry')).toBeNull();
+    expect(item.querySelector('[role="alert"]')).toBeNull();
+    noSecrets();
+  });
+
   it('marks an expired login and deletes it like every record', async () => {
     const t = await programWorld();
     await seed(t, 'openai_subscription', { token: TOKEN, expires_at: '2020-01-01T00:00:00.000Z' });

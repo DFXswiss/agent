@@ -14,7 +14,7 @@
 Of kind `github` these endpoints address the user's primary record only, and only user-owned records at all
 (`agent_hub.credentials.records`, ADR-078 section 1); further and company records live behind the routes of
 `agent_hub.github`. A device write needs an active device request of the owner addressed to the device whose kind
-produces the credential kind (`agent_hub.requests.store.CREDENTIAL_KINDS`).
+produces the credential kind (`agent_hub.requests.store.CREDENTIAL_KINDS`), except the renewal below.
 
 The rules live in `agent_hub.credentials.records`. A device read clears the device's change notice of the owner and
 kind, also when the answer is `404` (the record was deleted; also for an organization whose credential key the
@@ -133,7 +133,8 @@ class PutBody(RecordBody):
 
 class DevicePutBody(RecordBody):
     """Body of `PUT /v1/device/credentials/{owner}/{kind}`; `bot_id` the stored one for `telegram_bot`; exactly one of
-    `request_id` (answering a device request) and `renewal` (a renewal or re-seal of a kind of `RENEWABLE`)."""
+    `request_id` (answering a device request) and `renewal` (the renewal of a kind of `RENEWABLE` by the elected
+    measuring device; no re-seal - the owner's rotation of `CK` re-seals the record)."""
 
     request_id: Annotated[str, Field(pattern=UUID7)] | None = None
     renewal: Literal[True] | None = None
@@ -141,10 +142,11 @@ class DevicePutBody(RecordBody):
 
 
 RENEWABLE = frozenset({"openai_subscription"})
-"""The kinds a device renews or re-seals without a request (`renewal: true`): the second agent program's subscription
-login, renewed by the one measuring device like the first program's further subscriptions (`PUT
-/v1/device/subscriptions/{id}`, ADR-092 section 2; the owner decision of 2026-12-14). The rule is
-`agent_hub.credentials.renewal.measures_owner`."""
+"""The kinds a device renews without a request (`renewal: true`): the second agent program's subscription login, renewed
+only by the elected measuring device (rules 2 and 3 of `agent_hub.credentials.renewal`, the rule is
+`agent_hub.credentials.renewal.measures_owner`; the owner decision of 2026-12-14). The rules 1 and 4 of the first
+program's further subscriptions (`PUT /v1/device/subscriptions/{id}`, ADR-092 section 2: a re-seal under an older
+epoch, the author of the stored version) do not hold here: no device re-seals it, the owner's rotation of `CK` does."""
 
 
 class RulesPutBody(RecordBody):
