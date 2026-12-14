@@ -114,6 +114,8 @@ class Core:
         )
 
     def stage(self, repo_id: str, number: int, branch: str, state: str, **fields: Any) -> None:
+        """One row of `hub.core_pull_stage`; any column in `fields`, None included (`branch_sha=None`: a check that
+        saw no head)."""
         values: dict[str, Any] = {
             "via": None,
             "reached_at": None,

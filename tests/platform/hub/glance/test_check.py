@@ -339,6 +339,45 @@ def test_an_unknown_stage_is_checked_again_after_recheck_and_an_outstanding_one_
         assert [d.number for d in check.due(connection, FIXED_NOW, check.flows())] == [5, 4, 2]
 
 
+def _due_numbers(ops: Ops, at: Any) -> list[int]:
+    with ops.hub.pool.connection() as connection:
+        return [d.number for d in check.due(connection, at, check.flows())]
+
+
+def test_an_unknown_stage_without_a_seen_head_waits_for_recheck(ops: Ops) -> None:
+    """Review 1 of #1175: a row whose check saw no head (`branch_sha` NULL) never counts as a moved branch."""
+    task, core, repo_id = _scene(ops)
+    core.branch(repo_id, "staging", SHA_C)
+    core.branch(repo_id, "main", SHA_C)
+    core.pull(repo_id, 1, state="merged")
+    core.link(repo_id, 1, task)
+    for branch in ("staging", "main"):
+        core.stage(repo_id, 1, branch, "unknown", reason="compare_failed", branch_sha=None, checked_at=FIXED_NOW)
+    assert _due_numbers(ops, FIXED_NOW + timedelta(seconds=check.PASS_SECONDS)) == []
+    assert _due_numbers(ops, FIXED_NOW + check.RECHECK - timedelta(seconds=1)) == []
+    assert _due_numbers(ops, FIXED_NOW + check.RECHECK) == [1]
+
+
+def test_a_failed_check_after_a_branch_move_is_not_due_again_before_recheck(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, core, repo_id = _scene(ops)
+    core.branch(repo_id, "staging", SHA_C)
+    core.branch(repo_id, "main", SHA_D)  # main moved since the check saw SHA_C
+    core.pull(repo_id, 1, state="merged")
+    core.link(repo_id, 1, task)
+    core.stage(repo_id, 1, "staging", "outstanding", checked_at=FIXED_NOW - timedelta(minutes=1))
+    core.stage(repo_id, 1, "main", "outstanding", checked_at=FIXED_NOW - timedelta(minutes=1))
+    assert _due_numbers(ops, FIXED_NOW) == [1]
+    _use(monkeypatch, _Failing("unavailable"))
+    check.run_pass(_context(ops), _App())
+    rows = ops.desk.rows("SELECT state, branch_sha, checked_at FROM hub.core_pull_stage WHERE number = 1")
+    assert {tuple(row) for row in rows} == {("outstanding", None, FIXED_NOW)}
+    # not due as moved in the next pass, only after RECHECK
+    assert _due_numbers(ops, FIXED_NOW + timedelta(seconds=check.PASS_SECONDS)) == []
+    assert _due_numbers(ops, FIXED_NOW + check.RECHECK) == [1]
+
+
 def test_the_job_runs_only_while_the_feature_is_on_and_in_one_process(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:

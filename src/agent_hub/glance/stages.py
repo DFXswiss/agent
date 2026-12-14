@@ -194,7 +194,7 @@ async def _stage(
     answer = await source.ask(questions, [r.number for r in candidates])
     head, direct = answer.heads.get(branch), answer.compares.get((branch, walk.carrier))
     if head is None or direct is None:
-        return Outcome(branch, "unknown", reason="compare_failed"), None
+        return Outcome(branch, "unknown", reason="compare_failed", branch_sha=head), None
     own = answer.compares.get((walk.prev, walk.carrier)) if walk.chain else None
     contained = own is not None and own.status in CONTAINED
     carried = _carrying(candidates, own, answer.compares, walk.prev) if own is not None and contained else None

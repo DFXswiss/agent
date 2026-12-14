@@ -12,16 +12,18 @@ Every `PASS_SECONDS`, while the feature `task_glance` is on, one hub process (an
    `TAKE` due pull requests of a listed repository without a read error that need it most - merged, into a branch of
    its flow that has a later branch, merged within `HORIZON`, and linked to a task (a `hub.core_pull_task` row or a
    title with a task prefix). A pull request is due while it has no stage row; while a stage is not reached and its
-   branch's head moved (`hub.core_branch.head_sha` differs from the head the check saw), the only way an
-   `outstanding` stage can change; or while a stage is `unknown` and was checked `RECHECK` ago (an `outstanding` one
-   only when the hub knows no head of its branch). The order is the need, so no pull request starves behind newer
+   branch's head moved (`hub.core_branch.head_sha` differs from `branch_sha`, the head the check saw; a row without
+   one, after a check GitHub answered no head for, never counts as moved), the only way an `outstanding` stage can
+   change; or while a stage is `unknown` and was checked `RECHECK` ago (an `outstanding` one only when the hub knows
+   no head of its branch or its check saw none). The order is the need, so no pull request starves behind newer
    ones: never checked first (the newest merge first), then a moved branch head, then the oldest check of a stage
    not reached.
    Its merge commit is asked once and kept in its rows; `agent_hub.glance.stages.decide` decides every later branch,
    and the rows of `hub.core_pull_stage` are written (a re-check that changes only its time and the head it saw
    keeps no version: bump columns of `hub.keep_row()`).
-   A refusal of the rate guard or a rate limit ends the pass; any other failure of GitHub keeps the rows a pull
-   request has (only their check time moves, so it is asked again after `RECHECK`) and writes `unknown` with the
+   A refusal of the rate guard or a rate limit ends the pass; any other failure of GitHub keeps what the rows of a
+   pull request say (`touch`: their check time moves and their seen head becomes none, so a failed check of a moved
+   branch is asked again only after `RECHECK`, never in every pass) and writes `unknown` without a seen head with the
    reason (`not_installed`, `forbidden`, `compare_failed`) for one that has none.
 3. **Frames**: every task linked to a pull request whose stages or revert changed gets its `task` frame (the task row)
    after the commit, so an open task page reads its glance again.
@@ -135,12 +137,13 @@ _REPOS = (
 _DUE = (
     "SELECT p.repo_id, p.number, p.base, p.merged_at FROM hub.core_pull p"
     " CROSS JOIN LATERAL (SELECT count(s.id) AS checked,"
-    # a stage not reached whose branch head moved since its check (a release may have carried the change)
-    " COALESCE(bool_or(s.state <> 'reached' AND b.head_sha IS NOT NULL"
-    " AND b.head_sha IS DISTINCT FROM s.branch_sha), false) AS moved,"
-    # an unknown stage, or an outstanding one whose branch head the hub does not know, checked `RECHECK` ago
+    # a stage not reached whose branch head moved since the head its check saw (a release may have carried the
+    # change); a row without a seen head (a failed check) never counts as moved
+    " COALESCE(bool_or(s.state <> 'reached' AND s.branch_sha IS NOT NULL AND b.head_sha IS NOT NULL"
+    " AND b.head_sha <> s.branch_sha), false) AS moved,"
+    # an unknown stage, or an outstanding one whose head the hub or its last check does not know, checked `RECHECK` ago
     " COALESCE(bool_or(s.checked_at <= %(due)s AND (s.state = 'unknown'"
-    " OR (s.state = 'outstanding' AND b.head_sha IS NULL))), false) AS stale,"
+    " OR (s.state = 'outstanding' AND (b.head_sha IS NULL OR s.branch_sha IS NULL)))), false) AS stale,"
     " min(s.checked_at) FILTER (WHERE s.state <> 'reached') AS oldest"
     " FROM hub.core_pull_stage s LEFT JOIN hub.core_branch b ON b.repo_id = s.repo_id"
     " AND b.name = s.branch AND b.unlisted_at IS NULL"
@@ -239,9 +242,11 @@ def write(
 
 
 def touch(connection: Connection, pull: Due, now: datetime) -> None:
-    """Move only the check time of the pull request's rows (a failure of GitHub keeps what they say)."""
+    """A failed check (module docstring, point 2): the rows keep what they say, their check time moves and the head
+    their check saw is none (`branch_sha` NULL: GitHub answered no head), so the pull request is not due as moved and
+    comes back after `RECHECK`."""
     connection.execute(
-        "UPDATE hub.core_pull_stage SET checked_at = %s WHERE repo_id = %s AND number = %s",
+        "UPDATE hub.core_pull_stage SET checked_at = %s, branch_sha = NULL WHERE repo_id = %s AND number = %s",
         (now, pull.repo_id, pull.number),
     )
 
