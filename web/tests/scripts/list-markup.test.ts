@@ -642,6 +642,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the subscriptions one person used, inside the closed detail of that person's row (the subscriptions of the " +
       'workspace: a small set); the people themselves are an OverviewList and a WindowedList on their sub-page',
   },
+  'src/ui/subscriptions/UrgencyHolds.tsx': {
+    count: 1,
+    reason:
+      'the organizations of the user that hold a task by urgency, inline in one line of "My subscriptions" (ADR-1148 ' +
+      'section 7.3): at most ten in the open, the rest behind one disclosure, each once on the page',
+  },
   // the shared building blocks of calm pages (ADR-796)
   'src/ui/calm/Overview.tsx': {
     count: 2,
