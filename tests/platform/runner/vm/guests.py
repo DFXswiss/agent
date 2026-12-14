@@ -32,6 +32,7 @@ from psycopg.rows import dict_row
 from agent_guest.config import load_config
 from agent_guest.control import ControlService
 from agent_runner.store.pool import open_pool
+from agent_runner.vm import lima
 from agent_runner.vm.capacity import NO_USAGE, Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
@@ -299,6 +300,8 @@ class Harness:
                     await manager.reconcile()
                 return await body(manager)
             finally:
+                # like the daemon's end (`lifecycle`): the `limactl` calls still running end before the loop does
+                await lima.drain()
                 await db.close()
 
         return asyncio.run(main())

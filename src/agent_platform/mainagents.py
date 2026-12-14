@@ -21,6 +21,7 @@ web client's grouping "By person" of the home page and of the agent tree, 06-web
   the task's first user-written `task.meta` (as `task overview`; the hub's `owner_id` is not used), the user first.
 
 Rows the hub sends that do not fit the API shape are left out and counted (`unverified`).
+Every main agent of `agents list` and the head of `agents show` carry the task's link `url` (`agent_platform.weblinks`).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import metas, task_row
 from agent_platform.taskkeys import Keys
+from agent_platform.weblinks import task_url
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import WG
 
@@ -143,6 +145,7 @@ def main_agents(account: Account, org: str, owner: str, before: str | None, limi
         agents.append(
             {
                 "task_id": task_id,
+                "url": task_url(account, org, task_id),
                 "handle": handle(task["number"]),
                 **keys.of(org, task),
                 "name": name.name,
@@ -253,6 +256,7 @@ def agent_show(account: Account, task: str) -> dict[str, Any]:
     owner = row.get("owner_id")
     header = {
         "task_id": task,
+        "url": task_url(account, org, task),
         "wg_id": wg,
         "workgroup": names.workgroups.get(wg),
         "number": number if handle(number) is not None else None,
@@ -285,6 +289,7 @@ def agent_rename(account: Account, task: str, name: str | None) -> dict[str, Any
     found = task_names(account, org, wg, task).get(task, AUTOMATIC_EMPTY)
     return {
         "task_id": task,
+        "url": task_url(account, org, task),
         "event_id": event["header"]["id"],  # type: ignore[index]
         "scope_seq": seq,
         "name": found.name,
