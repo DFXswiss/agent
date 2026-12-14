@@ -475,14 +475,20 @@ def test_members_read_the_booking_and_end_it_only_after_the_minimum(bill: Bill, 
     wg = bill.meter.desk.wg
     path = f"/v1/workgroups/{wg}/mac-booking"
     writer, reader = bill.scene.writer.browser, bill.scene.reader.browser
-    assert writer.get(path).json()["booking"] is None
+    empty = writer.get(path).json()
+    assert (empty["booking"], empty["can_end"]) == (None, False)
     _task, session = bill.meter.session()
     operation, answer = ask(ops, session)
+    # a pending booking cannot be ended
+    pending = reader.get(path).json()
+    assert (pending["booking"]["state"], pending["can_end"]) == ("pending", False)
     ops.finish(operation)
     booking_id = answer["mac_booking"]["booking_id"]
     found = reader.get(path)
     assert found.status_code == 200, found.text
     assert (found.json()["booking"]["booking_id"], found.json()["booking"]["state"]) == (booking_id, "active")
+    # the hub says the booking cannot be ended before the minimum period passed
+    assert found.json()["can_end"] is False
     early = writer.post(f"{path}/end", json={"booking_id": booking_id})
     assert (early.status_code, early.json()) == (409, {"error": "conflict", "detail": {"reason": "minimum_not_passed"}})
     assert writer.post(f"{path}/end", json={"booking_id": new_id()}).status_code == 404
@@ -491,6 +497,7 @@ def test_members_read_the_booking_and_end_it_only_after_the_minimum(bill: Bill, 
     # the minimum period passed (moved in the store: the browser's sign-in would expire with the clock)
     passed = bill.hub.clock() - timedelta(seconds=1)
     bill.execute("UPDATE hub.mac_booking SET minimum_until = %s WHERE id = %s", passed, booking_id)
+    assert reader.get(path).json()["can_end"] is True
     ended = writer.post(f"{path}/end", json={"booking_id": booking_id})
     assert ended.status_code == 200, ended.text
     assert (ended.json()["booking"]["state"], ended.json()["booking"]["ended_by"]) == ("ended", bill.scene.writer.id)
