@@ -81,6 +81,9 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    No client shows it as a time the task continues.
 3. The rule is evaluated whenever the hub decides the access: at the placement of a main session, at every decision made again (ADR-818 §6), and within 60 s by `models.access_review` for every live session on a subscription of the organization.
    It is evaluated at once when a task's urgency changes while the switch is on: the trigger `urgency`, from `PUT /v1/tasks/{task}/fields` through the step after a change of the task's fields (`agent_hub.urgency.task_fields`, extension point `agent_hub.tasks.fields.TASK_AFTER`), for the task's live main sessions placed on a device.
+   Its frames and hints go out with the request's effects after the commit.
+   When that decision moves a session to another access, the notification `model.switched` of the task's owner is published after the commit as well, as every other caller of `access.decide_again` publishes its rows after its commit.
+   The step records one signal `urgency.notified` per notification row on the request's effects, and `agent_hub.urgency.signals` publishes each row on the notification worker (`notifications.rules.publish_rows`).
    The periodic review judges the same without a lock first (`access.changes`) and decides only for a session whose order or hold would change.
 4. The decision is recorded like every decision (`hub.session_access`, `hub.access_decision` with the reason `urgency_hold`, the log line `access.chosen`).
 
@@ -103,6 +106,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 2. The release causes are those of §3: `figure`, `urgency`, `no_figure`, `switch_off`, `access` (every way the session leaves the rule's scope of §2), `quota_wait` and `ended` (the session ended).
 3. The rows are never deleted (rule E-66): the writer may select, insert and set the end of a row.
    The job `urgency.sweep` ends the open holds of sessions that ended every 60 s (cause `ended`, no figure), whatever the switch says.
+   It ends each hold with one `UPDATE ... RETURNING` and audits and counts only the holds it ended itself: a hold the periodic review released in between is neither audited nor counted again.
 4. The hub writes and ends a hold in the transaction that records the order, under the task's row lock (`access.decide`), and before it writes the wait of the session and refreshes the task's attention record, so that record reads the hold as it is now.
    A placement takes the task row its caller already holds.
 
@@ -148,10 +152,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 2. **The words of the device are those of a model quota wait.**
    The runner suspends a held session with the reason `model_quota_exhausted`, continues it with the sentence "The model quota is available again", and audits `session.continued` with the cause `model`.
    Only the hub's records name the hold: the attention record, `urgency_hold` of the task, `hub.urgency_hold` and the audit of §8.
-3. **No push notification of a move that a change of urgency causes.**
-   The step after a change of the task's fields gets no connection pool, so when the decision it makes moves a session to another access, the audit row `session.model_switched` is written but its notification `model.switched` is not published.
-   A hold or a release alone is no move and is not affected.
-4. **A deferred subscription counts 0 %.**
+3. **A deferred subscription counts 0 %.**
    A subscription the hub defers for a few minutes after a refusal of its provider counts 0 % in the hub's net free figure, as on the page "My subscriptions".
    The rule uses that one figure unchanged (§1), so while an organization's only measured subscription is deferred its figure is 0 %, and the rule holds its tasks below `urgent`, for at least the minimum hold of §3 point 2.
 
@@ -176,7 +177,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 ## Consequences
 
 - Hub migration `20261214121724_urgency_hold`: the table of §6, additive.
-- A new hub area `agent_hub.urgency` (`rule`, `store`, `task_fields`, `jobs`); `agent_hub.subscriptions.summary` gains `org_rows` and `org_figure`; `agent_hub.models.access` lays the hold over the walk and records it.
+- A new hub area `agent_hub.urgency` (`rule`, `store`, `task_fields`, `signals`, `jobs`); `agent_hub.subscriptions.summary` gains `org_rows` and `org_figure`; `agent_hub.models.access` lays the hold over the walk and records it.
 - The agent tool reads the two fields in `agent_platform.urgencyhold`.
 - No change of the runner or the guest.
 - Contracts, with the change note `changes/URGENCY-HOLD.md`:
