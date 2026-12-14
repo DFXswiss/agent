@@ -715,36 +715,114 @@ def test_a_new_command_runs_a_light_check_whose_error_end_is_held_again(
     assert _statuses(github, "agent/unit")[-1][0] == "success"
 
 
-def test_a_held_error_end_of_a_check_paused_on_a_draft_is_audited_as_it_ended(tmp_path: Path) -> None:
-    """Review 1 round 9 of #1061: a light check ended `error` while the runner had no device state yet (its end held,
-    `Run.unjudged`), then its pull request became a draft without the label `ci` (`_pause`). Its check had already
-    ended in the runner: the held end is audited once as `error`, never as `cancelled` `stopped`, and nothing is
-    cancelled; the check waits paused for the label or ready for review."""
+@pytest.mark.parametrize("reason", ["vm_lost", "archive_missing"])
+def test_a_draft_leaves_a_waiting_retry_decision_to_the_hubs_schedule(tmp_path: Path, reason: str) -> None:
+    """Review 1 round 9 and Review 2 of #1061: a light check ended `error` while the runner had no device state yet
+    (its retry decision waits, `Run.awaiting`), then its pull request became a draft without the label `ci` (`_pause`).
+    The check had ended and was audited: the pause cancels nothing, audits nothing again and leaves the decision to the
+    hub's schedule - the label alone starts nothing. A reason the schedule lists is retried, paused while the draft
+    lacks the label, and counted against the schedule's runs; one it does not list stays `error`."""
     control, link, github, clock, logs = _scene(tmp_path)
     _started(control, link, github, clock)
     held = LateLink(SCHEDULE, late=1_000)
     held.results, held.next_check, held.audits = link.results, link.next_check, link.audits
     control.link = held
+    link.finish("ck-000000000001", "error", reason=reason, duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    waiting = ("pending", f"ended ({reason}), waiting for the retry schedule")
+    assert _statuses(github, "agent/unit")[-1] == waiting
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    clock[0] += 10.0
+    _tick(control)
+    assert held.ops("cancel") == []  # the check had ended in the runner: nothing to stop
+    assert not any(line.startswith("ci.check_paused number=7 check=unit") for line in logs)
+    assert _statuses(github, "agent/unit")[-1] == waiting  # the decision still waits for the schedule
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]  # the label back: no start without it
+    clock[0] += 10.0
+    _tick(control)
+    assert held.ops("check") == []
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    held.late = 0  # the runner has its device state: the schedule is known
+    clock[0] += 10.0
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control)
+    ended = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
+    unit = [detail for detail in ended if detail["reason"] in {reason, "stopped"}]
+    assert [(detail["result"], detail["reason"]) for detail in unit] == [("error", reason)]  # audited once
+    if reason == "archive_missing":
+        assert _statuses(github, "agent/unit")[-1] == ("error", "error (archive_missing)")
+    else:
+        assert ("pending", "retry 2/3 after vm_lost") in _statuses(github, "agent/unit")
+        assert _statuses(github, "agent/unit")[-1] == ("pending", PAUSED)  # a draft without the label holds it
+    github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]
+    clock[0] += 61.0
+    _tick(control)
+    unit_keys = [body["key"] for body in held.ops("check") if body["check"]["name"] == "unit"]
+    if reason == "archive_missing":
+        assert unit_keys == []
+        return
+    assert unit_keys == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]
+    held.finish(f"ck-{held.next_check:012x}", "error", reason="vm_lost", duration_ms=0, summary=None)  # the retry
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 3/3 after vm_lost")  # counted: the second retry
+
+
+def _room_wait(control: Controller, now: float) -> float:
+    text = control.metrics.render(list(control.heads.values()), now)
+    line = next(line for line in text.splitlines() if line.startswith("agent_ci_oldest_room_wait_seconds "))
+    return float(line.split()[1])
+
+
+def test_a_check_waiting_out_the_hubs_backoff_does_not_wait_for_room(tmp_path: Path) -> None:
+    """Review 2 of #1061: a check the hub's schedule queued again waits out its backoff (`Run.not_before`), not for
+    room: `agent_ci_oldest_room_wait_seconds` (the 900 s alert of `deploy/monitoring/alerting/ci-queue.yaml`) leaves it
+    out until the backoff ended and counts from then."""
+    control, link, github, clock, _logs = _scene(tmp_path)
+    _started(control, link, github, clock)
     link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
     link.finish("ck-000000000002")
     clock[0] += 10.0
     _tick(control, poll=False)
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "ended (vm_lost), waiting for the retry schedule")
-    github.open = [Pull(7, SHA, "develop", draft=True)]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
+    assert _room_wait(control, clock[0] + 59.0) == 0.0
+    assert _room_wait(control, clock[0] + 90.0) == pytest.approx(30.0)
+
+
+def test_a_restart_restores_the_final_status_github_refused(tmp_path: Path) -> None:
+    """Review 2 of #1061: `unit` ended `vm_lost`, its retry passed, but GitHub refused the final status, so the last
+    one it took is still "running". The ledger keeps the status the end owes (`Run.want`), not the one GitHub took
+    (`Run.posted`): the restarted controller restores the success with its own description, never "running"."""
+    schedule = {**SCHEDULE, "backoff_s": [0]}
+    control, link, github, clock, _logs = _scene(tmp_path, schedule)
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    clock[0] += 10.0
+    _tick(control, poll=False)  # the retry #1 starts
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    link.finish("ck-000000000003")
+    github.fail["status"] = ["unavailable"] * 50  # GitHub takes no status any more
     clock[0] += 10.0
     _tick(control)
-    ended = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
-    unit = [detail for detail in ended if detail["reason"] in {"vm_lost", "stopped"}]
-    assert [(detail["result"], detail["reason"]) for detail in unit] == [("error", "vm_lost")]
-    assert held.ops("cancel") == []  # the check had ended in the runner: nothing to stop
-    assert _statuses(github, "agent/unit")[-1] == ("pending", PAUSED)
-    assert any(line.startswith("ci.check_paused number=7 check=unit") for line in logs)
-    for _ in range(2):
-        clock[0] += UNJUDGED_KEEP_S
-        _tick(control)
-    later = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
-    assert [detail["reason"] for detail in later if detail["reason"] in {"vm_lost", "stopped"}] == ["vm_lost"]
-    assert held.ops("check") == []  # paused: it waits for the label or ready for review
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")  # the success was refused
+    owed = next(run.want for head in control.heads.values() for run in head.runs if run.check.name == "unit")
+    assert owed is not None
+    assert owed[0] == "success"
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, schedule)
+    link2 = ScheduleLink(schedule)
+    link2.results, link2.next_check = link.results, 10
+    restarted.link = link2
+    github2.open = github.open
+    clock2[0] = clock[0]
+    _tick(restarted)
+    assert _statuses(github2, "agent/unit")[-1] == owed
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []
 
 
 def _held(tmp_path: Path) -> tuple[Controller, LateLink, FakeGitHub, list[float], list[str]]:

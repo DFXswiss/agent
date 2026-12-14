@@ -749,8 +749,9 @@ Once the runner has its device state the decision follows the hub's schedule; af
 (`UNJUDGED_KEEP_S`, log `ci.check_unjudged_ended number=<n> check=<name>`) it is judged as without a schedule and stays
 `error` - a runner that has no device state that long is not reaching the hub (check its log and the hub), and a new
 command runs the check again. A new command that names the check meanwhile does not wait: the check runs again under
-its next key (`ci.check_ordered_again`). A newer head, a closed pull request or a draft without `ci` drops the waiting
-decision and cancels nothing (the check had ended). A restart of the controller keeps the waiting decision in the
+its next key (`ci.check_ordered_again`). A newer head or a closed pull request drops the waiting decision and
+cancels nothing (the check had ended); a draft without `ci` leaves it to the schedule - a retry it queues waits paused,
+and the label alone starts nothing. A restart of the controller keeps the waiting decision in the
 ledger (`ended` with `pending`) and judges it for the rest of its 300 s - it never starts the check afresh.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).

@@ -941,17 +941,22 @@ class Metrics:
         oldest = max((now - run.queued_at for run in waiting), default=0.0)
         # ADR-817: only checks that may start wait for room - every check, light or heavy, once its head's Review 1
         # comment was found (ADR-902), counted from the later of its queueing and the finding. A held or paused check
-        # waits for the review or the label, not for the platform.
+        # waits for the review or the label, not for the platform; one the hub's schedule queued again waits out its
+        # backoff (`Run.not_before`) and counts only from its end (Review 2 of #1061: the alert of ci-queue.yaml).
         room = max(
             (
                 now
                 - max(
                     run.queued_at,
                     head.reviewed_at if head.reviewed_at is not None else run.queued_at,
+                    run.not_before if run.not_before is not None else run.queued_at,
                 )
                 for head in heads
                 for run in head.runs
-                if run.state == "queued" and not head.held(run) and not head.paused(run)
+                if run.state == "queued"
+                and not head.held(run)
+                and not head.paused(run)
+                and (run.not_before is None or now >= run.not_before)
             ),
             default=0.0,
         )
@@ -1417,7 +1422,9 @@ class Controller:
                 if run.state in FINAL and kept:
                     key = (head.repository.key, head.number, head.sha, head.version, run.check.name)
                     waits = run.awaiting
-                    shown = run.posted if waits is None else waits.status
+                    # the final status of the end (`want`), not the one GitHub took last (`posted`): a final post
+                    # GitHub refused is still owed, and a restart restores what it owes (Review 2 of #1061)
+                    shown = run.want if waits is None else waits.status
                     status = None if shown is None else shown[1]
                     pending = None if waits is None else waits.wall
                     found[key] = (run.attempt, run.state, run.tries, run.final, run.reason, status, pending)
@@ -2010,26 +2017,18 @@ class Controller:
         no command ordered keeps no VM. A started one is cancelled in the runner (`stopped`, sent again until the runner
         takes it) and queued again, paused (`Head.paused`); its next start carries a new key (`Run.attempt`), so the
         runner never joins the stopped check. The label `ci` or ready for review starts it again. The stopped attempt is
-        audited `ended` (`cancelled`, `stopped`) like every check that ends - one whose `error` end waits for the hub's
-        retry decision (`Run.awaiting`) had ended and was audited already: its decision is dropped, nothing is
-        cancelled - and the next attempt counts its wait from now (`Run.queued_at`, the pickup time and the room wait of
-        ADR-817)."""
+        audited `ended` (`cancelled`, `stopped`) like every check that ends, and the next attempt counts its wait from
+        now (`Run.queued_at`, the pickup time and the room wait of ADR-817). A check whose `error` end waits for the
+        hub's retry decision (`Run.awaiting`) ended and was audited already: it is left as it is - `_judge` decides, and
+        a retry it queues waits paused like every queued light check of such a draft (Review 2 of #1061)."""
         if head.light:
             return
         for run in head.runs:
-            if run.check.heavy or run.ordered:
+            if run.check.heavy or run.ordered or run.state != "running" or run.check_id is None:
                 continue
-            if run.awaiting is not None:
-                # its check ended and was audited, only the retry decision waited for the hub's schedule (Review 1
-                # rounds 9 and 11 of #1061): the decision is dropped - nothing to stop, nothing audited again - and the
-                # check waits paused like a stopped one
-                run.awaiting = None
-            elif run.state != "running" or run.check_id is None:
-                continue
-            else:
-                await self._cancel(run.check_id, "stopped")
-                run.state, run.reason = "cancelled", "stopped"
-                await self._audit_end(head, run, duration_ms=None, workvm_id=None)
+            await self._cancel(run.check_id, "stopped")
+            run.state, run.reason = "cancelled", "stopped"
+            await self._audit_end(head, run, duration_ms=None, workvm_id=None)
             self.log(f"ci.check_paused number={head.number} check={run.check.name} check_id={run.check_id}")
             run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
             run.audited = False  # the next attempt is audited when it ends

@@ -28,8 +28,9 @@ device's desired state").
   (not known yet). The controller audits and counts an `error` end at once, but the retry decision of a light check
   waits until the answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule",
   at most 300 s (`UNJUDGED_KEEP_S`), then it is judged as without a schedule. A person's new command that names such
-  a check runs it again under its next key; a newer head, a closed pull request or a pause on a draft drops the
-  waiting decision and cancels nothing. The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock
+  a check runs it again under its next key; a newer head or a closed pull request drops the waiting decision and
+  cancels nothing; a draft without the label `ci` leaves it to the schedule (a retry it queues waits paused, the
+  label alone starts nothing). The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock
   time of the end), so a restarted controller judges it for the rest of its 300 s instead of starting the check
   afresh. An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
