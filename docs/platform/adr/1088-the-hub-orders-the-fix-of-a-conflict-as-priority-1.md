@@ -159,8 +159,8 @@ The hub hands an order to the device of the responsible task's newest main sessi
 - Before the hand-over the device asks nothing of GitHub; the hub outdates an order whose head or base moved (section 4 point 2) and the device's next fetch no longer lists it.
 
 The device also writes the chat entry of point 8 (section 10) with the hand-over.
-The hub cannot read which pull request a link names (I-1), so it marks no link: each item of ADR-608's assignment carries `auto_fix {fixing}`, the pull requests (`owner/name#n`) of the watching task's orders that are open, or taken while their turn runs (`store.fixing`).
-The device opens the link's sealed body and hands neither the keeper's nor the watch's conflict notice only for a link whose pull request is in that list (`watch.extra`): one prompt per conflict, and every other link of the task is told as before.
+The hub cannot read which pull request a link names (I-1), so it marks no link: each item of ADR-608's assignment carries `auto_fix {open, fixing}`, whether the watching task has an order that is open or taken while its turn runs, and the pull requests (`owner/name#n`) of those orders (`store.fixing`).
+The device opens the link's sealed body and hands neither the keeper's nor the watch's conflict notice only for a link whose pull request an open order names (its `chat {repo, number}`, the same as in `fixing`; `watch.extra`): one prompt per conflict, and every other link of the task is told as before.
 For such a link the device reports `told_session_id` with the session that took the order (ADR-608's report), so `untold` and `blocked/conflict_untold` see it; the hub writes and deletes no link notice of its own (E-66).
 
 #### 6a. Wake (point 5)
@@ -283,7 +283,8 @@ Every field below exists only while the switch is on.
   - `outcome` one of `handed`, `taken`, `lost`, `refused`, and `session_id` the order's session with every outcome;
   - `code` the guest's refusal code with `refused` (`guest_unsupported` for an older guest without `first`, `prompt_id_reused` when another session of the device holds the prompt ID), null otherwise;
   - the device sends each outcome once per order and takes a refusal (`4xx`) as told.
-- ADR-608's assignment item of `GET /v1/device/pr-watch` carries `auto_fix {fixing}` and nothing else: `fixing` a list (possibly empty) of `<owner>/<name>#<number>`, the pull requests the watching task's open or running orders fix (section 6).
+- ADR-608's assignment item of `GET /v1/device/pr-watch` carries `auto_fix {open, fixing}` and nothing else: `open` true while the watching task has an open or running order, `fixing` a list (possibly empty) of `<owner>/<name>#<number>`, the pull requests those orders fix (section 6).
+  The device holds back a link's conflict notice only for the pull request named in an open order's `chat {repo, number}`.
 - `auto_fix` is `{setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{reason, url}` or null, `url` `https://…` (the install link of the App) or null.
 - `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<number>` (`org:member`, `pull` 1 to 50 times, the `#` sent as `%23`) answers `{items: [{pull, auto_fix}]}` in the order asked, `pull` as `<owner>/<name>#<number>` in lower case, `auto_fix` null for a pull request the central state does not hold in the organization; a malformed or missing `pull` is `400 request_invalid` at `/pull`.
 - `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`wg:write`, persons only) takes `{setting}` and answers the pull request's `auto_fix`; an unknown pull request is `404 not_found`, a session's request `403 forbidden`.

@@ -13,6 +13,7 @@
       "told_key": null,
       "checked_at": "2026-12-04T10:00:00.000Z",
       "auto_fix": {
+        "open": true,
         "fixing": [
           "dfxswiss/agent#1088"
         ]

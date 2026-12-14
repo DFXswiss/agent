@@ -117,10 +117,11 @@ itself. It decides centrally **who** watches what and keeps the result:
   waits - then the device's; the job
   `contexts.pr_watch_untold` audits it on the task once per reason (`untold_pass`), also when no device reports at all.
 - **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`): the decision is the hub's own on its central pull request state
-  (`agent_hub.autofix`). While the switch is on, an item carries `auto_fix {fixing}`: the pull requests (`owner/name#n`)
-  of an order of the link's watching task that is open, or taken while its turn runs (`autofix.store.fixing`); the
-  device hands no conflict notice of its own for a link whose pull request it opened is one of them, and reports the
-  link told by the session that took the order (`told_session_id`). A session auto-fix started
+  (`agent_hub.autofix`). While the switch is on, an item carries `auto_fix {open, fixing}`: whether the link's watching
+  task has an order that is open, or taken while its turn runs, and the pull requests (`owner/name#n`) of those orders
+  (`autofix.store.fixing`); the device hands no conflict notice of its own only for a link whose pull request it opened
+  an open order's `chat {repo, number}` names, and reports that link told by the session that took the order
+  (`told_session_id`). A session auto-fix started
   (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`).
 - **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
   item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
@@ -379,7 +380,7 @@ def assigned(
 ) -> dict[str, Any]:
     """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a candidate for
     auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2); every item
-    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {fixing}` while auto-fix is on (`switches`,
+    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open, fixing}` while auto-fix is on (`switches`,
     module docstring "Auto-fix")."""
     wgs = [UUID(wg) for _org, wg in view.assigned()]
     rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
@@ -410,7 +411,8 @@ def assigned(
 
         fixing = autofix.fixing(connection, [(UUID(i["wg_id"]), i["epoch"], i["tag"]) for i in items])
         for item in items:
-            item["auto_fix"] = {"fixing": fixing[(UUID(item["wg_id"]), item["epoch"], item["tag"])]}
+            named = fixing[(UUID(item["wg_id"]), item["epoch"], item["tag"])]
+            item["auto_fix"] = {"open": bool(named), "fixing": named}
     found = connection.execute(_NOTICES, (wgs, device, list(ENDING), NOTICES_MAX)).fetchall()
     notices = [
         {

@@ -9441,8 +9441,11 @@
     },
     "auto_fix_open": {
       "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: fixing names the pull requests (owner/name#n) of the orders of the link's watching task that are open (ordered, handed) or taken while their turn runs; the device hands no conflict notice of its own for a link whose pull request it opened is one of them, and reports that link told by the session that took the order (told_session_id); the hub cannot read which pull request a link names (ADR-1088 section 6)",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: open is true while the link's watching task has an order that is open (ordered, handed) or taken while its turn runs, and fixing names the pull requests (owner/name#n) of those orders; the device holds back a link's conflict notice only for the pull request named in an open order's chat {repo, number} (or in fixing), tells every other conflicting pull request of the task as before, and reports that link told by the session that took the order (told_session_id); the hub cannot read which pull request a link names (ADR-1088 section 6)",
       "properties": {
+        "open": {
+          "type": "boolean"
+        },
         "fixing": {
           "type": "array",
           "items": {
@@ -9454,6 +9457,7 @@
         }
       },
       "required": [
+        "open",
         "fixing"
       ],
       "additionalProperties": false

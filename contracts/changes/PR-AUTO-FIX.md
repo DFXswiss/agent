@@ -23,8 +23,8 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 - An order of another device's session is `404 not_found`; an outcome of an order that is not open changes nothing and answers its state.
 
 ## Device: `GET /v1/device/pr-watch`
-- An item carries `auto_fix {fixing}` (`objects.json#/$defs/auto_fix_open`): `fixing` lists (possibly empty) the pull requests, as `<owner>/<name>#<number>` in lower case, of the watching task's orders that are open, or taken while their turn runs.
-- The hub cannot read which pull request a link names; the device opens the link's body and hands no conflict notice of its own only for a link whose pull request is in `fixing`, and reports that link told (`told_session_id`) by the session that took the order.
+- An item carries `auto_fix {open, fixing}` (`objects.json#/$defs/auto_fix_open`): `open` is true while `fixing` is not empty; `fixing` lists (possibly empty) the pull requests, as `<owner>/<name>#<number>` in lower case, of the watching task's orders that are open, or taken while their turn runs.
+- The hub cannot read which pull request a link names; the device opens the link's body and hands no conflict notice of its own only for a link whose pull request an open order's `chat {repo, number}` names (the same as in `fixing`), and reports that link told (`told_session_id`) by the session that took the order.
 - `POST /v1/device/pr-watch` carries nothing new of auto-fix.
 
 ## Device hint

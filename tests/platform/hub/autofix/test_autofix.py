@@ -401,7 +401,7 @@ def test_unbound_the_feature_acts_on_nothing_and_says_so_once(
     with caplog.at_level(logging.INFO, logger="agent_hub.autofix"):
         assert jobs.sweep(job(checkpoints)) == 0
         assert fetch(checkpoints) == []
-        assert watched(checkpoints)["items"][0]["auto_fix"] == {"fixing": []}
+        assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
         assert read(checkpoints, "dfxswiss/agent#1") == (
             200,
             {"items": [{"pull": "dfxswiss/agent#1", "auto_fix": None}]},
@@ -459,7 +459,7 @@ def test_the_assignment_names_the_pull_requests_being_fixed(checkpoints: Checkpo
     decide(checkpoints, pull)
     ref = f"{pull.repo}#{pull.number}"
     [entry] = watched(checkpoints)["items"]
-    assert entry["auto_fix"] == {"fixing": [ref]}
+    assert entry["auto_fix"] == {"open": True, "fixing": [ref]}
     own = (UUID(entry["wg_id"]), entry["epoch"], entry["tag"])
     other = (own[0], own[1], "o" * 43)  # a link no task with an order watches
     with checkpoints.outbox.hub.pool.connection() as connection:
@@ -467,9 +467,12 @@ def test_the_assignment_names_the_pull_requests_being_fixed(checkpoints: Checkpo
     [order] = fetch(checkpoints)
     answer(checkpoints, order["id"], "taken", session_id=session)
     [entry] = watched(checkpoints)["items"]
-    assert (entry["told_key"], entry["auto_fix"]) == (None, {"fixing": [ref]})  # taken, the turn runs; not told
+    assert (entry["told_key"], entry["auto_fix"]) == (
+        None,
+        {"open": True, "fixing": [ref]},
+    )  # taken, the turn runs; not told
     turn_ended(checkpoints, session)
-    assert watched(checkpoints)["items"][0]["auto_fix"] == {"fixing": []}
+    assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
     assert report(checkpoints, item(told_session_id=session))[0] == 200  # the device tells the one link
     assert watched(checkpoints)["items"][0]["told_key"] == KEY
 
@@ -863,7 +866,7 @@ def test_an_order_without_its_pull_request_or_links(checkpoints: Checkpoints, pu
     [_order] = fetch(checkpoints)
     pulls.rows.pop(pull.id)
     assert fetch(checkpoints) == []
-    assert watched(checkpoints)["items"][0]["auto_fix"] == {"fixing": []}
+    assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False, "fixing": []}
 
 
 def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
