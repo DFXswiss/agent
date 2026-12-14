@@ -283,6 +283,21 @@ def _aside_reason(vm_id: str, aside: set[str]) -> dict[str, str]:
     return {"reason": "broken"} if vm_id in aside else {}
 
 
+def _need_size(placement: Placement) -> None:
+    """Refuse a session the hub named no size for once its preferred VMs gave none (Review 2 of #1085).
+
+    Another running VM, a restart of a stopped one and a new VM are each a choice by size. A preferred VM passed over
+    (full, closed, of an older golden: `placement.left`) is a lack of room like any other - `capacity_exhausted`, which
+    `_choose` turns into the resume's wait (`vm_full`) or its fallbacks and the hub into the child's next attempt
+    (Review 1 of #1226); only without any preferred VM is the size missing - refused, never a VM of a guessed size.
+    """
+    if placement.decided:
+        return
+    if placement.left:
+        raise RunnerError("capacity_exhausted", "room")
+    raise RunnerError("vm_start_failed", vm_size.CODE)
+
+
 @dataclass(frozen=True)
 class Bond:
     """What ties the session being placed to the VMs of its preference (HOT-48): its task, its depth and, for a
@@ -713,15 +728,7 @@ class VmManager:
         found, gone = await self._preferred(prefer, live, wg_id, aside, placement, bond=bond)
         if found is not None:
             return found
-        if not placement.decided:
-            # the hub named no size for the session (Review 2 of #1085): another running VM, a restart of a stopped one
-            # and a new VM are each a choice by size. A preferred VM passed over (full, closed, of an older golden:
-            # `placement.left`) is a lack of room like any other - `capacity_exhausted`, which `_choose` turns into the
-            # resume's wait (`vm_full`) or its fallbacks and the hub into the child's next attempt (Review 1 of #1226);
-            # only without any preferred VM is the size missing - refused, never a VM of a guessed size
-            if placement.left:
-                raise RunnerError("capacity_exhausted", "room")
-            raise RunnerError("vm_start_failed", vm_size.CODE)
+        _need_size(placement)
         lost += gone
         # Room check before every placement (HOT-32): no fixed number of sessions per VM, the running VM's own measured
         # resources decide (`vm.room`); a VM of another size than the placement's `vm_cpus` takes no new session, it
