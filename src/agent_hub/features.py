@@ -82,6 +82,12 @@ REFERRAL = "referral"
 referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
 and other credit of every organization are recorded whatever the switch: a period switched on later must already know
 them."""
+VM_CLASSES = "vm_classes"
+"""The placement by device class (ADR-1085 D15): a device of a class that is not sold serves only the workgroups of the
+organization that owns it, and a workgroup's session VM size is placed only on a device whose class offers it, a device
+without a class on none (`agent_hub.scheduler.load.class_allows`). While it is off the hub places as before the
+classes: on every assigned device, the size checked only against the sizes of all classes together. The classes
+themselves - the class of a device, the sizes, RAM and disk, the device state, the prices - are not behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -94,6 +100,7 @@ FEATURES = (
     MILESTONES,
     MAC_BOOKING,
     REFERRAL,
+    VM_CLASSES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

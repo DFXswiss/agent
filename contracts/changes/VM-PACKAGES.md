@@ -9,7 +9,7 @@ Not additive for the inputs that named a size; additive everywhere else, and eve
 - `common.json`: `vm_cpus` (the sizes of every class: 1, 2, 4, 8, 12, 16), `vm_cpus_sold` (the sizes of the class sold: 1, 2, 4, 8, 12, the public offers), `vm_class` (`M6`, `M5`).
 - `api/device-state.response.json`: `vm_class` for the device and next to `vm_cpus` for every session, null for a device of a chip no class names; `api/platform-fleet.response.json` names it per device, null likewise.
 - `api/platform-device-vm-class.request.json` and `.response.json`: `PUT /v1/platform/devices/{device}/vm-class` of a platform operator, the operator's choice that wins over the class of the device's chip, audited as `device.vm_class` (`audit/device.vm_class.json`, `previous` null for a device without a class).
-- `api/public-vm-offers.request.json` and `.response.json`: `GET /v1/public/vm-offers` without sign-in, the five offers of class M6 only (`vm_cpus_sold`), the Mac and the estimate of the calculator.
+- `api/public-vm-offers.request.json` and `.response.json`: `GET /v1/public/vm-offers` without sign-in, the five offers of class M6 only (`vm_cpus_sold`), the Mac and the estimate of the calculator; `memory_gib` is 2 GiB per core, 24 for 12 cores, until the 12-core VM gets the device's VM budget.
 - `common.json`, `enums/error-codes.json`: `vm_size_invalid` (400) and the `detail.reason` values `cores_missing`, `cores_not_offered` and `size_name` (`cores_out_of_range` of an older hub).
 - `enums/operation-error-codes.json` (and `common.json#/$defs/operation_error_code`): `vm_size_invalid`.
 - `ops/objects.json`: `params_workvm_request` and `params_test_run` take `cpus` instead of `size`; `workvm_size` is history only (stored params, results and events of older records).
@@ -18,6 +18,7 @@ Not additive for the inputs that named a size; additive everywhere else, and eve
 - `events/objects.json`: `workvm.run` no longer requires `size`; `test.run` names `cpus`, an older event `size`.
 - `outbox/objects.json`: a `runtime` item names its capacity instead of a size (`size` optional, at least one of both; the hub refuses an item with neither); `ci.job` gains `cpus` (1 to 16).
 - `audit/ci.job.json`: `cpus` (1 to 16); `audit/wg.placement.json`: `session_vm_cpus` (1 to 16).
+- `api/config.response.json`: `features.vm_classes`, the hub's switch of the placement by device class (ADR-1085 D15); absent from an older hub, which a client reads as off.
 - `api/device-state.response.json`: every session names `vm_cpus`, the size of its workgroup's session VM; `billing.api` 3: the hub takes a `runtime` item without a size.
 - `api/orgs-create.request.json` (required) and `api/org-log-append.request.json` (with a `wg_create`): `session_vm_cpus`.
 - `api/workgroup-get.response.json`, `api/workgroup-placement-get.response.json`, `api/workgroup-placement-put.response.json`: `session_vm_cpus`; `api/workgroup-placement-put.request.json`: optional `session_vm_cpus` (an admin of the organization; the hub takes a size of the class sold, or of the class of a device the organization owns).

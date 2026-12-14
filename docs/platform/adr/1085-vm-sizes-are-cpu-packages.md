@@ -112,7 +112,7 @@ Reason: stored records and device files written before this change must stay rea
 ### D5 - The session VM takes the cores of its workgroup
 
 The hub keeps the workgroup field `session_vm_cpus`, a size its organization may order: one of the class sold (M6) for every organization, and for an organization that owns devices of another class (the operator's workspace) also that class's sizes (D15).
-The scheduler places the workgroup only on a device whose class offers that size.
+While the switch `vm_classes` is on (D12), the scheduler places the workgroup only on a device whose class offers that size.
 The migration sets 4 for every existing workgroup (today's device default 4 / 8); creating a workgroup requires it, the web form is prefilled with 4, and a workgroup admin can change it.
 The hub sends `vm_cpus` with each session placement, and the runner creates a new workgroup VM with exactly that size.
 A running workgroup VM keeps its size until it is replaced.
@@ -122,7 +122,9 @@ Reason: the session VM is shared by the sessions of a workgroup, so the workgrou
 
 A request takes a pool VM only when the pool VM has the same N; otherwise it gets a fresh clone.
 The session pool and the golden image use the device setting `VM_POOL_CPUS` (default 4), which replaces `VM_CPUS` and `VM_MEMORY_MIB`.
-An old `VM_CPUS` / `VM_MEMORY_MIB` pair is translated when it is a package (memory = 2048·cores, cores one of the offered sizes); otherwise the runner refuses to start and names both settings.
+An old `VM_CPUS` / `VM_MEMORY_MIB` pair is translated when it is a size of a class table (cores and memory of one row).
+Otherwise (for example the 12 cores with 8 GiB of the Mac Studios) the runner starts all the same with `VM_POOL_CPUS` = 4 and warns at every start (`runner.config_size_replaced`) until the operator sets `VM_POOL_CPUS`.
+No runner refuses to start at the update (owner's order of 2026-12-14); this replaces the first version of D6, which refused the start.
 The work VM pool keeps the constant 4.
 Reason: a pool is prepared before any request exists, so its size is no request; a pool VM of another size would hand out a size the requester did not state.
 
@@ -180,12 +182,18 @@ How a whole Mac mini is booked (for 24 hours) is rule E-86, pull request #1106; 
 
 Reason: the owner's orders quoted in the context, and for the Mac „ein macMini kostet gleich viel wie das 12 Kern CPU VM“; deriving the Mac price from the package price keeps the two from ever drifting apart when the package price changes.
 
-### D12 - No feature switch
+### D12 - One feature switch, only for the placement by class
 
-The change has no feature switch.
+The sizes have no feature switch.
 The switches of this repository are hub-only ([ADR-906](906-work-management.md) §11) and cannot switch runner, guest, CLI or CI.
-The change restricts the input and applies at once, as the addendum of 2026-12-12 to [ADR-025](025-interactive-tui-with-gateway-metrics.md) did („No feature switch: the rule applies at once.“); switching billing on is a separate order of the owner.
+The size rule restricts the input and applies at once, as the addendum of 2026-12-12 to [ADR-025](025-interactive-tui-with-gateway-metrics.md) did („No feature switch: the rule applies at once.“); switching billing on is a separate order of the owner.
 Reason: a switch that cannot reach the device would leave hub and device with different rules.
+
+The placement by device class (D15) is behind the hub switch `vm_classes` (`src/agent_hub/features.json`, [ADR-906](906-work-management.md) §11), because it is a decision of the hub alone.
+While it is on, a device of a class that is not sold serves only the workgroups of the organization that owns it, and a workgroup's session VM size is placed only on a device whose class offers it (a device without a class on none; `agent_hub.scheduler.load.class_allows`, also for the choice of a platform operator).
+While it is off, the hub places as before the classes: on every assigned device, the session VM size checked only against the sizes of all classes together.
+The classes themselves - the class of a device, its size table, RAM and disk, the device state, the disk-sum check and the prices - are not behind the switch.
+Reason: the owner moves the other organizations off the Mac Studios on the live hub as an operation of the owner's own (D15); switching the placement on before that would stop serving them there at once.
 
 ### D13 - Records and database
 
@@ -214,6 +222,7 @@ This pull request adds the public hub route `GET /v1/public/vm-offers`, without 
 It answers the offered sizes with cores, RAM, disk and price per hour from the catalogue and the price list `docs/platform/billing/price-list-2026-12-14.json` (D11), and the cost calculation of the page's calculator: from the RAM one agent needs and the number of agents, the packages and their cost.
 The calculator rounds up to the next offered size and says so.
 The hub computes that result, not the page ([E-58](../KONZEPT.md#e-58)).
+The RAM it states is what a VM really gets: 2 GiB per core, 24 GiB for 12 cores, until the 12-core VM gets the device's VM budget ("What stays open").
 
 The public page agent.dfx.swiss is built in a separate pull request; it reads only that route.
 What it must present (rule E-84 point 8):
@@ -304,7 +313,7 @@ Consequences for [E-79](../KONZEPT.md#e-79): class M5 runs only on the operator'
 The catalogue `contracts/vm/packages.json` (D14) carries the classes and their size tables; the price list prices class M6 only.
 
 The two Mac Studios are assigned to other organizations too today.
-Once the hub knows them as class M5 (by their chip), the scheduler takes for them only the workgroups of the organization that owns them; the assignments of other organizations stay as they are and are simply no longer served there, and a platform device of class M5 serves no organization.
+Once the hub knows them as class M5 (by their chip) and the switch `vm_classes` is on (D12), the scheduler takes for them only the workgroups of the organization that owns them; the assignments of other organizations stay as they are and are simply no longer served there, and a platform device of class M5 serves no organization.
 Removing those assignments, or choosing M6 for a device that is to serve other organizations for a while (`PUT /v1/platform/devices/{device}/vm-class`), is an operation of the owner.
 
 ### D16 - A class is a configured entry; new classes need no code
@@ -349,22 +358,22 @@ The guest tools change with the runner, because the guest is part of the runner'
 
 ## What stays open
 
-What this pull request builds: the catalogue with one size table per class (`sold`, `overcommit`, `chips`, `sizes`, `legacy_names`) and its copies in hub, runner, guest, CLI and web, each compared with it by a test; the refusal `vm_size_invalid` with the fixed sentence and its reasons; the class of a device from its chip or the operator's choice; the sizes an organization may order and the placement only on a device whose class offers the size; the session VM size per workgroup, `VM_POOL_CPUS` and `WORKVM_MAX_CPUS`; the disk-sum check on M6 only; the price list keyed by class; every consumption computed; the public route; the former size names of `.agent/ci.json` read by the class with a deprecation notice.
+What this pull request builds: the catalogue with one size table per class (`sold`, `overcommit`, `chips`, `sizes`, `legacy_names`) and its copies in hub, runner, guest, CLI and web, each compared with it by a test; the refusal `vm_size_invalid` with the fixed sentence and its reasons; the class of a device from its chip or the operator's choice; the sizes an organization may order and, behind the switch `vm_classes` (D12), the placement only on a device whose class offers the size; the session VM size per workgroup, `VM_POOL_CPUS` and `WORKVM_MAX_CPUS`; the disk-sum check on M6 only; the price list keyed by class; every consumption computed; the public route; the former size names of `.agent/ci.json` read by the class with a deprecation notice.
 Not built, each a follow-up:
 
 - **The 12-core VM of class M6 does not yet get all the VM memory of its device, nor the device to itself.**
   The runner creates it with 2 GiB per core (24 GiB) and admits it like every other VM (RAM admission and disk-sum check), so it can start next to other VMs and others can start next to it.
   Giving it the whole VM budget needs an admission of its own - the real-room floor of `vm.capacity` counts the host's measured use and its reserve, so a VM of the whole budget would never be admitted - and a rule that nothing else starts beside it; both change the device's admission, which this change leaves as it is (D7).
-  The public route `GET /v1/public/vm-offers` already names the budget of the M6 devices for 12 cores, the promise of D3; the page that shows it (D14) must not go live before the runner delivers it.
+  So the public route `GET /v1/public/vm-offers` states 24 GiB (2 GiB per core) for 12 cores, what a VM gets today; the RAM of the device's VM budget for 12 cores (the promise of D3) comes to the route with that follow-up, never before the runner delivers it.
 - **The runner itself does not refuse a new VM on a device without a class.**
   The hub names such a device `vm_class` null and places no session on it; the runner keeps the class it had (`runner.vm_class unknown`), so a work VM, test run or CI check that a session already on it asks for, or a CI check of its own controller, is still sized by that class.
 - **The CLI and the web offer only the sizes of the class sold.**
   An organization that owns M5 devices sets a 16-core session VM through `PUT /v1/workgroups/{wg}/placement`; the hub checks it against the organization's devices.
-- **A runner of class M5 must name its settings in the package form before it is updated.**
-  `VM_CPUS` and `VM_MEMORY_MIB` that are no package (for example the 12 cores with 8 GiB of the Mac Studios today) make the runner refuse to start (D6); the operator sets `VM_POOL_CPUS` instead.
+- **A runner whose former size settings are no size warns until the operator renames them.**
+  `VM_CPUS` and `VM_MEMORY_MIB` that are no row of a class table (for example the 12 cores with 8 GiB of the Mac Studios today) give a pool of 4 cores and the warning `runner.config_size_replaced` at every start (D6); the operator sets `VM_POOL_CPUS` instead.
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
 - The public page itself: a separate pull request (D14).
-- Removing the assignments of other organizations from the devices of class M5, which the scheduler no longer serves there (D15): an operation of the owner on the live hub.
+- Removing the assignments of other organizations from the devices of class M5, which the scheduler no longer serves there once the switch `vm_classes` is on (D12, D15): an operation of the owner on the live hub, and switching it on in an environment is a one-line change of `src/agent_hub/features.json`.
 - The table of class M5 was decided by the local session on the owner's behalf; the 48 GiB of its 16-core size and its 25 GiB disks are being verified, and the owner can change the table (D15).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).

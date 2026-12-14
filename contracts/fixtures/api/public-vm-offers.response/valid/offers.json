@@ -35,7 +35,7 @@
     },
     {
       "cores": 12,
-      "memory_gib": null,
+      "memory_gib": 24,
       "disk_gib": 180,
       "price_per_hour_usd": 0.864
     }

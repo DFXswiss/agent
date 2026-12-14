@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from agent_runner import config as config_module
+from agent_runner import lifecycle
 from agent_runner.config import (
     DEFAULT_LOGIN_ARGV,
     HUB_NAMES,
@@ -957,21 +958,66 @@ def test_a_former_vm_size_that_is_a_package_is_translated(
     assert load(env).vm_pool_cpus == pool
 
 
+def test_a_former_m5_size_is_translated(base: dict[str, str]) -> None:
+    """16 cores with 48 GiB are a row of the table of class M5: translated like a package of M6."""
+    cfg = load({**base, "AGENT_RUNNER_VM_CPUS": "16", "AGENT_RUNNER_VM_MEMORY_MIB": "49152"})
+    assert (cfg.vm_pool_cpus, cfg.translated, cfg.size_replaced) == (16, ("VM_CPUS", "VM_MEMORY_MIB"), ())
+
+
 @pytest.mark.parametrize(
-    ("cpus", "memory", "name"),
+    ("cpus", "memory"),
     [
-        ("8", "", "VM_CPUS:vm_size_invalid"),  # 8 cores with the default 8192 MiB: not twice the cores
-        ("4", "16384", "VM_CPUS:vm_size_invalid"),
-        ("16", "32768", "VM_CPUS:vm_size_invalid"),  # 16 cores: more than 12
-        ("0", "", "VM_CPUS:vm_size_invalid"),
-        ("", "4096", "VM_MEMORY_MIB:vm_size_invalid"),  # the default 4 cores with 4 GiB
-        ("x", "", "VM_CPUS"),
-        ("", "x", "VM_MEMORY_MIB"),
+        ("12", "8192"),  # the session VMs of the Mac Studios before the packages: 12 vCPU with 8 GiB
+        ("8", ""),  # 8 cores with the default 8192 MiB: not the RAM of 8 cores
+        ("4", "16384"),
+        ("16", "32768"),  # 16 cores with 32 GiB: no row of any class
+        ("0", ""),
+        ("", "4096"),  # the default 4 cores with 4 GiB
     ],
 )
-def test_a_former_vm_size_that_is_no_package_refuses_the_start(
+def test_a_former_vm_size_that_is_no_size_starts_with_the_fallback_and_a_warning(
+    base: dict[str, str], cpus: str, memory: str
+) -> None:
+    """ADR-1085 D6: no runner refuses to start at the update. Former settings that are no row of any class table are
+    not translated: the pool has `POOL_CPUS_FALLBACK` (4) cores and the daemon warns at every start
+    (`Config.size_replaced`, `runner.config_size_replaced`)."""
+    old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
+    cfg = load({**base, **{PREFIX + key: value for key, value in old.items()}})
+    assert config_module.POOL_CPUS_FALLBACK == 4
+    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib) == (4, 8192)
+    assert (cfg.translated, cfg.size_replaced) == ((), tuple(old))
+    env = environment(cfg)
+    assert "AGENT_RUNNER_VM_CPUS" not in env
+    assert "AGENT_RUNNER_VM_POOL_CPUS" not in env  # the fallback is the default
+    assert load(env).vm_pool_cpus == 4
+
+
+def test_the_daemon_warns_of_every_former_setting_at_its_start(base: dict[str, str]) -> None:
+    """`lifecycle._announce`: a retired setting, a translated one and a replaced size, one line each."""
+    cfg = load(
+        {
+            **base,
+            "AGENT_RUNNER_VM_CPUS": "12",
+            "AGENT_RUNNER_VM_MEMORY_MIB": "8192",
+            "AGENT_RUNNER_WORKVM_MAX_SIZE": "large",
+            "AGENT_RUNNER_VM_DISK_GIB": "20",
+        }
+    )
+    lines: list[tuple[str, dict[str, str | int]]] = []
+    lifecycle._announce(cfg, lambda event, fields: lines.append((event, fields)))
+    assert lines == [
+        ("config_ignored", {"name": "VM_DISK_GIB", "disk_gib_per_core": 15}),
+        ("config_translated", {"name": "WORKVM_MAX_SIZE", "to": "WORKVM_MAX_CPUS", "cpus": 8}),
+        ("config_size_replaced", {"name": "VM_CPUS", "to": "VM_POOL_CPUS", "cpus": 4}),
+        ("config_size_replaced", {"name": "VM_MEMORY_MIB", "to": "VM_POOL_CPUS", "cpus": 4}),
+    ]
+
+
+@pytest.mark.parametrize(("cpus", "memory", "name"), [("x", "", "VM_CPUS"), ("", "x", "VM_MEMORY_MIB")])
+def test_a_former_vm_size_that_is_no_number_stays_refused(
     base: dict[str, str], cpus: str, memory: str, name: str
 ) -> None:
+    """A value that is no number was refused before the packages as well (`config_invalid` with the name)."""
     old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
     refused({**base, **{PREFIX + key: value for key, value in old.items()}}, name)
 

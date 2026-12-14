@@ -88,6 +88,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "vm_classes": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

@@ -2,7 +2,9 @@
 
 `run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
 per start) and each former size setting that was translated (`runner.config_translated name=VM_CPUS
-to=VM_POOL_CPUS cpus=4`, a warning once per start, `config.TRANSLATED_NAMES`, `_announce`), prepare the home (0700;
+to=VM_POOL_CPUS cpus=4`, a warning once per start, `config.TRANSLATED_NAMES`, `_announce`) or replaced because it was
+no size of any class table (`runner.config_size_replaced name=VM_CPUS to=VM_POOL_CPUS cpus=4`, a warning once per
+start, ADR-1085 D6: the daemon starts all the same), prepare the home (0700;
 `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store migrations, open the pools
 (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run the supervisor with the
 discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor, close the pool and
@@ -116,6 +118,10 @@ def _announce(config: Config, announce: Callable[[str, dict[str, str | int]], No
         target = "WORKVM_MAX_CPUS" if name == "WORKVM_MAX_SIZE" else "VM_POOL_CPUS"
         value = config.workvm_max_cpus if name == "WORKVM_MAX_SIZE" else config.vm_pool_cpus
         announce("config_translated", {"name": name, "to": target, "cpus": value})
+    for name in config.size_replaced:
+        # ADR-1085 D6: a former size that is no size of any class table never stops the start; the pool takes the
+        # fallback size until the device configuration names `VM_POOL_CPUS`
+        announce("config_size_replaced", {"name": name, "to": "VM_POOL_CPUS", "cpus": config.vm_pool_cpus})
 
 
 def run_daemon(

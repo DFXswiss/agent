@@ -35,7 +35,7 @@
     },
     {
       "cores": 12,
-      "memory_gib": 28,
+      "memory_gib": 24,
       "disk_gib": 180,
       "price_per_hour_usd": 0.864
     }
@@ -45,7 +45,7 @@
     "rounded_up": false,
     "packages_per_agent": 12,
     "cores": 12,
-    "memory_gib": 28,
+    "memory_gib": 24,
     "disk_gib": 180,
     "packages_total": 12000,
     "cost_per_hour_usd": 864.0,

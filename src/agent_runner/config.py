@@ -46,13 +46,17 @@ still starts), listed in `Config.ignored` and reported once at the daemon's star
 is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package."""
 TRANSLATED_NAMES = ("VM_CPUS", "VM_MEMORY_MIB", "WORKVM_MAX_SIZE")
 """Former size settings that are read once more and translated into the sizes in cores (`agent_runner.vm_size`):
-`VM_CPUS` with `VM_MEMORY_MIB` into `VM_POOL_CPUS` when the RAM is exactly twice the cores in GiB and the cores are
-1-12 (else `config_invalid` `VM_CPUS:vm_size_invalid`), `WORKVM_MAX_SIZE` into `WORKVM_MAX_CPUS` by the former names
-(`standard` 4, `large` 8, `xlarge` 12). Each one set is listed in `Config.translated` and reported once at the daemon's
-start (`runner.config_translated`); `environment` writes only the new names. Old and new name together are
-`config_invalid`."""
+`VM_CPUS` with `VM_MEMORY_MIB` into `VM_POOL_CPUS` when they are a size of a class table (cores and RAM of one row;
+else `POOL_CPUS_FALLBACK` with a warning, never a refused start: `Config.size_replaced`), `WORKVM_MAX_SIZE` into
+`WORKVM_MAX_CPUS` by the former names (`standard` 4, `large` 8, `xlarge` 12). Each one translated is listed in
+`Config.translated` and reported once at the daemon's start (`runner.config_translated`); `environment` writes only the
+new names. Old and new name together are `config_invalid`."""
+POOL_CPUS_FALLBACK = 4
+"""`VM_POOL_CPUS` of a device whose former `VM_CPUS` / `VM_MEMORY_MIB` are no size of any class table (for example the
+12 cores with 8 GiB of a Mac Studio before the packages): the runner starts with a pool of 4 cores and warns at every
+start (`runner.config_size_replaced`), so no device refuses to start at the update (ADR-1085 D6)."""
 VM_SIZE_INVALID = "vm_size_invalid"
-"""The suffix of the `config_invalid` name of a size setting that is no package (`VM_CPUS:vm_size_invalid`); the
+"""The suffix of the `config_invalid` name of a size setting that is no size (`WORKVM_MAX_SIZE:vm_size_invalid`); the
 sentence of `agent_runner.vm_size.SENTENCE` explains it (a `RunnerError` carries no free text)."""
 
 # Every name of section 1.3 plus VM_PREFIX (ADR-027 section 7). A variable with the prefix that is not listed is
@@ -376,6 +380,9 @@ class Config:
     """Retired settings (`RETIRED_NAMES`) that were set anyway; their values are not read."""
     translated: tuple[str, ...] = ()
     """Former size settings (`TRANSLATED_NAMES`) that were set and translated into the sizes in cores."""
+    size_replaced: tuple[str, ...] = ()
+    """Former `VM_CPUS` / `VM_MEMORY_MIB` that were set but are no size of any class table: not translated, the pool
+    has `POOL_CPUS_FALLBACK` cores, and the daemon warns at every start (`runner.config_size_replaced`)."""
     test_pool_empty: bool = False
     """`TEST_POOL_EMPTY=1`, only together with `TEST_MODE=1`: the pool is held empty so the E2E suite can measure the
     clone path (E2E-07, PERF-02). Never a production setting: without test mode it is `config_invalid`."""
@@ -441,7 +448,7 @@ def load_config(
             raise RunnerError("config_invalid", key[len(PREFIX) :])
     retired = tuple(sorted(name for name in REMOVED_CAPACITY_SETTINGS if PREFIX + name in env))
     ignored = tuple(name for name in RETIRED_NAMES if PREFIX + name in env)
-    translated = tuple(name for name in TRANSLATED_NAMES if PREFIX + name in env)
+    set_names = tuple(name for name in TRANSLATED_NAMES if PREFIX + name in env)
 
     def raw(name: str) -> str:
         return env.get(PREFIX + name, "")
@@ -483,12 +490,13 @@ def load_config(
     gate_raw = raw("APPROVAL_GATE") or "off"
     if gate_raw not in ("on", "off") or (gate_raw == "on" and device_kind == "org"):
         raise RunnerError("config_invalid", "APPROVAL_GATE")
+    pool_cpus, size_replaced = _pool_cpus(raw, integers["VM_POOL_CPUS"])
     return Config(
         approval_gate=gate_raw == "on",
         home=_home(raw("HOME") or DEFAULT_HOME, expand_user),
         hub_url=hub_url,
         platform_root_key=root_key,
-        vm_pool_cpus=_pool_cpus(raw, integers["VM_POOL_CPUS"]),
+        vm_pool_cpus=pool_cpus,
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
         vm_disk_free_min_mib=integers["VM_DISK_FREE_MIN_MIB"],
@@ -556,7 +564,8 @@ def load_config(
         ),
         mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
-        translated=translated,
+        translated=tuple(name for name in set_names if name not in size_replaced),
+        size_replaced=size_replaced,
         test_pool_empty=test_pool_empty,
         guest_operator_root=operator_root_raw == "on",
         guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
@@ -584,22 +593,25 @@ def _relay(raw: Callable[[str], str], device_kind: str | None, test_mode: bool) 
     return {"relay_url": _url(url, "RELAY_URL", test_mode).rstrip("/"), "relay_listen": (host, int(port))}
 
 
-def _pool_cpus(raw: Callable[[str], str], cpus: int) -> int:
-    """`VM_POOL_CPUS`, or the former `VM_CPUS` / `VM_MEMORY_MIB` translated (`TRANSLATED_NAMES`): taken when the RAM
-    (default 8192) is exactly twice the cores (default 4) in GiB and the cores are 1-12, else `config_invalid`
-    `<name>:vm_size_invalid`. A former setting next to `VM_POOL_CPUS` is `config_invalid` `VM_CPUS`."""
+def _pool_cpus(raw: Callable[[str], str], cpus: int) -> tuple[int, tuple[str, ...]]:
+    """`VM_POOL_CPUS`, or the former `VM_CPUS` / `VM_MEMORY_MIB` translated (`TRANSLATED_NAMES`), with the former
+    settings that were replaced: taken when the cores (default 4) and the RAM (default 8192) are one row of a class
+    table (the class of the device may not be known yet at the update), else `POOL_CPUS_FALLBACK` and the former
+    settings that were set - a warning, never a refused start (ADR-1085 D6). A former setting next to `VM_POOL_CPUS`
+    is `config_invalid` `VM_CPUS`; a value that is no number stays `config_invalid` as before the packages."""
     old_cpus, old_memory = raw("VM_CPUS"), raw("VM_MEMORY_MIB")
     if not old_cpus and not old_memory:
-        return cpus
+        return cpus, ()
     if raw("VM_POOL_CPUS"):
         raise RunnerError("config_invalid", "VM_CPUS" if old_cpus else "VM_MEMORY_MIB")
     cores = _integer(old_cpus, "VM_CPUS", 4, 0, 999_999_999)  # a number: the package rule judges it below
     memory = _integer(old_memory, "VM_MEMORY_MIB", 8192, 0, 999_999_999)
     try:
-        vm_size.memory_of(vm_size.cpus(cores), memory)
+        vm_size.memory_of(vm_size.cpus(cores), memory, vm_class=None)
     except vm_size.VmSizeInvalid:
-        raise RunnerError("config_invalid", f"{'VM_CPUS' if old_cpus else 'VM_MEMORY_MIB'}:{VM_SIZE_INVALID}") from None
-    return cores
+        set_names = tuple(name for name, value in (("VM_CPUS", old_cpus), ("VM_MEMORY_MIB", old_memory)) if value)
+        return POOL_CPUS_FALLBACK, set_names
+    return cores, ()
 
 
 def _max_cpus(raw: Callable[[str], str], cpus: int) -> int:

@@ -58,23 +58,22 @@ def _device(fleet: Fleet, budget: int, *, vm_class: str = "M6", online: bool = T
     )
 
 
-def test_twelve_cores_get_the_vm_memory_budget_of_the_m6_devices(hub: HubHarness) -> None:
-    """Owner decision of 2026-12-14 ("wer 12 Kerne kauft bekommt allen RAM"): the offer of 12 cores states the smallest
-    VM memory budget an online platform device of class M6 reports, so the promise holds on each; 1 to 11 cores keep 2
-    GiB per core, the price stays 12 packages, the disk 180 GiB. A device of class M5, or an offline one, does not
-    count."""
+def test_twelve_cores_state_24_gib_until_a_vm_gets_the_whole_device(hub: HubHarness) -> None:
+    """ADR-1085 "What stays open": the 12-core VM does not get all the VM memory of its device yet (the runner gives it
+    2 GiB per core), so the route states 24 GiB for 12 cores, whatever VM memory budget an online M6 platform device
+    reports; the price stays 12 packages, the disk 180 GiB."""
     fleet = Fleet(World(hub))
     _device(fleet, BUDGET)
-    _device(fleet, 65_536)  # a larger M6 device: the smaller budget is the promise
-    _device(fleet, 8_192, vm_class="M5")  # an M5 device never counts
-    _device(fleet, 4_096, online=False)  # an offline M6 device does not count
+    _device(fleet, 8_192, vm_class="M5")
     body = _get(hub, agent_ram_gib="24", agents="2").json()
     top = body["offers"][-1]
-    assert top == {"cores": 12, "memory_gib": 28, "disk_gib": 180, "price_per_hour_usd": 0.864}
-    assert [offer["memory_gib"] for offer in body["offers"][:-1]] == [2, 4, 8, 16]
+    assert top == {"cores": 12, "memory_gib": 24, "disk_gib": 180, "price_per_hour_usd": 0.864}
+    assert [offer["memory_gib"] for offer in body["offers"]] == [2, 4, 8, 16, 24]
     estimate = body["estimate"]
-    assert (estimate["packages_per_agent"], estimate["memory_gib"], estimate["packages_total"]) == (12, 28, 24)
+    assert (estimate["packages_per_agent"], estimate["memory_gib"], estimate["packages_total"]) == (12, 24, 24)
     assert estimate["cost_per_hour_usd"] == pytest.approx(24 * 0.072)
+    assert offers.memory_gib(12) == 24
+    assert _get(hub, contract=False, agent_ram_gib="25", agents="1").status_code == 400  # more than any offer states
 
 
 def test_the_offers_are_the_five_offered_sizes_of_class_m6_only(hub: HubHarness) -> None:
@@ -86,8 +85,7 @@ def test_the_offers_are_the_five_offered_sizes_of_class_m6_only(hub: HubHarness)
     assert body["offers"] == [
         {
             "cores": cores,
-            # 12 cores get all the VM memory of the device: unknown while no M6 platform device reports a budget
-            "memory_gib": 2 * cores if cores < 12 else None,
+            "memory_gib": 2 * cores,  # 12 cores included: 24 GiB until a VM gets the whole device
             "disk_gib": 15 * cores,
             "price_per_hour_usd": float(Decimal("0.072") * cores),
         }
@@ -146,7 +144,7 @@ def test_the_estimate_rounds_up_to_the_next_offered_size(
         "rounded_up": per_agent != requested,
         "packages_per_agent": per_agent,
         "cores": per_agent,
-        "memory_gib": 2 * per_agent if per_agent < 12 else None,  # 12: the device budget, none reported here
+        "memory_gib": 2 * per_agent,
         "disk_gib": 15 * per_agent,
         "packages_total": total,
         "cost_per_hour_usd": hourly,

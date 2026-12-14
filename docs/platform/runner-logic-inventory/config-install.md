@@ -99,7 +99,7 @@
 - verdict: moves
 - why: The hub should send the VM size with the order to create or assign a VM (or in the desired state); the device only refuses loudly when its hardware cannot carry it.
 - since ADR-1085 (2026-12-14, rule E-84): the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`, 4 for every existing workgroup), and memory is 2048 MiB and disk 15 GiB per core (in place of `VM_DISK_GIB` 20).
-  The device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair is translated when it is a package, otherwise the runner refuses to start.
+  The device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair is translated when it is a size of a class table, otherwise the pool has 4 cores and the runner warns at every start (`runner.config_size_replaced`).
 - adr538: none
 - risk: high
 

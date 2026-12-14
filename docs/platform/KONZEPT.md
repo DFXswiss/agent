@@ -3729,10 +3729,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Echte Kosten (gegen das Guthaben gebucht, Klasse M6) und errechnete Kosten (USD-Gegenwert) bleiben getrennt.
       Die Klasse ist eine Eigenschaft des Geräts, die der Hub hält und der Betreiber setzt; der Hub leitet sie daraus ab, wo die Arbeit läuft, und kein Mitglied nennt sie ([E-76](#e-76)).
       Offen und in dieser Aufgabe nicht getan: Die beiden Mac Studio bedienen heute auch andere Organisationen; sie auf den Workspace des Betreibers zu beschränken, ist eine Änderung am laufenden Hub und ein Schritt des Auftraggebers.
+      Die Platzierung nach Klasse (eine Klasse, die nicht verkauft wird, nur für die eigene Organisation; eine Grösse nur auf einem Gerät, dessen Klasse sie anbietet) liegt deshalb hinter dem Hub-Schalter `vm_classes` ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12); ist er aus, platziert der Hub wie vor den Klassen.
   12. **Wer 12 Kerne kauft, bekommt allen RAM.**
       In der Klasse M6 behalten die Grössen 1, 2, 4 und 8 je Kern 2 GiB RAM.
       Die Grösse mit 12 Kernen bekommt allen RAM des Geräts, der für VMs zur Verfügung steht, genommen aus dem tatsächlichen VM-Budget des Geräts (beim Mac Mini M6 heute 28 GiB).
       Der Preis bleibt 12 × 0,072 USD je Stunde, die Festplatte 15 GiB je Kern; eine VM mit 12 Kernen belegt ein ganzes Gerät.
+      Solange das nicht gebaut ist, bekommt die 12-Kern-VM 24 GiB, und die öffentliche Route nennt 24 GiB; den RAM des VM-Budgets des Geräts nennt sie erst mit dem Nachfolgepaket ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), „What stays open“).
       Gemeint ist nicht aller RAM eines Mac Studio: Die Klasse M5 hat keine Grösse 12, ihre grösste Grösse (16 Kerne) bekommt 48 GiB (Punkt 11 d).
   13. **Eine Klasse ist ein eingestellter Eintrag.**
       Eine Geräteklasse ist ein Eintrag im Katalog `contracts/vm/packages.json`: ihre Grössentabelle mit RAM und Festplatte je Grösse, ob sie verkauft wird und ob sie mehrfach vergeben wird; ihr Preis steht in der Preisliste, nach Klasse geordnet.
@@ -4293,10 +4295,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16), jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt noch die früheren Grössennamen, die der Runner nach der Klasse seines Geräts liest (Pull Request #1173 stellt sie auf `cpus` um).
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).
-    Die 12-Kern-VM der Klasse M6 bekommt 24 GiB statt allen RAM des Geräts und belegt es nicht allein (E-84 Punkt 12).
-    Die beiden Mac Studio der Klasse M5 sind auch anderen Organisationen zugewiesen; seit dieser Änderung bedient der Scheduler dort nur noch die Workgroups der Organisation, der sie gehören (E-84 Punkt 11).
+    Die 12-Kern-VM der Klasse M6 bekommt 24 GiB statt allen RAM des Geräts und belegt es nicht allein (E-84 Punkt 12); die öffentliche Route `GET /v1/public/vm-offers` nennt für 12 Kerne deshalb 24 GiB, den RAM des ganzen Geräts erst mit dem Nachfolgepaket.
+    Die beiden Mac Studio der Klasse M5 sind auch anderen Organisationen zugewiesen; der Scheduler bedient dort nur noch die Workgroups der Organisation, der sie gehören, sobald der Hub-Schalter `vm_classes` an ist (E-84 Punkt 11, [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12).
     Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 und die 25 GiB Festplatte der kleinen Grössen werden noch geprüft
-  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers; 12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber
+  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers; 12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber, danach Einschalten des Schalters `vm_classes` (eine Zeile in `src/agent_hub/features.json`)
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt

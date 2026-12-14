@@ -1,13 +1,15 @@
 """U-HUB-placement (device classes, ADR-1085 D15, D16): the class of a device - the class of the chip its runner
 reports, or the one a platform operator chose (`PUT /v1/platform/devices/{device}/vm-class`, audit `device.vm_class`) -,
-the device state that names it to the runner, and the guard of every placement (`load.CLASS_ALLOWS`): a workgroup of
-another organization never gets a VM of an M5 device, the class must offer the workgroup's session VM size, and a
-device of a chip no class names takes nothing."""
+the device state that names it to the runner, and the guard of every placement while the switch `vm_classes` is on
+(`load.CLASS_ALLOWS`): a workgroup of another organization never gets a VM of an M5 device, the class must offer the
+workgroup's session VM size, and a device of a chip no class names takes nothing. The hubs of these tests run with every
+feature on (`tests/platform/feature_switches.py`)."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from agent_hub.features import VM_CLASSES, Switches
 from agent_hub.scheduler import load
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -120,3 +122,29 @@ def test_a_size_is_placed_only_on_a_device_whose_class_offers_it(world: World) -
     assert device in _candidates(desk)
     desk.execute("UPDATE hub.device SET name_hint = 'build-host' WHERE id = %s", device)
     assert device not in _candidates(desk)  # no chip of a class: no new VM
+
+
+def test_switched_off_the_placement_is_that_of_before_the_classes(world: World) -> None:
+    """The switch `vm_classes` (ADR-1085 D15): off, every assigned device takes the workgroup whatever its class or
+    owner, and the session VM size is checked only against the sizes of all classes together (`SIZE_ALLOWS`); on, the
+    guard of the classes (`CLASS_ALLOWS`). The switches a caller passes win over those the app bound."""
+    on, off = Switches("local", frozenset({VM_CLASSES})), Switches("stg")
+    assert (load.class_allows(on), load.class_allows(off)) == (load.CLASS_ALLOWS, load.SIZE_ALLOWS)
+    desk = Desk(org_device_scene(world))
+    device = desk.scene.device.id
+    desk.online(desk.scene.device)
+    load.bind(off)
+    try:
+        assert load.class_allows() == load.SIZE_ALLOWS
+        other = world.org()
+        other.create()
+        desk.execute("UPDATE hub.device SET vm_class = 'M5', owner_org = %s WHERE id = %s", other.id, device)
+        assert device in _candidates(desk)  # an M5 device of another organization, as before the classes
+        desk.execute("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s", desk.wg)
+        assert device in _candidates(desk)  # 12 cores, which M5 does not offer: a size of a class all the same
+        desk.execute("UPDATE hub.device SET vm_class = NULL, name_hint = 'build-host' WHERE id = %s", device)
+        assert device in _candidates(desk)  # a device without a class
+        load.bind(on)
+        assert device not in _candidates(desk)
+    finally:
+        load.bind(desk.hub.config.features)

@@ -6,11 +6,11 @@ none (rule E-58):
 - `offers`: the offered sizes of the class sold, M6 (`agent_hub.vm_size.catalogue`: 1, 2, 4, 8 and 12 cores, the
   size table of M6 in `contracts/vm/packages.json`), each with its cores, RAM, disk and
   price per hour - its packages times the package price; class M5, the operator's own workspace devices, is never
-  offered (owner decision of 2026-12-14). The largest size, 12 cores, gets all the VM memory of its device ("wer 12
-  Kerne kauft bekommt allen RAM", owner decision of 2026-12-14): its RAM is the smallest VM memory budget an online
-  platform device of class M6 reports (`TOP_MEMORY`: `vm_memory_budget_mib` of `hub.device.capacity`, the capacity
-  report of the heartbeat, `agent_hub.scheduler.core.CAPACITY_KEYS`), so the promise holds on each of them; while none
-  reports one its RAM is null, never a typed figure. Its price stays 12 packages and its disk 180 GiB;
+  offered (owner decision of 2026-12-14). Every size states 2 GiB RAM per core (`ADVERTISED_MIB_PER_CPU`), also 12
+  cores: 24 GiB, what the runner gives it today. The owner's rule "wer 12 Kerne kauft bekommt allen RAM" needs an
+  admission of its own on the device that is not built (ADR-1085 "What stays open"), so the route does not advertise
+  the device's whole VM memory before a VM gets it; that comes with the follow-up. Its price stays 12 packages and its
+  disk 180 GiB;
 - the package price, the hour of a dedicated Mac (`mac_packages` packages, derived), its minimum hours and the
   minimum charge (derived);
 - `charged`: whether a price list that names `per_package_hour` is in force now, with its `valid_from`; while none is
@@ -40,7 +40,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.scheduler.load import online_after
 
 router = HubRouter()
 PER_PACKAGE_HOUR = Decimal("0.072")
@@ -56,15 +55,8 @@ AGENTS_MAX = 1000
 """The most agents an estimate takes (an integer bound of the calculator)."""
 GRANULARITY = "millisecond"
 """The unit a VM is charged in: `runtime_ms` x hourly price / 3.6 micro-USD per item (`prices.runtime_charge`)."""
-TOP_MEMORY = (
-    "SELECT min((d.capacity->>'vm_memory_budget_mib')::bigint) FROM hub.device d"
-    " JOIN hub.device_presence p ON p.device_id = d.id"
-    f" WHERE d.state = 'active' AND d.kind = 'platform' AND {vm_size.class_sql('d')} = %s"
-    " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
-    " AND (d.capacity->>'vm_memory_budget_mib')::bigint > 0"
-)
-"""The VM memory budget in MiB the largest size of the class sold is promised: the smallest an online platform device of
-that class reports (online as the scheduler counts it, `agent_hub.scheduler.load.online_after`), NULL without one."""
+ADVERTISED_MIB_PER_CPU = vm_size.MIB_PER_CPU
+"""The RAM per core every offer states, 12 cores included (module docstring): what a VM of the class sold gets today."""
 
 
 @dataclass(frozen=True)
@@ -103,21 +95,12 @@ def terms(version: prices.Version | None) -> Terms:
     return Terms(price, mac, version.prices.mac_minimum_hours, version.valid_from)
 
 
-def memory_gib(cpus: int, top_mib: int | None) -> int | None:
-    """The RAM in whole GiB of a VM of the class sold: per core, the largest size the device budget `top_mib` (None
-    while no device reports one; module docstring)."""
-    if vm_size.takes_budget(cpus, vm_size.SOLD):
-        return None if top_mib is None else vm_size.memory_mib(cpus, vm_size.SOLD, top_mib) // 1024
-    return vm_size.memory_mib(cpus, vm_size.SOLD) // 1024
+def memory_gib(cpus: int) -> int:
+    """The RAM in whole GiB an offer of `cpus` cores states: 2 GiB per core (module docstring)."""
+    return ADVERTISED_MIB_PER_CPU * cpus // 1024
 
 
-def top_memory_mib(connection: Any, now: datetime, online_seconds: int) -> int | None:
-    """The VM memory budget the largest size of the class sold is promised (`TOP_MEMORY`), None without a report."""
-    row = connection.execute(TOP_MEMORY, (vm_size.SOLD, online_after(now, online_seconds))).fetchone()
-    return None if row is None or row[0] is None else int(row[0])
-
-
-def estimate(terms_: Terms, agent_ram_gib: int, agents: int, top_mib: int | None = None) -> dict[str, Any]:
+def estimate(terms_: Terms, agent_ram_gib: int, agents: int) -> dict[str, Any]:
     """The cost of `agents` agents of `agent_ram_gib` GiB each, every one in a VM of its own (module docstring)."""
     per_gib = vm_size.MIB_PER_CPU // 1024
     requested = max(1, math.ceil(agent_ram_gib / per_gib))
@@ -130,7 +113,7 @@ def estimate(terms_: Terms, agent_ram_gib: int, agents: int, top_mib: int | None
         "rounded_up": per_agent != requested,
         "packages_per_agent": per_agent,
         "cores": per_agent,
-        "memory_gib": memory_gib(per_agent, top_mib),
+        "memory_gib": memory_gib(per_agent),
         "disk_gib": vm_size.disk_gib(per_agent),
         "packages_total": total,
         "cost_per_hour_usd": _usd(hourly),
@@ -140,9 +123,8 @@ def estimate(terms_: Terms, agent_ram_gib: int, agents: int, top_mib: int | None
     }
 
 
-def offers(terms_: Terms, memory: int | None, agents: int | None, top_mib: int | None = None) -> dict[str, Any]:
-    """The body of the route (module docstring); `top_mib` is the VM memory budget of the largest size
-    (`top_memory_mib`)."""
+def offers(terms_: Terms, memory: int | None, agents: int | None) -> dict[str, Any]:
+    """The body of the route (module docstring)."""
     if (memory is None) != (agents is None):
         missing = "agents" if agents is None else "agent_ram_gib"
         raise HubError("request_invalid", detail={"pointers": [f"/{missing}"]})
@@ -161,7 +143,7 @@ def offers(terms_: Terms, memory: int | None, agents: int | None, top_mib: int |
         "offers": [
             {
                 "cores": cpus,
-                "memory_gib": memory_gib(cpus, top_mib),
+                "memory_gib": memory_gib(cpus),
                 "disk_gib": disk,
                 "price_per_hour_usd": _usd(vm_size.packages(cpus, 0) * price),
             }
@@ -169,22 +151,20 @@ def offers(terms_: Terms, memory: int | None, agents: int | None, top_mib: int |
         ],
     }
     if memory is not None and agents is not None:
-        answer["estimate"] = estimate(terms_, memory, agents, top_mib)
+        answer["estimate"] = estimate(terms_, memory, agents)
     return answer
 
 
 def _answer(context: HubContext, memory: int | None, agents: int | None) -> dict[str, Any]:
-    now = context.clock()
     with context.pool.connection() as connection:
-        top = top_memory_mib(connection, now, context.config.device_online_seconds)
-        return offers(terms(prices.in_force(connection, now)), memory, agents, top)
+        return offers(terms(prices.in_force(connection, context.clock())), memory, agents)
 
 
 @router.get("/v1/public/vm-offers", auth="anon", right="anon")
 async def get_vm_offers(
     context: Context, agent_ram_gib: str | None = None, agents: str | None = None
 ) -> dict[str, Any]:
-    max_memory = vm_size.memory_mib(vm_size.MAX_CPUS) // 1024  # the per-core RAM of 12 cores: every device holds it
+    max_memory = memory_gib(vm_size.MAX_CPUS)  # the RAM the largest offer states (24 GiB)
     memory = _number(agent_ram_gib, "agent_ram_gib", 1, max_memory)
     count = _number(agents, "agents", 1, AGENTS_MAX)
     return await asyncio.to_thread(_answer, context, memory, count)

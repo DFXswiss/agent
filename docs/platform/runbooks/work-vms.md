@@ -142,7 +142,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 Sizing: a work VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 (every request names N as `cpus`, or a resource declaration does).
 `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-12, default 8) caps the cores of one work VM on the device.
 An older device configuration with `AGENT_RUNNER_WORKVM_MAX_SIZE` keeps starting (translated: `standard` 4, `large` 8, `xlarge` 12) and logs `runner.config_translated` at every start: rename the setting to `AGENT_RUNNER_WORKVM_MAX_CPUS` in the device configuration.
-`AGENT_RUNNER_VM_CPUS` / `AGENT_RUNNER_VM_MEMORY_MIB` become `AGENT_RUNNER_VM_POOL_CPUS` the same way when the RAM is twice the cores in GiB; otherwise the runner refuses to start with `config_invalid` `VM_CPUS:vm_size_invalid` until the setting is corrected.
+`AGENT_RUNNER_VM_CPUS` / `AGENT_RUNNER_VM_MEMORY_MIB` become `AGENT_RUNNER_VM_POOL_CPUS` the same way when cores and RAM are one row of a class table.
+Otherwise (for example 12 cores with 8 GiB) the runner still starts with a pool of 4 cores and logs `runner.config_size_replaced` at every start: set `AGENT_RUNNER_VM_POOL_CPUS` and remove the two former settings.
 `AGENT_RUNNER_VM_DISK_GIB` is no longer read (`runner.config_ignored`): every VM has 15 GiB disk per core, and a golden built from now on has the disk of one package, which each clone grows.
 Work VMs share the RAM
 budget with the workgroup VMs through the device's one admission (05-runner.md §3.8): the kind with the fewest active

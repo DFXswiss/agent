@@ -62,17 +62,10 @@
             "$ref": "../common.json#/$defs/vm_cpus_sold"
           },
           "memory_gib": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 2,
-                "maximum": 16384
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "2 GiB per core; 12 cores get all the VM memory of the device: the smallest VM memory budget an online platform device of class M6 reports, null while none reports one"
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 24,
+            "description": "2 GiB per core, 12 cores included (24 GiB): all the VM memory of the device for 12 cores is not built yet (ADR-1085 \"What stays open\") and is not advertised before a VM gets it"
           },
           "disk_gib": {
             "type": "integer",
@@ -117,17 +110,10 @@
           "$ref": "../common.json#/$defs/vm_cpus_sold"
         },
         "memory_gib": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 2,
-              "maximum": 16384
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "the RAM of that VM, as in offers (null for 12 cores while no device reports its budget)"
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 24,
+          "description": "the RAM of that VM, as in offers"
         },
         "disk_gib": {
           "type": "integer",
