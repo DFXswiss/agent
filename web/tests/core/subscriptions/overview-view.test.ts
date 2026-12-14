@@ -54,7 +54,8 @@ function page() {
     account('windows', { factors: [factor('five_hour', 10, NOW, 90)] }),
     account('new'),
     account('checked', { figure: figure(30, true) }),
-    // as the hub sends one the provider refused before any reading: no reading, not usable without a release, 0 %
+    // as the hub sends one the provider refused before any reading: no reading, not usable without a release, the
+    // figure 0 % (`account_free` of an exhausted one), but no part of the headline ("unmeasured") and never held
     account('refused', { state: 'exhausted', release: null, figure: figure(0, false, null) }),
     // the platform renews a login that ends soon; its reading is usable
     account('renewed', {
@@ -72,7 +73,7 @@ function page() {
       .filter((found) => found.category !== 'view')
       .map((found) =>
         found.key === 'refused'
-          ? part('refused', 0)
+          ? part('refused', null, 'unmeasured')
           : found.key === 'renewed'
             ? part('renewed', 50)
             : part(String(found.key), 10),
