@@ -23,7 +23,7 @@ from .conftest import Tool
 from .fakes.account_views import grant_inviter, platform_entry
 from .fakes.subscriptions import KIND, add, state_of
 from .hubfake import HubFake, Json, User
-from .test_subscriptions import body, reading, sealed
+from .test_subscriptions import _shared_row, body, reading, sealed
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
@@ -392,6 +392,30 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
         _settle(variant, section)
 
 
+def beside(hub: HubFake, account: User, answer: Json) -> None:
+    """The answer of `GET /v1/me/subscriptions` the hub gives beside the summary `answer`: both are built from the same
+    records, token files and `usable_by` (`agent_hub.subscriptions.summary`, ADR-788). The caller holds the role
+    `operator` with a granted organization (`operator`), so the summary may list token files; every own record the
+    summary counts as measured has a reading in the list (the primary record's under its owner) with the use the
+    summary's figure shows; every row of source `shared` is a row of `shared`, usable through the pool, with the state
+    of its summary item (not usable without a release: `usable` false, `release` null)."""
+    operator(hub, account)
+    found = state_of(hub)
+    found.shared = []
+    for item in answer["general"]["subscriptions"]:
+        if item["measured_at"] is None:
+            continue
+        figure = item["figure"]
+        used = 50.0 if figure is None else 100.0 - figure["free_percent"]
+        if item["source"] == "record":
+            found.readings[account.id if item["key"] == PRIMARY else item["key"]] = reading(used)
+        elif item["source"] == "shared":
+            state = {"usable": figure is not None and figure["usable"], "binding": None, "release": item["release"]}
+            measured = {"used_percent": used, "resets_at": None, "fetched_at": item["measured_at"]}
+            row = _shared_row(item["key"], measured, pool=True)
+            found.shared.append({**row, "state": state, "fable_state": state})
+
+
 def test_the_stub_of_a_held_subscription_keeps_the_hubs_totals() -> None:
     """`_settle` gives every section of the shared fixture the figures the real hub computed for it, so a stub of
     `hold` keeps the sections as the hub would send them."""
@@ -418,8 +442,6 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     needs[NAMED] = needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[POOL] = {"cause": "token_refused", "blocker": None, "since": since}
     state_of(hub).duplicates.add(PRIMARY)
-    for key in (NAMED, POOL, account.id):
-        state_of(hub).readings[key] = reading(100.0)
     answer = json.loads(json.dumps(ANSWER))
     for key in blocked:
         hold(answer, key, source="shared" if key == other else "record", category="workspace")
@@ -433,12 +455,13 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             {"reason": "unknown_release", "count": 1, "subscriptions": [FILE]},
         ]
     state_of(hub).summary = answer
-    state_of(hub).shared = []
+    beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     entries = {item["id"]: item for item in listed["subscriptions"]}
     assert (entries[POOL]["status"], "next" in entries[POOL]) == ("renewing", False)
     assert entries[PRIMARY]["next"] == f"agent-platform subscriptions remove --id {PRIMARY}"
+    assert [item["id"] for group in listed["shared"] for item in group["subscriptions"]] == [other]
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     shown = [
@@ -488,9 +511,9 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     seed(hub, account)
     since = "2026-12-14T08:00:00.000Z"
     records = {
-        "login_needed": add(hub, account.id, sealed(hub, account, body(name="L")), reading(100.0)),
-        "check_needed": add(hub, account.id, sealed(hub, account, body(name="C")), reading(100.0)),
-        "renewing": add(hub, account.id, sealed(hub, account, body(name="R")), reading(100.0)),
+        "login_needed": add(hub, account.id, sealed(hub, account, body(name="L"))),
+        "check_needed": add(hub, account.id, sealed(hub, account, body(name="C"))),
+        "renewing": add(hub, account.id, sealed(hub, account, body(name="R"))),
     }
     needs = state_of(hub).needs
     needs[records["login_needed"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
@@ -498,7 +521,6 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     needs[records["renewing"]] = {"cause": "token_refused", "blocker": None, "since": since}
     # the primary one needs a login as well, but `subscriptions list` gives it no login command: none here either
     needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
-    state_of(hub).readings[account.id] = reading(100.0)
     refused = list(records.values())
     answer = json.loads(json.dumps(ANSWER))
     hold(answer, PRIMARY, category="workspace")
@@ -509,6 +531,7 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
         lines[0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
     state_of(hub).summary = answer
+    beside(hub, account, answer)
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}
@@ -541,11 +564,9 @@ def test_a_held_record_the_hub_would_not_hold_follows_the_list_rule_as_well(
     for `logged_in`."""
     seed(hub, account)
     records = {
-        "relogin": add(
-            hub, account.id, sealed(hub, account, body(token=None, name="A", relogin="renewal_refused")), reading(50.0)
-        ),
-        "not_logged_in": add(hub, account.id, sealed(hub, account, body(token=None, name="O")), reading(50.0)),
-        "logged_in": add(hub, account.id, sealed(hub, account, body(name="G")), reading(50.0)),
+        "relogin": add(hub, account.id, sealed(hub, account, body(token=None, name="A", relogin="renewal_refused"))),
+        "not_logged_in": add(hub, account.id, sealed(hub, account, body(token=None, name="O"))),
+        "logged_in": add(hub, account.id, sealed(hub, account, body(name="G"))),
     }
     answer = json.loads(json.dumps(ANSWER))
     keys = list(records.values())
@@ -554,6 +575,7 @@ def test_a_held_record_the_hub_would_not_hold_follows_the_list_rule_as_well(
     for name in ("general", "fable"):
         answer[name]["preview"]["lines"][1]["held"] = [{"reason": "unknown_release", "count": 3, "subscriptions": keys}]
     state_of(hub).summary = answer
+    beside(hub, account, answer)
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
     statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}

@@ -251,11 +251,11 @@ def login_command(record_id: str) -> str:
 
 
 def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
-    """One subscription behind a reason of `held`: its key and its name as `_name` gives it (a key the hub's list does
-    not hold is named like a record that is not listed), and the login command as `next` exactly when the entry of
-    `subscriptions list` asks for it (`login_command`): the list's rule decides alone, so a record the platform renews,
-    the primary one, a token file, a shared one, one that does not verify and another command (a `duplicate` one's
-    removal) give none."""
+    """One subscription behind a reason of `held`: its key; its name by `_name` from its item of `subscriptions[]`, or
+    for a key not there (the hub sends none) as a verified record: by the tool's entry of it (`not verifiable`, its
+    name, its address), `unnamed` without one; and `next` exactly when that entry has the login command as `next`
+    (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key), an
+    entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
     found: Json = {"id": key, "name": _name(item, entries)}
     # only the own records of `subscriptions list` are entries: a token file or a shared one never is
