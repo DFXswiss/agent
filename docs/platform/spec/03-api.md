@@ -62,7 +62,7 @@ places and their reasons are listed there.
   - Rule: Every route of the hub answers every single request within 100 ms, and no database statement behind a route takes longer ([E-87](../KONZEPT.md#e-87), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
     The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
     Work that needs longer is rebuilt (ADR-1191 section 4); a call over the bound is a bug.
-    Where this document states a longer wait, hold or timeout of a hub route, that wait, hold or timeout is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
+    Each wait, hold or timeout of this document that ADR-1191 section 9 lists is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
     Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
     The page budget of `06-web.md` section 12.2a (50 ms for the requests a held page waits for) stays the stricter bound where it applies.
 - Topic: HEAD
@@ -5311,7 +5311,6 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
 ## 12. Limits and timeouts (defaults; configurable only where marked)
 
 Every route of the hub answers within 100 ms (section 1, "Response time").
-A limit listed below that lets a route of the hub wait, hold or run longer is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
 
 - Item: Ceremony TTL
