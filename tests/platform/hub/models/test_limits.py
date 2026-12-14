@@ -1075,6 +1075,80 @@ def test_the_probation_runs_from_the_newest_end_of_its_blocks(keys: Keys) -> Non
     assert _unproven(keys, record) == {record: second}
 
 
+def test_a_forged_answer_naming_another_record_ends_no_block(keys: Keys) -> None:
+    """Review 1 of #1206: an answered request is the guest's word, so it ends a block only of the record the session's
+    order in effect at its time named. A session placed on another record that names the blocked one in its item ends
+    nothing; the same item of a session placed on the blocked record ends the block."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 60, fetched=_now(keys))
+    other = _further(keys, writer, 10, fetched=_now(keys))
+    session, order = _placed(keys, device)
+    assert order == Order("subscription", SHARED, other)
+    blocked = _wait(keys, 120)
+    _row(keys, record, "blocked", session, blocked)
+    _answered(keys, session, device, _wait(keys, 5), record)
+    assert _ended_by(keys, record) == [None]
+    assert _state(keys, record) is not None
+
+
+def test_an_answer_under_an_order_not_carried_out_ends_no_block(keys: Keys) -> None:
+    """Review 1 of #1206: an order the session's runner did not carry out (`applied` false) puts no token of the
+    record into its gateway, so its answered request naming the record ends no block of it."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session = _session(keys, device)
+    assert _decide(keys, session, _now(keys), applied=False) == Order("subscription", SHARED, record)
+    assert _current(keys, session)[6] is False
+    blocked = _wait(keys, 120)
+    _row(keys, record, "blocked", session, blocked)
+    _answered(keys, session, device, _wait(keys, 5), record)
+    assert _ended_by(keys, record) == [None]
+    assert _state(keys, record) is not None
+
+
+def _tried(keys: Keys, count: int) -> tuple[str, list[str], str, Any]:
+    """`count` sessions on one record, the first refused, a reading that ends the block: `(record, the sessions, the
+    one placed on the record on probation, the device)`."""
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, keys.bill.scene.writer.id, 20, fetched=_now(keys))
+    sessions = [_placed(keys, device)[0] for _ in range(count)]
+    at = _wait(keys, 120)
+    assert _observe(keys, sessions[0], "401", device=device, at=format_time(at)) == ("ok", None)
+    _record_reading(keys, record, _wait(keys, 30))
+    [tried] = [session for session in sessions if _current(keys, session)[4] is None]
+    assert _current(keys, tried)[1:4] == ("subscription", SHARED, record)
+    return record, sessions, tried, device
+
+
+def test_a_stopped_session_on_a_record_on_probation_defers_no_other(keys: Keys) -> None:
+    """Review 1 of #1206: the one session placed on a record on probation defers further sessions only while it lives;
+    once it stopped, a new session is placed on the record at once."""
+    record, _sessions, tried, device = _tried(keys, 1)
+    newcomer = _session(keys, device)
+    deferred = _decide(keys, newcomer, _wait(keys, 5))
+    assert deferred is not None
+    assert (deferred.key, deferred.wait_until) == (record, _current(keys, tried)[7] + limits.PROBATION_SPACING)
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", tried)
+    assert _decide(keys, newcomer, _wait(keys, 5)) == Order("subscription", SHARED, record)
+
+
+def test_waiting_sessions_on_a_record_on_probation_defer_no_other(keys: Keys) -> None:
+    """Review 1 of #1206: only a session that runs on a record on probation defers further ones; sessions whose orders
+    wait for the record do not. Once the one that ran on it stopped, a new session is placed at once although the
+    others still wait for the record."""
+    record, sessions, tried, device = _tried(keys, 3)
+    waiting = [session for session in sessions if session != tried]
+    assert all(_current(keys, session)[4] is not None for session in waiting)
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", tried)
+    newcomer = _session(keys, device)
+    assert _decide(keys, newcomer, _wait(keys, 5)) == Order("subscription", SHARED, record)
+
+
 def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> None:
     """The ends of a record that works again concern the records of the organization: the block of an owner's own
     subscription ends by its stored record alone, not by a reading or an answered request."""
