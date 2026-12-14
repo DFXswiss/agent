@@ -1514,32 +1514,66 @@ class Controller:
         retry decision still waited (`pending`) gets the last word `_end_head` gives such a check (Review 1 of #1181):
         for a newer head `error` "superseded by a newer head" on its own status and the aggregate, as the repository's
         `statuses` names them, again on later ticks until GitHub takes it (`leftovers`); for a closed pull request
-        none, as `_end_head` posts none for it."""
+        none, as `_end_head` posts none for it. A waiting decision of the current head that can never be restored ends
+        as `_settle` ends such an orphan (Review 1 round 2 of #1181): one of an earlier definition of a followed head
+        with `error` "superseded by a changed definition" (`NEW_DEFINITION`, `_end_waiting`; for a head not followed
+        `_waiting_version`), one of a head refused now with `NOT_CHECKED` (`_pull`, at the refusal)."""
         current = {pull.number: pull.head_sha for pull in pulls}
-        superseded: dict[tuple[str, str], list[str]] = {}
+        superseded: dict[tuple[int, str], None] = {}
         for key in [key for key in self.ended_runs if key[0] == repository.key and current.get(key[1]) != key[2]]:
-            found = self.ended_runs.pop(key)
-            if found[6] is not None and key[1] in current:
-                superseded.setdefault((key[2], key[3]), []).append(key[4])
-        for (sha, version), names in sorted(superseded.items()):
+            if self.ended_runs[key][6] is not None and key[1] in current:
+                superseded[(key[1], key[2])] = None
+            else:
+                del self.ended_runs[key]
+        for number, sha in superseded:
+            self._end_waiting(repository, number, sha, NEWER_HEAD)
+        for (repository_key, number), head in list(self.heads.items()):
+            if repository_key == repository.key:
+                self._end_waiting(repository, number, head.sha, NEW_DEFINITION, keep=head.version)
+
+    def _end_waiting(self, repository: Repository, number: int, sha: str, note: str, keep: str | None = None) -> None:
+        """Forget the ended runs of an earlier start for this head (except those of the definition `keep`), and give
+        each whose retry decision still waited its last word: `error` with `note`, stamped with its definition's
+        digest, on its own status and the aggregate, as the repository's `statuses` names them, again on later ticks
+        until GitHub takes it (`_leave`)."""
+        ended: dict[str, list[str]] = {}
+        for key in [key for key in self.ended_runs if key[:3] == (repository.key, number, sha) and key[3] != keep]:
+            if self.ended_runs.pop(key)[6] is not None:
+                ended.setdefault(key[3], []).append(key[4])
+        for version, names in sorted(ended.items()):
             contexts = [f"agent/{name}" for name in sorted(names)] if repository.per_check else []
             contexts += [aggregate.CONTEXT] if repository.aggregated else []
             for context in contexts:
-                self._leave(
-                    Leftover(repository, sha, context, "error", stamped(version, NEWER_HEAD), None, self.clock())
-                )
+                self._leave(Leftover(repository, sha, context, "error", stamped(version, note), None, self.clock()))
 
-    def _waits(self, repository: Repository, number: int, sha: str, version: str | None = None, name: str = "") -> bool:
+    def _waits(
+        self, repository: Repository, number: int, sha: str, version: str | None = None, name: str | None = None
+    ) -> bool:
         """An ended run of an earlier start for this head (and definition and check, when named) whose retry decision
         still waits for the hub's schedule (`ended` with `pending`): the restarted controller follows the head for it,
         also a draft without the label `ci`, so `_new_run` restores the decision and `_judge` decides (Review 1 of
-        #1181)."""
+        #1181) - only for the base's current definition (`version`), the only one `_new_run` restores."""
         return any(
             key[:3] == (repository.key, number, sha)
-            and (version is None or (key[3], key[4]) == (version, name))
+            and (version is None or key[3] == version)
+            and (name is None or key[4] == name)
             and found[6] is not None
             for key, found in self.ended_runs.items()
         )
+
+    async def _waiting_version(self, repository: Repository, pull: Pull) -> str | None:
+        """For a pull request that is not followed: when its current head has an ended run of an earlier start whose
+        retry decision waits, the digest of the base's current definition (`_definition`); a waiting decision of another
+        definition can never be restored and ends with `NEW_DEFINITION` (`_end_waiting`). None when none waits or the
+        definition could not be read (asked again on the next poll)."""
+        if not self._waits(repository, pull.number, pull.head_sha):
+            return None
+        read, raw = await self._definition(repository, pull.base_ref)
+        if not read:
+            return None
+        version = version_of(raw)
+        self._end_waiting(repository, pull.number, pull.head_sha, NEW_DEFINITION, keep=version)
+        return version
 
     def _new_run(self, head: Head, check: Check, now: float, *, ordered: bool) -> Run:
         """A run of `check` for the head. A restarted controller knows the key of a run of the same head and definition
@@ -1971,8 +2005,10 @@ class Controller:
             pending = None
         if await self._followed(repository, pull, key) or self.refused.get(key) == pull.head_sha:
             return
-        if pending is None and not light_allowed(pull) and not self._orphaned(repository, pull):
-            return  # ADR-889 rule 1: a draft without the label `ci` starts nothing - no attribution, no status, no VM
+        if pending is None and not light_allowed(pull):
+            version = await self._waiting_version(repository, pull)
+            if not self._orphaned(repository, pull, version):
+                return  # ADR-889 rule 1: a draft without the label `ci` starts nothing - no attribution, status or VM
         release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
         if release is not None:
             await self._accept(repository, pull, release)
@@ -1990,6 +2026,8 @@ class Controller:
         self.unattributed.discard(key)
         if isinstance(decision, Refusal):
             self.refused[key] = pull.head_sha
+            # a waiting retry decision of the head can never be restored now: it ends as `_settle` ends such an orphan
+            self._end_waiting(repository, pull.number, pull.head_sha, NOT_CHECKED)
             self.metrics.refused[decision.reason] += 1
             self.log(f"ci.head_refused number={pull.number} reason={decision.reason}")
             await self._audit(
@@ -2002,19 +2040,20 @@ class Controller:
             return
         await self._accept(repository, pull, decision)
 
-    def _orphaned(self, repository: Repository, pull: Pull) -> bool:
+    def _orphaned(self, repository: Repository, pull: Pull, version: str | None) -> bool:
         """The ledger names open checks of exactly the pull request's head that need this start (`orphans`,
         `Orphan.live`: a started check, or one a command ordered): the head is followed again, also on a draft without
         the label `ci`, so it takes those checks over in `_grow` (`_adopt`, `_resume`) instead of keeping them
         `pending`. An orphan with
         paused light checks only gives no reason to attribute such a draft or fetch its archive (ADR-889 rule 1); it
         stays in the ledger with its `attempts` until the label, ready for review or a command attributes the head. An
-        `error` end of the head whose retry decision still waits (`_waits`) needs this start as well."""
+        `error` end of the head whose retry decision still waits needs this start as well, but only one of the base's
+        current definition (`version`, `_waiting_version`), which `_new_run` restores (`_waits`)."""
         return any(
             (orphan.repo.lower(), orphan.number, orphan.sha) == (repository.key, pull.number, pull.head_sha)
             and orphan.live
             for orphan in self.orphans
-        ) or self._waits(repository, pull.number, pull.head_sha)
+        ) or (version is not None and self._waits(repository, pull.number, pull.head_sha, version))
 
     async def _followed(self, repository: Repository, pull: Pull, key: tuple[str, int]) -> bool:
         """True while the controller follows the pull request's current head under the base's current definition: its

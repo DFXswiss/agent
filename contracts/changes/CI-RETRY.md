@@ -37,8 +37,12 @@ device's desired state").
   nothing.
   The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock time of the end), so a restarted
   controller judges it for the rest of its 300 s instead of starting the check afresh.
-  It follows the pull request for that also when it is a draft without the label `ci` now; when the pull request has a
-  newer head now, the old head gets `error` "superseded by a newer head", and a closed one gets no further status.
+  It follows the pull request for that also when it is a draft without the label `ci` now, but only for a decision of
+  the base's current definition, the only one it can restore; when the pull request has a newer head now, the old
+  head gets `error` "superseded by a newer head", and a closed one gets no further status.
+  A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
+  definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now
+  with `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
   An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
   status; after the last run its `error` names the attempts ("... after M attempts").

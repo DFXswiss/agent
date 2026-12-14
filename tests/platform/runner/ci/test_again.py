@@ -15,13 +15,32 @@ import pytest
 
 from agent_hub.capacity import ci_retry
 from agent_runner.ci.area import BACKOFF_MAX_S, NOT_READY, schedule_of
-from agent_runner.ci.controller import LEDGER, PAUSED, UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
+from agent_runner.ci.controller import (
+    LEDGER,
+    NEW_DEFINITION,
+    NOT_CHECKED,
+    PAUSED,
+    UNJUDGED_KEEP_S,
+    Controller,
+    Orphan,
+    orphan_of,
+)
 from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA
-from .test_controller import HEAVY_DEFINITION, NEW, VERSION, FakeGitHub, FakeLink, _controller, _statuses, _tick
+from .test_controller import (
+    DEFINITION,
+    HEAVY_DEFINITION,
+    NEW,
+    VERSION,
+    FakeGitHub,
+    FakeLink,
+    _controller,
+    _statuses,
+    _tick,
+)
 
 HEAVY_VERSION = hashlib.sha256(HEAVY_DEFINITION).hexdigest()[:12]
 """The digest of the heavy definition in the keys of its checks (`definition.version_of`)."""
@@ -365,6 +384,17 @@ def test_the_ledger_leaves_out_an_ended_entry_that_does_not_fit_and_forgets_one_
     assert list(control.ended_runs) == [(REPO.lower(), 7, SHA, VERSION, "lint")]  # still the head
     control._prune_ended(repository, [Pull(7, NEW, "develop")])
     assert control.ended_runs == {}
+    # the pending `lint` entry of the old head got its last word for the newer head
+    assert [(item.context, item.description) for item in control.leftovers] == [
+        ("agent/lint", f"[{VERSION}] superseded by a newer head"),
+        ("agent/ci", f"[{VERSION}] superseded by a newer head"),
+    ]
+    # `_end_waiting` forgets every ended run of the head, and gives a last word only to one whose decision waits
+    control.leftovers.clear()
+    control._load_ended([{**good, "pending": 1_000_000.0}, {**good, "name": "lint", "state": "passed"}])
+    control._end_waiting(repository, 7, SHA, NOT_CHECKED)
+    assert control.ended_runs == {}
+    assert [item.context for item in control.leftovers] == ["agent/unit", "agent/ci"]
 
 
 def test_a_heavy_check_runs_again_only_by_a_persons_command(tmp_path: Path) -> None:
@@ -950,6 +980,59 @@ def test_after_a_restart_a_waiting_decision_of_an_older_head_gets_the_last_word(
     expected = [("error", "superseded by a newer head")] if ending == "newer_head" else []
     assert _of(github2, SHA, "agent/unit") == expected
     assert _of(github2, SHA, "agent/ci") == expected
+
+
+@pytest.mark.parametrize("draft", [True, False], ids=["draft", "ready"])
+def test_after_a_restart_a_waiting_decision_of_an_earlier_definition_ends_superseded(
+    tmp_path: Path, draft: bool
+) -> None:
+    """Review 1 round 2 of #1181: the controller restarts while `unit`'s retry decision waits, and the base changed
+    `.agent/ci.json` meanwhile - `_new_run` restores only a decision of the base's current definition, so this one can
+    never be judged. It ends as `_settle` ends such an orphan: `error` "superseded by a changed ... on the base",
+    stamped with its own definition's digest, on `agent/unit` and `agent/ci`, and the ledger forgets it. A draft
+    without the label `ci` is not attributed for it (ADR-889 rule 1), also not while the definition cannot be read."""
+    _control, held, _github, clock, _logs = _held(tmp_path)
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2.results, link2.next_check = held.results, 10
+    github2.files["develop"] = DEFINITION + b"\n"  # another digest
+    github2.open = [Pull(7, SHA, "develop", draft=draft)]
+    clock2[0] = clock[0]
+    if draft:
+        github2.fail["definition"] = ["unavailable"]
+        _tick(restarted)
+        assert link2.ops("pull") == []  # not known which definition: not attributed, nothing forgotten yet
+        assert restarted.ended_runs != {}
+        clock2[0] += 10.0
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert restarted.ended_runs == {}
+    assert ("error", NEW_DEFINITION) in _of(github2, SHA, "agent/unit")
+    assert ("error", NEW_DEFINITION) in _of(github2, SHA, "agent/ci")
+    stamps = [text for at, ctx, _state, text, _url in github2.statuses if (at, ctx) == (SHA, "agent/unit")]
+    assert any(text == f"[{VERSION}] {NEW_DEFINITION}" for text in stamps)  # the old definition's digest
+    if draft:
+        assert link2.ops("pull") == []  # never attributed for a decision it cannot restore
+        assert _of(github2, SHA, "agent/unit")[-1] == ("error", NEW_DEFINITION)
+
+
+def test_after_a_restart_a_waiting_decision_of_a_refused_head_ends_not_checked(tmp_path: Path) -> None:
+    """Review 1 round 2 of #1181: the controller restarts while `unit`'s retry decision waits, and the head is refused
+    now (its pull request has no owner any more). The decision can never be judged: `agent/unit` and `agent/ci` get
+    `error` "stopped: the head is no longer checked" (`NOT_CHECKED`), as `_settle` gives a refused orphan, and the
+    ledger forgets it."""
+    _control, held, github, clock, _logs = _held(tmp_path)
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2.results, link2.next_check = held.results, 10
+    link2.pulls = {}  # no owner: refused
+    github2.open = github.open
+    clock2[0] = clock[0]
+    for _ in range(2):
+        _tick(restarted)
+        clock2[0] += 10.0
+    assert restarted.ended_runs == {}
+    assert _of(github2, SHA, "agent/unit") == [("error", NOT_CHECKED)]
+    assert _of(github2, SHA, "agent/ci") == [("error", NOT_CHECKED)]
 
 
 @pytest.mark.parametrize(

@@ -759,8 +759,12 @@ head posts `error` "superseded by a newer head" on the old head's statuses.
 A draft without `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts nothing.
 A restart of the controller keeps the waiting decision in the ledger (`ended` with `pending`) and judges it for the
 rest of its 300 s - it never starts the check afresh.
-It follows the pull request for that also when it is a draft without `ci` now; when the pull request has a newer head
-now, the old head gets `error` "superseded by a newer head", and a closed one gets no further status.
+It follows the pull request for that also when it is a draft without `ci` now, but only for a decision of the base's
+current definition, the only one it can restore; when the pull request has a newer head now, the old head gets `error`
+"superseded by a newer head", and a closed one gets no further status.
+A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
+definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now with
+`error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 
