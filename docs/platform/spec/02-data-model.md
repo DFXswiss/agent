@@ -942,10 +942,15 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     per gauge `cpu`, `mem_used`, `mem_limit` the samples that measured it, `<gauge>_samples` bigint, and the sum of each 5-minute average times its samples, `<gauge>_sum` numeric NULL; `cpu_seconds` bigint and `cpu_core_seconds` numeric NULL (ADR-477 §2)
   - Notes: sums, never averages, in `numeric`, so a window summed from these rows equals the same window summed from the 5-minute rollups exactly (`08-monitoring.md` §6.3).
     Filled by the rollup pass for every two-hour bucket a received sample touches, and back-filled by it in bounded steps backwards (`coarse_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214200254_metric_rollup_2h`)
+- Table: `device_capacity_step`
+  - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 21600), `ts` timestamptz, a multiple of `step`) PK; `cpu_ratio`, `mem_used_bytes`, `mem_limit_bytes` double precision NULL
+  - Notes: a device's averaged CPU and memory per step of the free capacity chart (`24h`, `7d`, `90d`; `08-monitoring.md` §6.3), computed by the chart's own expression over the device's 5-minute rollups of the step, so a step read from here equals the step computed from them.
+    Filled by the rollup pass for every step a received sample touches, and back-filled by it in bounded steps backwards (`steps_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214230136_device_capacity_step`)
 - Table: `metric_rollup_cursor`
-  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL
+  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL, `steps_before` timestamptz NULL
   - Notes: how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`)
   - Notes: `coarse_before`: from where `metric_rollup_2h` is complete, NULL before the first back-fill step, the epoch once nothing older is left (migration `20261214200254_metric_rollup_2h`)
+  - Notes: `steps_before`: the same for `device_capacity_step` (migration `20261214230136_device_capacity_step`)
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
@@ -1301,7 +1306,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
-  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps)
+  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

@@ -540,6 +540,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of the 5-minute rollups of a two-hour bucket, replaced only by their recomputation; the rollups"
             " are in metric_rollup and metric_rollup_removed (monitoring.rollup.COARSE_FILL)",
         ),
+        "device_capacity_step": (
+            "3c",
+            "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
+            " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),

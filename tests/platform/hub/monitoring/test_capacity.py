@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.monitoring import capacity
-from agent_hub.monitoring.rollup import NEVER, backfill_coarse, bucket_start, roll_up
+from agent_hub.monitoring.rollup import NEVER, backfill_coarse, backfill_steps, bucket_start, roll_up
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.monitoring.support import Watch, insert_sample
@@ -399,6 +399,44 @@ def back_fill(watch: Watch) -> int:
                 backfill_coarse(connection, watch.now())
             steps += 1
     return steps
+
+
+def back_fill_steps(watch: Watch, limit: int | None = None) -> int:
+    """Run the back-fill of the device steps until it is done (or `limit` steps); its steps."""
+    steps = 0
+    with watch.hub.pool.connection() as connection:
+        while capacity.steps_progress(connection) != NEVER and (limit is None or steps < limit):
+            with connection.transaction():
+                backfill_steps(connection, watch.now())
+            steps += 1
+    return steps
+
+
+def test_the_device_steps_give_exactly_the_figures_of_the_5_minute_rollups(watch: Watch) -> None:
+    """`24h`, `7d` and `90d` from `device_capacity_step` - complete, and partly back-filled with the rest from the
+    5-minute and two-hour rollups - equal the same ranges computed from the 5-minute rollups."""
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 4)
+    fill_history(watch, [("device", watch.own.id), ("device", watch.shared.id)], 91)
+    ranges = ("24h", "7d", "30d", "90d")
+    fine = {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges}
+    back_fill(watch)
+    assert back_fill_steps(watch, limit=3) == 3
+    with watch.hub.pool.connection() as connection:
+        partial = capacity.device_plan(
+            window(watch, "90d"), capacity.progress(connection)[1], capacity.steps_progress(connection)
+        )
+    assert partial.steps is not None
+    assert partial.coarse is not None
+    assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == fine
+    assert back_fill_steps(watch) >= 40
+    with watch.hub.pool.connection() as connection:
+        whole = capacity.device_plan(
+            window(watch, "7d"), capacity.progress(connection)[1], capacity.steps_progress(connection)
+        )
+    assert whole == capacity.Plan(None, (), None, (window(watch, "7d").start, window(watch, "7d").end))
+    assert {name: answer(watch.admin, PATHS[0], watch.mine.id, name) for name in ranges} == fine
+    assert sum(1 for _, value in fine["7d"]["points"] if value is not None) > 150
 
 
 def test_the_two_hour_rollups_give_exactly_the_figures_of_the_5_minute_rollups(watch: Watch) -> None:

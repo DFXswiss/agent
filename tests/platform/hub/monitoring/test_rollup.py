@@ -65,8 +65,11 @@ def test_gauges_average_and_maximum_counters_keep_the_newest_value(hub: HubHarne
     insert_sample(hub, "device", DEVICE, T0 + timedelta(seconds=600), OTHER_DEVICE, cpu_ratio=0.0)
     insert_sample(hub, "vm", "vm-0a1b2c3d", T0, DEVICE, cpu_ratio=7.0)
     result = run(hub)
-    # the device's two-hour bucket, recomputed by the fill and again by the first back-fill step (metric_rollup_2h)
-    assert result == RollupPass(rolled_up=4, samples_pruned=0, rollups_pruned=0, coarse=1, backfilled=1)
+    # the device's two-hour bucket, recomputed by the fill and again by the first back-fill step (metric_rollup_2h); its
+    # steps of 300 s (3 buckets), 1800 s and 21600 s likewise (device_capacity_step)
+    assert result == RollupPass(
+        rolled_up=4, samples_pruned=0, rollups_pruned=0, coarse=1, backfilled=1, steps=5, steps_backfilled=5
+    )
     found = rollups(hub)
     # mem_used_bytes: round(avg(1000, 2001)) = 1501 (PostgreSQL rounds half away from zero)
     assert found[T0] == (UUID(DEVICE), 3, 1.0, 1.5, 1501, 2001, 3.5, 5, 10, 10, 50, 200, 60, False, "stopping")

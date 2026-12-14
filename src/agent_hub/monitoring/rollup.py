@@ -46,6 +46,12 @@ pass backwards from the end of the two-hour bucket of its first run (`backfill_c
 `metric_rollup_cursor.coarse_before`: the start of the oldest bucket done, the epoch once nothing older is left); it
 is restartable, because the bound moves in the transaction of the rows it covers. Readers use the two-hour rows only
 from that bound on (`agent_hub.monitoring.capacity.progress`). No job deletes a two-hour row.
+
+The device steps of the free capacity chart (`device_capacity_step`, migration `20261214230136_device_capacity_step`):
+in the same way the pass recomputes, for every device and step length of `DEVICE_STEPS`, each step a received sample
+touches (`STEP_FILL`) - the device's averaged CPU and memory by the chart's own expression over the 5-minute rollups of
+the step - and back-fills the history (`backfill_steps`, `metric_rollup_cursor.steps_before`, steps of
+`STEPS_SECONDS`). No job deletes such a row.
 """
 
 from __future__ import annotations
@@ -355,6 +361,74 @@ COARSE_RANGE = (
 """Recompute the two-hour buckets of `[since, before)` (both bucket starts) from the 5-minute rollups: the back-fill."""
 
 
+DEVICE_STEPS = (300, 1800, 21600)
+"""The steps of the free capacity chart that `device_capacity_step` holds (`24h`, `7d`, `90d`; `30d` reads the
+two-hour rollups). Each divides the longest, so a bound at a multiple of it is a step boundary of every one."""
+STEPS_SECONDS = DEVICE_STEPS[-1]
+GAUGE_SUMS = (("cpu_sum", "cpu_samples"), ("mem_used_sum", "mem_used_samples"), ("mem_limit_sum", "mem_limit_samples"))
+"""The averaged gauges of the capacity chart: per gauge the sum term of `COARSE_TERMS` and its samples."""
+_COARSE_TERM = dict(COARSE_TERMS)
+_STEP_VALUES = ", ".join(
+    f"(sum({_COARSE_TERM[total]}) / NULLIF(sum({_COARSE_TERM[count]}), 0))::float8" for total, count in GAUGE_SUMS
+)
+"""A device's `cpu_ratio`, `mem_used_bytes` and `mem_limit_bytes` over its 5-minute rollups `r` in a step: the
+expression the chart uses for a step it sums from them (`agent_hub.monitoring.capacity.device_steps`)."""
+_STEP_COLUMNS = ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes")
+_STEP_BIN = "date_bin(make_interval(secs => {step}), {ts}, '1970-01-01T00:00:00Z')"
+_STEP_INSERT = f"INSERT INTO hub.device_capacity_step (device_id, step, ts, {', '.join(_STEP_COLUMNS)})"
+_STEP_UPSERT = (
+    " ON CONFLICT (device_id, step, ts) DO UPDATE SET"
+    f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _STEP_COLUMNS)}"
+)
+STEP_FILL = (
+    "WITH touched AS (SELECT DISTINCT s.entity_id, l.step, "
+    + _STEP_BIN.format(step="l.step", ts="s.ts")
+    + " AS bucket FROM hub.metric_sample s CROSS JOIN unnest(%(steps)s::int[]) l(step) WHERE s.entity_kind = 'device'"
+    " AND s.received_at > (SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1)"
+    " - make_interval(secs => %(late)s))"
+    f" {_STEP_INSERT} SELECT t.entity_id::uuid, t.step, t.bucket, {_STEP_VALUES}"
+    " FROM touched t JOIN hub.metric_rollup r ON r.entity_kind = 'device' AND r.entity_id = t.entity_id"
+    " AND r.ts >= t.bucket AND r.ts < t.bucket + make_interval(secs => t.step)"
+    f" GROUP BY t.entity_id, t.step, t.bucket{_STEP_UPSERT} WHERE hub.device_capacity_step.ts >= %(kept)s"
+)
+"""Recompute the device steps touched by the samples received since the cursor, as `COARSE_FILL` the two-hour
+buckets (a step that starts before the rollup retention keeps its row)."""
+STEP_RANGE = (
+    f"{_STEP_INSERT} SELECT r.entity_id::uuid, l.step, {_STEP_BIN.format(step='l.step', ts='r.ts')}, {_STEP_VALUES}"
+    " FROM hub.metric_rollup r CROSS JOIN unnest(%(steps)s::int[]) l(step) WHERE r.entity_kind = 'device'"
+    f" AND r.ts >= %(since)s AND r.ts < %(before)s GROUP BY r.entity_id, l.step, 3{_STEP_UPSERT}"
+)
+"""Recompute the device steps of `[since, before)` (multiples of `STEPS_SECONDS`) from the 5-minute rollups: the
+back-fill."""
+
+
+def steps_start(moment: datetime) -> datetime:
+    """The start of the longest device step that holds `moment` (UTC)."""
+    seconds = int(moment.timestamp() // STEPS_SECONDS) * STEPS_SECONDS
+    return datetime.fromtimestamp(seconds, UTC)
+
+
+def backfill_steps(connection: Connection, now: datetime) -> int:
+    """One back-fill step of `device_capacity_step` (the caller holds the cursor row), as `backfill_coarse`: the steps
+    of `COARSE_BACKFILL` before `steps_before` (at first the end of the longest step holding `now`), down to the oldest
+    5-minute rollup of a device; how many rows it wrote."""
+    found = connection.execute("SELECT steps_before FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
+    before = cast(tuple[datetime | None], found)[0] or steps_start(now) + timedelta(seconds=STEPS_SECONDS)
+    if before <= NEVER:
+        return 0
+    oldest = connection.execute(
+        "SELECT min(ts) FROM hub.metric_rollup WHERE entity_kind = 'device' AND ts < %s", (before,)
+    ).fetchone()
+    written = 0
+    since = NEVER
+    if cast(tuple[datetime | None], oldest)[0] is not None:
+        since = max(before - COARSE_BACKFILL, steps_start(cast(tuple[datetime], oldest)[0]))
+        params = {"steps": list(DEVICE_STEPS), "since": since, "before": before}
+        written = connection.execute(STEP_RANGE, params).rowcount
+    connection.execute("UPDATE hub.metric_rollup_cursor SET steps_before = %s WHERE id = 1", (since,))
+    return int(written)
+
+
 def coarse_start(moment: datetime) -> datetime:
     """The start of the two-hour bucket that holds `moment` (UTC)."""
     seconds = int(moment.timestamp() // COARSE_SECONDS) * COARSE_SECONDS
@@ -385,7 +459,7 @@ def backfill_coarse(connection: Connection, now: datetime) -> int:
 @dataclass(frozen=True)
 class RollupPass:
     """What one pass did: rollup rows written, raw rows and rollups pruned, entities folded into the totals, two-hour
-    rows recomputed and back-filled."""
+    rows and device steps recomputed and back-filled."""
 
     rolled_up: int
     samples_pruned: int
@@ -393,6 +467,8 @@ class RollupPass:
     folded: int = 0
     coarse: int = 0
     backfilled: int = 0
+    steps: int = 0
+    steps_backfilled: int = 0
 
 
 def fold(connection: Connection, through: datetime) -> int:
@@ -448,6 +524,11 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
             {"late": LATE_COMMIT_SECONDS, "kinds": list(COARSE_KINDS), "kept": now - ROLLUP_RETENTION},
         ).rowcount
         backfilled = backfill_coarse(connection, now)
+        steps = connection.execute(
+            STEP_FILL,
+            {"late": LATE_COMMIT_SECONDS, "steps": list(DEVICE_STEPS), "kept": now - ROLLUP_RETENTION},
+        ).rowcount
+        steps_backfilled = backfill_steps(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which
         # name a work VM's session
@@ -462,4 +543,6 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         folded=folded,
         coarse=int(coarse),
         backfilled=backfilled,
+        steps=int(steps),
+        steps_backfilled=steps_backfilled,
     )

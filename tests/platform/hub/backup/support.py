@@ -774,6 +774,12 @@ class Estate:
                 " VALUES ('device', %s, '2026-11-21T12:00:00Z', %s, 2, 2, 0.5, 0, NULL, 0, NULL, 30, 7.50)",
                 (device.id, device.id),
             ),
+            # its averaged CPU and memory per chart step (migration 20261214230136_device_capacity_step)
+            (
+                "INSERT INTO hub.device_capacity_step (device_id, step, ts, cpu_ratio, mem_used_bytes, mem_limit_bytes)"
+                " VALUES (%s, 1800, '2026-11-21T12:00:00Z', 0.25, NULL, 4096.5)",
+                (device.id,),
+            ),
             # the community (ADR-069): hub-wide, one row in every table
             (
                 "INSERT INTO hub.community_epoch (epoch, key_check, created_by, created_at) VALUES (1, %s, %s, %s)",

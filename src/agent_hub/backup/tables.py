@@ -379,6 +379,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_rollup", DEVICE_ROWS),
     # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
     TableRule("metric_rollup_2h", DEVICE_ROWS),
+    # the averaged CPU and memory of the org's devices per step of the capacity chart
+    # (migration 20261214230136_device_capacity_step)
+    TableRule("device_capacity_step", DEVICE_ROWS),
     TableRule("metric_sample_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_removed", DEVICE_ROWS, append_only=True),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),

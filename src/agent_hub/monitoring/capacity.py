@@ -42,7 +42,7 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
@@ -52,6 +52,8 @@ from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
     COARSE_SECONDS,
     COARSE_TERMS,
+    DEVICE_STEPS,
+    GAUGE_SUMS,
     NEVER,
     SAMPLE_SECONDS,
     bucket_start,
@@ -72,7 +74,7 @@ RANGES: Mapping[str, tuple[int, int]] = {
 }
 """The ranges of both charts: id -> (length, step) in seconds."""
 _TERMS = dict(COARSE_TERMS)
-_GAUGES = (("cpu_sum", "cpu_samples"), ("mem_used_sum", "mem_used_samples"), ("mem_limit_sum", "mem_limit_samples"))
+_GAUGES = GAUGE_SUMS
 """The averaged gauges of a step: the sum of the averages times their samples over the samples that measured it."""
 _DEVICE_UNITS = tuple(name for pair in _GAUGES for name in pair)
 _RAW_CORE = f"(r.cpu_ratio::float8 * {SAMPLE_SECONDS})::numeric"
@@ -82,12 +84,14 @@ Span = tuple[datetime, datetime]
 
 @dataclass(frozen=True)
 class Plan:
-    """Where a window is read from: the two-hour rollups (`coarse`), the 5-minute rollups (`fine`) and the raw samples
-    (`raw`), each a half-open span of the window; together they cover it once."""
+    """Where a window is read from: the two-hour rollups (`coarse`), the 5-minute rollups (`fine`), the raw samples
+    (`raw`) and, for the free capacity, the device steps (`steps`, `device_capacity_step`), each a half-open span of the
+    window; together they cover it once."""
 
     coarse: Span | None
     fine: tuple[Span, ...]
     raw: Span | None
+    steps: Span | None = None
 
 
 def progress(connection: Connection) -> tuple[datetime | None, datetime | None]:
@@ -101,6 +105,13 @@ def progress(connection: Connection) -> tuple[datetime | None, datetime | None]:
         return None, None
     rolled = None if found[0] <= NEVER else bucket_start(found[0])
     return rolled, found[1]
+
+
+def steps_progress(connection: Connection) -> datetime | None:
+    """From where `device_capacity_step` is complete (None before its back-fill's first step, the epoch once it is
+    done)."""
+    found = connection.execute("SELECT steps_before FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
+    return None if found is None else cast(datetime | None, found[0])
 
 
 def _coarse_ceil(moment: datetime) -> datetime:
@@ -121,15 +132,22 @@ def _coarse(start: datetime, end: datetime, complete: datetime | None) -> Span |
     return (low, high) if low < high else None
 
 
-def device_plan(window: Window, complete: datetime | None) -> Plan:
-    """The free capacity reads a raw window from the raw samples; a rolled-up one from the two-hour rollups where they
-    are complete and the window's steps are whole buckets (`30d`, `90d`), else from the 5-minute rollups."""
+def device_plan(window: Window, complete: datetime | None, steps_complete: datetime | None = None) -> Plan:
+    """The free capacity reads a raw window from the raw samples; a rolled-up one from the device steps where they are
+    complete (`steps_complete`) and hold the window's step (`24h`, `7d`, `90d`), and before that from the two-hour
+    rollups where they are complete and the window's steps are whole buckets (`30d`, `90d`), else from the 5-minute
+    rollups."""
     if not window.rollup:
         return Plan(None, (), (window.start, window.end))
-    coarse = _coarse(window.start, window.end, complete) if window.step % COARSE_SECONDS == 0 else None
+    steps = None
+    end = window.end
+    if window.step in DEVICE_STEPS and steps_complete is not None and max(window.start, steps_complete) < window.end:
+        steps = (max(window.start, steps_complete), window.end)
+        end = steps[0]
+    coarse = _coarse(window.start, end, complete) if window.step % COARSE_SECONDS == 0 else None
     if coarse is None:
-        return Plan(None, ((window.start, window.end),), None)
-    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], window.end)), None)
+        return Plan(None, _spans((window.start, end)), None, steps)
+    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], end)), None, steps)
 
 
 def usage_plan(window: Window, rolled: datetime | None, complete: datetime | None) -> Plan:
@@ -237,6 +255,8 @@ _BIN = "date_bin(make_interval(secs => %(step)s), {ts}, %(start)s)"
 """The start of the step that holds `{ts}` (whole microseconds, no rounding)."""
 _INDEX = "floor(extract(epoch FROM {start} - %(start)s) / %(step)s)::bigint"
 """The index of the step that starts at `{start}`."""
+_ALIGNED_INDEX = "((date_part('epoch', ts) - date_part('epoch', %(start)s::timestamptz)) / %(step)s)::bigint"
+"""The index of the step that starts at `ts`, a row's own step start: whole seconds, exact in `float8`."""
 WORK_MEM = "32MB"
 """The memory of the grouping of these reads: their numeric sums of up to some 20 000 steps of 50 devices fit, so the
 grouping does not spill to disk (measured: the default of 4 MB doubled the time of a 90-day read)."""
@@ -249,21 +269,30 @@ def device_steps(
     which the device sent a sample: a raw plan averages the raw samples (`read.aggregate`); a rolled-up one sums the
     terms of `COARSE_TERMS` from the two-hour and the 5-minute rollups alike, so both give the same figures. Where one
     source holds the whole window in buckets of the step, every row is a step of its own and is read without a
-    grouping, by the same arithmetic (a sum of one term is the term)."""
+    grouping, by the same arithmetic (a sum of one term is the term). The span of the device steps (`steps`) reads the
+    rows the rollup pass computed by that same arithmetic (`agent_hub.monitoring.rollup.STEP_FILL`)."""
     if not ids:
         return {}
     params: dict[str, Any] = {"ids": list(ids), "start": window.start, "end": window.end, "step": window.step}
+    queries = []
+    if plan.steps is not None:
+        params.update({"steps_from": plan.steps[0], "steps_to": plan.steps[1]})
+        queries.append(
+            f"SELECT device_id::text, {_ALIGNED_INDEX}, cpu_ratio, mem_used_bytes, mem_limit_bytes"
+            " FROM hub.device_capacity_step WHERE device_id = ANY(%(ids)s::uuid[]) AND step = %(step)s"
+            " AND ts >= %(steps_from)s AND ts < %(steps_to)s"
+        )
+    parts, bounds = _parts(plan)
+    params.update(bounds)
     if plan.raw is not None:
         values = ", ".join(read.aggregate(name, False) for name in ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes"))
         bucket = _BIN.format(ts="ts")
-        query = (
+        queries.append(
             f"SELECT entity_id, {_INDEX.format(start=bucket)}, {values} FROM hub.metric_sample"
             " WHERE entity_kind = 'device' AND entity_id = ANY(%(ids)s::text[]) AND ts >= %(start)s AND ts < %(end)s"
             f" GROUP BY entity_id, {bucket}"
         )
-    else:
-        parts, bounds = _parts(plan)
-        params.update(bounds)
+    elif parts:
         single = len(parts) == 1 and _SOURCE_SECONDS[parts[0][0]] == window.step
         units = " UNION ALL ".join(
             "SELECT r.entity_id, r.ts, "
@@ -274,17 +303,17 @@ def device_steps(
         )
         if single:
             values = ", ".join(f"({total} / NULLIF({count}, 0))::float8" for total, count in _GAUGES)
-            query = f"SELECT entity_id, {_INDEX.format(start='ts')}, {values} FROM ({units}) u"
+            queries.append(f"SELECT entity_id, {_ALIGNED_INDEX}, {values} FROM ({units}) u")
         else:
             values = ", ".join(f"(sum({total}) / NULLIF(sum({count}), 0))::float8" for total, count in _GAUGES)
             bucket = _BIN.format(ts="ts")
-            query = (
+            queries.append(
                 f"SELECT entity_id, {_INDEX.format(start=bucket)}, {values} FROM ({units}) u"
                 f" GROUP BY entity_id, {bucket}"
             )
     connection.execute(f"SET LOCAL work_mem = '{WORK_MEM}'")
     found: dict[str, dict[int, tuple[Any, ...]]] = {}
-    for row in connection.execute(query, params).fetchall():
+    for row in connection.execute(" UNION ALL ".join(queries), params).fetchall():
         found.setdefault(row[0], {})[row[1]] = row[2:]
     return found
 
@@ -298,7 +327,7 @@ def capacity(
         read.readable_wgs(connection, org, user)
         listed = org_devices(connection, org, now, online_seconds, user=user, window=device_window(None, None))
         devices = [device for device in listed["devices"] if device["retired"] is None]
-        plan = device_plan(window, progress(connection)[1])
+        plan = device_plan(window, progress(connection)[1], steps_progress(connection))
         found = device_steps(connection, [device["device_id"] for device in devices], window, plan)
     moments = window.moments()
     shown = []
