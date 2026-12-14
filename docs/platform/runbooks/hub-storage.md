@@ -244,11 +244,11 @@ The owner decided that production never runs the full drop (R2, [ADR-111](../adr
 Migration `20261214104832_drop_unneeded_archives` (#1133) is on develop and stays as merged: it drops six archives with all their rows wherever its text runs.
 DEV and STG ran it.
 `agent-hub migrate` of every commit that carries #1224 never runs it where `20261214151831_restore_archives` is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`): it stores the drop's row with its version, name and checksum in the same transaction as the other pending migrations and runs nothing of it, so the restore changes nothing on production and every archive row stays.
-The release therefore needs no step by hand, also through `agent-hub-release.service` (`auto-release.sh` of DFXServer/dfxstuff), which has no place for one between `stop` and `migrate`.
+The release therefore needs no step by hand, also as the automatic production release, which has no place for one between stopping the hub and `agent-hub migrate`.
 A release from a commit with #1133 but without #1224 would still run the drop: release production only from a commit that carries #1224.
 
 Do not insert the row by hand before the release: the previous release knows no file of this version, so its `agent-hub migrate` (and `--plan`) refuses the database (`failed checksum`) while the row exists, and compose starts its hub only after that migrate.
-Then the way back of `auto-release.sh` (`docker compose up -d` of the previous commit) and every restart of the running hub, for example after a reboot, leave the hub down.
+Then the way back of the automatic release (starting the previous release again) and every restart of the running hub, for example after a reboot, leave the hub down.
 A red `agent-hub migrate` rolls back the row of the drop with everything else, so the previous release accepts the database again.
 
 The former operator step, kept for a release of a commit without #1224 only: as the owner role (`AGENT_HUB_OWNER_DATABASE`), after the previous hub stopped and right before `agent-hub migrate` of the new image; a duplicate key error of `schema_version_pkey` means the row is already there; never delete the row.
