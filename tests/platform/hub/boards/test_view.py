@@ -224,6 +224,22 @@ def test_a_long_cursor_is_never_decoded(monkeypatch: pytest.MonkeyPatch) -> None
     assert seen == [short]
 
 
+def test_a_card_cursor_names_a_readable_card_and_never_a_rank(desk: Desk) -> None:
+    """The cursor of a column's cards names the page's last card; one that names anything else - another key beside
+    it, an ID out of its canonical form, no task, a task of a workgroup the reader cannot read - is refused like any
+    cursor out of form."""
+    topic_id = topic(desk)
+    board, found = board_of(desk, topic_id, column(new_id(), "todo"))
+    first = found["columns"][0]["column_id"]
+    tasks = in_topic(desk, topic_id, 2)
+    page = ok(get(desk, f"/boards/{board}/columns/{first}/cards", limit="1"))
+    assert view._decode(page["next_cursor"]) == {"id": tasks[0]}
+    hidden = capture(desk, actor=desk.scene.admin, wg=second_wg(desk))
+    for data in ({"id": tasks[0], "rank": "1"}, {"id": tasks[0].upper()}, {"id": new_id()}, {"id": hidden}):
+        answer = get(desk, f"/boards/{board}/columns/{first}/cards", cursor=view.encode_cursor(data))
+        assert refusal(answer) == (400, "request_invalid", {"pointers": ["/cursor"]})
+
+
 @pytest.mark.parametrize("data", [{"e": 2, "n": 1, "k": "a"}, {"e": 0, "n": 0, "k": "a"}, {"e": 0, "n": 1, "k": 1}])
 def test_a_lane_cursor_out_of_range_is_refused(desk: Desk, data: dict[str, object]) -> None:
     topic_id = topic(desk)
