@@ -1000,6 +1000,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("refusals", INT),
         ("updated_at", TS),
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
+        ("classed", BOOL),  # 20261214104512_auto_merge_classed
     ],
     # auto-fix of conflicts (ADR-1088, migration 20261214082911_pr_auto_fix): a person's setting of a link, the hub's
     # orders and blocked conflicts, and the last `pr_watch_now` hint of a device

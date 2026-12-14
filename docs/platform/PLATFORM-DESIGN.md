@@ -22,6 +22,7 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
   One exception ([ADR-775](adr/775-production-logs-through-the-hub.md)): the hub sees the parameters of a
   `loki.query`, queries the log store of the production logs with its own read login, stores the query text and
   relays the result in memory only.
+  A second exception ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule E-83): the hub reads the pull requests of the core repositories itself with a read-only GitHub App and keeps their state in the clear.
 - **Users trust the execution device that serves their workgroup**, not the hub.
   Browsers and runners encrypt,
   decrypt and verify; keys never leave them unwrapped ([ADR-006](adr/006-passkey-prf-key-management.md),

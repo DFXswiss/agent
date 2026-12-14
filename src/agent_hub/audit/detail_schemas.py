@@ -2436,6 +2436,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "protected": [{"type": "boolean"}],
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
+            "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
         },
         "required": ["epoch", "event", "attempt", "reason", "code"],
     },

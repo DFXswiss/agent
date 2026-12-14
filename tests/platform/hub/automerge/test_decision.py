@@ -38,6 +38,7 @@ from tests.platform.hub.tasks.support import audit_rows
 PINNED_PROTECTED_PATHS = (
     ".github/workflows/**",
     ".github/pr-guard.json",
+    ".github/auto-merge.json",
     ".github/a38.json",
     ".agent/ci.json",
     "src/agent_cli/a38_guard.py",
@@ -277,9 +278,13 @@ def test_nothing_is_on_by_default(checkpoints: Checkpoints) -> None:
     assert "auto_merge" not in watched(checkpoints)["items"][0]
     assert setting(checkpoints, "inherit")[0] == 200
     assert shown(checkpoints)["effective"] is True
-    # the mode switched off: an inherited link is no candidate any more
+    # the mode switched off: an inherited link is a candidate only through the classes of its repository (addendum of
+    # 2026-12-14) - assigned `by_class`, nothing shown until a head is in a class
     mode(checkpoints, task, on=False)
     assert shown(checkpoints) == NO_AUTO_MERGE
+    assert assignment(checkpoints) == {**pending(identity), "by_class": True}
+    # a person's `off` keeps it out of the classes too
+    assert setting(checkpoints, "off")[0] == 200
     assert "auto_merge" not in watched(checkpoints)["items"][0]
 
 
@@ -1074,7 +1079,10 @@ def test_a_pending_outcome_of_a_link_nothing_wants_is_reported_but_never_ordered
         assert closed.status_code == 200, closed.text
     else:
         desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
-    assert assignment(checkpoints) == pending(identity, attempt)
+    # the mode off leaves the link a candidate of its classes only: the attempt the mode's link was ordered is never
+    # carried out for it (not `classed`)
+    expected = pending(identity, attempt)
+    assert assignment(checkpoints) == ({**expected, "by_class": True} if how == "mode_off" else expected)
     found = shown(checkpoints)
     assert (found["state"], found["reason"], found["effective"]) == ("merging", None, False)
     assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS))) == [
@@ -1108,7 +1116,10 @@ def test_a_pending_attempt_the_device_never_began_ends_outdated(checkpoints: Che
     taken = decided(checkpoints, merge_item(None, outcome(attempt, "outdated")))
     assert taken == [{"state": "waiting", "reason": reason, "attempt": None}]
     assert [event[0] for event in events(checkpoints)] == ["ordered", "outdated"]
-    assert all("auto_merge" not in entry for entry in watched(checkpoints)["items"])
+    if how == "mode_off":  # a candidate of its classes only (addendum of 2026-12-14): no order, nothing shown
+        assert assignment(checkpoints) == {**pending(identity), "by_class": True}
+    else:
+        assert all("auto_merge" not in entry for entry in watched(checkpoints)["items"])
     assert shown(checkpoints)["state"] == ("waiting" if reason else None)
     assert desk.rows("SELECT state, attempt FROM hub.auto_merge_state") == [("waiting", None)]
     if how == "mode_off":
@@ -1295,6 +1306,7 @@ def a_link(state: Any, **changes: Any) -> store.Link:
 
 MERGING = store.State("merging", None, HEAD, FACTS, uuid.UUID(uuid7()))
 RESTARTED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, restarted=True)
+CLASSED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, classed=True)
 
 
 @pytest.mark.parametrize(
@@ -1305,6 +1317,9 @@ RESTARTED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, restarted
         (RESTARTED, {"setting": store.OFF}, (True, False, True, ("merging", None))),
         (MERGING, {"setting": store.OFF}, (True, False, True, ("merging", None))),
         (MERGING, {"setting": store.INHERIT}, (True, False, True, ("merging", None))),
+        # a candidate of its classes only carries out an attempt the hub ordered on a head in a class
+        (CLASSED, {"setting": store.INHERIT}, (True, True, True, ("merging", None))),
+        (CLASSED, {"setting": store.INHERIT, "mode_on": True}, (True, True, True, ("merging", None))),
         (MERGING, {"task_open": False}, (True, False, True, ("merging", None))),
         (MERGING, {"ended": True}, (True, False, True, ("merging", None))),
         (MERGING, {"enabled": False}, (True, False, False, ("merging", None))),
@@ -1516,3 +1531,134 @@ def test_an_attempt_of_a_task_that_moved_to_another_device_is_settled_once_that_
     assert (status, body["items"][0]["found"]) == (200, True), body
     assert settled(checkpoints, attempt["id"]) == [attempt["id"]]
     assert settled(checkpoints, attempt["id"], device=other) == [attempt["id"]]
+
+
+# ---------------------------------------------------------------------------------------------- the classes
+# ADR-695, addendum of 2026-12-14: Markdown-only and tests-only pull requests without a setting or a mode.
+
+THIRD_HEAD = "J" * 42 + "A"
+WAITING_NONE = {"state": "waiting", "reason": None, "attempt": None}
+
+
+def of_the_classes(checkpoints: Checkpoints) -> tuple[str, str, str]:
+    """A watched link left `inherit` with its task's mode off - the default - in a workgroup switched on with a merge
+    account: a candidate only through the classes of its repository."""
+    task, session = scene(checkpoints)
+    identity = company(checkpoints)
+    assert switch(checkpoints, identity=identity)[0] == 200
+    return task, session, identity
+
+
+def class_rows(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    return list(checkpoints.outbox.desk.rows("SELECT state, reason, classed FROM hub.auto_merge_state"))
+
+
+def test_a_head_in_no_class_is_neither_decided_nor_told_nor_shown(checkpoints: Checkpoints) -> None:
+    _task, _session, identity = of_the_classes(checkpoints)
+    assert assignment(checkpoints) == {**pending(identity), "by_class": True}
+    assert shown(checkpoints) == NO_AUTO_MERGE
+    # every condition holds, but the head is in no class: a mixed pull request, an empty one, a device that reports
+    # no class (an older runner), or facts that could not be read - nothing is ordered, told or shown
+    for found in (facts(change_class="none"), facts(), None, facts(change_class="none", head_key=NEW_HEAD)):
+        assert decided(checkpoints, merge_item(found)) == [WAITING_NONE]
+        assert shown(checkpoints) == NO_AUTO_MERGE
+    assert events(checkpoints) == []
+    assert class_rows(checkpoints) == [("waiting", None, False)]
+    assert assignment(checkpoints)["attempt"] is None
+
+
+@pytest.mark.parametrize("change", ["markdown", "tests"])
+def test_a_head_in_a_class_waits_and_merges_like_any_candidate(checkpoints: Checkpoints, change: str) -> None:
+    desk = checkpoints.outbox.desk
+    task, _session, identity = of_the_classes(checkpoints)
+    assert decided(checkpoints, merge_item(facts(change_class=change, guard="pending"))) == [
+        {"state": "waiting", "reason": "guard", "attempt": None}
+    ]
+    found = shown(checkpoints)
+    assert (found["effective"], found["state"], found["reason"]) == (True, "waiting", "guard")
+    assert class_rows(checkpoints) == [("waiting", "guard", True)]
+    [answer_] = decided(checkpoints, merge_item(facts(change_class=change, facts_key=OTHER_FACTS)))
+    assert (answer_["state"], answer_["reason"]) == ("merging", None)
+    attempt = answer_["attempt"]
+    # the assignment hands the attempt the hub ordered on a head in a class to the device (a lost answer)
+    assert assignment(checkpoints) == {**pending(identity), "attempt": attempt, "by_class": True}
+    after = facts(change_class=change, open=False, mergeable=False)
+    merged = decided(checkpoints, item("merged", auto_merge={"facts": after, "attempt": outcome(attempt, "merged")}))
+    assert merged == [{"state": "merged", "reason": None, "attempt": None}]
+    assert (shown(checkpoints)["state"], shown(checkpoints)["effective"]) == ("merged", False)
+    assert watched(checkpoints)["items"] == []  # merged: the link leaves the watch
+    # the task's audit names the class of every decision of the head (the merge reports itself in the task)
+    rows = audit_rows(desk, store.AUDIT)
+    assert [(row[3]["event"], row[3]["reason"], row[3]["change_class"]) for row in rows] == [
+        ("waiting", "guard", change),
+        ("ordered", None, change),
+        ("merged", None, change),
+    ]
+    assert {row[0] for row in desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT)} == {task}
+
+
+def test_a_class_lifts_no_condition_and_a_new_head_is_classed_anew(checkpoints: Checkpoints) -> None:
+    """The classes add no gate and remove none: a protected path (a `.md` file next to a workflow, the classes file
+    itself) or a missing review of a head that changed after the reviews hold the merge, and a new head that falls out
+    of the class is in no class again."""
+    of_the_classes(checkpoints)
+    reports = [
+        (facts(change_class="markdown", protected=True), "protected_path"),
+        (facts(change_class="tests", head_key=NEW_HEAD, review2="missing", guard="pending"), "guard"),
+        (facts(change_class="tests", head_key=NEW_HEAD, review2="missing"), "review2"),
+    ]
+    for found, reason in reports:
+        assert decided(checkpoints, merge_item(found)) == [{"state": "waiting", "reason": reason, "attempt": None}]
+        assert shown(checkpoints)["reason"] == reason
+    assert decided(checkpoints, merge_item(facts(change_class="none", head_key=THIRD_HEAD))) == [WAITING_NONE]
+    assert shown(checkpoints) == NO_AUTO_MERGE
+    assert events(checkpoints) == [
+        ("waiting", "protected_path", None),
+        ("waiting", "guard", None),
+        ("waiting", "review2", None),
+    ]
+    # back in a class on the same head: the condition is told again
+    assert decided(checkpoints, merge_item(facts(change_class="tests", head_key=THIRD_HEAD, checks="pending"))) == [
+        {"state": "waiting", "reason": "checks", "attempt": None}
+    ]
+    assert events(checkpoints)[-1] == ("waiting", "checks", None)
+
+
+def test_a_link_set_off_is_never_merged_by_its_class(checkpoints: Checkpoints) -> None:
+    of_the_classes(checkpoints)
+    assert setting(checkpoints, "off")[0] == 200
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    assert decided(checkpoints, merge_item(facts(change_class="markdown"))) == [WAITING_NONE]
+    assert events(checkpoints) == []
+    assert shown(checkpoints) == {**NO_AUTO_MERGE, "setting": "off"}
+
+
+def test_the_workgroup_switch_holds_the_classes_without_showing_them(checkpoints: Checkpoints) -> None:
+    scene(checkpoints)
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    assert shown(checkpoints) == NO_AUTO_MERGE  # no `workgroup_off` on every link nothing wanted
+    assert switch(checkpoints)[0] == 200  # on, without a merge account
+    assert "auto_merge" not in watched(checkpoints)["items"][0]
+    assert shown(checkpoints) == NO_AUTO_MERGE
+
+
+def test_a_state_the_mode_decided_is_neither_shown_nor_carried_out_for_the_classes(checkpoints: Checkpoints) -> None:
+    task, _session, identity = wanted_by_the_mode(checkpoints)
+    assert decided(checkpoints, merge_item(facts(guard="pending"))) == [
+        {"state": "waiting", "reason": "guard", "attempt": None}
+    ]
+    mode(checkpoints, task, on=False)
+    assert shown(checkpoints) == NO_AUTO_MERGE
+    assert class_rows(checkpoints) == [("waiting", "guard", False)]
+    # the next report decides on the class
+    assert decided(checkpoints, merge_item(facts(change_class="markdown", guard="pending"))) == [
+        {"state": "waiting", "reason": "guard", "attempt": None}
+    ]
+    assert (shown(checkpoints)["effective"], shown(checkpoints)["reason"]) == (True, "guard")
+    assert class_rows(checkpoints) == [("waiting", "guard", True)]
+    # the mode on again: the link is wanted, its decisions are no class decisions
+    mode(checkpoints, task)
+    attempt = ordered(checkpoints)
+    assert class_rows(checkpoints) == [("merging", None, False)]
+    mode(checkpoints, task, on=False)
+    assert assignment(checkpoints) == {**pending(identity, attempt), "by_class": True}
