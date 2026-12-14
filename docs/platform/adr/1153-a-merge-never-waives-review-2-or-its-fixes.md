@@ -94,7 +94,10 @@ Why they passed:
     The other workflows of `workflow_approval.workflows` count once they ran on the head: the gate of ADR-902 starts `platform-static` only for its paths (ADR-863 point 3), so a head without its run is no missing check, while a run that did not pass blocks.
     For this repository that is `check` of `platform-pr-check`, required, and `static` of `platform-static`, judged when it ran.
     The workflow runs and check runs of the head commit count whatever their event, so a release pull request's light checks, the push runs of its head commit (ADR-957), count as such; no release pull request is exempt.
-    Per workflow (`created_at`, then ID) and per check name (ID) only the newest run decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled, skipped, neutral or failed is.
+    Per workflow (`created_at`, then ID) and per check name (ID) only the newest run decides: a run cancelled because a newer run of the same name replaced it is no result, a newest run that is cancelled, neutral or failed is.
+    A skipped check run is no success.
+    A skipped workflow run checked nothing: an older run of that workflow on the head that did work decides (`automerge.workflows_state`, auto-merge's judgement of its required workflows), and a workflow whose only runs are skipped did not pass.
+    Counting every newest skipped workflow run as a failure would refuse a head whose run that did work is followed, on the same commit, by a run whose jobs a condition skipped (a later event of a workflow with `if:` conditions), although nothing changed, and would judge a required workflow other than auto-merge does.
     A head that does not pass is refused with `rights_denied` and `checks_rule=<code>`, the first that holds: `light_unreadable` (the trusted file is out of form), `light_failed`, `light_pending`, `light_missing`; the sentence names the checks.
     A repository whose trusted file names no light check, or that has none, has no light checks here.
     The check is the operation's own check like `text_refusal` (E-76), and `docs/platform/runner-logic-inventory.md` records the module.

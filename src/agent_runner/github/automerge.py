@@ -1514,16 +1514,9 @@ async def merge_checks(
         await checks_rule.refusal(client, target.repo, target.number, head=head, failure=Refusal)
     except Refusal:
         return REFUSED, "rights_denied"  # the text, reviews or light checks broke the rule since the facts were read
-    refused = await merge.migration_refusal(
-        client, _no_reader, repo=target.repo, number=target.number, base_ref=base_ref, reads=frozenset(READS)
-    )
+    # the facts' client reads the pull request's files (`READS` has `pull_requests`, `merge.MIGRATION_READS`)
+    refused = await merge.migration_refusal(client, repo=target.repo, number=target.number, base_ref=base_ref)
     return None if refused is None else (REFUSED, "merge_outdated")
-
-
-def _no_reader() -> contextlib.AbstractAsyncContextManager[GitHubClient]:
-    """`merge.migration_refusal` opens a reader only for reads its client lacks; the facts' client holds them (`READS`
-    has `pull_requests`)."""
-    raise ops.NotConnected
 
 
 async def _carried(

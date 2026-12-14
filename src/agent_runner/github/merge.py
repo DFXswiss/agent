@@ -77,7 +77,6 @@ from agent_runner.github import (
     approval_policy,
     checks_rule,
     events,
-    identity,
     keeper_migrations,
     migration_numbers,
     ops,
@@ -675,9 +674,9 @@ def review_serves(repo: str) -> bool:
 
 MIGRATION_READS = frozenset({"pull_requests"})
 """What the migration check reads besides `contents`: the pull request's files (`pulls/{n}/files`); the base's
-declaration and directories are `contents`, which every merge token holds. A token of `github.merge` holds it as well
-(`app.ON_BRANCH`), so the client `migration_refusal` opens for it has the same permission set and reuses the kept token
-(nothing more is minted); a caller whose client lacks it gets one that reads it."""
+declaration and directories are `contents`, which every merge token holds. The client of every caller of
+`migration_refusal` reads it: the gates' reads of every merge hold it through `LIGHT_READS`, auto-merge's facts client
+through `automerge.READS`."""
 
 
 TRY_LOCK = "SELECT pg_try_advisory_lock(hashtext('runner.github.merge'), hashtext(%s))"
@@ -777,33 +776,20 @@ async def _assessed(github: GitHubClient, repo: str, number: int, base_ref: str,
     return keeper_migrations.merge_refusal(found, assessment, base_ref)
 
 
-async def migration_refusal(
-    github: GitHubClient,
-    opener: Callable[[], contextlib.AbstractAsyncContextManager[GitHubClient]],
-    *,
-    repo: str,
-    number: int,
-    base_ref: str,
-    reads: frozenset[str],
-) -> str | None:
+async def migration_refusal(github: GitHubClient, *, repo: str, number: int, base_ref: str) -> str | None:
     """The migration check of the merge (ADR-855): the pull request's new and changed migrations against the file names
     of each series directory on the current tip of `base_ref` (`migration_numbers.assess`, the check of the status
     `agent/migrations`), read at the merge, so it holds whether or not any CI ran. A base that declares no series, or a
     declaration that does not fit (the static check of the base reports that one; refusing here would also refuse its
-    fix), checks nothing. `github` reads the declaration; the pull request's files need `MIGRATION_READS`: read with
-    `github` when the caller says its client reads them (`reads`), else with the client `opener` opens with them
-    (only for a declaring base; for `github.merge`, whose tokens hold them, it reuses the kept token)."""
+    fix), checks nothing. `github` reads the declaration and the pull request's files: every caller's client reads
+    `MIGRATION_READS` (the gates' client of every merge through `LIGHT_READS`, auto-merge's through its `READS`)."""
     try:
         series = await migration_numbers.read_series(github, repo, base_ref)
     except migration_numbers.SeriesError:
         return None
     if not series:
         return None
-    if reads >= MIGRATION_READS:
-        return await _assessed(github, repo, number, base_ref, series)
-    with app.reading(*reads, *MIGRATION_READS):
-        async with opener() as reader:
-            return await _assessed(reader, repo, number, base_ref, series)
+    return await _assessed(github, repo, number, base_ref, series)
 
 
 async def text_refusal(github: GitHubClient, repo: str, number: int, failure: Callable[..., Exception]) -> None:
@@ -832,20 +818,11 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     failure=CheckFailed,
                     gate=gate,
                 )
-                refused = await migration_refusal(
-                    github,
-                    lambda: ops.identity_client(request.context, request.operation, identity.current().data()),
-                    repo=repo,
-                    number=number,
-                    base_ref=base_ref,
-                    reads=reads,
-                )
+                refused = await migration_refusal(github, repo=repo, number=number, base_ref=base_ref)
                 await text_refusal(github, repo, number, CheckFailed)
                 head = str(request.params["head_sha"]).lower()
                 await review_rule.refusal(github, repo, number, head=head, base_ref=base_ref, failure=CheckFailed)
                 await checks_rule.refusal(github, repo, number, head=head, failure=CheckFailed)
-            except ops.NotConnected:  # the files' client of the migration check (the gates' one is open already)
-                raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
             except GitHubError as error:
                 if error.kind == "not_found":
                     raise CheckFailed("not_found", message="The pull request does not exist.") from None
@@ -869,18 +846,17 @@ async def _app_widens(github: GitHubClient, repo: str, number: int, head_sha: st
 
 
 async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
-    """The executor: the gates (`_decide`) read with a client that also reads what they need (`gate_reads`; the
-    operation's own client otherwise), the merge itself goes with the operation's client (`contents: write`)."""
+    """The executor: the gates (`_decide`), the rules and the migration check read with a client that also reads what
+    they need (`gate_reads`, never empty: every merge reads its light checks), the merge itself goes with the
+    operation's client (`contents: write`)."""
     async with store_session(ctx.context.pool) as conn:
         current = await workgroup_settings.load(conn, ctx.env.storage_key, ctx.operation.wg_id)
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
     gate = gate_of(ctx.context, repo)
     reads = gate_reads(current, gate, repo)
     async with contextlib.AsyncExitStack() as stack:
-        reader = github
-        if reads:
-            stack.enter_context(app.reading(*reads))
-            reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
+        stack.enter_context(app.reading(*reads))
+        reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
 
         async def decide() -> str:
             found = await _decide(
@@ -912,14 +888,7 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             async with serialised(ctx.context.pool, lock_key(repo, base_ref), base_ref):
                 if await decide() != base_ref:
                     raise OperationFailed("merge_outdated", message=RETARGETED)
-                refused = await migration_refusal(
-                    reader,
-                    lambda: ops.data_client(ctx.context, ctx.operation, ctx.data),
-                    repo=repo,
-                    number=number,
-                    base_ref=base_ref,
-                    reads=reads,
-                )
+                refused = await migration_refusal(reader, repo=repo, number=number, base_ref=base_ref)
                 if refused is not None:  # the base took a number since the pre-check (another merge)
                     raise OperationFailed("merge_outdated", message=refused)
                 done = await _put(ctx, github, repo, number)

@@ -133,6 +133,10 @@ GREEN = [wf(PR_CHECK, "success", 1)], [cr("check", "success", 2)]
         ([wf(PR_CHECK, "success", 1), wf(PR_CHECK, "cancelled", 3)], GREEN[1], "light_failed"),
         (GREEN[0], [cr("check", "success", 5), cr("check", "cancelled", 6)], "light_failed"),
         (GREEN[0], [cr("check", "skipped", 5)], "light_failed"),
+        # a skipped workflow run checked nothing: the older run of that workflow that did work decides
+        ([*GREEN[0], wf(PR_CHECK, "skipped", 3, "pull_request")], GREEN[1], None),
+        ([wf(PR_CHECK, "failure", 1), wf(PR_CHECK, "skipped", 3, "pull_request")], GREEN[1], "light_failed"),
+        ([wf(PR_CHECK, "skipped", 1)], GREEN[1], "light_failed"),  # only skipped runs: no pass
         # a release pull request: the push runs of its head commit are its light checks (ADR-957)
         ([wf(PR_CHECK, "success", 1, "push"), wf(STATIC, "success", 2, "push")], GREEN[1], None),
     ],

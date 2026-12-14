@@ -34,7 +34,7 @@ ANSWERS: dict[str, Any] = {
 """The answer by the end of the request's path."""
 
 
-def answer(path: str) -> Any | None:
+def answer(path: str) -> Any:
     """GitHub's answer to a read of the light-check rule at `path`, None for another path."""
     return next((body for suffix, body in ANSWERS.items() if path.endswith(suffix)), None)
 

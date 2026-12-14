@@ -19,7 +19,10 @@ whatever their event - a release pull request's light checks are the push runs o
 check runs of the head commit with `filter=all` (`merge.app_runs_of`). Per workflow the newest run decides
 (`automerge.workflows_state`: by `created_at`, then ID; a skipped run only while no older run did work), per required
 check name the newest run of each matching name (by ID). A run that was cancelled because a newer run of the same name
-replaced it on the same head is no result; a newest run that is cancelled, skipped, neutral or failed is.
+replaced it on the same head is no result; a newest run that is cancelled, neutral or failed is, and so is a newest
+check run that is skipped. A skipped workflow run checked nothing: an older run of that workflow on the same commit
+that did work decides instead (auto-merge's judgement of its required workflows), and a workflow whose only runs are
+skipped did not pass.
 
 **The refusal** (`refusal`): `rights_denied` with `checks_rule=<code>: <sentence>` (the form of `review_rule=` and
 `comment_rules=`), the first of `CODES` that holds; a trusted file the guard's schema refuses is `light_unreadable`.

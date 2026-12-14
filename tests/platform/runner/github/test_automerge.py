@@ -1441,8 +1441,6 @@ def test_the_merger_is_no_session_of_the_links_workgroup() -> None:
     assert (found.id, found.wg_id, found.task_id, found.parent_id) == ("", WG, TASK, None)
     refusal = automerge.Refusal("rights_denied", message="no")
     assert (refusal.code, str(refusal)) == ("rights_denied", "no")
-    with pytest.raises(ops.NotConnected):
-        automerge._no_reader()
 
 
 def guarded_by(monkeypatch: pytest.MonkeyPatch, guarded: automerge.Guarded) -> None:
@@ -1947,11 +1945,10 @@ class Merger:
             if self.leaving is not None and op_type == ops.READ_CONTENTS:
                 raise self.leaving
 
-        async def migration_refusal(
-            github: Any, opener: Any, *, repo: str, number: int, base_ref: str, reads: frozenset[str]
-        ) -> str | None:
-            assert (github, opener, repo, number) == (self.client, automerge._no_reader, REPO, 5)
-            self.migrations.append((base_ref, reads))
+        async def migration_refusal(github: Any, *, repo: str, number: int, base_ref: str) -> str | None:
+            assert (github, repo, number) == (self.client, REPO, 5)
+            # the scope the facts' client reads in: the pull request's files of the migration check among them
+            self.migrations.append((base_ref, app.READING.get()))
             return self.migration
 
         monkeypatch.setattr(automerge, "merger_client", merger_client)
