@@ -143,6 +143,7 @@ OPERATION_ERROR_CODES = (
     "host_offline",
     "label_forbidden",
     "vm_size_invalid",
+    "merge_release_base",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -230,6 +231,7 @@ OperationErrorCode = Literal[
     "host_offline",
     "label_forbidden",
     "vm_size_invalid",
+    "merge_release_base",
 ]
 
 

@@ -13,9 +13,11 @@
   ADR-798 A1.5) it waits while the state is `pending` for an event of GitHub's webhooks on the commit's checks, and
   answers once they finished (`get_checks`).
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
-  (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
-  workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
-  the first criterion not met), and the pull request's current title and text keep the binding rule of its
+  (`merge_outdated` otherwise), it is no release (`merge_release_base`, `release_refusal`: a base `staging` or `main`,
+  or a head `develop`, `staging` or `main` of the same repository, into any base - a person merges releases; a base or
+  head that does not read refuses as well), its base branch is not protected by the workgroup (`branch_protected`), and
+  the workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence
+  of the first criterion not met), and the pull request's current title and text keep the binding rule of its
   repository (`text_refusal`, `pull_text`, CONTRIBUTING.md "Pull request text": `rights_denied` with
   `comment_rules=<codes>` and the fix, also for a text edited on GitHub outside the platform; a rule or file list that
   does not read refuses). The executor reads and checks everything again right before the merge call (a verdict
@@ -104,6 +106,19 @@ BAD_STATUSES = frozenset({"failure", "error"})
 OUTDATED = "The head of the pull request is no longer head_sha; read it again and decide on the new head."
 RETARGETED = "The base branch of the pull request changed while the merge waited; read it again and merge again."
 NOT_OPEN = "The pull request is not open, or it is a draft."
+RELEASE_BASES = frozenset({"staging", "main"})
+"""The bases of the release path: the platform merges no pull request into them (`release_refusal`)."""
+RELEASE_HEADS = frozenset({"develop", "staging", "main"})
+"""The branches of the release path: a pull request from one of them in the same repository is a release, whatever its
+base (`release_refusal`)."""
+RELEASE_MERGE = (
+    "This pull request is a release (its base is staging or main, or its head is develop, staging or main of the same"
+    " repository); a person merges releases, never the platform."
+)
+RELEASE_UNREAD = (
+    "The base or head branch of this pull request could not be read, so it may be a release; a person merges releases,"
+    " never the platform."
+)
 REFUSED = (
     "GitHub refused the merge ({method}) by its own rules: {message}. Read the pull request, its checks and the rules"
     " of its base branch."
@@ -138,6 +153,25 @@ def _time(value: Any) -> str:
     return str(value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z")
 
 
+def release_refusal(data: dict[str, Any], repo: str) -> str | None:
+    """The refusal `merge_release_base` of a pull request in GitHub's answer `data` (module docstring), None for none:
+    a base in `RELEASE_BASES`, or a head in `RELEASE_HEADS` of `repo` itself, is a release (`RELEASE_MERGE`); a base or
+    head branch that does not read, or a release head whose repository does not read, may be one (`RELEASE_UNREAD`). A
+    head without a repository (a deleted fork) is not of `repo`."""
+    head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
+    base_ref, head_ref = base.get("ref"), head.get("ref")
+    if not isinstance(base_ref, str) or not base_ref or not isinstance(head_ref, str) or not head_ref:
+        return RELEASE_UNREAD
+    if base_ref in RELEASE_BASES:
+        return RELEASE_MERGE
+    if head_ref not in RELEASE_HEADS or head.get("repo") is None:
+        return None
+    name = head["repo"].get("full_name") if isinstance(head["repo"], dict) else None
+    if not isinstance(name, str):
+        return RELEASE_UNREAD
+    return RELEASE_MERGE if name.lower() == repo.lower() else None
+
+
 async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     answer = await github.request("GET", f"/repos/{repo}/pulls/{number}")
     data = ops.obj(answer.data)
@@ -147,6 +181,7 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
         "head_sha": ops.text(head.get("sha"), ops.SHA_RE),
         "base_ref": str(base.get("ref")),
         "title": str(data.get("title") or ""),
+        "release": release_refusal(data, repo),
     }
 
 
@@ -316,6 +351,22 @@ async def _read_checks(
     return found, sha, events.Since(before, events.sha_generation(context, repo, sha))
 
 
+async def _exact(
+    github: GitHubClient, repo: str, number: int, head: str, failure: Callable[..., Exception]
+) -> dict[str, Any]:
+    """The pull request (`_pull`) when it is open and no draft (`merge_unsupported`), its head is exactly `head`
+    (`merge_outdated`) and it is no release (`merge_release_base`, `release_refusal`): read at exactly that head, in the
+    pre-check and by the executor right before the merge call."""
+    pull = await _pull(github, repo, number)
+    if not pull["open"]:
+        raise failure("merge_unsupported", message=NOT_OPEN)
+    if pull["head_sha"] != head:
+        raise failure("merge_outdated", message=OUTDATED)
+    if pull["release"] is not None:
+        raise failure("merge_release_base", message=pull["release"])
+    return pull
+
+
 async def _decide(
     github: GitHubClient,
     *,
@@ -328,11 +379,7 @@ async def _decide(
 ) -> str:
     """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise."""
     repo, number, head = str(params["repo"]), int(params["number"]), str(params["head_sha"]).lower()
-    pull = await _pull(github, repo, number)
-    if not pull["open"]:
-        raise failure("merge_unsupported", message=NOT_OPEN)
-    if pull["head_sha"] != head:
-        raise failure("merge_outdated", message=OUTDATED)
+    pull = await _exact(github, repo, number, head, failure)
     if protected(pull["base_ref"], settings.protected_branches):
         raise failure("branch_protected", message="The base branch of the pull request is protected.")
     wanted, separate = settings.merge_criteria, settings.separate_duties

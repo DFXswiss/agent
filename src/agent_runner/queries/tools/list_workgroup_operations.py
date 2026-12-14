@@ -38,11 +38,13 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
             moves = await guest_features.current_guest(conn, call.session.vm_id, guest_features.MOVES)
             hosts = await guest_features.current_guest(conn, call.session.vm_id, guest_features.HOSTS)
             labels = await guest_features.current_guest(conn, call.session.vm_id, guest_features.LABELS)
+            releases = await guest_features.current_guest(conn, call.session.vm_id, guest_features.RELEASES)
         # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
-        # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`
-        for row in [] if forks and moves and hosts and labels else rows:
+        # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`, one without MERGE-RELEASE-BASE no
+        # `merge_release_base`
+        for row in [] if forks and moves and hosts and labels and releases else rows:
             row["error_code"] = guest_features.code_for(
-                row["error_code"], forks=forks, moves=moves, hosts=hosts, labels=labels
+                row["error_code"], forks=forks, moves=moves, hosts=hosts, labels=labels, releases=releases
             )
         count = len(rows)
         return common.ok(result, count, target_kind="workgroup", target_id=wg_id, read_wg_id=wg_id)

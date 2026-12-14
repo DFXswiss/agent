@@ -2114,7 +2114,21 @@ def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
         # `github.merge`'s own read finds the pull request closed, another head or another base
         ((SETTINGS, [pull_data(), pull_data(state="closed")], None), ("outdated", None)),
         ((SETTINGS, [pull_data(), pull_data(head={"sha": OTHER})], None), ("outdated", None)),
-        ((SETTINGS, [pull_data(), pull_data(base={"ref": "main"})], None), ("outdated", None)),
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "release-x"})], None), ("outdated", None)),
+        # a release, which only a person merges (`merge_release_base`): never merged, whatever the hub ordered - a
+        # pull request retargeted onto staging or main, one from develop of the same repository, or one whose base or
+        # head does not read
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "main"})], None), ("refused", "rights_denied")),
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "staging"})], None), ("refused", "rights_denied")),
+        (
+            (
+                SETTINGS,
+                [pull_data(), pull_data(head={"sha": HEAD, "ref": "develop", "repo": {"full_name": REPO}})],
+                None,
+            ),
+            ("refused", "rights_denied"),
+        ),
+        ((SETTINGS, [pull_data(), pull_data(head={"sha": HEAD})], None), ("refused", "rights_denied")),
         # the base cannot be read: nothing is called
         ((SETTINGS, [GitHubError("server_error", status=502)], None), ("outdated", None)),
     ],

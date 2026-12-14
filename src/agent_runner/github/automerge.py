@@ -155,12 +155,13 @@ request's base and takes `github.merge`'s lock of the repository and base (`merg
 no `github.merge` of this device and no other attempt passes its checks against the same tip; under the lock it reads
 the facts again, and only when the head key and the facts key are the ones the hub decided on and the base is still the
 locked one (`same`) does it run `github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no
-session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
+session - open and not a draft, exactly the head, no release (`merge.release_refusal`: a base `staging` or `main`, or a
+head of the release path, which only a person merges), the workgroup's protected branches, merge criteria and separate
 duties, agent CI's merge gate - and the migration check against the current tip of the base (`merge.migration_refusal`).
-A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
-`merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
-call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the merge
-account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any
+A release, a protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal
+`refused` `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the
+device call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
+merge account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any
 other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened). Any failure before
 the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
 refusal of the head). The outcome is kept until the hub took the
@@ -238,10 +239,15 @@ MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
 REFUSALS: Mapping[int | None, str] = {405: "rights_denied", 409: "merge_outdated"}
 """GitHub's refusals of the merge call as `github.merge` passes them on (`merge._put`); any other is
 `upstream_error`."""
-CHECK_REFUSALS: Mapping[str, str] = {"branch_protected": "rights_denied", "rights_denied": "rights_denied"}
+CHECK_REFUSALS: Mapping[str, str] = {
+    "branch_protected": "rights_denied",
+    "rights_denied": "rights_denied",
+    "merge_release_base": "rights_denied",
+}
 """The refusals of `github.merge`'s own checks (`merge._decide`) that refuse the attempt, by the code it reports (the
-contract's codes: a protected base is `rights_denied`); its other refusals - not open or a draft, another head - mean
-that the pull request changed: `outdated`."""
+contract's codes: a protected base and a release - base `staging` or `main`, or a head of the release path, which only a
+person merges - are `rights_denied`); its other refusals - not open or a draft, another head - mean that the pull
+request changed: `outdated`."""
 NO_TIME = datetime(1970, 1, 1, tzinfo=UTC)
 """The creation time of the merger's stand-in session (`merger_session`; `github.merge`'s checks never read it)."""
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
