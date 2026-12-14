@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-mac-booking-holder.request.json",
+  "title": "PUT /v1/workgroups/{wg}/mac-booking/holder request",
+  "description": "Body of PUT /v1/workgroups/{wg}/mac-booking/holder (03-api.md section 4.5, ADR-1106): the live booking and the agent of the workgroup the member gives the Mac to.",
+  "type": "object",
+  "properties": {
+    "booking_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "booking_id",
+    "session_id"
+  ],
+  "additionalProperties": false
+}

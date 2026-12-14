@@ -7,11 +7,15 @@ are optional: absent, there is no previous session and no preferred VM. A prefer
 manager takes it only when it is a live VM of the session's workgroup. An older hub's `vm_new_allowed` is read past: no
 fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (ADR-112, optional, default false) marks
 a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
-`vm_choice`). `access` (ADR-818 section 5, optional) is the access order of the session: the model access the hub
-decided for it, parsed by `model.orders.parse`; a malformed order fails the list like any other malformed field.
-`binding` (ADR-791, optional) is the provider family and model the hub bound the session to (with its decision,
-ADR-818 section 11); a malformed one fails the step like any other malformed field. A bound session is read with the
-model of its binding as its required model (`model_id_pref`, `model_required`), whatever the entry's own fields say:
+`vm_choice`). `vm_cpus` (required; a size of the device class's table, 1, 2, 4, 8, 12 on M6 and 1, 2, 4, 8, 16 on M5,
+with RAM and disk from that row; `agent_runner.vm_size`) is the size of a new workgroup VM for the session:
+its workgroup's `session_vm_cpus`, which the hub owns; an entry without it, or with other cores, fails the list like
+any other malformed field (there is no default size). `access` (ADR-818 section 5, optional) is the access order of
+the session: the model access the hub decided for it, parsed by `model.orders.parse`; a malformed order fails the
+list like any other malformed field. `binding` (ADR-791, optional) is the provider family and model the hub bound the
+session to (with its decision, ADR-818 section 11); a malformed one fails the step like any other malformed field. A
+bound session is read with the model of its binding as its required model (`model_id_pref`, `model_required`),
+whatever the entry's own fields say:
 the runner executes the binding and decides nothing about it. `agent_program` (ADR-1027, optional) is the program the
 session's task is pinned to; every start and resume names it to the guest (`program_fields`), an unknown name fails
 the list. `program` (rule E-76, optional) is the hub's decision for a session of a further program - its model, the
@@ -25,6 +29,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner import vm_size
 from agent_runner.model import orders
 from agent_runner.reconcile import wire
 
@@ -62,6 +67,13 @@ class Desired:
     owner_id: str
     model_access_pref: str
     model_id_pref: str | None
+    vm_cpus: int | None
+    """The cores of a new workgroup VM for the session (the hub's `vm_cpus`: its workgroup's `session_vm_cpus`, a size
+    of the device's class with the RAM and disk of its row, `agent_runner.vm_size`); a running VM of another size keeps
+    its sessions. Every entry
+    of the hub names it; None only for a session the hub does not list (a child not listed yet, `child_desired`; a
+    resume of an unlisted session) whose workgroup has no listed entry either (`workgroup_cpus`): `ensure_vm` gives such
+    a new VM the pool's `VM_POOL_CPUS`."""
     resume_from: str | None = None
     vm_id_pref: str | None = None
     vm_dedicated: bool = False
@@ -187,6 +199,10 @@ def parse(item: object) -> Desired:
     dedicated = data.get("vm_dedicated", False)
     if not isinstance(dedicated, bool):
         raise wire.ResponseInvalid("sessions")
+    try:
+        cpus = vm_size.cpus(data.get("vm_cpus"))  # required: no default size (`vm_size_invalid`)
+    except vm_size.VmSizeInvalid:
+        raise wire.ResponseInvalid("sessions") from None
     required = data.get("model_required", False)
     if not isinstance(required, bool):
         raise wire.ResponseInvalid("sessions")
@@ -211,6 +227,7 @@ def parse(item: object) -> Desired:
         owner_id=wire.uuid_text(data.get("owner_id"), "sessions"),
         model_access_pref=_text(data.get("model_access_pref"), "sessions", PREFERENCES),
         model_id_pref=None if model is None else _text(model, "sessions"),
+        vm_cpus=cpus,
         resume_from=None if resume is None else wire.uuid_text(resume, "sessions"),
         vm_id_pref=vm,
         vm_dedicated=dedicated,
@@ -223,9 +240,25 @@ def parse(item: object) -> Desired:
     )
 
 
-def vm_choice(desired: Desired) -> dict[str, str]:
-    """The extra argument of `ensure_vm` for the session: `dedicated` (its task) in a test workgroup (ADR-112)."""
-    return {"dedicated": desired.task_id} if desired.vm_dedicated else {}
+def vm_choice(desired: Desired) -> dict[str, Any]:
+    """The extra arguments of `ensure_vm` for the session: the cores of a new VM (`cpus`, the hub's `vm_cpus`) and
+    `dedicated` (its task) in a test workgroup (ADR-112)."""
+    found: dict[str, Any] = {} if desired.vm_cpus is None else {"cpus": desired.vm_cpus}
+    if desired.vm_dedicated:
+        found["dedicated"] = desired.task_id
+    return found
+
+
+def workgroup_cpus(answer: Mapping[str, Any] | None, wg_id: str) -> int | None:
+    """The hub's `vm_cpus` of the first well-formed entry of the workgroup `wg_id` in the device state (every entry of a
+    workgroup names its `session_vm_cpus`), None when none lists it - for a session the hub does not list yet."""
+    for item in (answer or {}).get("sessions") or []:
+        if isinstance(item, dict) and item.get("wg_id") == wg_id:
+            try:
+                return vm_size.cpus(item.get("vm_cpus"))
+            except vm_size.VmSizeInvalid:
+                continue
+    return None
 
 
 def desired_sessions(answer: Mapping[str, Any]) -> list[Desired]:

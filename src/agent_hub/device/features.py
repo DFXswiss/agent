@@ -160,12 +160,16 @@ AGENT_CODEX = "agent.codex-app-server"
 """The device runs the program `codex-app-server` (ADR-1027 section 6)."""
 AGENT_ANTIGRAVITY = "agent.antigravity-cli"
 """The device runs the program `antigravity-cli` (ADR-1027 section 6)."""
+MAC_BOOKING = "mac.booking"
+"""The runner carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
+`mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106): the hub answers the order
+only to such a device, whose parser takes the field."""
 MAX_FEATURES = 40
-"""Room for every token a runner announces (at most 37 since `profile.tools`, ADR-1012, `agent.codex-app-server` and
-`agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 27 of `agent_runner.sync.ws.FEATURES` with
-`telegram`, ADR-706, `orchestrator.lookups`, ADR-912, and `profile.tools`, the three GitHub ways and `ci.checks`
-after a CI area, ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings,
-the two
+"""Room for every token a runner announces (at most 38 since `mac.booking`, ADR-1106, `profile.tools`, ADR-1012,
+`agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 28 of
+`agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912, `profile.tools` and
+`mac.booking`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
+`agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
 `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces and the two runtime features of an
 attested golden) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a
 hub test keeps the runner's full announcement whole."""

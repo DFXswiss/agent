@@ -1,0 +1,6 @@
+{
+  "summary": "A usage record of a request the gateway answered itself carries gateway_refusal, so the runner never takes its status for an answer of the provider about the access.",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

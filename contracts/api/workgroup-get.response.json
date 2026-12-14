@@ -67,6 +67,10 @@
       "type": "boolean",
       "description": "the workgroup is a test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112); absent from an older hub"
     },
+    "session_vm_cpus": {
+      "$ref": "../common.json#/$defs/vm_cpus",
+      "description": "the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, which the hub sends with every session start as vm_cpus (13-work-vm.md section 2); absent from an older hub"
+    },
     "agent_default": {
       "$ref": "objects.json#/$defs/agent_default",
       "description": "ADR-1027: the combination new tasks of the workgroup take at their creation and keep; only while the feature multi_agent is on, absent otherwise and from an older hub"

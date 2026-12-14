@@ -36,15 +36,18 @@ The review does not change files.
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
-- **A customer orders CPU cores and RAM, nothing else** ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
-  Both are freely chosen for every VM, a CI run included, and the VM has exactly these values.
-  Never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
+- **A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else** ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84), changing [E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
+  A Lima VM the hub hands out has a size of the class table of its device (`contracts/vm/packages.json`, one table per class);
+  the class sold, M6, has N packages of 1 core and 2 GiB RAM, offered only as N = 1, 2, 4, 8 or 12: 2N GiB RAM, except that 12 cores get all the device's VM memory, and 15N GiB disk given free with the cores,
+  never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
+  Every request for a VM states the number of CPU cores N, the only size input; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
+  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding, fallback or default for a request),
+  never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.
   Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
-  The one decided exception is the amendment of 2026-12-14 ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), [ADR-111 addendum 2026-12-14](docs/platform/adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)): rows nothing reads and nothing needs are deleted.
-  The retention of the chunks, receipts, samples, rollups and nonces deletes without a copy (`agent_hub.storage.history`, class `deleted`); the audit, the platform log, the events and everything else stay under E-66.
 - **The hub stores no copies of code** ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](docs/platform/adr/072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)): a rule of the owner, in the owner's words: „agent hub soll keine code kopieren speichern, das macht git“.
   Git (GitHub) holds the code.
   Never build anything that makes the hub store a copy of code or of a repository's files in any form, also not encrypted, also not in part:
@@ -473,10 +476,22 @@ Visible summary: at most four sentences of English, then at most four sentences 
 
 Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is not Markdown-only, each once and at most six sentences or lines.
 The check accepts exactly these headings, in either order: `Production impact`, and `Depends on` or `Depends on / conflicts with`; as a Markdown heading (`## Production impact`), in bold, or as the name followed by `:` and its text.
-A section must have text; write `none` and the reason when there is nothing to say.
+A section must have text.
 No other heading may be visible after the first section.
 
+Required lines: each section answers the lines of the pull request template [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), whose names are those of the team's pull request template.
+Lines of `Production impact`: `Running processes`, `Customers and partners`, `Data changes`, `Deploy concerns`, `Who has to act after the merge`.
+Lines of `Depends on`: `Companion PRs`, `PRs touching the same files or functions`, `Merge order`.
+Each line is a list item `- <name>: <answer>` in its section (`-`, `*` or `+`; the name may be in bold or in `_..._`), shown exactly once there, with its answer after the colon on the same line.
+When nothing follows the colon, the answer may follow as the item's sub-item or continuation lines, up to the next item at the same level.
+Only such an item of a required line counts no line of the section's limit; its sub-items count instead, and every other item that ends in a colon counts as before.
+No answer: nothing after the colon, an HTML comment (the template's placeholder), another tag, only punctuation, `TODO`, `TBD`, `TBA` or `n/a`; an autolink such as `<https://github.com/o/r/pull/12>` is an answer.
+An answer that starts with a bare negative - `none`, `nope`, `no`, `nothing`, `nobody`, `not applicable`, `not needed`, `nein`, `kein`, `keine`, `keiner` or `nichts`, also behind punctuation, emphasis or inside inline code (`(none)`, `_none_`, `- none`, `` `none` ``) - gives its reason in at least three more words, for example `none - no process reads the table`.
+Further lines may follow the required ones within the limit of six sentences or lines per section.
+The refusal codes are `section_line_missing`, `section_line_repeated`, `section_line_empty` and `section_line_none_reason`, each naming every line it concerns.
+
 Markdown-only: a pull request whose changed files all end with `.md` shows the single line `Production impact: none — docs only` after the summary instead (`-` or `–` in place of `—` is accepted); `Depends on` is optional there.
+The docs-only line stands for the lines of `Production impact`; a `Depends on` that a Markdown-only pull request shows answers its lines like any other.
 The changed files are those of the pull request on GitHub (for a new pull request GitHub's comparison of its base with its head branch); a pull request without a changed file, or with a file list GitHub cut, is not Markdown-only.
 A pull request with 500 or more changed files is not Markdown-only either and shows both sections (the guard's ceiling of a file list it trusts).
 A pull request that changes any other file must not claim `none — docs only`.

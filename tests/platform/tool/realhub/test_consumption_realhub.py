@@ -33,8 +33,10 @@ def _session(real: RealHub, task: str, *, tokens: int, minutes: int, parent: str
 def test_task_usage_and_the_orders_by_consumption(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     big = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Big")["task_id"])
     small = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Small")["task_id"])
     main = _session(real, big, tokens=1000, minutes=30)

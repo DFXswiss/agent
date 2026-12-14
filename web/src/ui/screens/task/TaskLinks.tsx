@@ -34,6 +34,7 @@ import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { TITLES_MS } from '../home/AttentionGroup';
 import { useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
+import { keyedWords, useLabeler } from '../../work/TaskName';
 import { useSearchScan } from '../tasks/scan';
 import { ScanStatus } from '../tasks/TaskTable';
 import '../../../core/i18n/lazy/ticketing';
@@ -57,17 +58,21 @@ const NO_ROWS: readonly TaskRow[] = [];
  * of `rows` here (the candidates of "Add link"); a row of the links list does not, its list pulls them for the shown
  * links at once (`useLinkTitles`).
  */
-function useTaskNames(rows: readonly TaskRow[], pull = true): (row: TaskRow) => string {
+function useTaskNames(org: string, rows: readonly TaskRow[], pull = true): (row: TaskRow) => string {
   const { t } = useI18n();
   useTitles(pull ? rows : NO_ROWS);
   const info = useRowInfo(rows);
+  // work management on: a task with a key is named by its key (ADR-906 section 2; WM-06)
+  const labelOf = useLabeler(org);
   return useCallback(
     (row: TaskRow) => {
       const title = info.get(row.task_id)?.title;
       const text = title?.status === 'verified' ? title.text : t('ticketing.links.untitled');
-      return row.number === undefined ? text : t('ticketing.links.numbered', { number: row.number, title: text });
+      const numbered =
+        row.number === undefined ? text : t('ticketing.links.numbered', { number: row.number, title: text });
+      return keyedWords(labelOf(row), text, numbered);
     },
-    [info, t],
+    [info, t, labelOf],
   );
 }
 
@@ -126,7 +131,7 @@ function AddLink({
         .slice(0, CANDIDATES),
     [view.rows, row.task_id, number, numbered],
   );
-  const name = useTaskNames(candidates);
+  const name = useTaskNames(row.org_id, candidates);
   const link = async (other: TaskRow) => {
     setBusy(true);
     setCode(null);
@@ -281,7 +286,7 @@ function LinkRow({ item }: RowProps<LinkItem>) {
   const found = useLinkedRow(other);
   const rows = useMemo(() => (found === null ? NO_ROWS : [found]), [found]);
   // the title comes from the pull of the whole list (`useLinkTitles`), never a pull per row (ADR-086 section 1)
-  const name = useTaskNames(rows, false);
+  const name = useTaskNames(item.org, rows, false);
   const side = t(`ticketing.link.${linkSide(link)}`);
   const otherName = found === null ? t('ticketing.links.unknown') : name(found);
   return (

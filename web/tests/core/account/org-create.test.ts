@@ -81,11 +81,18 @@ describe('prepareOrg', () => {
       displayName: ' Ada ',
       orgName: ' Acme AG ',
       locale: 'de',
+      sessionVmCpus: 8,
       now: () => T0,
     });
-    const body = prepared.body as { genesis: { body: Record<string, unknown> }; platform_invite_id?: string };
+    const body = prepared.body as {
+      genesis: { body: Record<string, unknown> };
+      platform_invite_id?: string;
+      session_vm_cpus?: number;
+    };
     expect(body.genesis.body).toMatchObject({ type: 'genesis', private: false, default_wg: prepared.defaultWg });
     expect(body.platform_invite_id).toBeUndefined();
+    // ADR-1085 D5: the size of the default workgroup's session VM the person chose
+    expect(body.session_vm_cpus).toBe(8);
     expect(prepared.log.state.private).toBe(false);
     await app.client.request('POST', '/v1/orgs', { body: prepared.body });
     await app.installOrg(prepared);
@@ -109,9 +116,26 @@ describe('prepareOrg', () => {
       identity: registration.identity,
       displayName: 'Ada',
       locale: 'en' as const,
+      sessionVmCpus: 4,
     };
     await expect(prepareOrg({ ...input, orgName: '  ' })).rejects.toMatchObject({ code: 'header_invalid' });
     await expect(prepareOrg({ ...input, orgName: 'x'.repeat(81) })).rejects.toMatchObject({ code: 'header_invalid' });
+  });
+
+  it('refuses a session VM size that is not on offer before anything is built (ADR-1085 D5)', async () => {
+    const { registration } = await signedIn();
+    const input = {
+      userId: registration.userId,
+      identity: registration.identity,
+      displayName: 'Ada',
+      orgName: 'Acme AG',
+      locale: 'en' as const,
+    };
+    for (const sessionVmCpus of [0, 3, 13])
+      await expect(prepareOrg({ ...input, sessionVmCpus })).rejects.toMatchObject({ code: 'vm_size_invalid' });
+    await expect(prepareOrg({ ...input, sessionVmCpus: 12 })).resolves.toMatchObject({
+      body: { session_vm_cpus: 12 },
+    });
   });
 });
 
