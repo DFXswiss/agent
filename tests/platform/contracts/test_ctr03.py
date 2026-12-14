@@ -36,6 +36,7 @@ SPEC_SSE_FRAMES = (
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
     " repo_overview"  # ADR-1035: the repository overview of a workgroup changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
+    " direct_message"  # ADR-1050 C6: a new direct message of a conversation
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (

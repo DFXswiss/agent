@@ -531,6 +531,8 @@ def test_outbox_audit_actions() -> None:
 
 DEVICE_RETIRE_AUDIT = "device.retire"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
+DIRECT_MESSAGES_AUDIT = "direct_message.send"
+"""ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): a direct message between two members was stored."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 # ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
 ADR1027_AUDIT = "workgroup.agent_default"

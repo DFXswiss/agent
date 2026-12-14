@@ -2239,11 +2239,12 @@ kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{
 `model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,
 `support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}`,
 `task.reply` `{completed,entry?}`, `skills.failed` `{setting,error}` (ADR-433), `monitor.alert` `{event}` (ADR-940), `host.waiting` `{operation}` (ADR-904
-stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
+stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), `message.direct` `{from,message}` (ADR-1050), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
 `{}` without a reference; the kinds of work management below: `task.assigned` `{by}`, `task.status` and `task.changed`
 `{by,fields}`, `task.mentioned` `{by,event}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
-task?,level?,subscription?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
-`settings`, `subscriptions` and `org_skills` (`{kind,org}`: the page "Organization skills" `/o/:org/skills`, which
+task?,level?,subscription?,with?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
+`settings`, `subscriptions`, `messages` (`{kind,org,with}`: the conversation with the sender of a direct message,
+ADR-1050) and `org_skills` (`{kind,org}`: the page "Organization skills" `/o/:org/skills`, which
 shows the active organization, so the client makes `org` the active one first, ADR-433 §6)).
 Clients split no `ref` and decide no target themselves; only the web client's own check
 that a support person who is no member of the organization opens the support area stays with the client (it verifies
@@ -2274,7 +2275,7 @@ workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once
 `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `invite.accepted` to the inviting admin;
 `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread;
 the web client opens the subscription's login with one click.
-`rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
+`message.direct` (ADR-1050) to the recipient person of a new direct message, in the storing transaction, `ref` = `<sender>:<message>`; `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
 
 Notifications of work management **(new, ADR-906 §9, work package WM-16a; feature `work_management`, §4.6)**.
 Four
@@ -2348,13 +2349,14 @@ While the feature is off no row of these kinds is
 written; rows stored before stay listed with their `detail`.
 
 Push notifications (installable web app, extends ADR-020): after the commit, every published row of the kinds
-`task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`) and `task.reply` is also sent
+`task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`), `task.reply` and
+`message.direct` (ADR-1050; variant `message`, `url` `/notifications`, neither sender nor text) is also sent
 to each push subscription of its recipient (`agent_hub.push.sender`), as standard Web Push: payload encrypted for the
 browser (RFC 8291, `aes128gcm`), VAPID authorization with the hub's push key (RFC 8292), `TTL` one day, `Urgency` high
 for a task that waits for its person, failed or is blocked.
 The payload holds no content: `{v, kind, variant, url, tag,
 notification_id, lang, unread}` – `variant` one of `done`, `failed`, `answer`, `decision`, `assigned`, `blocked`,
-`reply`, which the service worker turns into a fixed sentence in `lang`; `url` the in-app path `/o/<org>/t/<task>`
+`reply`, `message`, which the service worker turns into a fixed sentence in `lang`; `url` the in-app path `/o/<org>/t/<task>`
 (else `/notifications`); `tag` `<kind>:<task>`; `unread` the recipient's unread count (app badge).
 A push service that
 answers 404 or 410 no longer knows the subscription: it is deleted (its row stays in `row_history` with the endpoint
@@ -2709,6 +2711,37 @@ The endpoints of the community (`/v1/community…`), its error codes and the aud
 specified in `14-community.md` §4 and §5 (KOR-26, ADR-069).
 The hub computes the reader's unread count and the actions
 of each message there and serves them with the messages, the read position and a deletion; clients compute neither.
+
+### 4.12a Direct messages **(new, ADR-1050)**
+
+Messages between two members of an organization both belong to, end-to-end encrypted (the format: `04-crypto.md`
+§4.19).
+Every route is signed by a browser session or the user's agent (KOR-24), right `user`, and exists only while
+the feature `direct_messages` is on (ADR-906 §11; otherwise `404 not_found`).
+The person of a request is its user, the
+author of a sent message must be the request's cryptographic actor (the user or its own-identity agent).
+The contract,
+with every check in its order, is ADR-1050 C4.
+
+- Endpoint: `POST /v1/direct-messages`
+  - Right: user
+  - Request → Response: `{message: {header, ct, sig}}` → `{id, org, thread, created_at, replayed}`; after the form and the author (the request's actor), a message stored under `header.id` answers first: the same bytes `replayed: true` (also after the members changed), other bytes `409 id_conflict`;
+    the sender person and the recipient (`header.to`) are active user members of `header.org` (sender: `403 forbidden`; recipient: `404 not_found`, itself `400 request_invalid`); `header.reply_to` names a message of the same two persons in the org;
+    `header.keys` names exactly both persons and their active agents in the hub's verified log (`409 conflict` with `detail {reason: "readers_changed", readers}`); signature under the author's key (`401 signature_invalid`); per person 20, then one every 3 s (`429 rate_limited`; a repeat takes no token); audit `direct_message.send {ct_bytes, reply}`;
+    a `message.direct` notification to the recipient and the frame `direct_message` to both persons
+- Endpoint: `GET /v1/direct-messages/conversations`
+  - Right: user, member of `org`
+  - Request → Response: `?org=&before=&limit=` (≤ 100, default 50) → `{org, unread, total, complete, next_before, conversations: [{with, last_id, last_at, unread, messages}]}`, one page newest first; `total` the hub's count of all the caller's conversations in `org`;
+    `before` the other person of a listed conversation (`next_before` of the page before, `400 request_invalid` for none of the caller's) starts the page after it; `next_before` null and `complete` true on the last page; the counts are the hub's
+- Endpoint: `GET /v1/direct-messages`
+  - Right: user, member of `org`
+  - Request → Response: `?org=&with=&before=&limit=` → `{org, with, total, unread, next_before, messages: [row]}`, one conversation newest first, `total` the hub's count of all its messages; `row = {id, org, from, author, to, reply_to, thread, created_at, read_at, message}`
+- Endpoint: `GET /v1/direct-messages/{id}`
+  - Right: user, one of the two persons, member of its org
+  - Request → Response: → `{message: row}`; anybody else `404 not_found`
+- Endpoint: `PUT /v1/direct-messages/read`
+  - Right: user, member of `org`
+  - Request → Response: `{org, with, until}` → `{org, with, unread, marked}`: `read_at` on the unread messages from `with` to the caller up to `until`
 
 ### 4.13 Rights profiles (KOR-51, ADR-094)
 
@@ -3135,6 +3168,8 @@ A refused client waits the
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup
+- Frame: `direct_message`
+  - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 
@@ -4983,7 +5018,8 @@ Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` 
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
 `workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3).
 Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session); links between tasks (ADR-455 §4): `conflict` (409, the
-same pair and kind under another link ID).
+same pair and kind under another link ID); direct messages (ADR-1050 C4): `conflict` (409, `detail.reason`
+`readers_changed` with `detail.readers`, the readers the hub expects).
 
 ## 12. Limits and timeouts (defaults; configurable only where marked)
 

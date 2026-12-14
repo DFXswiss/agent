@@ -37,6 +37,7 @@ FILE: dict[str, Any] = {
         "cost_monitoring": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "multi_agent": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "task_handling": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "direct_messages": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
 ALL = frozenset(
@@ -48,6 +49,7 @@ ALL = frozenset(
         "cost_monitoring",
         "multi_agent",
         "task_handling",
+        "direct_messages",
     }
 )
 """The features on in `dev` and for a hub outside the three environments."""
@@ -82,6 +84,7 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
         features.COST_MONITORING,
         features.MULTI_AGENT,
         features.TASK_HANDLING,
+        features.DIRECT_MESSAGES,
     ],
 )
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
@@ -117,9 +120,18 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
         "cost_monitoring",
         "multi_agent",
         "task_handling",
+        "direct_messages",
     )
     assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+
+
+def test_the_versioned_file_switches_direct_messages_on_in_dev_and_locally_only() -> None:
+    """ADR-1050 C1: direct messages are on in DEV and for a local hub, off in STG and production; the message is no
+    sealed event kind."""
+    assert features.DIRECT_MESSAGES == "direct_messages"
+    assert features.load().switches["direct_messages"] == DEV_AND_LOCAL
+    assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
 
 
 def test_switches_of_an_environment() -> None:
@@ -147,9 +159,10 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: cost_monitoring, device_retirement, multi_agent, repo_overview, task_handling,"
-            " work_management, workspace_usage",
+            "features misses keys: cost_monitoring, device_retirement, direct_messages, multi_agent, repo_overview,"
+            " task_handling, work_management, workspace_usage",
         ),
+        (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
         (changed(("features", "workspace_usage"), drop=True), "features misses keys: workspace_usage"),
@@ -241,7 +254,15 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
     assert load_config(hub_environ(), features_path=path).features == Switches(
         "local",
         frozenset(
-            {"device_retirement", "repo_overview", "workspace_usage", "cost_monitoring", "multi_agent", "task_handling"}
+            {
+                "device_retirement",
+                "repo_overview",
+                "workspace_usage",
+                "cost_monitoring",
+                "multi_agent",
+                "task_handling",
+                "direct_messages",
+            }
         ),
     )
 

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/direct_message.json",
+  "title": "stream frame direct_message",
+  "description": "Data of the stream frame direct_message of GET /v1/stream (ADR-1050 C6).",
+  "$ref": "objects.json#/$defs/data_direct_message"
+}

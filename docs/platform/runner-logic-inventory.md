@@ -5019,6 +5019,12 @@ covers that.
   - Items: none - format (`KINDS` list)
 - Module: `src/agent_runner/crypto/dedupe.py`
   - Items: CR-58
+- Module: `src/agent_runner/crypto/directmessage.py`
+  - Items: none - copy of the hub's direct message format (crypto, format)
+- Module: `src/agent_runner/crypto/directmessages/__init__.py`
+  - Items: none - docstring only
+- Module: `src/agent_runner/crypto/directmessages/vectors.py`
+  - Items: none - test vectors only
 - Module: `src/agent_runner/crypto/encoding.py`
   - Items: none - encodings only
 - Module: `src/agent_runner/crypto/enroll.py`
@@ -5087,6 +5093,8 @@ covers that.
   - Items: none - sealed object shape
 - Module: `src/agent_runner/crypto/storage.py`
   - Items: none - local sealing only
+- Module: `src/agent_runner/crypto/text.py`
+  - Items: none - copy of the hub's text rule of a message body (crypto, format)
 - Module: `src/agent_runner/crypto/vault.py`
   - Items: none - copy of the hub's vault item record format (crypto, format)
 - Module: `src/agent_runner/crypto/vectors.py`

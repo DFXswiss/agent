@@ -2407,6 +2407,93 @@
       "owner": "KOR-26"
     },
     {
+      "method": "POST",
+      "path": "/v1/direct-messages",
+      "name": "direct-messages-post",
+      "section": "4.12a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/direct-messages-post.request.json",
+      "response": "api/direct-messages-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "DIRECT-MESSAGES"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/direct-messages/conversations",
+      "name": "direct-messages-conversations",
+      "section": "4.12a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/direct-messages-conversations.request.json",
+      "response": "api/direct-messages-conversations.response.json",
+      "read_resource": "direct_messages.conversations",
+      "streaming": false,
+      "owner": "DIRECT-MESSAGES"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/direct-messages",
+      "name": "direct-messages-list",
+      "section": "4.12a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/direct-messages-list.request.json",
+      "response": "api/direct-messages-list.response.json",
+      "read_resource": "direct_messages.list",
+      "streaming": false,
+      "owner": "DIRECT-MESSAGES"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/direct-messages/{id}",
+      "name": "direct-messages-get",
+      "section": "4.12a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/direct-messages-get.request.json",
+      "response": "api/direct-messages-get.response.json",
+      "read_resource": "direct_messages.message",
+      "streaming": false,
+      "owner": "DIRECT-MESSAGES"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/direct-messages/read",
+      "name": "direct-messages-read-put",
+      "section": "4.12a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/direct-messages-read-put.request.json",
+      "response": "api/direct-messages-read-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "DIRECT-MESSAGES"
+    },
+    {
       "method": "GET",
       "path": "/v1/community/moderators",
       "name": "community-moderators-list",

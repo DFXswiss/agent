@@ -56,6 +56,10 @@ BOUNDS: dict[str, str] = {
         " the operator's account; administrative set, complete by design: the device needs every one of them)"
     ),
     "/v1/device/github-identities/{id}": ONE,
+    # ADR-1050: the direct messages of one organization, `before` and `limit` of the contract
+    "/v1/direct-messages": "paged",
+    "/v1/direct-messages/conversations": "paged",
+    "/v1/direct-messages/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)

@@ -1884,6 +1884,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("deleted_as", T),
         ("deleted_by", U),
     ],
+    # direct messages between members (ADR-1050, migration 20261212154500_direct_messages)
+    "direct_message": [
+        ("id", U),
+        ("org_id", U),
+        ("sender_id", U),
+        ("author_id", U),
+        ("recipient_id", U),
+        ("reply_to", U),
+        ("thread_id", U),
+        ("created_at", TS),
+        ("ct_bytes", INT),
+        ("header", J),
+        ("ct", B),
+        ("sig", B),
+        ("read_at", TS),
+    ],
     "audit_checkpoint": [
         ("hub_key_id", T),
         ("seq", BI),
@@ -2119,6 +2135,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
         [
             ("device_presence_kept",),
             ("device_retired_final",),
+            ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
             ("keep_row",),
             ("nonce_owner",),
@@ -2479,6 +2496,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "sprint.state",
                 "task.agent_offer",
                 "automation.notice",
+                "message.direct",  # ADR-1050, migration 20261212154500_direct_messages
             ],
         ),
         ("task_watcher", "source", ["manual", "creator", "assignee", "mention", "rule"]),
@@ -2644,6 +2662,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_budget_window",
             "github_app_word",
             "github_owner_word",
+            "direct_message",
         ):
             # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
@@ -2655,8 +2674,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour, which an update only
             # adds to (ADR-1010 section 4), the combination of a task (its trigger refuses a change), the default of a
             # workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch, releases and requests (ADR-904
-            # stage S4a), and the GitHub budgets and webhook words the executors report, replaced by the next report
-            # or only added up (ADR-1051, 20261212160512_github_budgets): never removed
+            # stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
+            # only added up (ADR-1051, 20261212160512_github_budgets), and the direct messages, whose read time is set
+            # once (ADR-1050): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

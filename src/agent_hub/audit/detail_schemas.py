@@ -670,6 +670,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id", "owner_id", "table", "filter", "rows", "result"],
     },
+    "direct_message.send": {
+        "properties": {
+            "ct_bytes": [{"type": "integer", "minimum": 1, "maximum": 16384}],
+            "reply": [{"type": "boolean"}],
+        },
+        "required": ["ct_bytes", "reply"],
+    },
     "event.append": {
         "properties": {
             "kind": [
@@ -2252,6 +2259,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.moderators": {"properties": {}, "required": []},
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
+    "read.direct_messages.conversations": {"properties": {}, "required": []},
+    "read.direct_messages.list": {"properties": {}, "required": []},
+    "read.direct_messages.message": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
