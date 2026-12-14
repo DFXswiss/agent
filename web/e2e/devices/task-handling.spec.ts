@@ -1,7 +1,7 @@
 // How a task is handled (ADR-1012, 06-web.md section 8.6) against the real hub and the device double, with the
-// feature `task_handling` on (the hub's `local` environment, src/agent_hub/features.json): the form "New task" offers
-// the three choices preselected with the organization's setting; "Orchestrator session" sends `handling` and the tab
-// "Details" names it; "To-do only" captures the task with `handling: "todo"`; the page "Task handling" of the
+// feature `task_handling` on (the test hub has every feature on, scripts/hub_test_server.py): the form "New task"
+// offers the three choices preselected with the organization's setting; "Orchestrator session" sends `handling` and
+// the tab "Details" names it; "To-do only" captures the task with `handling: "todo"`; the page "Task handling" of the
 // organization shows the hub's defaults, an admin saves another preselection that the form then preselects, and "Back
 // to the defaults" with "Save" restores them.
 import type { Page, Request } from '@playwright/test';
