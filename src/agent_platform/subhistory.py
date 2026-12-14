@@ -98,8 +98,10 @@ def history(account: Account, record: str, cursor: str | None) -> dict[str, Any]
     query = "" if cursor is None else f"?{urlencode({'cursor': cursor})}"
     answer = account.call("GET", f"/v1/subscriptions/{segment(uuid_argument(record))}/limits{query}")
     listed, after, version = answer.get("limits"), answer.get("next_cursor"), answer.get("version")
+    # the hub answers for the record asked for: its `subscription_id` is that record
     if (
-        not isinstance(listed, list)
+        answer.get("subscription_id") != record
+        or not isinstance(listed, list)
         or not isinstance(answer.get("primary"), bool)
         or isinstance(version, bool)
         or not isinstance(version, int)
@@ -109,7 +111,7 @@ def history(account: Account, record: str, cursor: str | None) -> dict[str, Any]
     ):
         raise unverified("response_invalid")
     found: dict[str, Any] = {
-        "subscription_id": record,
+        "subscription_id": answer["subscription_id"],
         "primary": answer["primary"],
         "version": answer["version"],
         "at": answer["at"],

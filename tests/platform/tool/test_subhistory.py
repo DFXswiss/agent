@@ -112,6 +112,8 @@ def test_a_record_that_is_not_the_users_is_not_found(tool: Tool, hub: HubFake, a
     "change",
     [
         {"limits": None},
+        {"subscription_id": "0190f000-0000-7000-8000-000000000999"},
+        {"subscription_id": None},
         {"primary": "no"},
         {"version": "3"},
         {"version": None},
