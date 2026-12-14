@@ -1,0 +1,191 @@
+"""The history of the limits of one subscription (03-api.md section 4.8, SUB-LIMITS): the answer of `GET
+/v1/subscriptions/{id}/limits`, read from the database at request time (owner rule 2026-12-10).
+
+The hub keeps every limit it made of an access (`hub.access_limit`, `agent_hub.models.limits`) and every observation
+of a session's gateway that made one (`hub.access_observation`); nothing deletes them (E-66). This module reads them
+for the owner of a subscription record, newest first (`at`, then the limit's ID), `PAGE` limits at a time with
+`next_cursor`:
+
+- the access key of the record: the record's ID for a further subscription, `own:<owner>` for the primary record
+  (`limits.own_key`; ADR-818 section 6);
+- per limit its `kind` (`blocked`, `exhausted`, `deferred`, `refused_model`, `runner_refused`), `at`, `until`, the
+  `model` of a `refused_model`, the `reason` (the runner's reason of a `runner_refused`, `retry_after` of a mark from a
+  provider's wait), the record version it was made for (`identity`; a limit of the primary record names none), and the
+  `status` of the observation that made it (`401`, `403`, `429`, `402`, `model_not_in_plan`): the observation of the
+  same session and access at the same `at`, kept in the same call (`received_at` equals the limit's `created_at`,
+  `limits.observe`), so the join is exact and nothing new is stored. A `runner_refused` limit has no observation (the
+  runner's own check, `limits.refuse`): its `status` is null. The provider's own error text is stored nowhere (the
+  gateway passes on the status only), so none is shown;
+- the session that made it with its task, and - as `by_session` of `GET /v1/me/subscriptions/usage` (ADR-103 section
+  5) - `readable`, the session's workgroup and organization and the device only when the caller reads that workgroup;
+- `end`: what ended it (`end_of`), null while it holds.
+
+Who reads it: only the owner of the record, as `GET /v1/subscriptions/{id}`: a member of an organization the record
+is released to sees its state in `shared` of `GET /v1/me/subscriptions` but not the sessions of other people on it, so
+any other caller gets `404 not_found`, as for an unknown record.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.credentials.records import Identity
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import HubError
+from agent_hub.models import limits
+from agent_hub.orgs import rights
+
+Connection = psycopg.Connection[Any]
+
+PAGE = 50
+"""The most limits of one answer; `next_cursor` asks for the older ones."""
+UNTIL, VERSION, READING, ENDED = "until", "version", "reading", "ended"
+"""The causes of an end (`end_of`) besides those `hub.access_limit.ended_by` names (`reading`, `success`, `version`)."""
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+_LIMITS = (
+    "SELECT l.id, l.kind, l.at, l.until, l.ended_at, to_jsonb(l) ->> 'ended_by', l.model, l.reason, l.identity,"
+    " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id FROM hub.access_limit l"
+    " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE x.session_id = l.session_id"
+    " AND x.access_key = l.access_key AND x.at = l.at AND x.received_at = l.created_at"
+    " ORDER BY (x.effect = l.kind) DESC, x.id LIMIT 1) o ON true"
+    " LEFT JOIN hub.session s ON s.id = l.session_id"
+    " WHERE l.access_key = %(key)s AND (%(at)s::timestamptz IS NULL OR l.at < %(at)s"
+    " OR (l.at = %(at)s AND l.id < %(id)s)) ORDER BY l.at DESC, l.id DESC LIMIT %(limit)s"
+)
+"""The limits of one access key, newest first, after the cursor `(at, id)` (none: from the newest). `ended_by` is read
+from the row as JSON, so the query also runs on a schema without that column (it is then null)."""
+
+
+@dataclass(frozen=True)
+class Cursor:
+    """Where a page begins: below the limit `(at, id)`."""
+
+    at: datetime
+    id: UUID
+
+
+def cursor_text(at: datetime, limit_id: UUID) -> str:
+    return b64u_encode(canonical({"at": (at - _EPOCH) // timedelta(microseconds=1), "id": str(limit_id)}))
+
+
+def checked(cursor: str | None) -> Cursor | None:
+    """The cursor of a request (`cursor_text`); anything else is `400 request_invalid` at `/cursor`."""
+    if cursor is None:
+        return None
+    try:
+        data = json.loads(b64u_decode(cursor))
+        found = Cursor(_EPOCH + timedelta(microseconds=data["at"]), UUID(data["id"]))
+        if cursor_text(found.at, found.id) == cursor:
+            return found
+    except (CryptoError, ValueError, TypeError, KeyError, OverflowError, AttributeError):
+        pass
+    raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
+
+
+def access_key(identity: Identity) -> str:
+    """The access key the limits of a subscription record are kept under (module docstring)."""
+    return limits.own_key(identity.owner.id) if identity.primary else str(identity.id)
+
+
+def _new_version(identity: Identity, made_for: str | None) -> tuple[bool, datetime | None]:
+    """Whether the record has a newer version than the one a limit was made for (`made_for`, its `identity`) and, when
+    the stored record tells it, since when: the record's write time while its version is the next one (every write of
+    a subscription record raises the version by one and sets `updated_at`, `agent_hub.credentials.records`); the time
+    of an older step is not kept in a table any reader reads, so it is None."""
+    if made_for is None or str(identity.version) == made_for:
+        return False, None
+    return True, identity.updated_at if str(identity.version) == str(int(made_for) + 1) else None
+
+
+def end_of(
+    identity: Identity,
+    key: str,
+    row: tuple[Any, ...],
+    now: datetime,
+) -> dict[str, Any] | None:
+    """What ended one limit (`kind`, `until`, `ended_at`, `ended_by`, `identity` of `row`), null while it holds
+    (`limits.active`, the same rule):
+
+    - `ended_at` set: its cause as `ended_by` names it (`reading`, `success`, `version`); without it (a row of an older
+      hub) `version` for the block of the primary record (only its new version sets it, `limits.renewed`) and
+      `reading` for every other one (only a reading set it then, `limits.read`);
+    - `until` passed (`until`);
+    - a new version of the record (`version`), with the time of the write when it is the next version;
+
+    the earliest of them by time. A new version whose time is unknown was written before the record's current version
+    (`updated_at`), so it wins over every end after that write; an end at or before it may have come first and is
+    named instead."""
+    kind, until, ended_at, ended_by, made_for = row[1], row[3], row[4], row[5], row[8]
+    found: list[tuple[datetime, str]] = []
+    if ended_at is not None:
+        derived = VERSION if key.startswith(limits.OWN) and kind == limits.BLOCKED else READING
+        found.append((ended_at, ended_by or derived))
+    if until is not None and until <= now:
+        found.append((until, UNTIL))
+    newer, written = _new_version(identity, made_for)
+    if newer and written is not None:
+        found.append((written, VERSION))
+    first = min(found, key=lambda item: item[0], default=None)
+    if newer and written is None and (first is None or first[0] > identity.updated_at):
+        return {"cause": VERSION, "at": None}
+    return None if first is None else {"cause": first[1], "at": format_time(first[0])}
+
+
+def _item(identity: Identity, key: str, row: tuple[Any, ...], now: datetime, readable: bool) -> dict[str, Any]:
+    limit_id, kind, at, until, _ended, _by, model, reason, made_for, session, device, status, task, wg, org = row
+    return {
+        "id": str(limit_id),
+        "at": format_time(at),
+        "kind": kind,
+        "status": status,
+        "model": model,
+        "reason": reason,
+        "identity": made_for,
+        "until": None if until is None else format_time(until),
+        "session_id": None if session is None else str(session),
+        "task_id": None if task is None else str(task),
+        "readable": readable,
+        "wg_id": str(wg) if readable else None,
+        "org_id": str(org) if readable else None,
+        "device_id": str(device) if readable else None,
+        "end": end_of(identity, key, row, now),
+    }
+
+
+def answer(
+    connection: Connection, identity: Identity, caller: UUID, cursor: Cursor | None, now: datetime
+) -> dict[str, Any]:
+    """`GET /v1/subscriptions/{id}/limits` of the caller's own record `identity` (module docstring)."""
+    key = access_key(identity)
+    values = {
+        "key": key,
+        "at": None if cursor is None else cursor.at,
+        "id": None if cursor is None else cursor.id,
+        "limit": PAGE + 1,
+    }
+    rows = connection.execute(_LIMITS, values).fetchall()
+    page = rows[:PAGE]
+    seen: dict[UUID, bool] = {}
+    items = []
+    for row in page:
+        wg = row[13]
+        if wg is not None and wg not in seen:
+            seen[wg] = rights.wg_access(connection, wg, caller) is not None
+        items.append(_item(identity, key, row, now, wg is not None and seen[wg]))
+    last = page[-1] if len(rows) > PAGE else None
+    return {
+        "subscription_id": str(identity.id),
+        "primary": identity.primary,
+        "version": identity.version,
+        "at": format_time(now),
+        "limits": items,
+        "next_cursor": None if last is None else cursor_text(last[2], last[0]),
+    }

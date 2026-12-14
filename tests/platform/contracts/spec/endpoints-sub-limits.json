@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of the package SUB-LIMITS: the history of the limits of an own subscription record, the sub-page \"Limits\" of a subscription on \"My subscriptions\" and `agent-platform subscriptions history`.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/subscriptions/{id}/limits",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

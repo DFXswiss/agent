@@ -335,6 +335,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.stream.browser',
   'read.stream.terminal',
   'read.subscription',
+  'read.subscription.limits',
   'read.support.releases',
   'read.task',
   'read.task.charges',

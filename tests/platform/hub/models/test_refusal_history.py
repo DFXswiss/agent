@@ -1,0 +1,418 @@
+"""U-HUB-subscriptions (SUB-LIMITS, 03-api.md section 4.8): `GET /v1/subscriptions/{id}/limits` names every limit the
+hub made of an own subscription record (ADR-818 section 6), newest first, with the status of the observation that made
+it, the session and its task, the record version it was made for and what ended it - read from the database at request
+time. The limits are made by the hub's own writers (`agent_hub.models.limits`: `observe`, `refuse`, `read`, `renewed`)
+on the real PostgreSQL of the test; only the owner of the record reads them."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.credentials.records import Identity, Owner
+from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.models import limits
+from agent_hub.models.access import SHARED, Order
+from agent_hub.models.limits import Observed, Refused
+from agent_hub.subscriptions import refusals
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _current, _further, _session
+from tests.platform.hub.models.test_limits import _now, _placed, _wait
+
+NOON = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
+
+
+def _id() -> UUID:
+    return UUID(uuid7())
+
+
+def _identity(version: int, written: datetime) -> Identity:
+    """A further subscription record of version `version`, last written at `written` (for `refusals.end_of`)."""
+    return Identity(
+        id=_id(),
+        owner=Owner(_id(), "user"),
+        kind="claude_subscription",
+        version=version,
+        epoch=1,
+        header_text="{}",
+        ct=b"",
+        sig=b"",
+        primary=False,
+        created_at=written,
+        updated_at=written,
+    )
+
+
+def _cause(record: Identity, key: str, row: tuple[Any, ...]) -> str:
+    end = refusals.end_of(record, key, row, NOON)
+    assert end is not None
+    return str(end["cause"])
+
+
+def _path(record: str) -> str:
+    return f"/v1/subscriptions/{record}/limits"
+
+
+def _history(keys: Keys, record: str, cursor: str | None = None) -> Json:
+    """The writer's answer of the route for `record` (the page after `cursor`)."""
+    params = {} if cursor is None else {"cursor": cursor}
+    response = keys.bill.scene.writer.browser.get(_path(record), params=params)
+    assert response.status_code == 200, response.text
+    found: Json = response.json()
+    return found
+
+
+def _observe(keys: Keys, session: str, key: str, status: str, **fields: Any) -> list[str]:
+    """One observation of a session's gateway on the access `key`, observed now under an order made two minutes ago and
+    kept now by the hub's writer (`limits.observe`); the kinds of the limits it made."""
+    now = _now(keys)
+    seen = Observed(
+        session=UUID(session),
+        seq=1,
+        org=UUID(keys.org),
+        device=UUID(keys.device.id),
+        key=key,
+        status=status,
+        model=fields.pop("model", None),
+        at=now,
+        provisioned=now - timedelta(seconds=120),
+        **fields,
+    )
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        return limits.observe(connection, seen, now)
+
+
+def _version(keys: Keys, record: str, version: int) -> datetime:
+    """A new version of the record, written now (as `records.put_identity` writes it); its time."""
+    now = _now(keys)
+    keys.execute("UPDATE hub.credential SET version = %s, updated_at = %s WHERE id = %s", version, now, record)
+    return now
+
+
+def _items(answer: Json) -> dict[tuple[str, datetime], Json]:
+    """The limits of an answer by kind and time (no two of the tests share both)."""
+    found = {(item["kind"], datetime.fromisoformat(item["at"])): item for item in answer["limits"]}
+    assert len(found) == len(answer["limits"])
+    return found
+
+
+def _ends(answer: Json) -> dict[tuple[str, datetime], tuple[Any, Any]]:
+    """`(status, end)` of every limit of an answer by kind and time."""
+    return {key: (item["status"], item["end"]) for key, item in _items(answer).items()}
+
+
+@dataclass(frozen=True)
+class Made:
+    """The limits `_every_kind` made of a further record: their times and the sessions of two of them."""
+
+    record: str
+    refused_at: datetime
+    deferred_at: datetime
+    streak_at: datetime
+    read_at: datetime
+    model_at: datetime
+    wait_at: datetime
+    blocked_at: datetime
+    forbidden_at: datetime
+    stranger: str
+    blocking: str
+
+
+def _refused(keys: Keys, record: str) -> datetime:
+    """The runner of the session's device refuses an order that names the record (ADR-818 section 5); its time."""
+    placed, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    refusal = Refused(
+        UUID(placed), _current(keys, placed)[0], UUID(keys.org), UUID(keys.device.id), "record_unreadable"
+    )
+    refused_at = _wait(keys, 120)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.refuse(connection, refusal, refused_at) is True
+    return refused_at
+
+
+def _every_kind(keys: Keys) -> Made:
+    """Every kind of limit of a further record of `writer` at version 1, made by the hub's writers one after another."""
+    record = _further(keys, keys.bill.scene.writer.id, 20, fetched=_now(keys))
+    refused_at = _refused(keys, record)
+    # a `429` defers the record, two more of the same session use it up (a streak)
+    deferring = _session(keys)
+    _wait(keys, 1)
+    assert _observe(keys, deferring, record, "429") == ["deferred"]
+    deferred_at = _now(keys)
+    _wait(keys, 1)
+    assert _observe(keys, deferring, record, "429") == []
+    _wait(keys, 1)
+    assert _observe(keys, deferring, record, "429") == ["exhausted"]
+    streak_at = _now(keys)
+    # a reading that shows the record used up ends the streak mark (`limits.read`)
+    read_at = _wait(keys, 10)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.read(connection, record, read_at, full=True) == 1
+    # a model the plan does not hold, refused for six hours, of a session the hub does not know
+    stranger = str(uuid7())
+    _wait(keys, 1)
+    assert _observe(keys, stranger, record, "model_not_in_plan", model="model-x") == ["refused_model"]
+    model_at = _now(keys)
+    # a `429` with a provider's wait longer than the streak window uses the record up at once
+    waiting = _session(keys)
+    _wait(keys, 1)
+    assert _observe(keys, waiting, record, "429", retry_after=7200) == ["deferred", "exhausted"]
+    wait_at = _now(keys)
+    # a `401` and a `403` block the record's version 1
+    blocking, other = _session(keys), _session(keys)
+    _wait(keys, 1)
+    assert _observe(keys, blocking, record, "401") == ["blocked"]
+    blocked_at = _now(keys)
+    _wait(keys, 1)
+    assert _observe(keys, other, record, "403") == ["blocked"]
+    forbidden_at = _now(keys)
+    return Made(
+        record,
+        refused_at,
+        deferred_at,
+        streak_at,
+        read_at,
+        model_at,
+        wait_at,
+        blocked_at,
+        forbidden_at,
+        stranger,
+        blocking,
+    )
+
+
+def test_every_kind_with_its_status_newest_first(keys: Keys) -> None:
+    """Every kind of limit of a further record with the status that made it, newest first; a reading ended the streak
+    mark, everything else holds. A refusal of the runner's own check has no status. The session's workgroup,
+    organization and device are named while the owner reads that workgroup; a session the hub does not know has no
+    task and is not readable."""
+    made = _every_kind(keys)
+    record, blocking, stranger = made.record, made.blocking, made.stranger
+    refused_at, deferred_at, streak_at, read_at = made.refused_at, made.deferred_at, made.streak_at, made.read_at
+    model_at, wait_at, blocked_at, forbidden_at = made.model_at, made.wait_at, made.blocked_at, made.forbidden_at
+    answer = _history(keys, record)
+    now = _now(keys)
+    assert (answer["subscription_id"], answer["primary"], answer["version"], answer["at"]) == (
+        record,
+        False,
+        1,
+        format_time(now),
+    )
+    assert answer["next_cursor"] is None
+    # newest first; the two limits of one observation have the same time
+    assert [item["at"] for item in answer["limits"]] == [
+        format_time(at)
+        for at in (forbidden_at, blocked_at, wait_at, wait_at, model_at, streak_at, deferred_at, refused_at)
+    ]
+    held = _ends(answer)
+    assert held == {
+        ("blocked", forbidden_at): ("403", None),
+        ("blocked", blocked_at): ("401", None),
+        ("exhausted", wait_at): ("429", None),
+        ("deferred", wait_at): ("429", None),
+        ("refused_model", model_at): ("model_not_in_plan", None),
+        ("exhausted", streak_at): ("429", {"cause": "reading", "at": format_time(read_at)}),
+        ("deferred", deferred_at): ("429", None),
+        ("runner_refused", refused_at): (None, None),
+    }
+    items = _items(answer)
+    model = items[("refused_model", model_at)]
+    assert (model["model"], model["until"], model["identity"], model["reason"]) == (
+        "model-x",
+        format_time(model_at + limits.REFUSED_MODEL_TIME),
+        "1",
+        None,
+    )
+    assert (model["session_id"], model["task_id"], model["readable"]) == (stranger, None, False)
+    assert (model["wg_id"], model["org_id"], model["device_id"]) == (None, None, None)
+    assert items[("exhausted", wait_at)]["reason"] == limits.RETRY_AFTER
+    assert items[("runner_refused", refused_at)]["reason"] == "record_unreadable"
+    blocked = items[("blocked", blocked_at)]
+    [(task, wg, org)] = keys.rows("SELECT task_id, wg_id, org_id FROM hub.session WHERE id = %s", blocking)
+    assert (blocked["session_id"], blocked["task_id"], blocked["readable"]) == (blocking, str(task), True)
+    assert (blocked["wg_id"], blocked["org_id"], blocked["device_id"]) == (str(wg), str(org), keys.device.id)
+    assert (blocked["until"], blocked["model"], blocked["identity"], blocked["reason"]) == (None, None, "1", None)
+
+
+def test_what_ended_each_limit(keys: Keys) -> None:
+    """Every end: its time passed, a reading, a new version with its time while the record's version is the next one,
+    without a time after a further version."""
+    made = _every_kind(keys)
+    record, refused_at, deferred_at, streak_at = made.record, made.refused_at, made.deferred_at, made.streak_at
+    read_at, model_at, wait_at = made.read_at, made.model_at, made.wait_at
+    blocked_at, forbidden_at = made.blocked_at, made.forbidden_at
+    # 300 s later the deferrals and the runner's refusal have ended by their time
+    _wait(keys, 300)
+    ends = _ends(_history(keys, record))
+    assert ends[("deferred", wait_at)][1] == {"cause": "until", "at": format_time(wait_at + limits.DEFER)}
+    assert ends[("deferred", deferred_at)][1] == {"cause": "until", "at": format_time(deferred_at + limits.DEFER)}
+    assert ends[("runner_refused", refused_at)][1] == {
+        "cause": "until",
+        "at": format_time(refused_at + limits.RUNNER_REFUSED_TIME),
+    }
+    # a new login writes version 2: every limit of version 1 that still held ends at that write
+    written = _version(keys, record, 2)
+    answer = _history(keys, record)
+    assert answer["version"] == 2
+    by_version = {"cause": "version", "at": format_time(written)}
+    ends = _ends(answer)
+    held = (("blocked", forbidden_at), ("blocked", blocked_at), ("exhausted", wait_at), ("refused_model", model_at))
+    for limit in held:
+        assert ends[limit][1] == by_version, limit
+    assert ends[("deferred", wait_at)][1]["cause"] == "until"  # it had ended before
+    # after a further version the time of the step from version 1 is not kept where a reader reads it: the new version
+    # ended what held after the current version's write; an end before that write may have come first
+    _wait(keys, 1)
+    third = _version(keys, record, 3)
+    ends = _ends(_history(keys, record))
+    for limit in (("blocked", forbidden_at), ("exhausted", wait_at), ("refused_model", model_at)):
+        assert ends[limit][1] == {"cause": "version", "at": None}, limit
+    assert ends[("deferred", wait_at)][1] == {"cause": "until", "at": format_time(wait_at + limits.DEFER)}
+    assert ends[("exhausted", streak_at)][1] == {"cause": "reading", "at": format_time(read_at)}
+    assert wait_at + limits.DEFER < third
+
+
+def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> None:
+    """The limits of the primary record are kept under its owner's key (`limits.own_key`) and name no record version;
+    the block ends when the owner stores the record again (`limits.renewed`)."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    meter.subscribe(writer)
+    [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    session = _session(keys)
+    _wait(keys, 120)
+    assert _observe(keys, session, limits.own_key(writer.id), "401") == ["blocked"]
+    blocked_at = _now(keys)
+    answer = _history(keys, primary)
+    assert answer["primary"] is True
+    [item] = answer["limits"]
+    assert (item["kind"], item["status"], item["identity"], item["at"], item["end"]) == (
+        "blocked",
+        "401",
+        None,
+        format_time(blocked_at),
+        None,
+    )
+    renewed = _wait(keys, 30)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.renewed(connection, writer.id, renewed) == [UUID(session)]
+    assert _history(keys, primary)["limits"][0]["end"] == {"cause": "version", "at": format_time(renewed)}
+
+
+def test_pages_of_fifty_newest_first(keys: Keys) -> None:
+    """At most 50 limits a page; `next_cursor` asks for the older ones, also among limits of the same time, until the
+    last page, whose cursor is null. A cursor the hub did not make is refused."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    _wait(keys, 120)
+    at = _now(keys)
+    for index in range(refusals.PAGE + 5):
+        keys.execute(
+            "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+            " VALUES (%s, %s, 'deferred', %s, %s, %s, %s, %s, %s)",
+            uuid7(),
+            record,
+            at - timedelta(seconds=index // 2),
+            at + limits.DEFER,
+            keys.org,
+            str(uuid7()),
+            keys.device.id,
+            at,
+        )
+    first = _history(keys, record)
+    assert len(first["limits"]) == refusals.PAGE
+    assert first["next_cursor"] is not None
+    second = _history(keys, record, first["next_cursor"])
+    assert len(second["limits"]) == 5
+    assert second["next_cursor"] is None
+    listed = [(item["at"], item["id"]) for item in [*first["limits"], *second["limits"]]]
+    assert listed == sorted(listed, reverse=True)
+    assert len({item[1] for item in listed}) == refusals.PAGE + 5
+    assert {item["status"] for item in first["limits"]} == {None}  # no observation made them
+    for cursor in ("not-a-cursor", "e30", refusals.cursor_text(at, _id()) + "A"):
+        response = keys.bill.scene.writer.browser.get(_path(record), params={"cursor": cursor})
+        assert response.status_code == 400, cursor
+        assert response.json()["detail"]["pointers"] == ["/cursor"], response.text
+
+
+def test_only_the_owner_reads_the_history(keys: Keys) -> None:
+    """Another user - also a member of the organization the record is released to - and an unknown or malformed ID
+    get `404 not_found`, as for `GET /v1/subscriptions/{id}`."""
+    scene = keys.bill.scene
+    record = _further(keys, scene.writer.id, 20, fetched=_now(keys))
+    session = _session(keys)
+    _wait(keys, 120)
+    assert _observe(keys, session, record, "401") == ["blocked"]
+    assert len(_history(keys, record)["limits"]) == 1
+    for actor in (scene.reader, scene.admin):
+        assert actor.browser.get(_path(record)).status_code == 404
+    assert scene.writer.browser.get(_path(str(uuid7()))).status_code == 404
+    assert scene.writer.browser.get(_path("not-a-uuid")).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("row", "cause"),
+    [
+        # a hub that keeps the cause of an end (`hub.access_limit.ended_by`) names it
+        (("blocked", None, "success", "1"), "success"),
+        # without it: a reading of a further record, the new version of the primary record's block
+        (("blocked", None, None, "1"), "reading"),
+    ],
+)
+def test_the_stored_cause_of_an_end_wins(row: tuple[Any, ...], cause: str) -> None:
+    """`end_of` takes the cause `ended_by` names; without one it derives it from what could set `ended_at` before the
+    column existed."""
+    record = _identity(1, NOON)
+    kind, until, ended_by, made_for = row
+    ended = NOON - timedelta(minutes=5)
+    full = (_id(), kind, NOON - timedelta(hours=1), until, ended, ended_by, None, None, made_for)
+    assert refusals.end_of(record, str(record.id), full, NOON) == {"cause": cause, "at": format_time(ended)}
+    own = limits.own_key(record.owner.id)
+    assert _cause(record, own, (*full[:5], None, *full[6:])) == "version"
+    # an exhausted mark of the primary record was ended by a reading
+    exhausted = (full[0], limits.EXHAUSTED, *full[2:5], None, *full[6:])
+    assert _cause(record, own, exhausted) == "reading"
+
+
+def test_a_new_version_without_a_time_wins_only_over_ends_after_the_current_write() -> None:
+    """The record is at version 3, written an hour ago; a limit of version 1 ended by a new version at an unknown time
+    before that write. Its own time passed after the write: the new version came first (`at` null). Its time passed
+    before the write: that end may have come first and is named."""
+    written = NOON - timedelta(hours=1)
+    record = _identity(3, written)
+    made = NOON - timedelta(hours=3)
+
+    def row(until: datetime | None) -> tuple[Any, ...]:
+        return (_id(), limits.REFUSED_MODEL, made, until, None, None, "model-x", None, "1")
+
+    key = str(record.id)
+    assert refusals.end_of(record, key, row(NOON - timedelta(minutes=5)), NOON) == {"cause": "version", "at": None}
+    before = NOON - timedelta(hours=2)
+    assert refusals.end_of(record, key, row(before), NOON) == {"cause": "until", "at": format_time(before)}
+    assert refusals.end_of(record, key, row(None), NOON) == {"cause": "version", "at": None}
+    # the next version: its write is the end
+    nxt = replace(record, version=2)
+    assert refusals.end_of(nxt, key, row(None), NOON) == {"cause": "version", "at": format_time(written)}
+    # the same version, its time not passed: it holds
+    same = replace(record, version=1)
+    assert refusals.end_of(same, key, row(NOON + timedelta(hours=1)), NOON) is None
+
+
+def test_a_malformed_cursor_is_refused_before_any_read() -> None:
+    assert refusals.checked(None) is None
+    found = refusals.checked(refusals.cursor_text(NOON, _id()))
+    assert found is not None
+    with pytest.raises(HubError):
+        refusals.checked("!")
+    # a cursor that reads but is not the hub's own form (spaces in its JSON) is refused as well
+    loose = b64u_encode(json.dumps({"at": 1, "id": str(uuid7())}).encode())
+    with pytest.raises(HubError):
+        refusals.checked(loose)

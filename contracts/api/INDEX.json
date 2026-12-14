@@ -4447,6 +4447,25 @@
       "owner": "KOR-69"
     },
     {
+      "method": "GET",
+      "path": "/v1/subscriptions/{id}/limits",
+      "name": "subscription-limits",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/subscription-limits.request.json",
+      "response": "api/subscription-limits.response.json",
+      "read_resource": "subscription.limits",
+      "streaming": false,
+      "owner": "SUB-LIMITS"
+    },
+    {
       "method": "PUT",
       "path": "/v1/subscriptions/{id}",
       "name": "subscription-put",
