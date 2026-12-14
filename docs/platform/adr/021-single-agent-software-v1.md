@@ -43,6 +43,11 @@ Before a device may announce `agent.codex-app-server` or `agent.antigravity-cli`
   in the VM ([ADR-538](538-a-runner-is-only-hardware.md) §3);
 - its own run of the attack suite (ATK) as a gate, for the program and for every upgrade of it.
 
+Amended 2026-12-14 by ADR-1027 (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)"):
+for the second program the gateway's upstream is the first program's dual path - the central model relay while one
+is online, else the direct provisioning of the gateway - and still no provider credential is in the program's
+sandbox; every other point above holds.
+
 ## Consequences
 Minimal scope; the interface keeps a later extension local to runner and guest without hub or API changes.
 
