@@ -202,19 +202,21 @@ class Scope:
     merges: list[dict[str, str]] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     dependencies: list[str] = field(default_factory=list)
+    texts: list[dict[str, str]] = field(default_factory=list)
+    """The Markdown-only commits on a ``merge`` head's line (``commit``, ``parent``), whose text the pass reads too."""
+    text_files: list[str] = field(default_factory=list)
 
 
-def _first_parent_merges(repo: Path, reviewed: str, head: str) -> list[tuple[str, str, str]]:
-    """``(merge, first parent, second parent)`` of every merge on the head's own line after ``reviewed``."""
-    found: list[tuple[str, str, str]] = []
+def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]]:
+    """``(commit, parents)`` of every commit on the head's own line after ``reviewed``, newest first."""
+    found: list[tuple[str, tuple[str, ...]]] = []
     reader = GitReader(repo)
     current = head
     while current != reviewed:
         parents = reader.parents(current) or ()
-        if len(parents) == 2:
-            found.append((current, parents[0], parents[1]))
         if not parents:
             break
+        found.append((current, parents))
         current = parents[0]
     return found
 
@@ -291,7 +293,14 @@ def scope_of(repo: Path, *, reviewed: str, head: str, base: str) -> Scope:
         scope.files = GitReader(repo).compare(reviewed, head)[1] or []
     if head_class != MERGE:
         return scope
-    touched = set(GitReader(repo).compare(base, head)[1] or [])
+    reader = GitReader(repo)
+    line = _first_parent_line(repo, reviewed, head)
+    # The pull request's files: those it changes at the head, and those the branch had changed before each merge,
+    # so a file a merge set back to the base's version is read as well.
+    touched = set(reader.compare(base, head)[1] or [])
+    for _commit, parents in line:
+        if len(parents) == 2:
+            touched.update(reader.compare(parents[1], parents[0])[1] or [])
     imports: list[Imports] = []
     for path in sorted(touched):
         source = _git(repo, "show", f"{head}:{path}")
@@ -299,13 +308,19 @@ def scope_of(repo: Path, *, reviewed: str, head: str, base: str) -> Scope:
             imports.append(imports_of(path, source.stdout))
     files: set[str] = set()
     dependencies: set[str] = set()
-    for merge, first, second in _first_parent_merges(repo, reviewed, head):
-        scope.merges.append({"merge": merge, "branch": first, "base": second})
-        brought = set(GitReader(repo).compare(first, merge)[1] or [])
+    text_files: set[str] = set()
+    for commit, parents in line:
+        if len(parents) != 2:
+            scope.texts.append({"commit": commit, "parent": parents[0]})
+            text_files.update(reader.compare(parents[0], commit)[1] or [])
+            continue
+        scope.merges.append({"merge": commit, "branch": parents[0], "base": parents[1]})
+        brought = set(reader.compare(parents[0], commit)[1] or [])
         files.update(brought & touched)
         dependencies.update(c for c in brought - touched if any(found.reach(c) for found in imports))
     scope.files = sorted(files)
     scope.dependencies = sorted(dependencies)
+    scope.text_files = sorted(text_files)
     return scope
 
 
@@ -342,6 +357,12 @@ def start_text(scope: Scope, *, compliance: str, number: int | None) -> str:
             lines.append(f"Merge {merge['merge']}: branch {merge['branch']} with base {merge['base']}.")
         lines.append("Files of the pull request the merges changed: " + (", ".join(scope.files) or "none") + ".")
         lines.append("Files they import that the merges changed: " + (", ".join(scope.dependencies) or "none") + ".")
+        if scope.texts:
+            lines.append(
+                "Markdown its own commits changed on this line (review the text too): "
+                + (", ".join(scope.text_files) or "none")
+                + "."
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -349,10 +370,16 @@ def diff_of(repo: Path, scope: Scope) -> str:
     """The diff the reduced review reads: the changed text, or what each merge changed in the files above."""
     if scope.head_class == MARKDOWN:
         return _git(repo, "diff", scope.reviewed, scope.head, "--", *scope.files).stdout
-    if scope.head_class != MERGE or not (scope.files or scope.dependencies):
+    if scope.head_class != MERGE:
         return ""
     paths = [*scope.files, *scope.dependencies]
-    return "".join(_git(repo, "diff", merge["branch"], merge["merge"], "--", *paths).stdout for merge in scope.merges)
+    merged = (
+        "".join(_git(repo, "diff", merge["branch"], merge["merge"], "--", *paths).stdout for merge in scope.merges)
+        if paths
+        else ""
+    )
+    texts = "".join(_git(repo, "diff", text["parent"], text["commit"]).stdout for text in scope.texts)
+    return merged + texts
 
 
 def _cmd_scope(args: argparse.Namespace) -> int:

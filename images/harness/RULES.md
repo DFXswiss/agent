@@ -770,6 +770,8 @@ A new head needs a new Review 1 comment before its next full run.
   and post its defect-free result as the Review 1 comment of the head; the earlier Review 2 stays valid, and the guard
   decides that from the commits.
   For the class `full`, run Review 1 and Review 2 in full as before.
+  With the working mode `auto_merge`, also run Review 2 in full on a `merge` head: auto-merge still asks for a
+  Review 2 that names the head itself.
 
 ## A task that changes a repository
 

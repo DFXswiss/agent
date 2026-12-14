@@ -400,8 +400,42 @@ def test_scope_skips_a_file_the_head_deleted(history: dict) -> None:
     assert scope.head_class == MERGE and scope.dependencies == ["pkg/lib.py"]
 
 
+def test_scope_shows_a_file_of_the_pull_request_that_a_merge_set_back(history: dict) -> None:
+    """The merge keeps the base's version of a file the branch had changed: the pull request lost that change."""
+    repo = history["repo"]
+    _run(repo, "reset", "-q", "--hard", history["reviewed"])
+    _run(repo, "merge", "-q", "--no-commit", "develop")
+    _run(repo, "checkout", "develop", "--", "pkg/app.py")
+    _run(repo, "commit", "-q", "-m", "Merge and keep develop's app.")
+    head = _run(repo, "rev-parse", "HEAD")
+    scope = scope_of(repo, reviewed=history["reviewed"], head=head, base=history["base"])
+    assert scope.head_class == MERGE
+    assert "pkg/app.py" in scope.files
+    assert "-VALUE = f()" in diff_of(repo, scope)
+
+
+def test_scope_of_a_merge_head_reads_its_markdown_commits_too(history: dict) -> None:
+    repo = history["repo"]
+    head = _commit(repo, {"docs/a.md": "Rule text.\n"}, "Docs.")
+    scope = scope_of(repo, reviewed=history["reviewed"], head=head, base=history["base"])
+    assert scope.head_class == MERGE
+    assert scope.texts == [{"commit": head, "parent": history["merged"]}]
+    assert scope.text_files == ["docs/a.md"]
+    assert "docs/a.md" in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+    diff = diff_of(repo, scope)
+    assert "Rule text." in diff
+    assert "return 2" in diff
+
+
+def test_merge_scope_with_only_markdown_commits_reads_their_text() -> None:
+    scope = Scope(MERGE, D, H, texts=[{"commit": H, "parent": C1}], text_files=[])
+    assert "changed on this line (review the text too): none." in start_text(
+        scope, compliance=COMPLIANCE_PROMPT, number=None
+    )
+
+
 def test_first_parent_walk_stops_at_a_root(tmp_path: Path) -> None:
-    from agent_cli.a38_head_class import _first_parent_merges
+    from agent_cli.a38_head_class import _first_parent_line as _first_parent_merges
 
     repo = tmp_path / "r"
     repo.mkdir()

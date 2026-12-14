@@ -59,7 +59,9 @@ The auto-merge classes of `.github/auto-merge.json` (ADR-695 addendum of 2026-12
 
 `agent a38 review-scope --repo <clone> --reviewed <last reviewed head> --head <head> --base-sha <base> --pr <n> --prompt <file>` prints the class and writes the start text.
 The start text holds the compliance sentence the guard requires, the quality sentence, the head and the last reviewed head whose Review 1 and Review 2 stand for everything the head did not change, and the diff to read.
-For `merge` that diff is what each merge changed in the files of the pull request and in the files they import directly (Python imports and relative TypeScript or JavaScript imports); for `markdown` it is the changed text.
+For `merge` that diff is what each merge changed in the files of the pull request and in the files they import directly (Python imports and relative TypeScript or JavaScript imports), and the text of the Markdown-only commits on the line; for `markdown` it is the changed text.
+The files of the pull request are those it changes at the head and those the branch had changed before each merge, so a file a merge set back to the base's version is shown too.
+A task with the working mode `auto_merge` still runs Review 2 in full on a `merge` head, because the auto-merge reader is unchanged (harness).
 For `full` it is the full review's start text.
 The harness (`images/harness/RULES.md`) tells a session to start one review subagent with that text for a `merge` or `markdown` head, and two full runs otherwise; the guard decides whether the result counts.
 
