@@ -708,7 +708,7 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "github.connect",
             "github.pull_status",
             "claude.login",
-            "model.login",  # the second program's subscription login (owner decision of 2026-12-14)
+            "program.login",  # the second program's subscription login (owner decision of 2026-12-14)
             "credential.check",
             "mailbox.check",
             "mac.restore",

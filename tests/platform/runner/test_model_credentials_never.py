@@ -5,7 +5,7 @@ Owner decision of 2026-12-14 (recorded in ADR-1027 and ADR-538 by PR-0): the sec
 first, and its credentials are handled exactly like the first program's. Its kinds `openai_api_key` and
 `openai_subscription` are owner records under `CK`, which the runner opens and provisions like `anthropic_api_key` and
 `claude_subscription` (`model.provision.CREDENTIAL_KINDS`, `SECRET_FIELDS`), whose subscription login it answers like
-`claude.login` (`model.login`, `login.program_login`) and renews like the first program's logins
+`claude.login` (`program.login`, `login.program_login`) and renews like the first program's logins
 (`quota.program_renewal`). The family `google` (`antigravity-cli`) stays relay-only: `google_api_key` and
 `google_subscription` are sealed only to the central executors' device keys (`agent_hub.model_credentials`); their
 check (`model.check`) and subscription login go to a central executor only. A central executor is a runner process with
@@ -17,8 +17,8 @@ anything. This net keeps it so:
   central request kind `model.check`, the hub's routes or table of the central records, or the announcements
   `credential.openai` / `credential.google`;
 - every handler of `central_models` refuses with `forbidden` on a device that is no central executor, before it
-  fetches, opens or calls anything, and none of them is discovered by a runner device's request service; the login
-  area's `model.login` hands every kind but `openai_subscription` to that handler;
+  fetches, opens or calls anything, and none of them is discovered by a runner device's request service; `model.login`
+  is only that handler's - the login area handles the second program's login as its own kind `program.login`;
 - the runner's closed lists hold the family `openai` exactly where the first program's kinds are (the kinds it
   provisions) and never the family `google`: the kinds `credential.check` checks (`login.requests.CHECK_KINDS`, none of
   either family), the kinds it provisions, the device requests it handles and the features it announces;
@@ -140,7 +140,8 @@ def test_the_runner_handles_the_programs_login_and_no_central_request() -> None:
     handled = _handled_kinds()
     assert "credential.check" in handled  # the scan reaches the login area
     assert "model.check" not in handled
-    assert handled["model.login"] is program_login.model_login
+    assert "model.login" not in handled  # only the central handler's (`central_models.handlers`)
+    assert handled["program.login"] is program_login.program_login
 
 
 class _Log:
@@ -225,18 +226,10 @@ def test_the_central_handlers_refuse_on_a_runner_device(request_kind: str, monke
 
 
 @pytest.mark.parametrize("body", [{"kind": "google_subscription"}, {"kind": "openai_subscription", "x": 1}, {}])
-def test_the_login_areas_model_login_hands_every_other_body_to_the_central_handler(
-    body: dict[str, Any], monkeypatch: Any
-) -> None:
-    """Only `{kind: "openai_subscription"}` runs the program's login on this device; any other body reaches the
-    central handler, which refuses on a runner device before it reads anything."""
-    started: list[str] = []
-
-    async def program(_flow: Any) -> None:
-        started.append("program")
-
-    monkeypatch.setattr(program_login, "program_login", program)
+def test_the_programs_login_refuses_every_other_body_before_it_reads_anything(body: dict[str, Any]) -> None:
+    """`program.login` runs only `{kind: "openai_subscription"}`; any other body - the held family's kind too - fails
+    at once, before any program starts or any record is touched, and never reaches the central handler."""
     flow = _Refused(body)
-    asyncio.run(program_login.model_login(flow))  # type: ignore[arg-type]
-    assert started == []
-    assert flow.answers == [({"step": "failed", "code": "forbidden"}, True)]
+    asyncio.run(program_login.program_login(flow))  # type: ignore[arg-type]
+    assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]
+    assert not any("google" in line for line in flow.context.log.lines)

@@ -1,14 +1,16 @@
-"""The subscription login of the second agent program (`model.login {kind: "openai_subscription"}`; owner decision of
-2026-12-14, ADR-1027 and ADR-538 as amended: the second program's credentials are handled exactly like the first
-program's, `claude.login`).
+"""The subscription login of the second agent program (device request `program.login {kind: "openai_subscription"}`;
+owner decision of 2026-12-14, ADR-1027 and ADR-538 as amended: the second program's credentials are handled exactly
+like the first program's, `claude.login`).
 
-The hub sends the request to the device that runs logins - the central executor where one exists, else a runner
-device, as for `claude.login`. On a central executor (`central_models.records.central`) `model_login` hands it to the
-central executor's own login (`central_models.handlers.model_login`: its login VM and the central record). Elsewhere
-the login follows the sandbox rule of `claude.login`: the first program's login command runs as a process of the
-device in a directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`,
-`login.requests._sandbox`) only drives the browser of its mailbox automation - a device-code login has no browser
-part, so the program's command runs the same way, never with the device's own home or settings. `model_login`:
+The hub sends `program.login` to the device that runs logins - the central executor where one exists, else a runner
+device, as for `claude.login` - and every such device runs it here, a central executor too: the result is always the
+owner's record under `CK`, never a central record (the central store answers `404` for this kind). `model.login`
+stays only the central executor's (`central_models.handlers.model_login`, the held relay-only family). The login
+follows the sandbox rule of `claude.login`: the first program's login command runs as a process of the device in a
+directory of its own (`login.relay.LoginSession`), and a login VM (`LOGIN_SANDBOX=vm`, `login.requests._sandbox`)
+only drives the browser of its mailbox automation - a device-code login has no browser part, so the program's command
+runs the same way, never with the device's own home or settings. The root body is exactly `{kind:
+"openai_subscription"}`; any other body fails `upstream_error` before anything starts. `program_login`:
 
 1. **Start.** `OPENAI_LOGIN_ARGV` (default `codex -c cli_auth_credentials_store="file" login --device-auth`, the
    program's device-code login: openai/codex tag `rust-v0.166.0`, `codex-rs/cli/src/main.rs` line 544,
@@ -30,9 +32,6 @@ Failures end with `{step: "failed", code}`: `timeout` (no address in time, or no
 expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens),
 `credential_missing` (no `CK` on this device), `upstream_error`, `upstream_unreachable`. The temporary directory is
 removed on every path. The address, the code and the tokens are never logged.
-
-`model.login` of any other kind (the relay-only family's) stays the central executor's
-(`central_models.handlers.model_login`), which refuses on a runner device.
 
 The token never reaches the session's VM: the runner provisions it to the guest gateway, which injects it
 (`model.provision`); the refresh token never leaves the record (`quota.program_renewal`).
@@ -231,7 +230,10 @@ async def _fail(flow: Flow, code: str) -> None:
 
 
 async def program_login(flow: Flow) -> None:
-    """`model.login {kind: "openai_subscription"}` (module docstring)."""
+    """`program.login {kind: "openai_subscription"}` (module docstring)."""
+    if set(flow.body) != {"kind"} or flow.body.get("kind") != KIND:
+        await _fail(flow, "upstream_error")
+        return
     context = flow.context
     config = context.config
     opts = options(context)
@@ -254,18 +256,3 @@ async def program_login(flow: Flow) -> None:
             _line(flow, "cleanup_incomplete")
     _line(flow, "done kind=openai_subscription")
     await flow.respond({"step": "done"}, final=True)
-
-
-async def model_login(flow: Flow) -> None:
-    """`model.login`: on a central executor (`central_models.records.central`: the relay's settings and a central
-    certificate naming this device) every login - the second program's too - is the central executor's
-    (`central_models.handlers.model_login`: the login VM of step P2 and the central record). On any other device the
-    second program's subscription login runs here (`program_login`), like `claude.login`; every other kind goes to the
-    central handler, which refuses on a runner device before it reads anything."""
-    from agent_runner.central_models import handlers, records  # noqa: PLC0415 - the central part, only for its cases
-
-    kind = flow.body.get("kind")
-    if not records.central(flow.context) and set(flow.body) == {"kind"} and kind == KIND:
-        await program_login(flow)
-        return
-    await handlers.model_login(flow)

@@ -1,5 +1,5 @@
-"""U-RUN-login: the subscription login of the second agent program (`model.login {kind: "openai_subscription"}`,
-`login.program_login`; owner decision of 2026-12-14: like `claude.login`).
+"""U-RUN-login: the subscription login of the second agent program (`program.login {kind: "openai_subscription"}`,
+`login.program_login`; owner decision of 2026-12-14: like `claude.login`, on every device, a central executor too).
 
 A double of the program's device-code login (a script in a real PTY) prints the prompt of the pinned version and
 stores its tokens in `$CODEX_HOME/auth.json`, as `codex login --device-auth` does (openai/codex tag `rust-v0.166.0`,
@@ -141,7 +141,7 @@ def stored(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, dict[str, An
 
 
 def run(flow: Flow) -> None:
-    asyncio.run(program_login.model_login(flow))  # type: ignore[arg-type]
+    asyncio.run(program_login.program_login(flow))  # type: ignore[arg-type]
 
 
 def test_the_login_answers_the_address_and_code_and_stores_the_owners_record(
@@ -257,12 +257,13 @@ def test_a_failed_write_is_answered_with_its_code(
     assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
 
 
-def test_on_a_central_executor_the_login_is_the_central_executors(
+def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
     tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A relay-configured central executor (`central_models.records.central`) runs every `model.login` - the second
-    program's too - in its login VM and stores the central record (`central_models.handlers.model_login`): no host
-    process of the program starts there and no owner record is written."""
+    """`program.login` runs `program_login` on every device, a relay-configured central executor
+    (`central_models.records.central`) too: the result is the owner's record under `CK`
+    (`PUT /v1/device/credentials/{owner}/openai_subscription`), never the central store, which answers `404` for this
+    kind; the central `model.login` handler is never reached."""
     from agent_runner.central_models import handlers, records  # noqa: PLC0415
 
     routed: list[dict[str, Any]] = []
@@ -272,15 +273,26 @@ def test_on_a_central_executor_the_login_is_the_central_executors(
 
     monkeypatch.setattr(records, "central", lambda _context: True)
     monkeypatch.setattr(handlers, "model_login", central_login)
-    script = program(tmp_path, tokens=tokens())
-    flow = Flow(tmp_path, script)
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()))
     flow.context.config.relay_url = "https://relay.example/relay/v1"
     flow.context.config.relay_listen = ("127.0.0.1", 9)
     run(flow)
-    assert routed == [{"kind": "openai_subscription"}]
+    assert routed == []
+    assert flow.answers[-1] == ({"step": "done"}, True)
+    [(owner, kind, _body, request_id)] = stored
+    assert (owner, kind, request_id) == ("user-1", "openai_subscription", "request-1")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{"kind": "google_subscription"}, {"kind": "openai_api_key"}, {"kind": "openai_subscription", "x": 1}, {}],
+)
+def test_any_other_body_fails_before_the_program_starts(tmp_path: Path, stored: list[Any], body: Any) -> None:
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
+    run(flow)
+    assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]
     assert stored == []
-    assert flow.answers == []
-    assert not (tmp_path / "tmp").exists()  # the program never started on the host
+    assert not (tmp_path / "tmp").exists()  # the program never started
 
 
 def test_the_prompt_is_read_below_its_labels() -> None:

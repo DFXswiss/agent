@@ -28,19 +28,19 @@ kept): the guest gateway injects it.
   the API key's upstream is `MODEL_UPSTREAM_OPENAI` (default `https://api.openai.com`, the relay's default).
 - Fixtures: `valid/program-api-key.json`, `valid/program-subscription.json`, `invalid/wire-unknown.json`.
 
-## Device request `model.login` on the runner
+## Device request `program.login` on the runner
 
-- `model.login {kind: "openai_subscription"}` is answered like `claude.login` by the device the hub sends it to (the
-  central executor where one exists, else a runner device): the program's device-code login (`codex login
-  --device-auth`, runner setting `OPENAI_LOGIN_ARGV`) answers `authorize {url, user_code}`, and its result is stored as
-  the owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
-  request) - `{token, refresh_token, account_id, expires_at, kind: "oauth_login"}`.
-  No change of
-  `requests/model.login.request.json` or its responses.
-  `model.login {kind: "google_subscription"}` stays the central
-  executor's (`agent_runner.central_models.handlers`).
-  On a central executor every `model.login`, also `openai_subscription`, is the central executor's own login (its
-  login VM and the central record).
+- The request kind `program.login` (body `{kind: "openai_subscription"}`) and its contract
+  (`requests/program.login.request.json`, its responses and fixtures) come from the hub's pull request #1071; this
+  change is the runner's handler of it (`agent_runner.login.program_login`, registered in `login/requests.py`).
+- `program.login` is answered like `claude.login` by the device the hub sends it to (the central executor where one
+  exists, else a runner device), on every device, a central executor too: the program's device-code login (`codex
+  login --device-auth`, runner setting `OPENAI_LOGIN_ARGV`) answers `authorize {url, user_code}`, and its result is
+  stored as the owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription`
+  with the request) - `{token, refresh_token, account_id, expires_at, kind: "oauth_login"}`. Never the central store,
+  which answers `404` for this kind. Any other body fails `upstream_error` before the program starts.
+- `model.login` is only the central executor's (`agent_runner.central_models.handlers`, the held relay-only family);
+  the runner's login area no longer registers it. No change of `requests/model.login.request.json` or its responses.
 
 ## Renewal of the subscription login (`api/device-credential-put.request.json`, `api/device-state.response.json`)
 

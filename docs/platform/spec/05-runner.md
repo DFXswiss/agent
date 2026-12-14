@@ -329,7 +329,7 @@ CPU and disk.
   - Notes: the direct path of the second agent program's API key and subscription login (§10.2b); doubles in tests
 - Name: `OPENAI_LOGIN_ARGV`
   - Default: `["codex","-c","cli_auth_credentials_store=\"file\"","login","--device-auth"]` (JSON array)
-  - Notes: the second program's device-code login (`model.login`, §10.2b)
+  - Notes: the second program's device-code login (`program.login`, §10.2b)
 - Name: `OPENAI_TOKEN_URL`
   - Default: `https://auth.openai.com/oauth/token`
   - Notes: the renewal of that login by the one renewing device (§10.2b)
@@ -3397,12 +3397,12 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   As for the first program (§2.6): a new record version is provisioned, a deleted record is
   withdrawn (the withdrawn body names the family's wire).
 - **Login.**
-  `model.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
-  (`login.program_login`): the program's device-code login (`OPENAI_LOGIN_ARGV`) answers `authorize {url,
-  user_code}`, the result is stored as the owner's record under `CK`; any other kind stays the central executor's.
-  On a central executor (`central_models.records.central`) every `model.login`, the second program's too, is the
-  central executor's own (its login VM and the central record, `central_models.handlers.model_login`).
-  Elsewhere the program's command runs like the first program's login command, as a process of the device in a
+  `program.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
+  (`login.program_login`), on every device, a central executor too: the program's device-code login
+  (`OPENAI_LOGIN_ARGV`) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
+  (`PUT /v1/device/credentials/{owner}/openai_subscription`), never in the central store; any other body fails
+  `upstream_error`. `model.login` stays only the central executor's (`central_models.handlers.model_login`).
+  The program's command runs like the first program's login command, as a process of the device in a
   directory of its own; a login VM (`LOGIN_SANDBOX=vm`) serves only the first program's mailbox automation, which a
   device-code login does not have.
 - **Renewal of the login.**
