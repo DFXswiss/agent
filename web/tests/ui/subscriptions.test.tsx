@@ -1740,16 +1740,24 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
   });
 
-  /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`), which
-   *  keeps the hub's figure of its last reading; the own subscription, refused as well; Fine: nothing needed. */
+  /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`): the
+   *  hub sends it not usable without a known release, the figure 0 % until a new login; the own subscription, refused
+   *  as well; Checked: the provider asks for a check for humans while its figure is still usable; Fine: nothing
+   *  needed. */
   async function refusedWorld(): Promise<CredWorld> {
     const t = await world();
     const need = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 2 * H) };
+    // the list row's `state` of a blocked one (`further_state` of the hub)
+    const blocked = { usable: false, binding: null, release: null };
     t.client.on(LIST, () => ({
       subscriptions: [
-        item(1, { reading: measured(), need }),
-        item(2, { primary: true, need }),
+        item(1, { reading: measured(), need, state: blocked }),
+        item(2, { primary: true, need, state: blocked }),
         item(3, { reading: measured() }),
+        item(4, {
+          reading: measured(),
+          need: { cause: 'token_expired', blocker: 'human_check', since: iso(NOW - H) },
+        }),
       ],
     }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Refused', use: POOL });
@@ -1759,13 +1767,15 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       record: await storedRecord(t, KIND, SUBSCRIPTION, { id: id(2) }),
     }));
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Fine', use: POOL });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Checked', use: POOL });
     const subs = [
-      sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(40, true, NOW + H) }),
-      sub(id(2)),
+      sub(id(1), { measured_at: iso(FRESH), state: 'exhausted', release: null, figure: figure(0, false, null) }),
+      sub(id(2), { state: 'exhausted', release: null, figure: figure(0, false, null) }),
       sub(id(3), { measured_at: iso(FRESH), state: 'usable', figure: figure(70, true, NOW + 3 * H) }),
+      sub(id(4), { measured_at: iso(FRESH), state: 'usable', figure: figure(60, true, NOW + 2 * H) }),
     ];
-    const parts = [part(id(1), 40), part(id(2), null, 'unmeasured'), part(id(3), 70)];
-    const counts = { headline: headline(55, 2, FRESH), counted: 3, usable: 2 };
+    const parts = [part(id(1), 0), part(id(2), 0), part(id(3), 70), part(id(4), 60)];
+    const counts = { headline: headline(32.5, 4, FRESH), counted: 4, usable: 2 };
     summary(t, answer(NOW, variant(NOW, subs, { sections: [section('workspace', parts, counts)] })));
     return t;
   }
@@ -1780,18 +1790,25 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const acting = await screen.findByTestId('subscriptions.acting.list');
     await opened();
     const shown = [...acting.querySelectorAll<HTMLElement>('[data-calm-item]')].map((node) => node.dataset.key);
-    expect(new Set(shown)).toEqual(new Set([id(1), id(2)]));
-    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent('Action needed2');
+    expect(new Set(shown)).toEqual(new Set([id(1), id(2), id(4)]));
+    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent('Action needed3');
     const refused = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(1)}"]`)!;
     expect(refused).toHaveTextContent('Refused');
     expect(refused).toHaveAttribute('data-status', 'login_needed');
-    // what it needs and why, by the hub's `need` – not "usable" by the figure of its last reading
+    // what it needs and why, by the hub's `need` – not "not usable" by its figure 0 %
     expect(within(refused).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
     expect(within(refused).getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'bad');
     expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
       /^the provider refused the subscription$/,
     );
-    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent('net 40% free');
+    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 0% free$/);
+    expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
+    // one that asks for a check while its figure is still usable: what it needs and why, not "usable" and a reset
+    const checked = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(4)}"]`)!;
+    expect(within(checked).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Check needed$/);
+    expect(within(checked).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login has ended$/);
+    expect(within(checked).getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 60% free$/);
+    expect(within(checked).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
     // the one that needs nothing stays in the closed list
     expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (1)');
     // its login opens on the page; the own one's in its credentials
@@ -1836,6 +1853,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
       /^der Anbieter hat das Abo abgewiesen$/,
     );
+    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/^netto 0\s?% frei$/);
     expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Jetzt anmelden');
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');

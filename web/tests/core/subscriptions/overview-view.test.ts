@@ -54,7 +54,8 @@ function page() {
     account('windows', { factors: [factor('five_hour', 10, NOW, 90)] }),
     account('new'),
     account('checked', { figure: figure(30, true) }),
-    account('refused', { figure: figure(40, true) }),
+    // as the hub sends one the provider refused: used up without a known release, 0 %
+    account('refused', { state: 'exhausted', release: null, figure: figure(0, false, null) }),
     account('renewed', { figure: figure(50, true) }),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
@@ -107,8 +108,9 @@ describe('the rows of the overview', () => {
     // never usable, whatever the hub's figure says
     expect(state('broken')).toBe('unverifiable');
     expect(state('asking')).toBe('needs');
-    // one that asks its owner says what it needs, also with the hub's figure (one the provider refused keeps it)
+    // one that asks its owner says what it needs, also with a usable figure of the hub
     expect(state('checked')).toBe('needs');
+    // and with the figure 0 % of one the provider refused: what it needs, not "not usable"
     expect(state('refused')).toBe('needs');
     expect(state('renewing')).toBe('needs');
     // the platform at work with a figure: what is left is what it says

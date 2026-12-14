@@ -792,7 +792,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
   left as a bar with "net 23.5% free" and the time to its reset or until it is usable again.
   A row that needs something says so in that word, by the hub's `need` ("Login needed", "Check needed", "Login being renewed"), and shows the cause of that `need` in place of the time (for example "the provider refused the subscription").
-  These are every row that asks its owner for a login or a check, also when it still has a figure (one the provider refused keeps it until a new login), and a row the platform logs in again by itself while it has no figure.
+  These are every row that asks its owner for a login or a check, also when it still has a figure (one the provider refused has the figure 0 % until a new login), and a row the platform logs in again by itself while it has no figure.
   A subscription that asks for a login or a check, or holds no token, has that one action as a button, and the login opens on the page.
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
