@@ -1,11 +1,12 @@
 """The sections `model_fallback`, `dfx_keys` and `dfx_key_held` of `GET /v1/device/state` (ADR-081, KOR-50; ADR-027
 section 4 `<area>/device_state.py:SECTION`).
 
-- `model_fallback: {api: 4}` for every active device: this hub accepts the items `operator_quota`, `dfx_key_*`, the
+- `model_fallback: {api: 5}` for every active device: this hub accepts the items `operator_quota`, `dfx_key_*`, the
   field `limited` of `quota`, the wait of `session_transition` and the audit action `session.model_switched` (1), with
   the causes `renewed` and `model_unavailable` (2, HOT-26), the cause `github_quota` of `session_wait` (3, HOT-52) and
   its cause `model_retry` (4, FIX-02 amendment 2026-12-11: when the platform continues a turn a model error ended)
-  and `retry_after` of a `429` in `access_observation`;
+  and `retry_after` of a `429` in `access_observation`, and `record_version` of a `401`, `403` or `402` in
+  `access_observation` (5, the amendment of 2026-12-14 of ADR-818 section 6);
   a runner sends them only when it sees the field and version (the per-session `fallback` and `model_consent` come
   with `sessions`).
 - `dfx_keys` only for the elected issuer (`agent_hub.models.dfx.issuer_state`, headroom capped by
@@ -21,7 +22,7 @@ from typing import Any
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.models import dfx
 
-API = 4
+API = 5
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

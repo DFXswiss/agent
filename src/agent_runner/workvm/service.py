@@ -69,6 +69,7 @@ from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import POOL_CPUS, VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import port_free as manager_port_free
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -782,6 +783,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         device_name=DeviceName(context),
         spawn=spawn,
         audit=audit,
+        port_free=manager_port_free,
     )
     return install(context, WorkVms(deps))
 
