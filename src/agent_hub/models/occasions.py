@@ -23,7 +23,8 @@ after the lock of the audit chain):
   subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
   block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
   block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
-  runner continues it on the renewed record);
+  runner continues it on the renewed record). A stored own subscription of the second program ends the blocks of its
+  family's key alone (`limits.own_key` with the family), never the first program's;
 - `read(context, keys, now)` - new readings of some accesses reached the hub: the live sessions without an access
   that such an access may serve (`unserved`). An order without an access is no placement and names no access key,
   so neither a limit nor a reading of an access leads to its session by that key;
@@ -75,6 +76,8 @@ SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
 PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
 the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
+PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
+"""The second program's own subscription by its family: a stored one ends the blocks of its key (`limits.renewed`)."""
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
@@ -194,6 +197,10 @@ def credential(
     access.lock_tasks(connection, asked)
     if record is None and kind == SUBSCRIPTION and not removed:
         _renewed(connection, owner, now)
+    elif record is None and kind in PROGRAM_SUBSCRIPTIONS and not removed:
+        # the second program's own record ends the blocks of its family's key alone (`limits.own_key`); no session
+        # keeps its order through such a block (`access._holds` is the first program's)
+        limits.renewed(connection, owner, now, PROGRAM_SUBSCRIPTIONS[kind])
     trigger = access.STORED if record is None else access.RELEASE
     return access.decide_again(connection, asked, now, trigger=trigger, effects=effects, notices=notices)
 

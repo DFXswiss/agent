@@ -17,9 +17,10 @@ Of kind `github` these endpoints address the user's primary record only, and onl
 produces the credential kind (`agent_hub.requests.store.CREDENTIAL_KINDS`), except the renewal below.
 
 The rules live in `agent_hub.credentials.records`. A device read clears the device's change notice of the owner and
-kind, also when the answer is `404` (the record was deleted; also for an organization whose credential key the
-device holds: these endpoints address user records only, ADR-078, so an older runner that follows the notice of a
-company record gets `404` and the notice is cleared). After a committed change the eligible devices get the hint
+kind, also when the answer is `404` (the record was deleted; a kind of the second program while the switch
+`multi_agent` is off, below; also for an organization whose credential key the device holds: these endpoints address
+user records only, ADR-078, so an older runner that follows the notice of a company record gets `404` and the notice
+is cleared). After a committed change the eligible devices get the hint
 `credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps` frame/hint. Unknown kinds
 and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
 
@@ -36,7 +37,9 @@ device without a stored record `404 not_found`.
 **The switch `multi_agent`** (condition 3 of the owner decision of 2026-12-14). The second program's kinds
 (`records.PROGRAM_KINDS`) belong to the feature: while it is off in the hub's environment every route here answers them
 like an unknown kind (`records.kinds_on`: reads and the owner's writes `404 not_found`, the device's write and its
-renewal `403 forbidden`).
+renewal `403 forbidden`). A record of them stored while the switch was on is still rotated with the owner's `CK`
+(`records.rotate`), which notes the change for the eligible devices; the device's read of such a kind answers `404`
+and clears that notice, so the owner leaves `credentials_changed` like after any read.
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
@@ -313,13 +316,17 @@ def _owner(text: str, *, write: bool) -> UUID:
 )
 async def get_device_credential(context: Context, principal: ActiveDevice, owner: str, kind: str) -> dict[str, Any]:
     device, owner_id, now = device_id(principal), _owner(owner, write=False), context.clock()
-    found_kind = _kind(context, kind)
+    if kind not in records.KINDS:
+        raise HubError("not_found")
+    # a kind of the second program while `multi_agent` is off is answered like an unknown kind, but its notice is
+    # cleared: a rotation notes every rotated kind (`records.rotate`), and the owner would stay listed otherwise
+    served = kind in records.kinds_on(context.config.features)
 
     def work(connection: Any) -> dict[str, Any] | None:
         if not holds(connection, device, owner_id, context.config.platform_root_key):
             raise HubError("not_found")
-        notices.clear(connection, device, owner_id, found_kind, now)
-        return records.get_record(connection, owner_id, found_kind)
+        notices.clear(connection, device, owner_id, kind, now)
+        return records.get_record(connection, owner_id, kind) if served else None
 
     record = await _in_transaction(context, work)
     if record is None:

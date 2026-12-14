@@ -1,0 +1,276 @@
+"""U-HUB-models (KONZEPT E-73, ADR-818 sections 5 and 6, ADR-1027): the limits of the second agent program's own
+records are kept under keys of their own (`own:<family>:<owner>`, `apikey:<family>:<owner>`), never under the first
+program's. An observation, a success or a runner's refusal of a session pinned to the second program's family limits
+only that family's record, one of a first-program session only the first program's - and the second program's own
+step (`agent_hub.models.access.program_step`) honours the limits and refusals of its record."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.models import access, limits, occasions
+from agent_hub.models.access import Order
+from agent_hub.scheduler import settings
+from agent_hub.sessions.effects import Effects
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
+
+FAMILY = "openai"
+REFUSED = "gpt-refused"
+"""A model a `model_not_in_plan` names, not the session's."""
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The configuration the decisions of the outbox handlers need, bound."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _now(keys: Keys) -> datetime:
+    found: datetime = keys.hub.clock()
+    return found
+
+
+def _wait(keys: Keys, seconds: float) -> datetime:
+    keys.hub.clock.advance(seconds)
+    return _now(keys)
+
+
+def _record(keys: Keys, kind: str) -> None:
+    """The writer's own record of the second program's `kind` under `CK`, written now."""
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
+        uuid7(),
+        keys.bill.scene.writer.id,
+        f"{FAMILY}_{kind}",
+        b"ct",
+        bytes(64),
+        _now(keys),
+        _now(keys),
+    )
+
+
+def _pinned(keys: Keys, kind: str) -> str:
+    """A session of the writer whose task is pinned to the second program's family with `kind`, placed now on an
+    order a runner carries out (its own record)."""
+    session = _session(keys)
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, 'codex-app-server', %s, %s, %s FROM hub.session WHERE id = %s",
+        FAMILY,
+        kind,
+        _now(keys),
+        session,
+    )
+    assert _decide(keys, session, _now(keys), applied=True) == Order(kind, "own")
+    return session
+
+
+def _claude(keys: Keys) -> str:
+    """A first-program session of the writer on the own subscription, placed now."""
+    session = _session(keys)
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", "own")
+    return session
+
+
+def _observe(keys: Keys, session: str, status: str, **fields: Any) -> Any:
+    """Push one observation of the session's first order a second later, observed when the hub receives it."""
+    at = _wait(keys, 0.7) + timedelta(seconds=0.3)
+    body = {"session_id": session, "seq": 1, "status": status, "at": format_time(at), **fields}
+    return keys.status("access_observation", body, keys.device)
+
+
+def _refuse(keys: Keys, session: str) -> Any:
+    return keys.status("access_refused", {"session_id": session, "seq": 1, "reason": "unreadable"}, keys.device)
+
+
+def _held(keys: Keys, key: str) -> list[tuple[Any, ...]]:
+    """`(kind, until, ended_at)` of every limit ever made for an access, oldest first."""
+    return keys.rows(
+        "SELECT kind, until, ended_at FROM hub.access_limit WHERE access_key = %s ORDER BY created_at, at, id", key
+    )
+
+
+def _effects(keys: Keys, session: str) -> list[str]:
+    rows = keys.rows(
+        "SELECT effect FROM hub.access_observation WHERE session_id = %s ORDER BY received_at, at, id", session
+    )
+    return [row[0] for row in rows]
+
+
+def _keys(keys: Keys) -> tuple[str, str]:
+    writer = keys.bill.scene.writer.id
+    return limits.own_key(writer), limits.own_key(writer, FAMILY)
+
+
+def test_the_keys_of_the_second_programs_own_records() -> None:
+    owner = "0193002d-0000-7000-8000-000000000042"
+    assert limits.own_key(owner) == f"own:{owner}"
+    assert limits.own_key(owner, FAMILY) == f"own:openai:{owner}"
+    assert limits.own_api_key(owner) == f"apikey:{owner}"
+    assert limits.own_api_key(owner, FAMILY) == f"apikey:openai:{owner}"
+    assert limits.owned(limits.own_key(owner)) == (None, owner)
+    assert limits.owned(limits.own_key(owner, FAMILY)) == (FAMILY, owner)
+
+
+def test_observations_and_successes_of_either_program_limit_only_its_own_record(keys: Keys) -> None:
+    """A `429` of the second program's login counts into its own streak, its success ends only that streak, its
+    `401` blocks only its own record - and the first program's streak and block stay its own, both ways."""
+    meter = keys.bill.meter
+    meter.subscribe(keys.bill.scene.writer)
+    first, second = _keys(keys)
+    _record(keys, "subscription")
+    codex, claude, other = _pinned(keys, "subscription"), _claude(keys), _claude(keys)
+    _wait(keys, 120)
+    # two counted `429` each; the success of the second program's session ends its streak alone
+    for session in (claude, claude, codex, codex):
+        assert _observe(keys, session, "429") == ("ok", None)
+    assert meter.usage(codex, keys.device, output_tokens=7) == ("ok", None)
+    assert _effects(keys, codex) == ["counted", "counted", "success"]
+    assert _effects(keys, claude) == ["counted", "counted"]
+    # the first program's third `429` completes its streak: the success of the other program ended nothing of it
+    assert _observe(keys, claude, "429") == ("ok", None)
+    until = _now(keys) + limits.PROBE
+    assert _held(keys, first) == [("exhausted", until, None)]
+    assert _held(keys, second) == []
+    # the second program's streak starts again after its success: one more `429` marks nothing
+    assert _observe(keys, codex, "429") == ("ok", None)
+    assert _held(keys, second) == []
+    # its `401` blocks its own record only, and the session that runs on it gets no access (`credential`)
+    assert _observe(keys, codex, "401") == ("ok", None)
+    assert _held(keys, second) == [("blocked", None, None)]
+    assert _held(keys, first) == [("exhausted", until, None)]
+    assert _current(keys, codex)[1:4] == (None, None, None)
+    assert _current(keys, codex)[5]["detail"] == "credential"
+    # another session of the second program does not run on the refused record: it is tried (`_unblocked`)
+    assert _pinned(keys, "subscription")
+    # a `401` of the first program blocks the first program's record only
+    assert _observe(keys, other, "401") == ("ok", None)
+    assert [row[0] for row in _held(keys, first)] == ["exhausted", "blocked"]
+    assert _held(keys, second) == [("blocked", None, None)]
+    # a stored record of the second program ends its block alone; the first program's block holds
+    now = _wait(keys, 1)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        occasions.credential(
+            connection,
+            UUID(keys.bill.scene.writer.id),
+            f"{FAMILY}_subscription",
+            now,
+            config=keys.hub.config,
+            effects=Effects(),
+            notices=[],
+        )
+    assert _held(keys, second) == [("blocked", None, now)]
+    assert _held(keys, first)[-1] == ("blocked", None, None)
+
+
+def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_nothing(keys: Keys) -> None:
+    """The grace of an own subscription (`GRACE`): a `401` within it after the second program's record was written
+    is the refusal of the token its renewal revoked - judged by that record, never by the first program's."""
+    meter = keys.bill.meter
+    meter.subscribe(keys.bill.scene.writer)
+    first, second = _keys(keys)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    _wait(keys, 120)
+    keys.execute(
+        "UPDATE hub.credential SET version = 2, updated_at = %s WHERE owner_id = %s AND kind = %s",
+        _now(keys),
+        keys.bill.scene.writer.id,
+        f"{FAMILY}_subscription",
+    )
+    assert _observe(keys, codex, "401") == ("ok", None)
+    assert _effects(keys, codex) == ["none"]
+    assert _held(keys, second) == []
+    # the first program's record written just now does not shield the second program's: a later `401` blocks
+    _wait(keys, 120)
+    keys.execute(
+        "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND kind = 'claude_subscription'",
+        _now(keys),
+        keys.bill.scene.writer.id,
+    )
+    assert _observe(keys, codex, "401") == ("ok", None)
+    assert _held(keys, second) == [("blocked", None, None)]
+    assert _held(keys, first) == []
+
+
+@pytest.mark.parametrize("kind", ["subscription", "api_key"])
+def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, kind: str) -> None:
+    """The runner's refusal of the second program's order is kept under its family's key, on that device: its own
+    step is not usable there until the refusal ends, and the first program's own step stays usable - and a refusal of
+    the first program's order leaves the second program's step as it is."""
+    keys.bill.meter.subscribe(keys.bill.scene.writer)
+    writer = keys.bill.scene.writer.id
+    first = limits.own_key(writer)
+    second = (limits.own_key if kind == "subscription" else limits.own_api_key)(writer, FAMILY)
+    _record(keys, kind)
+    codex, claude = _pinned(keys, kind), _claude(keys)
+    # the first program's refusal: kept under its key, the second program's own step stays free
+    assert _refuse(keys, claude) == ("ok", None)
+    assert [row[0] for row in _held(keys, first)] == ["runner_refused"]
+    assert _decide(keys, codex, _now(keys), again=True) == Order(kind, "own")
+    # the second program's refusal: kept under its family's key alone
+    assert _refuse(keys, codex) == ("ok", None)
+    ends = _now(keys) + limits.RUNNER_REFUSED_TIME
+    assert _held(keys, second) == [("runner_refused", ends, None)]
+    assert [row[0] for row in _held(keys, first)] == ["runner_refused"]
+    for other in (limits.own_api_key(writer), limits.own_key(writer, "google")):
+        assert _held(keys, other) == []
+    # the refused session waits until the refusal ends (decided again after the push), then runs on it again
+    assert _current(keys, codex)[1] is None
+    assert _current(keys, codex)[4] == {"until": format_time(ends), "dfx_choice": False}
+    assert _decide(keys, codex, ends) == Order(kind, "own")
+    # the first program's own step on the device is barred by its own refusal only, not by the second program's
+    _wait(keys, limits.RUNNER_REFUSED_TIME.total_seconds() + 1)
+    assert _decide(keys, claude, _now(keys)) == Order("subscription", "own")
+
+
+def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:
+    """`program_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
+    streak mark or of a refused model (for the session's model), refused for the session that runs on it while its
+    provider refuses it, with the release it has besides that - and none of the first program's limits counts."""
+    first, second = _keys(keys)
+    _record(keys, "subscription")
+    codex = _pinned(keys, "subscription")
+    now = _now(keys)
+    soon, later = now + timedelta(minutes=5), now + timedelta(minutes=10)
+    # the first program's limits mean nothing for it
+    for kind, until in (("blocked", None), ("exhausted", later)):
+        _limit(keys, first, kind, codex, at=now - timedelta(seconds=1), until=until)
+    assert _decide(keys, codex, now, again=True) == Order("subscription", "own")
+    # a refused model of another model means nothing; a streak mark uses it up until its end
+    _limit(keys, second, "refused_model", codex, at=now - timedelta(seconds=1), until=later, model=REFUSED)
+    _limit(keys, second, "exhausted", codex, at=now - timedelta(seconds=1), until=soon)
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
+        assert facts is not None
+        assert facts.model != REFUSED
+        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=soon)
+        # the refused model of the session's model ends later: the latest end counts
+        found = access.program_step(connection, dataclasses.replace(facts, model=REFUSED))
+        assert found == access.Step(access.USED_UP, until=later)
+        # a block of its provider: refused, with the release besides it
+        _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
+        assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon)
+    # the session that runs on it waits for nothing it could start on; a new session tries it on its release
+    assert _decide(keys, codex, now, again=True) == Order(wait_until=soon, reason=access.UNAVAILABLE)
+    fresh = _session(keys)
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, 'codex-app-server', %s, 'subscription', %s FROM hub.session WHERE id = %s",
+        FAMILY,
+        now,
+        fresh,
+    )
+    assert _decide(keys, fresh, now, applied=True) == Order("subscription", "own", None, soon)

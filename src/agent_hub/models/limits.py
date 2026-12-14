@@ -8,7 +8,11 @@ nothing. The hub keeps the limits with the rules the runner had (`agent_runner.m
 An **access key** names one access that can run out: the record ID of a further subscription, `operator:<label>` of a
 token file, `own:<owner>` of an owner's own subscription and `dfxkey:<device>` of the per-device DFX key of an org
 device (`ACCESS_KEY`: the key an access order stands for; an API key and the platform key of a platform device have
-none).
+none). The own subscription of a session whose task is pinned to a further program's family (`openai`, `google`,
+ADR-1027) is `own:<family>:<owner>`, and the refusal of its own API key is kept under `apikey:<family>:<owner>`
+(`own_key`, `own_api_key`): another record than the first program's, so no observation, refusal or success of such a
+session touches the first program's limits, nor the other way round. Its limits follow the rules of an own subscription
+below; the hub applies them in the session's own step (`agent_hub.models.access.program_step`).
 
 `observe(connection, seen, now)` judges one observation and keeps it (`hub.access_observation`, with what the hub made
 of it as `effect`):
@@ -148,6 +152,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import PROGRAM_FAMILIES
 from agent_hub.crypto.ids import uuid7
 
 Connection = psycopg.Connection[Any]
@@ -198,17 +203,34 @@ ENDED_BY_READING, ENDED_BY_SUCCESS = "reading", "success"
 RECORD_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 """An access key that is the ID of a subscription record."""
 
+PROGRAM_FAMILY = (
+    "(SELECT c.provider_family || ':' FROM hub.task_combination c WHERE c.task_id = s.task_id"
+    " AND c.provider_family IN (" + ", ".join(f"'{family}'" for family in sorted(PROGRAM_FAMILIES)) + "))"
+)
+"""`<family>:` of the session `s` whose task is pinned to a family of a further program (`PROGRAM_FAMILIES`), else
+NULL: the part of the key of its own access that keeps it apart from the first program's (`own_key`)."""
 ACCESS_KEY = (
     "CASE WHEN {key} IS NOT NULL THEN {key}"
-    " WHEN {order}.kind = 'subscription' AND {order}.source = 'own' THEN 'own:' || s.owner_id::text"
+    " WHEN {order}.kind = 'subscription' AND {order}.source = 'own' THEN 'own:' || COALESCE("
+    + PROGRAM_FAMILY
+    + ", '') || s.owner_id::text"
     " WHEN {order}.kind = 'platform' AND d.kind <> 'platform' THEN 'dfxkey:' || s.device_id::text END"
 )
 """The access key of an access order (`{order}`: `hub.session_access` or `hub.access_decision`, `{key}` its key
-column) of the session `s` on the device `d`."""
+column) of the session `s` on the device `d`; the own subscription of a session pinned to a further program's family
+is `own:<family>:<owner>` (`own_key`)."""
 
 
-def own_key(owner: UUID | str) -> str:
-    return f"{OWN}{owner}"
+def own_key(owner: UUID | str, family: str | None = None) -> str:
+    """The key of the owner's own subscription: `own:<owner>` of the first program, `own:<family>:<owner>` of a
+    further program's family (`PROGRAM_FAMILIES`) - its own record, whose limits never touch the first program's."""
+    return f"{OWN}{owner}" if family is None else f"{OWN}{family}:{owner}"
+
+
+def owned(key: str) -> tuple[str | None, str]:
+    """The family (None: the first program) and the owner of the key of an own subscription (`own_key`)."""
+    family, _sep, owner = key[len(OWN) :].rpartition(":")
+    return family or None, owner
 
 
 def operator_key(label: str) -> str:
@@ -219,9 +241,10 @@ def dfx_key(device: UUID | str) -> str:
     return f"{DFX_KEY}{device}"
 
 
-def own_api_key(owner: UUID | str) -> str:
-    """The key a refusal of the owner's own API key is kept under (it cannot run out: no other limit names it)."""
-    return f"{API_KEY}{owner}"
+def own_api_key(owner: UUID | str, family: str | None = None) -> str:
+    """The key a refusal of the owner's own API key is kept under (it cannot run out: no other limit names it):
+    `apikey:<owner>` of the first program, `apikey:<family>:<owner>` of a further program's family."""
+    return f"{API_KEY}{owner}" if family is None else f"{API_KEY}{family}:{owner}"
 
 
 def platform_key(device: UUID | str) -> str:
@@ -324,13 +347,14 @@ def refusals(connection: Connection, keys: Iterable[str], now: datetime, *, mode
     return found
 
 
-def renewed(connection: Connection, owner: UUID | str, at: datetime) -> list[UUID]:
+def renewed(connection: Connection, owner: UUID | str, at: datetime, family: str | None = None) -> list[UUID]:
     """The owner's own subscription record changed (a new version, a new record or its removal): the blocks of it
-    end (module docstring; nothing is deleted, E-66). The sessions whose refusals made them, by ID."""
+    end (module docstring; nothing is deleted, E-66) - of the first program's record, or with `family` of that
+    further program's record only (`own_key`). The sessions whose refusals made them, by ID."""
     rows = connection.execute(
         "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
         " RETURNING session_id",
-        (at, own_key(owner)),
+        (at, own_key(owner, family)),
     ).fetchall()
     return sorted({UUID(str(row[0])) for row in rows})
 
@@ -437,24 +461,24 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
     return _pool(connection, seen, key)
 
 
-_RENEWED = (
-    "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = 'claude_subscription' AND is_primary"
-    " AND updated_at > %s"
-)
+_RENEWED = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary AND updated_at > %s"
+FIRST_SUBSCRIPTION = "claude_subscription"
+"""The credential kind of the first program's own subscription; a further program's is `<family>_subscription`."""
 _WRITTEN = "SELECT 1 FROM hub.credential WHERE id = %s AND updated_at > %s"
 
 
 def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
-    """The subscription record of the access `key` was written after `since` (the owner's own record, or the record
-    of the organization the key names): the refused request may still have carried the token its renewal revoked, so
-    the refusal is no fact about the record of now. A token file has no record, and a removed record no write."""
+    """The subscription record of the access `key` was written after `since` (the owner's own record of the key's
+    program, or the record of the organization the key names): the refused request may still have carried the token
+    its renewal revoked, so the refusal is no fact about the record of now. A token file has no record, and a removed
+    record no write."""
     if key.startswith(OWN):
-        query, value = _RENEWED, key[len(OWN) :]
-    elif RECORD_RE.fullmatch(key):
-        query, value = _WRITTEN, key
-    else:
-        return False
-    return connection.execute(query, (value, since)).fetchone() is not None
+        family, owner = owned(key)
+        kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
+        return connection.execute(_RENEWED, (owner, kind, since)).fetchone() is not None
+    if RECORD_RE.fullmatch(key):
+        return connection.execute(_WRITTEN, (key, since)).fetchone() is not None
+    return False
 
 
 _OBSERVED = (
@@ -750,11 +774,15 @@ _SESSIONS = (
 
 
 LIMIT_KEY = (
-    "COALESCE(" + ACCESS_KEY + ", CASE {order}.kind WHEN 'api_key' THEN 'apikey:' || s.owner_id::text"
-    " WHEN 'platform' THEN 'platform:' || s.device_id::text END)"
+    "COALESCE("
+    + ACCESS_KEY
+    + ", CASE {order}.kind WHEN 'api_key' THEN 'apikey:' || COALESCE("
+    + PROGRAM_FAMILY
+    + ", '') || s.owner_id::text WHEN 'platform' THEN 'platform:' || s.device_id::text END)"
 )
 """The key the limits of an access order are kept under (`ACCESS_KEY`, its placeholders): its access key, and for
-an access that cannot run out the key of its refusals (`own_api_key`, `platform_key`)."""
+an access that cannot run out the key of its refusals (`own_api_key` - with the family of a further program, as
+`own_key` -, `platform_key`)."""
 _REFUSED_ORDER = (
     "SELECT "
     + LIMIT_KEY.format(key="o.chosen", order="o")

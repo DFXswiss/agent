@@ -1953,7 +1953,9 @@ names its own in `combination_detail` (below).
   `PUT /v1/me/model-credentials/{kind}` of the family's kinds is `404 not_found`; rows stored there before are
   listed, removable and count for no access.
   All of it belongs to the feature `multi_agent`: while it is off the hub answers the two kinds like an unknown kind
-  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`) and
+  (§4.8 and §6.1: reads and the owner's writes `404 not_found`, the device's write and renewal `403 forbidden`; the
+  device's `404` read still clears its change notice of the kind, which a rotation of `CK` notes for a record stored
+  while the switch was on) and
   `program.login` like an unknown request kind (`400 header_invalid`), elects no measuring device for an owner of
   that login alone and announces `subscriptions.api` 6.
   For `google` the only route is `relay` with the pinned access kind and the owner's credential of kind

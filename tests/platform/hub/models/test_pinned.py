@@ -633,9 +633,9 @@ def test_the_second_programs_family_is_left_out_once_the_task_read_production_lo
 
         monkeypatch.setattr(access_module, "program_step", never)
         read = dataclasses.replace(facts, logs=True)
-        assert access_module._program_order(connection, read) == Order(reason=access_module.QUOTA)
+        assert access_module._program_order(connection, read, None) == Order(reason=access_module.QUOTA)
         # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
-        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None)) is None
+        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None), None) is None
 
 
 def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:

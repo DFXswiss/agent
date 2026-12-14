@@ -14,8 +14,9 @@ from typing import Any
 
 import pytest
 
-from agent_hub.credentials import jobs, notices, renewal
+from agent_hub.credentials import jobs, notices, records
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.kept import history
@@ -197,18 +198,67 @@ def test_with_multi_agent_off_the_second_programs_credentials_are_unknown(desk: 
     assert _device_put(desk.client(device), writer, claude, 0, request_id).json() == {"version": 1}
 
 
-def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@switched_off
+def test_with_multi_agent_off_a_rotated_record_of_the_second_program_leaves_the_notices(desk: Desk) -> None:
+    """A record of the second program stored while the switch was on is rotated with the owner's `CK` while it is off
+    (`records.rotate` notes every rotated kind): the device's read of that kind answers `404` like an unknown kind and
+    clears its notice, so the owner leaves `credentials_changed` - the content stays unread."""
+    writer, device = desk.scene.writer, desk.scene.device
+    owner = desk.uuid(writer)
+    login = desk.record(writer, "openai_subscription", body=PROGRAM_LOGIN)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        # stored while the switch was on (the routes take no write of it now)
+        identity = records.identity_key(connection, owner)
+        assert identity is not None
+        author = records.Author(id=owner, kind="user", sig_public=identity)
+        root = desk.hub.config.platform_root_key
+        records.put_record(
+            connection,
+            owner=owner,
+            kind="openai_subscription",
+            record=login,
+            expected_version=0,
+            author=author,
+            now=desk.hub.clock(),
+            root_key=root,
+        )
+        connection.execute("DELETE FROM hub.credential_notice")
+    rotated = desk.record(
+        writer,
+        "openai_subscription",
+        version=2,
+        epoch=2,
+        record_id=login["header"]["id"],
+        key=desk.key_only(writer, 2),
+        body=PROGRAM_LOGIN,
+    )
+    body = {"epoch": 2, "wraps": [desk.wrap(writer, writer, 2, writer)], "records": [rotated]}
+    assert writer.browser.post("/v1/me/credentials/rotate", json=body).status_code == 200
+    client = desk.client(device)
+    assert _changed(client) == [writer.id]
+    read = client.get(f"/v1/device/credentials/{writer.id}/openai_subscription", extensions=NO_CONTRACT)
+    assert (read.status_code, read.json()) == (404, {"error": "not_found"})
+    assert _changed(client) == []
+    # a device that does not hold the owner's `CK` clears nothing and learns nothing
+    other = desk.client(desk.scene.other_device)
+    assert _changed(other) == [writer.id]
+    stranger = desk.client(desk.stranger_device())
+    refused = stranger.get(f"/v1/device/credentials/{writer.id}/openai_subscription", extensions=NO_CONTRACT)
+    assert refused.status_code == 404
+    assert _changed(other) == [writer.id]
+
+
+def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(desk: Desk) -> None:
     """`renewal: true` instead of a `request_id` (`subscriptions.api` 7;
     `agent_hub.credentials.renewal.measures_owner`): only the device the hub names for the owner in
-    `quota_poll_owners` - the one renewing party, as for the first program's further subscriptions - renews the stored
-    record; every other device is refused, also the one that wrote the stored version. Only for `openai_subscription`,
-    only with a stored record, never with a request as well; the record checks and `expected_version` hold as for
-    every device write."""
+    `quota_poll_owners` - the one renewing party, as for the first program's further subscriptions, by the real
+    election among the owner's online eligible devices - renews the stored record; every other device is refused,
+    also the one that wrote the stored version. Only for `openai_subscription`, only with a stored record, never with
+    a request as well; the record checks and `expected_version` hold as for every device write."""
     writer, device, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
-    measuring: list[str] = []  # the device that measures the writer (`polling.polls_for`), none at first
-    monkeypatch.setattr(renewal, "polls_for", lambda _c, found, *_args, **_kw: str(found) in measuring)
+    # no device of the writer is online: the election names none
+    online(desk, device, ago=WINDOW)
+    online(desk, other, ago=WINDOW)
     first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
     request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
     assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
@@ -222,9 +272,12 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
         {"error": "request_invalid", "detail": {"pointers": ["/renewal"]}},
     )
     # no device measures the owner: nobody renews, not even the device that wrote the stored version
+    assert (polls(desk, device), polls(desk, other)) == ([], [])
     assert _renew(desk.client(device), writer, both, 1).json() == {"error": "forbidden"}
-    # the measuring device renews: the next version under the same ID, authored by it
-    measuring.append(other.id)
+    # the other device comes online and is the only candidate: it measures the owner and renews - the next version
+    # under the same ID, authored by it
+    online(desk, other)
+    assert (polls(desk, device), polls(desk, other)) == ([], [writer.id])
     by_other = desk.record(writer, "openai_subscription", author=other, version=2, record_id=record_id, body=renewed)
     assert _renew(desk.client(device), writer, both, 1).json() == {"error": "forbidden"}
     assert _renew(desk.client(other), writer, by_other, 1).json() == {"version": 2}
@@ -246,13 +299,16 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
     assert desk.put(writer, stored, 0).status_code == 200
     claude = desk.record(writer, "claude_subscription", author=other, version=2, record_id=stored["header"]["id"])
     assert _renew(desk.client(other), writer, claude, 1).json() == {"error": "forbidden"}
-    # the measuring device of an owner without a stored record: nothing to renew
+    # the measuring device of an owner who holds only the first program's subscription: nothing to renew
     reader = desk.scene.reader
+    assert desk.put(reader, desk.record(reader, "claude_subscription"), 0).status_code == 200
+    assert polls(desk, other) == sorted([writer.id, reader.id])
     alone = desk.record(reader, "openai_subscription", author=other, body=PROGRAM_LOGIN)
     assert _renew(desk.client(other), reader, alone, 0).status_code == 404
-    # a device that is not eligible for the owner's CK writes nothing, even if it were named
+    # a device that is not eligible for the owner's CK is never elected, online or not, and writes nothing
     outsider = desk.stranger_device()
-    measuring.append(outsider.id)
+    online(desk, outsider)
+    assert writer.id not in polls(desk, outsider)
     late = desk.record(writer, "openai_subscription", author=outsider, version=3, record_id=record_id)
     assert _renew(desk.client(outsider), writer, late, 2).json() == {"error": "forbidden"}
 
