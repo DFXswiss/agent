@@ -1,0 +1,10 @@
+-- 20261214170512_mac_booking_duration: The requested duration of the last request or member that booked or took a Mac booking.
+-- requires: 20261214091252_mac_booking
+--
+-- A booking's `ends_at` is the requested duration from its start (ADR-1106 section 2). While the booking is `pending`
+-- its start is not known, so the hub keeps the duration of the last `mac.request` or member that booked or took it
+-- (`duration_minutes`); the start sets `ends_at` to at least the start plus that duration (`agent_hub.macbooking.store`).
+-- Null for the bookings made before this column: their start keeps `ends_at` as it is (never before the minimum period).
+-- A request names 15 to 10080 minutes, a member 24 to 168 hours.
+
+ALTER TABLE hub.mac_booking ADD COLUMN duration_minutes integer NULL CHECK (duration_minutes BETWEEN 15 AND 10080);

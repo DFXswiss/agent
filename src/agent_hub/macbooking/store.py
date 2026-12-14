@@ -8,8 +8,9 @@
   (`agent_hub.macbooking.outbox`), on the session's device - the box comes from that device's stock. Its minimum period
   is `minimum_hours` (the price list in force, else the licence minimum of 24 hours,
   `agent_hub.billing.mac.LICENCE_MINIMUM_HOURS`) from now; `ends_at` is the requested duration from now, never
-  before the minimum period ends. Both move to the start when the box is assigned (`activate`): the minimum period
-  and the requested duration count from the start.
+  before the minimum period ends. The booking keeps the longest requested duration of the requests and members that
+  booked or took it (`duration_minutes`, migration `20261214170512_mac_booking_duration`), and the start counts the
+  minimum period and that duration from the start (`activate`).
 - **Take** (`take`): a `mac.request` of another session of the same workgroup, or a member's assignment, moves the
   booked Mac to that session - no new booking, no new minimum period, `ends_at` only extended to the request's duration
   from now. The previous holder's row ends with reason `moved`. Each assignment has the next `seq`, which the runner
@@ -44,7 +45,7 @@ GONE = ("stopping", "stopped", "failed")
 """Session states in which a session takes no Mac."""
 COLUMNS = (
     "id, org_id, wg_id, device_id, operation_id, booked_by, state, minimum_hours, created_at, started_at,"
-    " minimum_until, ends_at, ended_at, ended_by, minimum_charged"
+    " minimum_until, ends_at, ended_at, ended_by, minimum_charged, duration_minutes"
 )
 HOLDER_COLUMNS = "id, seq, session_id, task_id, operation_id, assigned_by, assigned_at, unassigned_at, reason"
 
@@ -74,6 +75,9 @@ class Booking:
     ended_at: datetime | None
     ended_by: UUID | None
     minimum_charged: bool
+    duration_minutes: int | None = None
+    """The longest duration a request or member that booked or took the booking asked for (None: a booking made before
+    migration `20261214170512_mac_booking_duration`); the start counts it from the start (`activate`)."""
 
 
 @dataclass(frozen=True)
@@ -258,7 +262,8 @@ def book(
     booking_id = UUID(uuid7(int(now.timestamp() * 1000)))
     connection.execute(
         "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, operation_id, booked_by, state, minimum_hours,"
-        " created_at, minimum_until, ends_at) VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s)",
+        " created_at, minimum_until, ends_at, duration_minutes)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s, %s, %s)",
         (
             booking_id,
             session.org_id,
@@ -270,6 +275,7 @@ def book(
             now,
             minimum_until,
             max(now + duration, minimum_until),
+            _minutes(duration),
         ),
     )
     found = cast(Booking, by_id(connection, booking_id))
@@ -295,9 +301,17 @@ def take(
         _unassign(connection, booking.id, now, "moved")
     _assign(connection, booking, session, now, operation=operation, user=user if operation is None else None)
     connection.execute(
-        "UPDATE hub.mac_booking SET ends_at = GREATEST(ends_at, %s) WHERE id = %s", (now + duration, booking.id)
+        "UPDATE hub.mac_booking SET ends_at = GREATEST(ends_at, %s),"
+        " duration_minutes = GREATEST(duration_minutes, %s) WHERE id = %s",
+        (now + duration, _minutes(duration), booking.id),
     )
     return cast(Booking, by_id(connection, booking.id))
+
+
+def _minutes(duration: timedelta) -> int | None:
+    """The requested duration as the column keeps it; None for a member's assignment, which asks for no duration."""
+    minutes = int(duration.total_seconds() // 60)
+    return minutes if minutes > 0 else None
 
 
 def release(connection: Connection, booking: Booking, session_id: UUID, operation: UUID, now: datetime) -> bool:
@@ -311,11 +325,12 @@ def release(connection: Connection, booking: Booking, session_id: UUID, operatio
 
 
 def activate(connection: Connection, booking: Booking, now: datetime) -> Booking:
-    """The booking's box is assigned: the booking starts now, its minimum period with it, and its end moves by the time
-    it waited for the box - the requested duration counts from the start (ADR-1106 section 2), so `ends_at` is at least
-    the start plus the requested duration and never before the end of the minimum period."""
+    """The booking's box is assigned: the booking starts now, its minimum period with it, and the requested duration
+    counts from the start (ADR-1106 section 2): `ends_at` is at least the start plus the longest requested duration
+    (`duration_minutes`) and never before the end of the minimum period."""
     minimum_until = now + timedelta(hours=booking.minimum_hours)
-    ends_at = max(booking.ends_at + max(now - booking.created_at, timedelta(0)), minimum_until)
+    requested = now + timedelta(minutes=booking.duration_minutes or 0)
+    ends_at = max(booking.ends_at, requested, minimum_until)
     connection.execute(
         "UPDATE hub.mac_booking SET state = 'active', started_at = %s, minimum_until = %s, ends_at = %s WHERE id = %s",
         (now, minimum_until, ends_at, booking.id),

@@ -107,7 +107,8 @@ MEMBER_PURPOSE = "Booked for the workgroup by a member"
 
 
 STALE = (
-    "The booked Mac was given to another session of the workgroup after this request was decided; nothing changed."
+    "The booked Mac was given to another session of the workgroup or released after this request was decided; nothing"
+    " changed."
     " Request it again."
 )
 """A `mac.request` order older than the assignment the runner carried out (ADR-1106 section 3: only a higher number)."""
@@ -116,26 +117,28 @@ STALE = (
 @dataclass(frozen=True)
 class Plan:
     """What a booked Mac is allocated with: the booking, its end, its minimum period, the assignment's number, the
-    purpose, when the order came (`ordered`) and the end of the minimum period a previous box of the booking already
-    had (`taken_over`; None for the booking's first box)."""
+    purpose, the duration the request asked for (`duration`; None for a member's booking, whose duration the runner is
+    not told) and the end of the minimum period a previous box of the booking already had (`taken_over`; None for the
+    booking's first box)."""
 
     booking_id: str
     ends: datetime
     minimum: timedelta
     seq: int
     purpose: str
-    ordered: datetime
+    duration: timedelta | None = None
     taken_over: datetime | None = None
 
     def period(self, now: datetime) -> tuple[datetime, datetime]:
         """`(minimum_until, until)` of a box allocated at `now`, as the hub counts them (ADR-1106 section 2,
-        `agent_hub.macbooking.store.activate`): the booking's first box starts the booking, so its minimum period runs
-        from now and its end moves by the time the order waited for a box; a replacement box (the first one was lost)
-        starts nothing - it takes over the booking's minimum period and never lasts past the booking's end."""
+        `agent_hub.macbooking.store.activate`): the booking's first box starts the booking, so its minimum period and
+        the requested duration run from now, and the booking's end is never cut; a replacement box (the first one was
+        lost) starts nothing - it takes over the booking's minimum period and never lasts past the booking's end. The
+        hub's `ends_at` in the next desired state then sets the end (reconcile step `mac`)."""
         if self.taken_over is not None:
             return min(self.taken_over, self.ends), self.ends
         minimum_until = now + self.minimum
-        return minimum_until, max(self.ends + max(now - self.ordered, timedelta(0)), minimum_until)
+        return minimum_until, max(self.ends, now + (self.duration or timedelta(0)), minimum_until)
 
 
 def _time(value: Any) -> datetime:
@@ -314,19 +317,20 @@ class Macs:
         if sum(counts.values()) - counts["retired"] == 0:
             raise OperationFailed("workvm_unavailable", message=NO_STOCK)
         minimum = timedelta(hours=int(order["minimum_hours"]))
-        plan = await self._plan(booking_id, ends, minimum, seq, str(params["purpose"]), started)
+        duration = timedelta(minutes=int(params.get("duration_minutes", DEFAULT_DURATION_MINUTES)))
+        plan = await self._plan(booking_id, ends, minimum, seq, str(params["purpose"]), duration)
         waiting, build = self._booked_mac(session, plan, triggered_by, started)
         box, mac = await self._wait_for_box(waiting, build)
         return await self._prepare(box, mac, started)
 
     async def _plan(
-        self, booking_id: str, ends: datetime, minimum: timedelta, seq: int, purpose: str, ordered: datetime
+        self, booking_id: str, ends: datetime, minimum: timedelta, seq: int, purpose: str, duration: timedelta | None
     ) -> Plan:
         """The plan of a box for the booking; a booking that had a box before (lost, then ended) takes over its
         minimum period (`Plan.period`)."""
         previous = await records.last_for_booking(self.deps.db, booking_id)
         taken_over = None if previous is None else previous.minimum_until
-        return Plan(booking_id, ends, minimum, seq, purpose, ordered, taken_over)
+        return Plan(booking_id, ends, minimum, seq, purpose, duration, taken_over)
 
     def _booked_mac(
         self, session: LocalSession, plan: Plan, triggered_by: str | None, started: datetime
@@ -401,7 +405,7 @@ class Macs:
         if self.deps.exhausted(session.org_id) or self.queue:
             return
         minimum = timedelta(hours=int(entry["minimum_hours"]))
-        plan = await self._plan(booking_id, ends, minimum, seq, MEMBER_PURPOSE, started)
+        plan = await self._plan(booking_id, ends, minimum, seq, MEMBER_PURPOSE, None)
         _waiting, build = self._booked_mac(session, plan, None, started)
         try:
             found = await records.allocate(self.deps.db, build)
@@ -414,15 +418,16 @@ class Macs:
         self, session: LocalSession, mac_id: str, ends: datetime, started: datetime, seq: int
     ) -> dict[str, Any]:
         """Hand the booking's live Mac to the session (`_booked`, `follow`), under the Mac's lock. An order whose number
-        is not above the assignment carried out never takes the Mac from another session (ADR-1106 section 3): a stale
-        `mac.request` order fails retryable, and the agent's next request gets a new number."""
+        is not above the assignment carried out gives the Mac to no session but the one that holds it now (ADR-1106
+        section 3), also while nobody holds it: a stale `mac.request` order fails retryable, and the agent's next
+        request gets a new number."""
         existing = await records.mac(self.deps.db, mac_id)
         assert existing is not None  # rows of dedicated Macs are never deleted
         if existing.wg_id != session.wg_id:
             raise OperationFailed("rights_denied", message=OTHER_WORKGROUP)
         if existing.state != "assigned":
             raise OperationFailed("timeout", retryable=True, message=RELEASING)
-        if seq <= existing.holder_seq and existing.holder_session_id not in (None, session.id):
+        if seq <= existing.holder_seq and existing.holder_session_id != session.id:
             raise OperationFailed("timeout", retryable=True, message=STALE)
         box = await records.box(self.deps.db, existing.box_id)
         assert box is not None  # the foreign key

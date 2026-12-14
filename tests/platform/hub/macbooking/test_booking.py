@@ -476,20 +476,58 @@ def test_the_requested_duration_counts_from_the_start(bill: Bill, ops: Ops) -> N
     assert listed["ends_at"] == format_time(ends)
 
 
-def test_the_hubs_expiry_of_the_creating_request_voids_the_booking(bill: Bill, ops: Ops) -> None:
+def test_the_hubs_expiry_of_the_creating_request_voids_the_booking(
+    bill: Bill, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene(bill)
     _task, first = bill.meter.session()
     _task_b, second = bill.meter.session()
-    ask(ops, first)
+    operation, _answer = ask(ops, first)
     assert refused(ops, second)["error_code"] == registration.PENDING
     bill.hub.clock.advance(30 * 60)  # accepted, never executing: the hub expires it
-    assert jobs.expire(ops.hub.app.state.hub) >= 1
+    real_void = store.void
+
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("the void fails once")
+
+    # the void fails in this pass: the expiry is committed, the booking stays pending
+    monkeypatch.setattr(store, "void", broken)
+    with pytest.raises(RuntimeError):
+        jobs.expire(ops.hub.app.state.hub)
+    assert ops.operation(operation)[0] == "expired"
+    assert bookings(bill) == [("pending", 24, False, False, None)]
+    # the next pass finds it by the operation's state and voids it, once
+    monkeypatch.setattr(store, "void", real_void)
+    assert jobs.expire(ops.hub.app.state.hub) == 0
+    assert jobs.void_bookings(ops.hub.app.state.hub) == 0
     assert bookings(bill) == [("void", 24, False, False, None)]
     assert holders(bill) == [(1, first, False, "ended")]
     # the workgroup books anew at once instead of waiting for the end of the void booking
     _again, anew = ask(ops, second)
     assert anew["state"] == "accepted"
     assert [row[0] for row in bookings(bill)] == ["void", "pending"]
+
+
+def test_a_request_that_takes_a_members_pending_booking_counts_its_duration_from_the_start(
+    bill: Bill, ops: Ops
+) -> None:
+    path, session, _task = member_scene(bill)
+    _task_b, second = bill.meter.session()
+    assert bill.scene.writer.browser.post(path, json={"session_id": session, "hours": 24}).status_code == 200
+    # ten hours later, still pending, an agent takes it for 30 hours
+    bill.hub.clock.advance(10 * 3600)
+    _taken, answer = ask(ops, second, 1800)
+    assert answer["state"] == "accepted"
+    [(duration,)] = bill.rows("SELECT duration_minutes FROM hub.mac_booking")
+    assert duration == 1800
+    # the box starts an hour later: 30 hours from the start, not the whole wait added to the end
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, second, 60_000) == ("ok", None)
+    [(state, started, minimum_until, ends)] = bill.rows(
+        "SELECT state, started_at, minimum_until, ends_at FROM hub.mac_booking"
+    )
+    assert state == "active"
+    assert (minimum_until - started, ends - started) == (timedelta(hours=24), timedelta(minutes=1800))
 
 
 def test_the_view_of_a_booking(bill: Bill, ops: Ops) -> None:

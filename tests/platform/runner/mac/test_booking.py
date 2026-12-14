@@ -585,6 +585,23 @@ def test_a_stale_request_order_never_moves_the_mac_back(world: MacWorld) -> None
     assert states == [("assigned", None), ("released", "moved"), ("assigned", "moved")]
 
 
+def test_a_stale_request_order_never_takes_a_mac_nobody_holds(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> OperationFailed:
+        stale = order()  # decided before the holder's assignment and release
+        await book(macs, second())
+        await macs.release(second(), {}, order={"booking_id": BOOKING})
+        with pytest.raises(OperationFailed) as caught:
+            await book(macs, session(), stale)
+        return caught.value
+
+    caught = world.run(body)
+    assert (caught.code, caught.retryable, caught.message) == ("timeout", True, STALE)
+    [row] = rows(world)
+    assert (row["state"], row["holder"]) == ("assigned", None)
+
+
 def test_a_replacement_box_takes_over_the_minimum_period_and_ends_with_the_booking(world: MacWorld) -> None:
     world.add("mini-01")
     world.add("mini-02")
@@ -626,12 +643,16 @@ def test_the_device_state_books_nothing_past_the_queue_or_the_end(world: MacWorl
 
 
 def test_the_first_box_starts_the_booking_and_its_end_moves_with_the_start() -> None:
-    plan = Plan(BOOKING, START + timedelta(hours=30), timedelta(hours=24), 1, "x", ordered=START)
+    thirty = timedelta(hours=30)
+    plan = Plan(BOOKING, START + thirty, timedelta(hours=24), 1, "x", duration=thirty)
     later = START + timedelta(hours=2)
     # the order waited two hours for a box: the minimum period and the requested duration count from the start
     assert plan.period(later) == (later + timedelta(hours=24), START + timedelta(hours=32))
-    short = dataclasses.replace(plan, ends=START + timedelta(hours=1))
+    short = dataclasses.replace(plan, ends=START + timedelta(hours=1), duration=timedelta(hours=1))
     assert short.period(later) == (later + timedelta(hours=24), later + timedelta(hours=24))
+    # a member's booking names no duration to the runner: its end stands until the hub's next desired state
+    member = dataclasses.replace(plan, duration=None)
+    assert member.period(later) == (later + timedelta(hours=24), START + thirty)
     # a replacement starts nothing and never lasts past the booking's end
     again = dataclasses.replace(plan, taken_over=START + timedelta(hours=24))
     assert again.period(later) == (START + timedelta(hours=24), START + timedelta(hours=30))
