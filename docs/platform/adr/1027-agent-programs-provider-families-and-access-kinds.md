@@ -16,9 +16,7 @@ except the window (section "Amendment (2026-12-14, pull request #1069)").
 Statements above that it changes for
 `openai` carry the marker "Amended 2026-12-14 for `openai`": the Summary, decision 1 of section 1, sections 3, 6, 7
 and 9, rows c and d of section 12, section 13, the first alternative and the second consequence.
-It widens the open
-deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai`, resting on the owner's decision as the owner's
-instruction of 14.12.2026 reads it (amendment, point 2).
+It widens the open deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai` by decision A of 14.12.2026, which the owner's orchestrator took on the owner's delegation („entscheide das selbst“), limited until ADR-538 P6 and bound by four conditions (amendment, point 2; recorded with pull request #1176).
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -669,16 +667,17 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    **This widens the open deviation of rule [E-62](../KONZEPT.md#e-62)
    ([open deviations](../KONZEPT.md#d-offen)) to the family `openai`**: two new credential kinds are opened by runner
    devices and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths.
-   Under
-   [E-78](../KONZEPT.md#e-78) point 8 only the owner may widen an open deviation; the widening rests on the owner's
-   decision of 14.12.2026 as the owner's instruction of that day reads it.
-   The owner's wording is only the German
-   sentence quoted above.
-   The instruction of 14.12.2026, which the platform verified as sent by the owner through the
-   owner's own agent, reads that sentence as follows (that agent's reading, in neutral words): "keep security parity:
-   a key of the second program is handled exactly like a credential of the first program is handled today" (recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)).
-   The widened deviation ends for both programs with the same package
-   P6 of ADR-538, not earlier and not later.
+   Under [E-78](../KONZEPT.md#e-78) point 8 only the owner may widen an open deviation.
+   **Decision A (amended 2026-12-14):** the owner delegated this choice to the owner's orchestrator, in the owner's own words „entscheide das selbst“ in the owner's instruction that the platform verified as sent by the owner, and the orchestrator chose decision A.
+   Runner devices may open `openai_api_key` and `openai_subscription` on the direct path exactly as they open the first program's credentials.
+   This replaces decision 1 of 12.12.2026 ("never through a runner device") for the family `openai` and holds only until package P6 of ADR-538, which ends it for both programs.
+   It widens the E-62 deviation; four conditions bind it:
+   1. every protection of the first program's credentials applies to these records as well, proven by the same tests, extended to them;
+   2. this record (and the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78));
+   3. DEV first; staging and production only through the normal release path, with `multi_agent` off there until the acceptance on DEV passed;
+   4. nothing else of the security model changes; any weakened property stops the work.
+
+   The instruction says "if parity would weaken a security property, keep the property"; condition 4 implements that clause.
 3. **The OpenAI subscription is allowed.**
    A ChatGPT plan login (`openai` / `subscription`) is allowed like a Claude
    subscription.

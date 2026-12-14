@@ -1747,7 +1747,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Amended 2026-12-14 (owner decision 14.12.2026, ADR-1027 amendment of that day): Codex runs exactly like Claude Code (same devices, session kinds, subagents, profiles, restore, orchestrators, captured tasks, analyses, model access page);
     `openai_api_key` and `openai_subscription` are owner records under `CK` with the first program's dual path (relay while online, direct otherwise), the ChatGPT plan login is allowed; kept: ATK gate per pinned binary, no subscription token in the sandbox, the program's own multi-agent, shell and sandbox off; the window is a follow-up.
   - Status: offen
-  - Where: ADR-1027; behind the feature switch `multi_agent`; `google` runs only once the relay part of ADR-538 P3 that carries a model key is deployed, `openai` takes the first program's dual path (amendment of 2026-12-14, which widens the open E-62 deviation to `openai` resting on the owner's decision as the owner's instruction of 14.12.2026 reads it, E-78 addendum)
+  - Where: ADR-1027; behind the feature switch `multi_agent`; `google` runs only once the relay part of ADR-538 P3 that carries a model key is deployed, `openai` takes the first program's dual path (amendment of 2026-12-14;
+    decision A, taken by the owner's orchestrator on the owner's delegation, widens the open E-62 deviation to `openai` until ADR-538 P6 under four binding conditions, E-78 addendum)
 - ID: E-82
   - Ref: [E-82](../KONZEPT.md#e-82)
   - Rule (short): Whoever creates a task chooses how it is handled: to-do only (nothing starts), one session, or an orchestrator session that writes no code itself - it coordinates, starts executing subagents, accepts their results, runs the reviews and merges - and the platform, not only the prompt, refuses it every operation and tool that writes or runs code.
