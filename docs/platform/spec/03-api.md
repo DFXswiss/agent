@@ -2144,6 +2144,22 @@ The tables are
   `time_spent` (alias `timespent`; derived from the live logs, never empty, no order), each a number of seconds; the
   rows carry all three (`time.original`, `time.remaining`, `time.spent`).
 
+#### 4.6.11 The task at a glance (TASK-GLANCE)
+
+The route belongs to the feature `task_glance` (§4.1): while it is off it does not exist (`404 not_found`).
+The answer and its rules are those of `contracts/changes/TASK-GLANCE.md`; the hub reads it from its database in one `REPEATABLE READ` transaction and calls no GitHub in the request.
+
+- Endpoint: `GET /v1/tasks/{task}/glance`
+  - Right: task:read (`404 not_found` for an unknown task and one the caller may not read)
+  - Body / response: → `{glance}`: the task row, its attention record and usage totals, the state word (`working`, `waiting`, `done`, `failed`) with `state_since`, `last_step`, `waiting`, `model_id`, `subagents`, and `pulls` (at most 100, newest first) with `pulls_total`.
+    Each pull request of a core repository (ADR-1137) the task is responsible for names its state, its reviews on the current head, CI, merge state, `reverted_by` and, once merged, its `stages` along its repository's release flow.
+
+The job `glance.stages` (`agent_hub.glance.check`) checks the stages of the merged pull requests at GitHub in the background with the hub's read-only GitHub App and stores them (`hub.core_pull_stage`); it finds reverts by GitHub's revert title (`hub.core_pull_revert`).
+After a change it sends the frame `task` of every task linked to the pull request.
+A stage says only that the change is contained in the branch; the hub knows no deployment.
+
+**Audit:** the read appends `read.task.glance`.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation

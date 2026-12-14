@@ -1272,6 +1272,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("source", T),
         ("at", TS),
     ],
+    # the stages of a merged core pull request and its revert (TASK-GLANCE, migration
+    # 20261214173809_core_pull_stages)
+    "core_pull_stage": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("branch", T),
+        ("state", T),
+        ("via", T),
+        ("reached_at", TS),
+        ("reason", T),
+        ("release_number", INT),
+        ("merge_sha", T),
+        ("carrier_sha", T),
+        ("branch_sha", T),
+        ("checked_at", TS),
+    ],
+    "core_pull_revert": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("by_number", INT),
+        ("found_at", TS),
+    ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -2282,6 +2308,8 @@ APPEND_ONLY = (
     # 20261214110324_core_pulls)
     "core_pull_change",
     "core_pull_task",
+    # every revert of a core pull request the hub found (TASK-GLANCE, migration 20261214173809_core_pull_stages)
+    "core_pull_revert",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2414,6 +2442,12 @@ PLAINTEXT_ALLOWED = {
     ("core_review", "result"),  # closed list no_defect/defects/invalid
     ("core_pull_change", "repo_id"),
     ("core_pull_task", "repo_id"),
+    # the stages of a merged core pull request (TASK-GLANCE, migration 20261214173809_core_pull_stages): the
+    # repository's row ID, the name of a branch of its release flow and the head the check saw - never a file
+    ("core_pull_stage", "repo_id"),
+    ("core_pull_stage", "branch"),
+    ("core_pull_stage", "branch_sha"),
+    ("core_pull_revert", "repo_id"),
 }
 
 
@@ -3108,7 +3142,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "core_pull",
             "core_check",
             "core_review",
+            "core_pull_stage",
         ):
+            # the stages of a merged core pull request are overwritten by the next check, every version kept by
+            # hub.keep_row() (E-66; TASK-GLANCE, migration 20261214173809_core_pull_stages);
             # the current rows of the core repositories' pull requests are overwritten, every version kept by
             # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
             # 20261214110324_core_pulls);

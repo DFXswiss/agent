@@ -88,6 +88,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "task_glance": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

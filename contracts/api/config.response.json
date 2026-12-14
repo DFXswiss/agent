@@ -198,6 +198,10 @@
         "referral": {
           "type": "boolean",
           "description": "ADR-1104 (contracts/changes/ADR-1104.md): the settle books referral credit for the VM charges of referred customers; absent from a hub older than the feature, which a client reads as off"
+        },
+        "task_glance": {
+          "type": "boolean",
+          "description": "TASK-GLANCE (contracts/changes/TASK-GLANCE.md): the route GET /v1/tasks/{task}/glance exists and the hub checks the stages of the merged core pull requests; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

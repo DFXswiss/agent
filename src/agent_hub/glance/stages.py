@@ -1,0 +1,201 @@
+"""Whether a merged change is contained in each later branch of its repository's release flow (TASK-GLANCE).
+
+A stage is a branch of the flow of `src/agent_hub/pulls/core_repos.json` after the pull request's base (for example
+`staging` and `main` after `develop`). The decision uses only GitHub's comparisons, which a `Source` answers: for a
+branch `ref` and a commit `sha`, GitHub's `Ref.compare(headRef: sha)` names the commit `IDENTICAL` to the branch head,
+`BEHIND` it (contained), `AHEAD` of it or `DIVERGED` from it, with `behindBy`, the number of commits of the branch head
+the commit does not contain. Nothing is guessed: a question GitHub does not answer makes the stage `unknown`.
+
+Per later branch `S`, with `P` the branch before it and `C` the carrier (the commit that carries the change on `P`;
+on the base it is the pull request's merge commit `M`):
+
+1. **Contained** (`via: ancestor`): `C` is `IDENTICAL` to or `BEHIND` the head of `S`. This holds for a release
+   pull request merged with a merge commit and for any other way the commit reached `S`. The carrier stays `C`.
+2. **Carried by a squash- or rebase-merged release pull request** (`via: release_pull`): `C` is not contained, but a
+   release pull request `R` from `P` into `S`, merged after the pull request, had a head that contained `C`, and the
+   commit `R` was merged as (`R`'s merge commit `M_R`) is contained in `S`. Then the change's content is on `S` and
+   `M_R` becomes the carrier of the next stage.
+   GitHub compares only a branch with a commit, never two commits, so "the head of `R` contains `C`" is decided on
+   `P`: `R`'s head was a head of `P` (the head branch of a release pull request is `P`), and `C` is a commit made on
+   `P` (GitHub's merge commit of the pull request, or the merge commit of the previous release). Both lie on the line
+   of heads `P` had over time, and of two commits on that line one contains the other. While both are still contained
+   in `P`'s head, the one that contains the other is the one fewer commits behind it: `R`'s head contains `C` exactly
+   when `behindBy(R.head) <= behindBy(C)`. A release pull request merged before the pull request cannot contain it and
+   is never asked. The first such `R` (by its merge time) also gives the time a stage was reached, for both ways.
+3. **Outstanding**: neither holds. Every later stage is then asked only whether `C` is contained (point 1), since no
+   release pull request from a branch without the change can carry it.
+4. **Unknown** with its reason: GitHub answers no comparison (`compare_failed`), names no merge commit of the pull
+   request or of the carrying release pull request (`merge_commit_unknown`), or the carrier is no longer contained in
+   the branch it was on, or a merged release pull request's commit is not contained in its base
+   (`history_rewritten`, a force push). Later stages are then asked as in point 3.
+
+`decide` asks the `Source` once per stage and once more for the commit of a carrying release pull request; the
+caller (`agent_hub.glance.check`) stores the outcomes. The tests feed it the answers of real git repositories.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+
+CONTAINED = frozenset({"IDENTICAL", "BEHIND"})
+"""GitHub's comparison statuses that name the commit contained in the branch head."""
+MAX_RELEASES = 10
+"""At most this many merged release pull requests are asked per stage (the oldest after the pull request first)."""
+
+
+@dataclass(frozen=True)
+class Compared:
+    """GitHub's answer to `ref.compare(headRef: sha)`: its status and `behindBy`."""
+
+    status: str
+    behind_by: int
+
+
+@dataclass(frozen=True)
+class Answer:
+    """The answers of one question to the `Source`: per (branch, commit) the comparison (None: GitHub answered none),
+    per pull request number its merge commit (None: none), per branch its head (None: no such branch)."""
+
+    compares: Mapping[tuple[str, str], Compared | None]
+    merges: Mapping[int, str | None]
+    heads: Mapping[str, str | None]
+
+
+class Source(Protocol):
+    """What GitHub answers about one repository (the hub's App: `agent_hub.glance.github.AppSource`)."""
+
+    async def ask(self, compares: Sequence[tuple[str, str]], pulls: Sequence[int]) -> Answer: ...
+
+
+@dataclass(frozen=True)
+class Release:
+    """A merged release pull request from `head` into `base` as the hub stores it (`hub.core_pull`)."""
+
+    number: int
+    base: str
+    head: str
+    head_sha: str
+    merged_at: datetime
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """The decision for one later branch (the columns of `hub.core_pull_stage`)."""
+
+    branch: str
+    state: str
+    via: str | None = None
+    reached_at: datetime | None = None
+    reason: str | None = None
+    release_number: int | None = None
+    carrier_sha: str | None = None
+    branch_sha: str | None = None
+
+
+def later_branches(flow: Sequence[str], base: str) -> tuple[str, ...]:
+    """The branches of the flow after `base`; none when `base` is not in the flow."""
+    return tuple(flow[flow.index(base) + 1 :]) if base in flow else ()
+
+
+def _carrying(
+    releases: Sequence[Release], own: Compared, compares: Mapping[tuple[str, str], Compared | None], prev: str
+) -> Release | None:
+    """The first release pull request whose head contains the carrier (module docstring, point 2)."""
+    for release in releases:
+        found = compares.get((prev, release.head_sha))
+        if found is not None and found.status in CONTAINED and found.behind_by <= own.behind_by:
+            return release
+    return None
+
+
+@dataclass
+class _Walk:
+    """The state of the walk along the flow: the branch before, the carrier, and whether the carrier is on it."""
+
+    prev: str
+    carrier: str
+    chain: bool = True
+
+
+async def decide(
+    source: Source,
+    *,
+    flow: Sequence[str],
+    base: str,
+    merge_sha: str | None,
+    merged_at: datetime,
+    releases: Sequence[Release],
+    previous: Mapping[str, datetime],
+    now: datetime,
+) -> list[Outcome]:
+    """The outcome of every later branch of `flow` after `base` (module docstring). `releases`: the merged release pull
+    requests of the repository; `previous`: the time a stage was first found reached, kept for a stage reached again
+    without a release pull request that names its time."""
+    later = later_branches(flow, base)
+    if merge_sha is None:
+        return [Outcome(branch, "unknown", reason="merge_commit_unknown") for branch in later]
+    walk = _Walk(base, merge_sha)
+    found: list[Outcome] = []
+    for branch in later:
+        outcome = await _stage(source, walk, branch, merged_at=merged_at, releases=releases, previous=previous, now=now)
+        found.append(outcome)
+        if outcome.state != "reached":
+            walk.chain = False
+        elif outcome.via == "release_pull":
+            walk.carrier = str(outcome.carrier_sha)
+        walk.prev = branch
+    return found
+
+
+def _candidates(releases: Sequence[Release], branch: str, prev: str, merged_at: datetime) -> list[Release]:
+    wanted = [r for r in releases if r.base == branch and r.head == prev and r.merged_at >= merged_at]
+    return sorted(wanted, key=lambda r: (r.merged_at, r.number))[:MAX_RELEASES]
+
+
+async def _stage(
+    source: Source,
+    walk: _Walk,
+    branch: str,
+    *,
+    merged_at: datetime,
+    releases: Sequence[Release],
+    previous: Mapping[str, datetime],
+    now: datetime,
+) -> Outcome:
+    candidates = _candidates(releases, branch, walk.prev, merged_at) if walk.chain else []
+    questions = [(branch, walk.carrier)]
+    if walk.chain:
+        questions += [(walk.prev, walk.carrier)] + [(walk.prev, r.head_sha) for r in candidates]
+    answer = await source.ask(questions, [r.number for r in candidates])
+    head, direct = answer.heads.get(branch), answer.compares.get((branch, walk.carrier))
+    if head is None or direct is None:
+        return Outcome(branch, "unknown", reason="compare_failed")
+    own = answer.compares.get((walk.prev, walk.carrier)) if walk.chain else None
+    contained = own is not None and own.status in CONTAINED
+    carried = _carrying(candidates, own, answer.compares, walk.prev) if own is not None and contained else None
+    if direct.status in CONTAINED:
+        at = carried.merged_at if carried is not None else previous.get(branch, now)
+        number = None if carried is None else carried.number
+        return Outcome(branch, "reached", "ancestor", at, None, number, walk.carrier, head)
+    if walk.chain and own is None:
+        return Outcome(branch, "unknown", reason="compare_failed", branch_sha=head)
+    if walk.chain and own is not None and own.status not in CONTAINED:
+        return Outcome(branch, "unknown", reason="history_rewritten", branch_sha=head)
+    if carried is None:
+        return Outcome(branch, "outstanding", branch_sha=head)
+    return await _squashed(source, branch, carried, answer.merges.get(carried.number), head)
+
+
+async def _squashed(source: Source, branch: str, carried: Release, commit: str | None, head: str) -> Outcome:
+    """Point 2 of the module docstring: the commit the carrying release pull request was merged as is on `branch`."""
+    if commit is None:
+        return Outcome(branch, "unknown", reason="merge_commit_unknown", release_number=carried.number, branch_sha=head)
+    found = (await source.ask([(branch, commit)], [])).compares.get((branch, commit))
+    if found is None:
+        return Outcome(branch, "unknown", reason="compare_failed", release_number=carried.number, branch_sha=head)
+    if found.status not in CONTAINED:
+        return Outcome(branch, "unknown", reason="history_rewritten", release_number=carried.number, branch_sha=head)
+    return Outcome(branch, "reached", "release_pull", carried.merged_at, None, carried.number, commit, head)

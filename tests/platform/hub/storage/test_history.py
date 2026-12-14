@@ -766,6 +766,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_pull",
         "core_check",
         "core_review",
+        # TASK-GLANCE: a re-check that changes only its time and the branch head it saw
+        # (20261214173809_core_pull_stages)
+        "core_pull_stage",
     }
 
 

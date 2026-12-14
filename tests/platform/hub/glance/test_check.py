@@ -1,0 +1,336 @@
+"""U-HUB-glance-check: the job `glance.stages` (`agent_hub.glance.check`) and its GitHub source
+(`agent_hub.glance.github`) against PostgreSQL, a real git repository in place of GitHub's comparisons and a fake
+GraphQL answer for the source's query."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.features import Switches
+from agent_hub.glance import check
+from agent_hub.glance.github import AppSource, parse, query_of
+from agent_hub.glance.stages import Compared
+from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, GraphQLAnswer, GraphQLIssue
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.glance.core import SHA_C, Core, minutes
+from tests.platform.hub.glance.gitrepo import GitRepo, GitSource
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.tasks.support import frames
+
+
+class _Guard:
+    def __init__(self, admits: bool = True) -> None:
+        self.ok = admits
+
+    def admits(self, _now: float) -> bool:
+        return self.ok
+
+
+class _App:
+    """In place of the GitHub App client: its rate guard only (the source is replaced)."""
+
+    def __init__(self, admits: bool = True) -> None:
+        self.guard = _Guard(admits)
+
+    async def graphql(self, query: str, variables: Any = None) -> GraphQLAnswer:
+        raise AssertionError("the tests replace the source; no query reaches the App")
+
+
+@pytest.fixture(autouse=True)
+def fresh_check_state() -> Iterator[None]:
+    yield
+    check.STATE.app, check.STATE.made = None, False
+
+
+def _context(ops: Ops, switches: Switches | None = None) -> Any:
+    config = ops.hub.app.state.hub.config
+    if switches is not None:
+        config = SimpleNamespace(features=switches)
+    return SimpleNamespace(pool=ops.hub.pool, clock=lambda: FIXED_NOW, config=config)
+
+
+def _scene(ops: Ops) -> tuple[str, Core, str]:
+    task, _session = ops.session()
+    [(org,)] = ops.desk.rows("SELECT org_id FROM hub.task WHERE id = %s", task)
+    core = Core(ops.desk, str(org))
+    return task, core, core.repo()
+
+
+def _stages(ops: Ops, repo_id: str, number: int) -> dict[str, tuple[Any, ...]]:
+    found = ops.desk.rows(
+        "SELECT branch, state, via, reason, release_number, carrier_sha FROM hub.core_pull_stage"
+        " WHERE repo_id = %s AND number = %s",
+        repo_id,
+        number,
+    )
+    return {str(row[0]): tuple(row[1:]) for row in found}
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, source: Any) -> None:
+    monkeypatch.setattr(check, "AppSource", lambda _app, _name: source)
+
+
+def test_a_squash_release_reaches_staging_and_a_moved_main_is_checked_again(
+    ops: Ops, published: MemoryPublisher, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, core, repo_id = _scene(ops)
+    git = GitRepo(tmp_path / "repo")
+    merge = git.merge("develop", git.feature("feature"))
+    develop = git.head("develop")
+    squashed = git.squash("staging", "develop")
+    core.pull(repo_id, 10, state="merged", merged_at=minutes(20), closed_at=minutes(20))
+    core.link(repo_id, 10, task)
+    core.pull(
+        repo_id,
+        11,
+        state="merged",
+        release=True,
+        base="staging",
+        head="develop",
+        head_sha=develop,
+        merged_at=minutes(30),
+        closed_at=minutes(30),
+        **{"class": "release"},
+    )
+    source = GitSource(git, {10: merge, 11: squashed})
+    _use(monkeypatch, source)
+    assert check.run_pass(_context(ops), _App()) == framed(task)
+    assert _stages(ops, repo_id, 10) == {
+        "staging": ("reached", "release_pull", None, 11, squashed),
+        "main": ("outstanding", None, None, None, None),
+    }
+    assert [frame["task_id"] for frame in frames(published, "task")] == [task]
+    # not due again: checked now and no branch head moved
+    asked = len(source.asked)
+    assert check.run_pass(_context(ops), _App()) == []
+    assert len(source.asked) == asked
+    # main moves: its new head differs from the one the check saw
+    git.merge("main", "staging")
+    core.branch(repo_id, "main", git.head("main"))
+    assert check.run_pass(_context(ops), _App()) == framed(task)
+    assert _stages(ops, repo_id, 10)["main"] == ("reached", "ancestor", None, None, squashed)
+    [(versions,)] = ops.desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull_stage'")
+    assert versions == 1
+
+
+def framed(task: str) -> list[UUID]:
+    """The answer of a pass that sent the frame of `task` alone."""
+    return [UUID(task)]
+
+
+def test_the_merge_commit_is_asked_once_and_kept(ops: Ops, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task, core, repo_id = _scene(ops)
+    git = GitRepo(tmp_path / "repo")
+    merge = git.merge("develop", git.feature("feature"))
+    core.pull(repo_id, 10, state="merged")
+    core.link(repo_id, 10, task)
+    source = GitSource(git, {10: merge})
+    _use(monkeypatch, source)
+    check.run_pass(_context(ops), _App())
+    assert source.asked[0] == ((), (10,))
+    ops.desk.execute("UPDATE hub.core_pull_stage SET checked_at = %s", minutes(-100000))
+    source.asked.clear()
+    check.run_pass(_context(ops), _App())
+    assert all(pulls != (10,) for _, pulls in source.asked)
+    [(kept,)] = ops.desk.rows("SELECT DISTINCT merge_sha FROM hub.core_pull_stage WHERE number = 10")
+    assert kept == merge
+
+
+class _Failing:
+    def __init__(self, code: str) -> None:
+        self.code = code
+
+    async def ask(self, _compares: Any, _pulls: Any) -> Any:
+        raise GitHubAppError(self.code)
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"), [("not_found", "not_installed"), ("forbidden", "forbidden"), ("timeout", "compare_failed")]
+)
+def test_a_failure_of_github_without_rows_writes_its_reason(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, code: str, reason: str
+) -> None:
+    task, core, repo_id = _scene(ops)
+    core.pull(repo_id, 10, state="merged")
+    core.link(repo_id, 10, task)
+    _use(monkeypatch, _Failing(code))
+    check.run_pass(_context(ops), _App())
+    assert _stages(ops, repo_id, 10) == {
+        "staging": ("unknown", None, reason, None, None),
+        "main": ("unknown", None, reason, None, None),
+    }
+
+
+def test_a_failure_of_github_keeps_the_rows_and_moves_their_check_time(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, core, repo_id = _scene(ops)
+    core.pull(repo_id, 10, state="merged")
+    core.link(repo_id, 10, task)
+    core.stage(repo_id, 10, "staging", "outstanding", checked_at=minutes(-100000))
+    core.stage(repo_id, 10, "main", "outstanding", checked_at=minutes(-100000))
+    _use(monkeypatch, _Failing("unavailable"))
+    assert check.run_pass(_context(ops), _App()) == []
+    rows = ops.desk.rows("SELECT state, checked_at FROM hub.core_pull_stage WHERE number = 10")
+    assert {(state, at) for state, at in rows} == {("outstanding", FIXED_NOW)}
+
+
+def test_a_rate_limit_ends_the_pass_and_writes_nothing(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    task, core, repo_id = _scene(ops)
+    core.pull(repo_id, 10, state="merged")
+    core.link(repo_id, 10, task)
+    _use(monkeypatch, _Failing("throttled"))
+    check.run_pass(_context(ops), _App())
+    assert _stages(ops, repo_id, 10) == {}
+
+
+def test_without_the_app_or_while_the_guard_holds_only_reverts_are_found(
+    ops: Ops, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, core, repo_id = _scene(ops)
+    core.pull(repo_id, 10, state="merged", title="Pull ten")
+    core.link(repo_id, 10, task)
+    core.pull(repo_id, 20, state="merged", title='Revert "Pull ten"')
+    # merged before the pull request it names: no revert of it
+    core.pull(repo_id, 5, state="merged", title='Revert "Pull ten"', merged_at=minutes(1), closed_at=minutes(1))
+    # into another base: no revert of it
+    core.pull(repo_id, 21, state="merged", title='Revert "Pull ten"', base="staging")
+    _use(monkeypatch, _Failing("timeout"))
+    assert check.run_pass(_context(ops), None) == framed(task)
+    assert ops.desk.rows("SELECT number, by_number FROM hub.core_pull_revert") == [(10, 20)]
+    assert check.run_pass(_context(ops), _App(admits=False)) == []
+    assert _stages(ops, repo_id, 10) == {}
+    assert len(frames(published, "task")) == 1
+
+
+def test_a_pull_request_not_due_is_left_alone(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    task, core, repo_id = _scene(ops)
+    other = core.repo("dfxswiss/docs", read_error="not_installed")
+    core.pull(repo_id, 1, state="merged", base="main")  # main is the last branch: no later stage
+    core.link(repo_id, 1, task)
+    core.pull(repo_id, 2, state="open")
+    core.link(repo_id, 2, task)
+    core.pull(repo_id, 3, state="merged")  # linked to no task, no task prefix in its title
+    core.pull(repo_id, 4, state="merged", merged_at=minutes(-200 * 24 * 60), closed_at=minutes(-200 * 24 * 60))
+    core.link(repo_id, 4, task)
+    core.pull(other, 5, state="merged")
+    core.link(other, 5, task)
+    core.pull(repo_id, 6, state="merged")
+    core.link(repo_id, 6, task)
+    core.stage(repo_id, 6, "staging", "reached")
+    core.stage(repo_id, 6, "main", "reached")
+    _use(monkeypatch, _Failing("timeout"))
+    with ops.hub.pool.connection() as connection:
+        assert check.due(connection, FIXED_NOW, check.flows()) == []
+    core.pull(repo_id, 7, state="merged", title=f"{task[:8]} - By its title")
+    with ops.hub.pool.connection() as connection:
+        assert [d.number for d in check.due(connection, FIXED_NOW, check.flows())] == [7]
+
+
+def test_the_job_runs_only_while_the_feature_is_on_and_in_one_process(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, core, repo_id = _scene(ops)
+    core.pull(repo_id, 10, state="merged", title="Pull ten")
+    core.link(repo_id, 10, task)
+    core.pull(repo_id, 20, state="merged", title='Revert "Pull ten"')
+    assert check.check_stages(_context(ops, Switches("stg"))) == []
+    assert ops.desk.rows("SELECT count(*) FROM hub.core_pull_revert") == [(0,)]
+    with ops.hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (check.LOCK_KEY,))
+        assert check.check_stages(_context(ops)) == []
+        holder.execute("SELECT pg_advisory_unlock(%s)", (check.LOCK_KEY,))
+    assert check.check_stages(_context(ops)) == framed(task)
+
+
+def test_the_app_is_made_once_from_the_configuration() -> None:
+    assert check.app_of(SimpleNamespace(config=SimpleNamespace())) is None
+    check.STATE.made = False
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    made = check.app_of(SimpleNamespace(config=SimpleNamespace(github_app=AppCredentials(1, 2, key))))
+    assert isinstance(made, GitHubApp)
+    assert check.app_of(SimpleNamespace(config=SimpleNamespace())) is made
+
+
+# --- the GitHub source ---
+
+
+def test_the_query_asks_each_branch_once_with_its_comparisons_and_the_merge_commits() -> None:
+    text, aliases = query_of([("staging", SHA_C), ("develop", SHA_C), ("staging", "e" * 40)], [11, 12])
+    assert text.count('ref(qualifiedName: "refs/heads/staging")') == 1
+    assert 'compare(headRef: "' + SHA_C + '")' in text
+    assert "p11: pullRequest(number: 11) { mergeCommit { oid } }" in text
+    assert "rateLimit { remaining resetAt }" in text
+    assert aliases[("staging", SHA_C)][0] == aliases["staging"]
+
+
+@pytest.mark.parametrize(
+    ("compares", "pulls"),
+    [([("staging; x", SHA_C)], []), ([("staging", "not-a-sha")], []), ([], [0]), ([], ["1"])],
+)
+def test_the_query_takes_only_names_and_commits_of_their_form(compares: Any, pulls: Any) -> None:
+    with pytest.raises(ValueError, match="out of form"):
+        query_of(compares, pulls)
+
+
+def test_the_answer_is_parsed_part_by_part() -> None:
+    compares, pulls = [("staging", SHA_C), ("main", SHA_C), ("develop", SHA_C)], [11, 12]
+    _text, aliases = query_of(compares, pulls)
+    data = {
+        "repository": {
+            aliases["staging"]: {
+                "target": {"oid": "1" * 40},
+                aliases[("staging", SHA_C)][1]: {"status": "BEHIND", "behindBy": 3},
+            },
+            aliases["main"]: {
+                "target": {"oid": "2" * 40},
+                aliases[("main", SHA_C)][1]: {"status": "ODD", "behindBy": 1},
+            },
+            aliases["develop"]: None,
+            "p11": {"mergeCommit": {"oid": "3" * 40}},
+            "p12": {"mergeCommit": None},
+        }
+    }
+    answer = parse(data, aliases, compares, pulls)
+    assert answer.compares == {
+        ("staging", SHA_C): Compared("BEHIND", 3),
+        ("main", SHA_C): None,
+        ("develop", SHA_C): None,
+    }
+    assert answer.heads == {"staging": "1" * 40, "main": "2" * 40, "develop": None}
+    assert answer.merges == {11: "3" * 40, 12: None}
+
+
+class _Graph:
+    def __init__(self, answer: GraphQLAnswer) -> None:
+        self.answer = answer
+        self.sent: list[tuple[str, Any]] = []
+
+    async def graphql(self, query: str, variables: Any = None) -> GraphQLAnswer:
+        self.sent.append((query, variables))
+        return self.answer
+
+
+def test_the_source_asks_its_repository_and_names_a_repository_github_does_not_show() -> None:
+    graph = _Graph(GraphQLAnswer({"repository": {"p7": {"mergeCommit": {"oid": "4" * 40}}}}))
+    source = AppSource(graph, "dfxswiss/agent")
+    assert asyncio.run(source.ask([], [7])).merges == {7: "4" * 40}
+    assert graph.sent[0][1] == {"owner": "dfxswiss", "name": "agent"}
+    missing = (GraphQLIssue("NOT_FOUND", ("repository",)),)
+    hidden = AppSource(_Graph(GraphQLAnswer({"repository": None}, missing)), "a/b")
+    with pytest.raises(GitHubAppError) as found:
+        asyncio.run(hidden.ask([], [7]))
+    assert found.value.code == "not_found"
+    refused = AppSource(_Graph(GraphQLAnswer({}, (GraphQLIssue("FORBIDDEN", ("repository",)),))), "a/b")
+    with pytest.raises(GitHubAppError) as denied:
+        asyncio.run(refused.ask([], [7]))
+    assert denied.value.code == "forbidden"
