@@ -2284,10 +2284,10 @@ class _Handler(DoubleHandler):
     def _r_list_check_runs(self, call: Call) -> Result:
         repo, sha = call.the_repo, self._commit_of(call)
         found = [item for item in repo.check_runs if item.head_sha == sha]
-        if "check_name" in call.query:  # GitHub's filter by the exact name
-            found = [item for item in found if item.name == call.query["check_name"]]
         if call.query.get("filter", "latest") != "all":  # GitHub's default: the newest run of every name
             found = self._latest_runs(repo, sha)
+        if "check_name" in call.query:  # GitHub's filter by the exact name, on top of `filter`
+            found = [item for item in found if item.name == call.query["check_name"]]
         runs = [render.check_run(self.double.urls, repo, item) for item in found]
         return 200, {"total_count": len(runs), "check_runs": runs}, []
 

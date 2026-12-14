@@ -186,7 +186,7 @@ async def _vote(
     base = Answer(CLOSED, account.user_id, account.chat_id)
     if asked is None or asked.chat_id != account.chat_id:
         return base
-    return await _chosen(context, storage_key, asked, update_id=update_id, index=integer(chosen[0]), base=base)
+    return await _option_answer(context, storage_key, asked, update_id=update_id, index=integer(chosen[0]), base=base)
 
 
 async def _press(
@@ -212,13 +212,14 @@ async def _press(
     base = Answer(CLOSED, account.user_id, account.chat_id, callback_id=callback_id)
     if asked is None:
         return base
-    return await _chosen(context, storage_key, asked, update_id=update_id, index=int(index), base=base)
+    return await _option_answer(context, storage_key, asked, update_id=update_id, index=int(index), base=base)
 
 
-async def _chosen(
+async def _option_answer(
     context: Any, storage_key: bytes, asked: store.Asked, *, update_id: int, index: int | None, base: Answer
 ) -> Answer:
-    """The answer of option `index` of the question, when it is its first answer (`store.claim_answer`)."""
+    """The answer of option `index` of the question - the option the person voted for or pressed; the runner picks
+    nothing -, when it is its first answer (`store.claim_answer`)."""
     opened = _opened(storage_key, asked)
     if opened is None:
         return base

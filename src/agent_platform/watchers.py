@@ -228,7 +228,7 @@ def register(tree: Tree) -> None:
         work.command(_watchers),
         "the watchers of a task, or with --add another person as a watcher",
         writes=True,
-        example="agent-platform task watchers --task <task_id> [--add <user_id>]",
+        example="agent-platform task watchers --task <task_id> --add <user_id>",
         words="beobachter wer beobachtet hinzufügen watchers who watches add follower",
         then="agent-platform task watch --task <task_id>",
     )
@@ -242,7 +242,9 @@ def register(tree: Tree) -> None:
         work.command(_mention),
         "tell the hub whom a text of a task mentions: they watch the task and are notified",
         writes=True,
-        example='agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) look"',
+        example=(
+            'agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"'
+        ),
         words="erwähnen erwähnung ansprechen at mention ping notify person",
         then="agent-platform task watchers --task <task_id>",
     )
@@ -257,7 +259,7 @@ def register(tree: Tree) -> None:
         work.command(_preferences),
         "your preference per notification kind of work management; --set KEY=on|off changes one",
         writes=True,
-        example="agent-platform notifications settings --set status=off",
+        example="agent-platform notifications settings [--set status=off]",
         words="benachrichtigungen einstellungen abschalten stumm preferences mute notification settings kinds",
         then="agent-platform notifications list",
     )

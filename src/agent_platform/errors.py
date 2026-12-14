@@ -106,7 +106,7 @@ NEXT: dict[str, str] = {
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
         "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
-        "organization of the user."
+        "organization of the account."
     ),
     # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
@@ -420,6 +420,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
+    ("no_device", "central_unavailable"): (
+        "No central executor of the platform takes model access yet (ADR-1027, ADR-538): nothing was sealed or sent; "
+        "run the command again once the platform runs one."
+    ),
+    ("hub_refused", "device_not_assigned"): (
+        "A central executor the hub named does not verify against the platform log (its certificate, its "
+        "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
+    ),
     ("hub_refused", "hub_outdated"): (
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
         "nothing was changed. Run the command again once the platform is updated."
@@ -707,6 +715,23 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("not_found", "mode_or_task"): (
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
         "`modes list`."
+    ),
+    ("not_found", "monitor_or_task"): (
+        "This task is no monitor (it never had the mode `monitor`) or is not known: `monitor list` names the monitors "
+        "you read; make a task a monitor with `task mode on --task <task_id> --mode monitor`."
+    ),
+    ("hub_refused", "monitor_off"): (
+        "The task's mode `monitor` is off, so its monitor takes no change: switch the mode on again with `task mode on "
+        "--task <task_id> --mode monitor`, or leave it off."
+    ),
+    ("hub_refused", "paused_only"): (
+        "The hosted orchestrator only pauses and resumes a monitor (`task pause --task <task_id>` / `task resume "
+        "--task <task_id>`); the interval and the bounds are no setting of the orchestrator (ADR-940 section 6). "
+        "Nothing was changed."
+    ),
+    ("invalid_argument", "interval_invalid"): (
+        "The interval of a monitor is seconds, or a number with s, m or h (for example 300, 90s, 5m, 1h), from 60 "
+        "seconds to 24 hours. Nothing was sent; run the command again with such an interval."
     ),
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "

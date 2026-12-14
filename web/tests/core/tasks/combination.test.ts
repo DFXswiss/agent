@@ -310,6 +310,23 @@ describe('the models of a family', () => {
     expect(familyModels(list, 'openrouter')).toBe(list);
     expect(familyModels(list, 'openai')).toEqual({ ...list, models: [], withheld: [] });
   });
+
+  it('leaves a model without a family out of a list that names families, also for the first program', () => {
+    const [first, unnamed, ...rest] = MODELS.models;
+    const mixed = parseOrgModels({
+      ...MODELS,
+      models: [
+        { ...first!, provider_family: 'openai' },
+        unnamed!,
+        ...rest.map((item) => ({ ...item, provider_family: 'claude' })),
+      ],
+    });
+    expect(mixed.models[1]).not.toHaveProperty('family');
+    const ids = (family: string) => familyModels(mixed, family).models.map((item) => item.modelId);
+    expect(ids('claude')).toEqual(rest.map((item) => item.model_id));
+    expect(ids('openrouter')).toEqual(ids('claude'));
+    expect(ids('openai')).toEqual([first!.model_id]);
+  });
 });
 
 describe('the request of a new task', () => {

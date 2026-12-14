@@ -477,11 +477,55 @@ def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, 
     for method, payload in switches:
         switched = client.request(method, f"/v1/tasks/{scene.task}/modes/test", extensions=NOT_CONTRACT, **payload)
         assert switched.json().get("error") != "forbidden", (method, switched.text)
+    # pausing a monitor passes the gate too (ADR-940 section 7); the route then judges (here: the mode is off)
+    paused = client.put(f"/v1/tasks/{scene.task}/monitor", json={"paused": True}, extensions=NOT_CONTRACT)
+    assert paused.json().get("error") != "forbidden", paused.text
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
     # a main orchestrator of an ordinary session keeps every route of its user
     plain = build(world, fleet)
     other = orchestrator_of(plain)
     assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
+
+
+def test_the_hosted_agent_only_pauses_and_resumes_a_monitor(world: World, fleet: Fleet) -> None:
+    """ADR-940 sections 6 and 7: the orchestrator's one monitor write is pause and resume; the interval and the bounds
+    are a setting of persons, refused with `403 forbidden` `paused_only` alone and mixed with `paused`, and change
+    nothing."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    client = agent.client(scene.hub)
+    path = f"/v1/tasks/{scene.task}/monitor"
+    # the mode `monitor` is offered only in test environments until its execution package (`modes.catalog`)
+    state = scene.hub.app.state
+    state.hub = replace(state.hub, config=replace(state.hub.config, modes_test=True))
+    assert scene.user.browser.put(f"/v1/tasks/{scene.task}/modes/monitor", json={}).status_code == 200
+
+    def stored() -> list[tuple[Any, ...]]:
+        query = "SELECT state, reason, interval_s, wakes_per_hour, daily_cost_cap_micro_usd FROM hub.monitor"
+        return rows(scene.hub, f"{query} WHERE task_id = %s", scene.task)
+
+    paused = client.put(path, json={"paused": True})
+    assert paused.status_code == 200, paused.text
+    assert (paused.json()["monitor"]["state"], paused.json()["monitor"]["reason"]) == ("paused", "person")
+    resumed = client.put(path, json={"paused": False})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["monitor"]["state"] == "running"
+    before = stored()
+    updates = len(rows(scene.hub, "SELECT 1 FROM hub.audit WHERE action = 'monitor.update'"))
+    for change in (
+        {"interval_s": 300},
+        {"wakes_per_hour": 2},
+        {"daily_cost_cap_micro_usd": 5},
+        {"paused": True, "interval_s": 300},
+        {"paused": False, "wakes_per_hour": 2},
+        {"paused": True, "daily_cost_cap_micro_usd": 5},
+    ):
+        refused(client.put(path, json=change), 403, "forbidden", "paused_only")
+        assert stored() == before, change
+    assert len(rows(scene.hub, "SELECT 1 FROM hub.audit WHERE action = 'monitor.update'")) == updates
+    # the person sets the interval and the bounds as before
+    changed = scene.user.browser.put(path, json={"interval_s": 300, "wakes_per_hour": 2})
+    assert changed.status_code == 200, changed.text
 
 
 def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World, fleet: Fleet) -> None:
