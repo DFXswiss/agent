@@ -464,7 +464,7 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resig
         # the primary record's own name, by which a token file named like it is that subscription (as on the page)
         entry["record_name"] = body["name"]
     if status not in ("logged_in", "renewing") and not meta["primary"]:
-        entry["next"] = f"agent-platform subscriptions login --id {meta['id']}"
+        entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
         entry.update(duplicate=True, next=f"agent-platform subscriptions remove --id {meta['id']}")

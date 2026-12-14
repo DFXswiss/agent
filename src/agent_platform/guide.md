@@ -356,8 +356,8 @@ subscription with its own figure).
 Where the hub names the subscriptions behind a reason, the line names them in brackets, for example "2 refused by the
 provider (a new login: Team, seat-b), 1 not usable without a known end (Review)".
 In `not_recovering` such a reason has `subscriptions` beside `reason` and `count`, each with `id` and `name`.
-An own further subscription there that verifies and that the provider refused also has `next`, the command that logs
-it in again.
+One of them also has `next`, the command that logs it in again, exactly when its entry of `subscriptions list` has
+that command as `next`.
 `subscriptions history --preview` names them the same way in `held`.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which

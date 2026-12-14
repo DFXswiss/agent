@@ -339,47 +339,61 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     """2026-12-14: the hub names the subscriptions behind every reason of `held` by their keys; the tool names each as
     its list does - a record by its name, a token file by its label, a shared one by its label and never by its owner,
     the primary one as `own sessions`, one that does not verify as such - in the hub's order, in `not_recovering`, at
-    the end of the line and in `history --preview`, and gives an own further record the provider refused the command
-    that logs it in again."""
+    the end of the line and in `history --preview`, and gives the command that logs one in again exactly where
+    `subscriptions list` gives it."""
     seed(hub, account)
     other = "0193002d-0000-7000-8000-00000000b0b0"
-    blocked = [NAMED, "operator:seat-b", PRIMARY, SKIPPED, other]
-    held = [
-        {"reason": "blocked", "count": 5, "subscriptions": blocked},
-        {"reason": "unknown_release", "count": 1, "subscriptions": [POOL]},
-    ]
+    blocked = [NAMED, "operator:seat-b", PRIMARY, SKIPPED, other, POOL]
+    # the provider refuses seat-a (the hub's need: a login); the primary one too, which is also a `duplicate` (its
+    # `next` removes it); its device renews Zeta (a stored need without a blocker wins over the block): no login
+    needs, since = state_of(hub).needs, "2026-12-14T08:00:00.000Z"
+    needs[NAMED] = needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[POOL] = {"cause": "token_refused", "blocker": None, "since": since}
+    state_of(hub).duplicates.add(PRIMARY)
+    held = [{"reason": "blocked", "count": 6, "subscriptions": blocked}]
+    endless = [{"reason": "unknown_release", "count": 1, "subscriptions": [VIEW]}]
     answer = json.loads(json.dumps(ANSWER))
     for name in ("general", "fable"):
         template = next(item for item in answer[name]["subscriptions"] if item["key"] == POOL)
         answer[name]["subscriptions"].append({**template, "key": other, "source": "shared"})
         answer[name]["preview"]["lines"][0]["held"] = held
+        answer[name]["preview"]["lines"][1]["held"] = endless
     state_of(hub).summary = answer
     state_of(hub).shared = []
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    entries = {item["id"]: item for item in listed["subscriptions"]}
+    assert (entries[POOL]["status"], "next" in entries[POOL]) == ("renewing", False)
+    assert entries[PRIMARY]["next"] == f"agent-platform subscriptions remove --id {PRIMARY}"
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     shown = [
         {
             "reason": "blocked",
-            "count": 5,
+            "count": 6,
             "subscriptions": [
                 {"id": NAMED, "name": "seat-a", "next": f"agent-platform subscriptions login --id {NAMED}"},
                 {"id": "operator:seat-b", "name": "seat-b"},
                 {"id": PRIMARY, "name": "own sessions"},
                 {"id": SKIPPED, "name": "not verifiable"},
                 {"id": other, "name": "shared-0000b0b0"},
+                {"id": POOL, "name": "Zeta"},
             ],
         },
-        # not usable without a known end: no login helps, so no command
-        {"reason": "unknown_release", "count": 1, "subscriptions": [{"id": POOL, "name": "Zeta"}]},
     ]
-    assert [category["not_recovering"] for category in found["categories"]] == [shown, []]
+    # not usable without a known end and logged in: the list asks for nothing, so no command
+    view = [{"reason": "unknown_release", "count": 1, "subscriptions": [{"id": VIEW, "name": "Look"}]}]
+    assert [category["not_recovering"] for category in found["categories"]] == [shown, view]
     assert found["lines"][0].endswith(
-        ", not recovering without an action (left out of the preview): 5 refused by the provider (a new login: seat-a,"
-        " seat-b, own sessions, not verifiable, shared-0000b0b0), 1 not usable without a known end (Zeta)"
+        ", not recovering without an action (left out of the preview): 6 refused by the provider (a new login: seat-a,"
+        " seat-b, own sessions, not verifiable, shared-0000b0b0, Zeta)"
+    )
+    assert found["lines"][1].endswith(
+        ", not recovering without an action (left out of the preview): 1 not usable without a known end (Look)"
     )
     code, found = tool.run("subscriptions", "history", "--preview")
     assert code == 0, found
-    assert [line["held"] for line in found["preview"]["lines"]] == [shown, []]
+    assert [line["held"] for line in found["preview"]["lines"]] == [shown, view]
     # keys that are not a list of texts: a malformed answer, in `summary` and in `history --preview`
     for broken in ("x", [1]):
         for name in ("general", "fable"):
@@ -389,23 +403,67 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid"), argv
 
 
-def test_only_a_listed_own_further_record_that_verifies_gets_the_login() -> None:
-    """The command `subscriptions login --id` only for what it can log in: a further record of the user's own list that
-    verifies, held because the provider refused it."""
+def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The list's rule decides alone: every status that asks for a login in `subscriptions list` (`login_needed`,
+    `check_needed`, `relogin`, `not_logged_in`) gives the same command in `summary`; one the platform renews
+    (`renewing`) or one logged in gives none, whatever the hub's reason."""
+    seed(hub, account)
+    since = "2026-12-14T08:00:00.000Z"
+    records = {
+        "login_needed": add(hub, account.id, sealed(hub, account, body(name="L"))),
+        "check_needed": add(hub, account.id, sealed(hub, account, body(name="C"))),
+        "renewing": add(hub, account.id, sealed(hub, account, body(name="R"))),
+        "relogin": add(hub, account.id, sealed(hub, account, body(token=None, name="A", relogin="renewal_refused"))),
+        "not_logged_in": add(hub, account.id, sealed(hub, account, body(token=None, name="O"))),
+        "logged_in": add(hub, account.id, sealed(hub, account, body(name="G"))),
+    }
+    needs = state_of(hub).needs
+    needs[records["login_needed"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[records["check_needed"]] = {"cause": "token_expired", "blocker": "human_check", "since": since}
+    needs[records["renewing"]] = {"cause": "token_refused", "blocker": None, "since": since}
+    # the primary one needs a login as well, but `subscriptions list` gives it no login command: none here either
+    needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    keys = [*records.values(), PRIMARY]
+    answer = json.loads(json.dumps(ANSWER))
+    for name in ("general", "fable"):
+        answer[name]["preview"]["lines"][0]["held"] = [{"reason": "blocked", "count": len(keys), "subscriptions": keys}]
+    state_of(hub).summary = answer
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    statuses = {item["id"]: item["status"] for item in listed["subscriptions"]}
+    assert {status: statuses[key] for status, key in records.items()} == {status: status for status in records}
+    assert statuses[PRIMARY] == "login_needed"
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    [item] = found["categories"][0]["not_recovering"]
+    login = {"login_needed", "check_needed", "relogin", "not_logged_in"}
+    assert {part["id"]: part.get("next") for part in item["subscriptions"]} == {
+        **{
+            key: f"agent-platform subscriptions login --id {key}" if status in login else None
+            for status, key in records.items()
+        },
+        PRIMARY: None,
+    }
+
+
+def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
+    """`next` of a held subscription is the login command of its entry only: another command of the entry (a
+    `duplicate` one's removal) or an entry without one gives none; a key the hub's list does not hold, or a record the
+    tool did not list, is named like an unlisted record."""
     key = "0193002d-0000-7000-8000-0000000000c1"
     item: dict[str, Any] = {"key": key, "source": "record", "verdict": "verified"}
-    listed: dict[str, Any] = {"id": key, "primary": False, "status": "login_needed", "name": "Own"}
-    login = {"id": key, "name": "Own", "next": f"agent-platform subscriptions login --id {key}"}
-    assert subsummary._held_one(key, "blocked", {key: item}, {key: listed}) == login
-    unverified = {**listed, "status": "unverifiable"}
-    assert subsummary._held_one(key, "blocked", {key: item}, {key: unverified}) == {"id": key, "name": "not verifiable"}
-    refused = {**item, "verdict": "unverifiable"}
-    assert subsummary._held_one(key, "blocked", {key: refused}, {key: listed}) == {"id": key, "name": "not verifiable"}
-    # a key the hub's list does not hold, or a record the tool did not list: named like an unlisted record, no command
-    assert subsummary._held_one(key, "blocked", {}, {}) == {"id": key, "name": "unnamed"}
-    assert subsummary._held_one(key, "blocked", {key: item}, {}) == {"id": key, "name": "unnamed"}
-    # a reason the tool does not know: no command either
-    assert subsummary._held_one(key, "some_new_reason", {key: item}, {key: listed}) == {"id": key, "name": "Own"}
+    login = subsummary.login_command(key)
+    assert login == f"agent-platform subscriptions login --id {key}"
+    listed: dict[str, Any] = {"id": key, "primary": False, "status": "login_needed", "name": "Own", "next": login}
+    assert subsummary._held_one(key, {key: item}, {key: listed}) == {"id": key, "name": "Own", "next": login}
+    removal = {**listed, "next": f"agent-platform subscriptions remove --id {key}"}
+    assert subsummary._held_one(key, {key: item}, {key: removal}) == {"id": key, "name": "Own"}
+    other = {**listed, "next": subsummary.login_command("0193002d-0000-7000-8000-0000000000c2")}
+    assert subsummary._held_one(key, {key: item}, {key: other}) == {"id": key, "name": "Own"}
+    assert subsummary._held_one(key, {}, {}) == {"id": key, "name": "unnamed"}
+    assert subsummary._held_one(key, {key: item}, {}) == {"id": key, "name": "unnamed"}
 
 
 def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:

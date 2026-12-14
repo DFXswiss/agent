@@ -16,8 +16,9 @@ tool's.
   further use, and the subscriptions that do not recover without an action per reason, each named - "not recovering
   without an action (left out of the preview): 2 refused by the provider (a new login: Zeta, seat-b)") and its figures
   (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
-  `subscriptions` - each `id` (the hub's key) and `name` as in `accounts`, and for an own further record the provider
-  refused `next`, the command that logs it in again; none for a token file, a shared one or the primary record), with
+  `subscriptions` - each `id` (the hub's key) and `name` as in `accounts`, and `next`, the command that logs it in
+  again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none for one the
+  platform renews, the primary record, a token file or a shared one), with
   every subscription: its net free figure, usable or not and when
   (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
   switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
@@ -227,9 +228,8 @@ def _milestones(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
 
 
 Json = dict[str, Any]
-HELD_BLOCKED = "blocked"
 HELD_TEXTS: dict[str, tuple[str, str | None]] = {
-    HELD_BLOCKED: ("refused by the provider", "a new login"),
+    "blocked": ("refused by the provider", "a new login"),
     "unknown_release": ("not usable without a known end", None),
 }
 """Why a subscription does not recover without further use (the hub's `held` of a line of the preview): the text and
@@ -242,18 +242,22 @@ def _held(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
     return next((line.get("held", []) for line in lines if line["category"] == category), [])
 
 
-def _held_one(key: str, reason: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
+def login_command(record_id: str) -> str:
+    """The command that logs an own further subscription in again, as `next` of its entry in `subscriptions list`."""
+    return f"agent-platform subscriptions login --id {record_id}"
+
+
+def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
     """One subscription behind a reason of `held`: its key and its name as `_name` gives it (a key the hub's list does
-    not hold is named like a record that is not listed), and for an own further record the provider refused the command
-    that logs it in again (`next`, as `subscriptions list` names it) - never for a token file, a shared one, the
-    primary record, one that does not verify or another reason."""
+    not hold is named like a record that is not listed), and the login command as `next` exactly when the entry of
+    `subscriptions list` asks for it (`login_command`): the list's rule decides alone, so a record the platform renews,
+    the primary one, a token file, a shared one, one that does not verify and another command (a `duplicate` one's
+    removal) give none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
     found: Json = {"id": key, "name": _name(item, entries)}
     # only the own records of `subscriptions list` are entries: a token file or a shared one never is
-    entry = entries.get(key, {})
-    own = item["verdict"] == "verified" and entry.get("primary") is False
-    if reason == HELD_BLOCKED and own and entry.get("status") != "unverifiable":
-        found["next"] = f"agent-platform subscriptions login --id {key}"
+    if entries.get(key, {}).get("next") == login_command(key):
+        found["next"] = login_command(key)
     return found
 
 
@@ -270,7 +274,7 @@ def _not_recovering(
         if keys is not None:
             if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
                 raise unverified("response_invalid")
-            shown["subscriptions"] = [_held_one(key, item["reason"], items, entries) for key in keys]
+            shown["subscriptions"] = [_held_one(key, items, entries) for key in keys]
         found.append(shown)
     return found
 
