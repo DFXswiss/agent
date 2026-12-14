@@ -14,9 +14,19 @@
 -- to their owner and removable, never deleted (E-66); the hub takes no new write of them there. The family `google`
 -- keeps its records there.
 --
+-- The subscription login of the second program is the device request `program.login`, routed like `claude.login`: a
+-- kind of its own, so the hub sees in the signed header which login it routes (the plaintext is sealed to the device),
+-- while `model.login` stays the held family's login, refused until the owner decides.
+--
 -- Every change is additive: the previous hub code starts on this schema and never writes the new kinds.
 
 ALTER TABLE hub.credential_notice DROP CONSTRAINT credential_notice_kind_check;
 ALTER TABLE hub.credential_notice ADD CONSTRAINT credential_notice_kind_check
   CHECK (kind IN ('github', 'anthropic_api_key', 'claude_subscription', 'mailbox', 'dfx_debug', 'personal_rules',
                   'kas', 'cloudflare_pages', 'telegram_bot', 'openai_api_key', 'openai_subscription'));
+
+ALTER TABLE hub.device_request DROP CONSTRAINT device_request_kind_check;
+ALTER TABLE hub.device_request ADD CONSTRAINT device_request_kind_check
+  CHECK (kind IN ('github.connect', 'claude.login', 'credential.check', 'mailbox.check', 'github.pull_status',
+    'vnc.open', 'mac.restore', 'process.profile', 'terminal.attach', 'telegram.link', 'model.check', 'model.login',
+    'program.login'));

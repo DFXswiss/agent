@@ -2875,6 +2875,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "telegram.link",  # migration 0099_telegram_bot (ADR-706)
                 "model.check",  # 20261212104023_central_credential (ADR-1027): central executors only
                 "model.login",
+                "program.login",  # 20261214065326_second_program_credentials: the second program's login
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),

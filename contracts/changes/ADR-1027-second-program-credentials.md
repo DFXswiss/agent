@@ -30,17 +30,24 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
   `token` and one requiring `relogin`.
 - `api/device-state.response.json`: `subscriptions.api` 7 announces that renewal.
 
-## Device request `model.login`
+## Device request `program.login` (new)
 
-- No longer central-only and no longer refused with `owner_decision_open` at the request: it is routed like
-  `claude.login` (the client takes the purpose `subscription_login`: the central executor where one exists, else a
-  runner device), and the device stores the second program's login as the owner's `openai_subscription` record under
-  `CK` with the request (`PUT /v1/device/credentials/{owner}/openai_subscription`, `CREDENTIAL_KINDS`).
-  The hub cannot
-  see the kind sealed in a request; the family `google` stays held where its record is stored (only a central executor
-  writes the central store, which refuses `google_subscription` with `owner_decision_open`), and a runner device answers
-  a `model.login` of `google_subscription` with a failure (the runner's side).
-  `model.check` stays central-only.
+- `common.json#/$defs/request_kind` gains `program.login`, with `requests/program.login.request.json`
+  (`{kind: "openai_subscription"}`, closed) and `requests/program.login.response.json` (`authorize {url, user_code?}`,
+  `done`, `failed`; never a token), with fixtures.
+  The hub cannot see the plaintext of a request, which is sealed to the device; a kind of its own names the second
+  program's login in the signed header, so the hub routes it without opening it.
+  The request header keeps its exact key set.
+- It is routed like `claude.login` (the client takes the purpose `subscription_login`: the central executor where one
+  exists, else a runner device), and the device stores the login as the owner's `openai_subscription` record under
+  `CK` with the request (`PUT /v1/device/credentials/{owner}/openai_subscription`; `CREDENTIAL_KINDS` of
+  `program.login` is `openai_subscription` alone).
+- `model.login` is unchanged: the login of the held family, central-only and refused at its creation with `409
+  combination_unavailable` and `owner_decision_open` until the owner decides (ADR-1027 section 12 b and c), whatever kind
+  its sealed body names; `model.check` stays central-only.
+- Hub migration `20261214065326_second_program_credentials`: `hub.device_request.kind` takes `program.login`.
+
+## Records and measurement
 - Measurement and renewal: an owner whose subscription login is `openai_subscription` gets one measuring device like an
   owner of `claude_subscription` (`agent_hub.usage.polling.SUBSCRIPTION_KINDS`, `quota_poll_owners`), the one renewing
   party of that login.
@@ -71,7 +78,7 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
 ## Rules without a contract change
 
 - Hub migration `20261214065326_second_program_credentials`: the change notices (`hub.credential_notice`) take the
-  two kinds.
+  two kinds, and the device requests (`hub.device_request`) the kind `program.login`.
   `hub.credential` names no kind in a CHECK.
   `hub.central_credential` is not changed and nothing is deleted.
 - The access order (`agent_hub.models.access`): a task pinned to the family `openai` walks its one own step of the
@@ -90,4 +97,6 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
 Hub first.
 An older runner skips a record kind it does not know (its closed list); an older web client lists such a
 record as one it cannot open.
+A runner without a handler of `program.login` does not serve it; the runner's side (pull request #1070) adds the
+handler.
 Provisioning of the records on the runner and in the guest is a separate change.

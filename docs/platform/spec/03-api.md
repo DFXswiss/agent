@@ -446,7 +446,7 @@ New audit actions: `auth.method_add`,
     →
     `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
-    the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the relayed families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
+    the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the further programs' families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
     `max_output` and `price_per_mtok` null and as their only access the caller's own `api_key` record of that family, ADR-1027 §4; with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
     the organization's pool - the DFX subscriptions it is granted and the subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for it (ADR-788: shared with it by an owner who is an active member of it or, while it is granted, with the operator's pool by an owner with the platform role `operator`;
     ADR-090 §3) -, the caller's own API key, DFX access over OpenRouter), whether it offers the model now – `not_offered` (the catalog does not allow it on that access), `no_access` (no such access), `quota_used_up` until the earliest known release of a window that counts for the model (the 5 hours, the week and the week of the model's family, for Fable the week of Fable;
@@ -1876,8 +1876,8 @@ names its own in `combination_detail` (below).
   A triple outside the table, a partial triple (each missing field among the pointers) or a model
   outside the combination: `400 request_invalid`.
   A combination whose use waits for the owner (`subscription` of
-  `openai` or `google`, ADR-1027 §12 b and c): `409 combination_unavailable` with `detail.reason`
-  `owner_decision_open`.
+  `google`, ADR-1027 §12 b and c; the owner decision of 2026-12-14 lifted it for `openai`): `409
+  combination_unavailable` with `detail.reason` `owner_decision_open`.
   A captured task and an analysis run `claude-code` and `codex-app-server` (the owner's
   decision of 2026-12-14, ADR-1027): `antigravity-cli` is `400 request_invalid` at `/agent_program`, and its default
   does not apply to them.
@@ -1921,13 +1921,24 @@ names its own in `combination_detail` (below).
   (`models_allowed`, the relay form's list the guest gateway enforces) and the tool lists (`permitted_kinds`,
   `disabled_tools`, the guest start's `tools`; without them the guest refuses with `409 decision_missing`).
 - **Access** (ADR-818 §2).
-  For `openai` and `google` the only route is `relay` with the pinned access kind and the
-  owner's credential of kind `openai_api_key` or `google_api_key` (§4.8; sealed only to the central executor; check
-  and renewal are device requests offered only to a central executor, §4.10).
-  The kinds `openai_subscription` and
-  `google_subscription` wait for the owner (ADR-1027 §12 b and c): `PUT /v1/me/model-credentials/{kind}` of them and
-  a `model.login` request are `409 combination_unavailable` with `detail.reason` `owner_decision_open`, as is a task
-  pin or a workgroup default with access kind `subscription` of these families.
+  For `openai` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) the access is the owner's own record of
+  the pinned kind, `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like
+  `anthropic_api_key` and `claude_subscription` (§4.8, `PUT /v1/me/credentials/{kind}`): the order walks its own step
+  from it (`own`); a missing record is `combination_unavailable` with `combination_detail` `credential`, a record the
+  device cannot open is tried again later, and once the session's task has read production logs the family is left
+  out before any record is read.
+  Its subscription login is the device request `program.login`, routed like `claude.login` (§4.10), and only the
+  device that measures the owner renews it without a request (`renewal: true` of `PUT
+  /v1/device/credentials/{owner}/openai_subscription`, §6.1, `subscriptions.api` 7).
+  `PUT /v1/me/model-credentials/{kind}` of the family's kinds is `404 not_found`; rows stored there before are
+  listed, removable and count for no access.
+  For `google` the only route is `relay` with the pinned access kind and the owner's credential of kind
+  `google_api_key` (§4.8; sealed only to the central executor; check and renewal are device requests offered only to
+  a central executor, §4.10).
+  The kind `google_subscription` waits for the owner (ADR-1027 §12 b and c): `PUT
+  /v1/me/model-credentials/google_subscription` and a `model.login` request are `409 combination_unavailable` with
+  `detail.reason` `owner_decision_open`, as is a task pin or a workgroup default with access kind `subscription` of
+  this family.
 - **Failure.**
   A combination that cannot run fails the session visibly with the reason `combination_unavailable` and
   `combination_detail` `relay` (no central model relay of ADR-538 §3 serves the session), `credential` (no record of
@@ -2538,6 +2549,19 @@ failure codes has no closer one); any other follow-up body is ignored.
 The hub stores the request only for a device
 whose runner announced the feature `telegram` (`Agent-Features`, §6.2); for any other it answers `409 peer_outdated`
 with `detail.devices` naming that device (an older runner answers the kind `failed` `upstream_error` at once).
+
+A `program.login {kind: "openai_subscription"}` (the owner decision of 2026-12-14, ADR-1027 §3 amendment) is the
+subscription login of the second agent program, routed like `claude.login`: to the device the client chose for the
+purpose `subscription_login` (the central executor where one exists, else a runner device).
+The device answers `authorize {url, user_code?}` and, once it stored the owner's `openai_subscription` record under
+`CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the `request_id`), `done` with `final`; no response
+carries a token.
+It is a request kind of its own so that the hub sees in the signed header which login it routes.
+A `model.check {kind}` and a `model.login {kind}` (ADR-1027 §3) go to a valid central executor only (`403
+device_not_assigned` for any other device, `409 conflict` `central_unavailable` without one); a `model.login` is the
+login of the held family and is refused at its creation with `409 combination_unavailable` and `detail.reason`
+`owner_decision_open` until the owner decides (ADR-1027 §12 b and c), whatever kind its sealed body names - nothing is
+stored.
 
 If `GET /v1/me/devices` is empty (fresh private org), the web client first runs the device auto-assign batch of
 §4.6.1 step 1 for the user's default workgroup, then sends the request.

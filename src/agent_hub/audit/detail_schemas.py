@@ -548,6 +548,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -573,6 +574,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -598,6 +600,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -623,6 +626,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],
@@ -648,6 +652,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram.link",
                         "model.check",
                         "model.login",
+                        "program.login",
                     ],
                 }
             ],

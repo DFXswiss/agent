@@ -133,18 +133,40 @@ def _renew(client: SignedClient, owner: Actor, record: Json, expected: int, **ex
     )
 
 
+LOGIN_BODY = {"kind": "openai_subscription"}
+"""The body of `program.login` (contracts/requests/program.login.request.json)."""
+
+
 def test_the_second_programs_login_goes_to_a_runner_device_like_the_first_programs(desk: Desk) -> None:
-    """The owner decision of 2026-12-14: `model.login` is routed like `claude.login` - to the device the client chose,
-    also a runner device (no central executor exists here) - and the device stores its result as the owner's
-    `openai_subscription` record under `CK` while answering it; the hub never refuses it with `owner_decision_open`."""
+    """The owner decision of 2026-12-14: the second program's login is the request kind `program.login`, routed like
+    `claude.login` - stored and delivered to the device the client chose, also a runner device (no central executor
+    exists here) - and the device stores its result as the owner's `openai_subscription` record under `CK` while
+    answering it. A `model.login` (the held family's login) is refused at its creation with `owner_decision_open`;
+    neither request lets the device write another kind."""
     writer, device = desk.scene.writer, desk.scene.device
-    request_id = _request(desk, writer, device, "model.login")
+    request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
+    assert desk.state(request_id) == "pending"
+    fetched = desk.client(device).get(f"/v1/device/requests/{request_id}")
+    assert fetched.status_code == 200, fetched.text
+    assert desk.state(request_id) == "delivered"
     record = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
     assert _device_put(desk.client(device), writer, record, 0, request_id).json() == {"version": 1}
     assert writer.browser.get("/v1/me/credentials/openai_subscription").json() == {"record": record}
-    # the same request never writes the second program's API key, nor a record of the central store
+    # the same request never writes the second program's API key, nor the first program's subscription
     key = desk.record(writer, "openai_api_key", author=device, body={"key": "k"})
     assert _device_put(desk.client(device), writer, key, 0, request_id).status_code == 403
+    claude = desk.record(writer, "claude_subscription", author=device)
+    assert _device_put(desk.client(device), writer, claude, 0, request_id).status_code == 403
+    # the held family's login request is refused before anything is stored, and authorizes no write
+    held = desk.request(writer, device, "model.login", body=LOGIN_BODY)
+    refused = desk.send(writer, held)
+    assert (refused.status_code, refused.json()) == (
+        409,
+        {"error": "combination_unavailable", "detail": {"reason": "owner_decision_open"}},
+    )
+    assert desk.world.rows("SELECT count(*) FROM hub.device_request WHERE id = %s", held["header"]["id"]) == [(0,)]
+    again = desk.record(writer, "openai_subscription", author=device, version=2, record_id=record["header"]["id"])
+    assert _device_put(desk.client(device), writer, again, 1, str(held["header"]["id"])).status_code == 403
 
 
 def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(
@@ -160,7 +182,7 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
     measuring: list[str] = []  # the device that measures the writer (`polling.polls_for`), none at first
     monkeypatch.setattr(renewal, "polls_for", lambda _c, found, *_args, **_kw: str(found) in measuring)
     first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
-    request_id = _request(desk, writer, device, "model.login")
+    request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
     assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
     record_id = first["header"]["id"]
     renewed = {**PROGRAM_LOGIN, "token": "t2", "refresh_token": "r2"}

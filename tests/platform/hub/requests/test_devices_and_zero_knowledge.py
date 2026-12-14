@@ -69,7 +69,7 @@ PROGRAMS = [
     ),
     pytest.param(
         (
-            "model.login",
+            "program.login",
             "openai_subscription",
             {
                 "token": CANARY,
