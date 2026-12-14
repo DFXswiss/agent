@@ -18,6 +18,9 @@ import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
+import pullsEn from '../../src/core/i18n/lazy/pulls.en.json';
+import { setQueue } from '../../src/core/store/slices/jobs';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { type PullStatus, pullStatus, setStatuses } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -25,6 +28,7 @@ import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
+import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsScreen } from '../../src/ui/screens/pulls/PullsScreen';
 import { routes } from '../../src/ui/screens/pulls/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -105,6 +109,8 @@ function base(t: TaskWorld, rows: TaskRow[]) {
 const SCREEN = [
   { path: '/o/:org/pulls', element: <PullsScreen /> },
   { path: '/o/:org/w/:wg/pulls', element: <PullsScreen /> },
+  { path: '/o/:org/pulls/all', element: <PullsAllScreen /> },
+  { path: '/o/:org/w/:wg/pulls/all', element: <PullsAllScreen /> },
   { path: '/o/:org/t/:task', element: <p data-testid="task-page">task</p> },
 ];
 
@@ -112,6 +118,29 @@ const item = (ref: PullRef | null) =>
   screen
     .getAllByTestId('pulls.item')
     .find((node) => node.dataset.pull === (ref === null ? '' : `${ref.repo}#${ref.number}`))!;
+
+/** Opens the details of a row (calm pages WP-6: who opened it, the migration check in full, "Who worked on it"). */
+function details(row: HTMLElement) {
+  const toggle = within(row).getByTestId('pulls.details.toggle');
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+}
+
+/** Opens the action menu of a row ("Check again", and "Unlink" apart). */
+function menu(row: HTMLElement) {
+  fireEvent.click(within(row).getByTestId('pulls.actions.more'));
+}
+
+/** Opens "Link a pull request" of the landing page (the one control that opens the form). */
+async function linkForm() {
+  fireEvent.click(await screen.findByTestId('pulls.link.open'));
+  return screen.findByTestId('pulls.link');
+}
+
+/** Opens "Who worked on a pull request?" of the landing page (closed until asked for). */
+async function lookupForm() {
+  fireEvent.click(await screen.findByTestId('pulls.lookup.toggle'));
+  return screen.findByTestId('pulls.involved.lookup');
+}
 
 /** The texts of the prompts sent to TASK. */
 async function prompts(t: TaskWorld): Promise<string[]> {
@@ -127,7 +156,12 @@ async function prompts(t: TaskWorld): Promise<string[]> {
 
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
-    expect(routes.map((route) => route.path)).toEqual(['/o/:org/pulls', '/o/:org/w/:wg/pulls']);
+    expect(routes.map((route) => route.path)).toEqual([
+      '/o/:org/pulls',
+      '/o/:org/w/:wg/pulls',
+      '/o/:org/pulls/all',
+      '/o/:org/w/:wg/pulls/all',
+    ]);
     expect(nav).toEqual([
       {
         id: 'pulls',
@@ -135,7 +169,7 @@ describe('registration', () => {
         to: '/o/:org/pulls',
         labelKey: 'pullnav.nav',
         category: 'work',
-        also: ['/o/:org/w/:wg/pulls'],
+        also: ['/o/:org/w/:wg/pulls', '/o/:org/pulls/all', '/o/:org/w/:wg/pulls/all'],
       },
     ]);
     expect(tab).toMatchObject({ id: 'pulls', labelKey: 'pulls.tab', Component: PullsTab });
@@ -185,12 +219,22 @@ describe('Pull requests screen', () => {
     expect(first).toHaveAttribute('data-state', 'open');
     expect(first).toHaveAttribute('data-conflict', 'conflict');
     expect(within(first).getByTestId('pulls.title')).toHaveTextContent('Title of 7');
-    // which GitHub account opened it (ADR-113); a device of before names none
+    // which GitHub account opened it (ADR-113), in the row's details; a device of before names none
+    expect(within(first).queryByTestId('pulls.opened-by')).toBeNull();
+    details(first);
+    details(item(B));
     expect(within(first).getByTestId('pulls.opened-by')).toHaveTextContent('Opened by the GitHub account acme-bot');
     expect(within(item(B)).queryByTestId('pulls.opened-by')).toBeNull();
+    // the pull request's address is the link to GitHub, with its name
     expect(within(first).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
+    expect(within(first).getByTestId('pulls.github')).toHaveTextContent('Org/App#7');
+    expect(within(first).getByTestId('pulls.github')).toHaveAccessibleName('Org/App#7 on GitHub');
     expect(within(first).getByTestId('pulls.task')).toHaveTextContent('Task: Release notes');
+    // a device's link cannot be unlinked: the menu holds "Check again" only
+    menu(first);
+    expect(within(first).getByTestId('pulls.recheck')).toBeInTheDocument();
     expect(within(first).queryByTestId('pulls.unlink')).toBeNull();
+    menu(first);
     const second = item(B);
     expect(within(second).getByTestId('pulls.conflict')).toHaveTextContent('No conflict');
     expect(within(second).queryByTestId('pulls.fix')).toBeNull();
@@ -205,13 +249,21 @@ describe('Pull requests screen', () => {
     });
     fireEvent.click(within(first).getByTestId('pulls.fix'));
     expect(await within(first).findByTestId('pulls.error')).toHaveAttribute('data-code', 'forbidden');
-    // the next page
-    fireEvent.click(screen.getByTestId('pulls.more'));
-    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(3));
+    // the hub has a further page: the landing page counts the loaded ones and leads to the full list without a number
+    expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('of the pull requests loaded so far');
+    expect(screen.queryByTestId('pulls.summary.show-all')).toBeNull();
+    fireEvent.click(screen.getByTestId('pulls.summary.remainder'));
+    expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
+    // the next page, on the full list (once it read its first page again)
+    await waitFor(() => {
+      const next = screen.queryByTestId('pulls.all.rows.load-more');
+      if (next !== null) fireEvent.click(next);
+      expect(screen.getAllByTestId('pulls.item')).toHaveLength(3);
+    });
     expect(within(item(null)).getByTestId('pulls.unavailable')).toHaveAttribute('data-code', 'legacy');
     expect(within(item(null)).getByTestId('pulls.task')).toBeInTheDocument();
-    expect(screen.queryByTestId('pulls.more')).toBeNull();
-    fireEvent.click(within(first).getByTestId('pulls.task'));
+    expect(screen.queryByTestId('pulls.all.rows.load-more')).toBeNull();
+    fireEvent.click(within(item(A)).getByTestId('pulls.task'));
     expect(await screen.findByTestId('task-page')).toBeInTheDocument();
   });
 
@@ -226,6 +278,7 @@ describe('Pull requests screen', () => {
     expect(row).toHaveAttribute('data-state', 'merged');
     expect(within(row).queryByTestId('pulls.conflict')).toBeNull();
     // no device serves the workgroup: the read fails with its reason
+    menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));
     await waitFor(() => expect(screen.getByTestId('pulls.item')).toHaveAttribute('data-state', 'failed'));
     expect(within(screen.getByTestId('pulls.item')).getByTestId('pulls.state')).toHaveTextContent(
@@ -235,9 +288,15 @@ describe('Pull requests screen', () => {
     t.client.on(route, () => {
       throw new HubError('forbidden', 403);
     });
-    fireEvent.click(within(screen.getByTestId('pulls.item')).getByTestId('pulls.unlink'));
+    // "Unlink" stands apart from the harmless action, in the danger tone (C13)
+    menu(screen.getByTestId('pulls.item'));
+    const unlink = within(screen.getByTestId('pulls.item')).getByTestId('pulls.unlink');
+    expect(unlink).toHaveAttribute('data-destructive', 'true');
+    expect(within(screen.getByTestId('pulls.actions.destructive')).getByTestId('pulls.unlink')).toBe(unlink);
+    fireEvent.click(unlink);
     expect(await screen.findByTestId('pulls.error')).toHaveAttribute('data-code', 'forbidden');
     t.client.on(route, () => ({ deleted: true }));
+    menu(screen.getByTestId('pulls.item'));
     fireEvent.click(within(screen.getByTestId('pulls.item')).getByTestId('pulls.unlink'));
     expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
   });
@@ -286,8 +345,15 @@ describe('Pull requests screen', () => {
     const row = await screen.findByTestId('pulls.item');
     expect(row).toHaveAttribute('data-conflict', 'conflict');
     expect(within(row).queryByTestId('pulls.fix')).toBeNull();
+    // a reader may read again, never unlink
+    menu(row);
+    expect(within(row).getByTestId('pulls.recheck')).toBeInTheDocument();
     expect(within(row).queryByTestId('pulls.unlink')).toBeNull();
+    expect(screen.queryByTestId('pulls.link.open')).toBeNull();
     expect(screen.queryByTestId('pulls.link')).toBeNull();
+    // and the settings of the row's auto-merge are not offered
+    details(row);
+    expect(within(row).queryByTestId('pulls.auto-merge.settings')).toBeNull();
   });
 });
 
@@ -334,7 +400,9 @@ describe('row variants', () => {
     expect(within(item(refs[3]!)).getByTestId('pulls.missing')).toHaveAttribute('data-code', 'repo_not_allowed');
     expect(within(item(refs[3]!)).queryByTestId('pulls.github')).toBeNull();
     expect(item(refs[4]!)).toHaveAttribute('data-state', 'checking');
+    // while a read runs nothing is offered: no "Check again", no menu at all (a device's link is never unlinked)
     expect(within(item(refs[4]!)).queryByTestId('pulls.recheck')).toBeNull();
+    expect(within(item(refs[4]!)).queryByTestId('pulls.actions')).toBeNull();
   });
 
   it('shows a link the hub knows as merged or closed without a device read, and reads it on "Check again"', async () => {
@@ -354,6 +422,7 @@ describe('row variants', () => {
     expect(within(merged).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
     expect(item(B)).toHaveAttribute('data-state', 'closed');
     expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    menu(merged);
     fireEvent.click(within(merged).getByTestId('pulls.recheck'));
     // the device is asked; its failed read does not hide what the hub knows
     await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
@@ -522,6 +591,14 @@ describe('row variants', () => {
       [refs[1]!, ready(refs[1]!, { migrations: fine })],
       [refs[2]!, ready(refs[2]!, { migrations: none })],
     ]);
+    // the check in one sentence on the row, in full in its details (calm pages WP-6)
+    const summary = within(item(refs[0]!)).getByTestId('pulls.migrations.summary');
+    expect(summary).toHaveAttribute('data-blocked', 'yes');
+    expect(summary).toHaveTextContent('Not mergeable: migration numbers or IDs');
+    expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migrations: runner 0050');
+    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
+    expect(within(item(refs[0]!)).queryByTestId('pulls.migrations.finding')).toBeNull();
+    for (const ref of refs) details(item(ref));
     const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
     expect(first).toHaveAttribute('data-blocked', 'yes');
     expect(first).toHaveTextContent('Not mergeable: migration numbers or IDs');
@@ -571,6 +648,7 @@ describe('row variants', () => {
       [refs[0]!, ready(refs[0]!, { migrations: blocked })],
       [refs[1]!, ready(refs[1]!, { migrations: late })],
     ]);
+    for (const ref of refs) details(item(ref));
     const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
     const findings = within(first).getAllByTestId('pulls.migrations.finding');
     expect(findings[0]).toHaveTextContent(
@@ -660,12 +738,21 @@ describe('row variants', () => {
     expect(line).toHaveAttribute('data-outcome', 'passed');
     expect(line).toHaveAttribute('data-applies', 'yes');
     expect(line).toHaveTextContent('Review passed on aaaaaaa.');
+    expect(within(line).getByTestId('pulls.verdict.state')).toHaveAttribute('data-tone', 'good');
+    cleanup();
+    // a rejection of the current head is red
+    await rows([[A, ready(A)]], (w) => putEvents(w.store, w.wg, verdict('v5', 7, 'rejected', SHA, 10)));
+    const rejected = await within(item(A)).findByTestId('pulls.verdict');
+    expect(rejected).toHaveAttribute('data-applies', 'yes');
+    expect(within(rejected).getByTestId('pulls.verdict.state')).toHaveAttribute('data-tone', 'bad');
     cleanup();
     await rows([[A, ready(A)]], (w) => putEvents(w.store, w.wg, verdict('v3', 7, 'rejected', 'b'.repeat(40), 10)));
     const old = await within(item(A)).findByTestId('pulls.verdict');
     expect(old).toHaveAttribute('data-applies', 'no');
     expect(old).toHaveTextContent('Review rejected on bbbbbbb.');
     expect(old).toHaveTextContent('the verdict does not cover them');
+    // a verdict of an older head is neither green nor red: it says nothing about the head now
+    expect(within(old).getByTestId('pulls.verdict.state')).toHaveAttribute('data-tone', 'neutral');
     cleanup();
     // no state read yet: the head GitHub reports is unknown, so the verdict is shown without saying whether it applies
     await rows([[A, null]], (w) => putEvents(w.store, w.wg, verdict('v4', 7, 'passed', SHA, 20)));
@@ -707,6 +794,11 @@ describe('paste a pull-request address', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     await screen.findByTestId('pulls.empty');
+    // the form is one control on the page and opens in a dialog
+    expect(screen.queryByTestId('pulls.link')).toBeNull();
+    expect(screen.getByTestId('pulls.link.open')).toHaveAttribute('aria-haspopup', 'dialog');
+    await linkForm();
+    expect(screen.getByTestId('pulls.link.sheet')).toHaveAccessibleName('Link a pull request');
     return t;
   }
 
@@ -721,7 +813,17 @@ describe('paste a pull-request address', () => {
     expect(screen.queryByTestId('pulls.link.invalid')).toBeNull();
     await waitFor(() => expect(within(screen.getByTestId('pulls.link.task')).getAllByRole('option')).toHaveLength(2));
     expect(screen.getByRole('option', { name: 'Release notes' })).toBeInTheDocument();
+    // the search over the titles narrows the choice; a chosen task stays a choice
+    const options = () => within(screen.getByTestId('pulls.link.task')).getAllByRole('option').length;
+    const search = screen.getByTestId('pulls.link.task.search');
+    fireEvent.change(search, { target: { value: 'nothing like it' } });
+    expect(options()).toBe(1);
+    fireEvent.change(search, { target: { value: 'RELEASE' } });
+    expect(options()).toBe(2);
     fireEvent.change(screen.getByTestId('pulls.link.task'), { target: { value: TASK } });
+    fireEvent.change(search, { target: { value: 'nothing like it' } });
+    expect(options()).toBe(2);
+    expect(screen.getByTestId('pulls.link.task')).toHaveValue(TASK);
     fireEvent.click(submit);
     expect(await screen.findByTestId('pulls.link.invalid')).toBeInTheDocument();
     t.client.on(`POST /v1/workgroups/${t.wg}/pr-links`, (body) => ({
@@ -743,6 +845,12 @@ describe('paste a pull-request address', () => {
     expect(await screen.findByTestId('pulls.link.created')).toBeInTheDocument();
     expect(screen.getByTestId('pulls.link.input')).toHaveValue('');
     expect(await screen.findByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7');
+    // the dialog closes with its button and by Escape
+    fireEvent.click(screen.getByTestId('pulls.link.close'));
+    expect(screen.queryByTestId('pulls.link.sheet')).toBeNull();
+    await linkForm();
+    fireEvent.keyDown(screen.getByTestId('pulls.link.sheet'), { key: 'Escape' });
+    expect(screen.queryByTestId('pulls.link.sheet')).toBeNull();
   });
 
   it('shows a pull request linked already with its task, and a refusal', async () => {
@@ -771,6 +879,7 @@ describe('paste a pull-request address', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${existing.tag}`, () => existing);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await linkForm();
     await waitFor(() => expect(within(screen.getByTestId('pulls.link.task')).getAllByRole('option')).toHaveLength(2));
     expect(screen.getByRole('option', { name: 'Untitled task' })).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('pulls.link.task'), { target: { value: OTHER } });
@@ -911,7 +1020,7 @@ describe('situation view line', () => {
     line(t, false, 'de');
     await waitFor(() => expect(screen.getAllByTestId('attention.pull.untold')).toHaveLength(3));
     expect(screen.getAllByTestId('attention.pull.untold')[0]).toHaveTextContent(
-      'Konflikt dem Agenten nicht gemeldet: das Gerät der Session der Aufgabe ist offline · Konflikt gemeldet',
+      'Konflikt dem Agenten nicht gemeldet: das Gerät der Session des Tasks ist offline · Konflikt gemeldet',
     );
   });
 
@@ -1100,7 +1209,11 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     };
     t.client.on('GET /v1/me/pr-involvement', () => answer);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    // one form on the page: "Who worked on a pull request?" answers who is responsible first (calm pages C2)
+    // one form on the page, closed until asked for: "Who worked on a pull request?" answers who is responsible first
+    // (calm pages C2, C6)
+    expect(await screen.findByTestId('pulls.lookup')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('pulls.involved.lookup')).toBeNull();
+    await lookupForm();
     expect(await screen.findAllByTestId('pulls.involved.lookup')).toHaveLength(1);
     expect(screen.queryByTestId('pulls.responsible.input')).toBeNull();
     const input = screen.getByTestId('pulls.involved.lookup.input');
@@ -1214,6 +1327,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     }));
     act(() => names(t as never, { [t.ada.id]: 'Ada' }, {}));
     mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await lookupForm();
     fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
     fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
     const lead = await screen.findByTestId('pulls.responsible.task');
@@ -1306,6 +1420,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
       unread: [],
     }));
     mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await lookupForm();
     fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
     fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
     expect(await screen.findByTestId('pulls.responsible.task')).toHaveAttribute('data-task', TASK);
@@ -1395,6 +1510,8 @@ describe('Who worked on it (ADR-650)', () => {
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     const first = await screen.findByTestId('pulls.item');
     expect(t.client.of(route)).toHaveLength(0); // read only when opened
+    details(first);
+    expect(t.client.of(route)).toHaveLength(0); // the details alone read nothing
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     const panel = await within(first).findByTestId('pulls.involved');
     const tasks = within(panel).getAllByTestId('pulls.involved.task');
@@ -1429,6 +1546,7 @@ describe('Who worked on it (ADR-650)', () => {
     );
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     const first = await screen.findByTestId('pulls.item');
+    details(first);
     fireEvent.click(within(first).getByTestId('pulls.involved.open'));
     expect(await within(first).findByTestId('pulls.involved.loading')).toBeInTheDocument();
     // the request goes out after the tag is computed: release the answer only once the hub was asked
@@ -1453,7 +1571,7 @@ describe('Who worked on it (ADR-650)', () => {
     const empty = { link: null, involved: [], truncated: false, tasks: [], tasks_truncated: false };
     t.client.on(route, () => empty);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    const lookup = await screen.findByTestId('pulls.involved.lookup');
+    const lookup = await lookupForm();
     const input = within(lookup).getByTestId('pulls.involved.lookup.input');
     expect(within(lookup).getByTestId('pulls.involved.lookup.submit')).toBeDisabled();
     fireEvent.change(input, { target: { value: 'not an address' } });
@@ -1491,5 +1609,270 @@ describe('Who worked on it (ADR-650)', () => {
     fireEvent.click(within(lookup).getByTestId('pulls.involved.lookup.submit'));
     await waitFor(() => expect(within(lookup).getByTestId('pulls.involved.none')).toHaveAttribute('data-older', 'yes'));
     expect(within(lookup).getByTestId('pulls.involved.none')).toHaveTextContent('does not record yet');
+  });
+});
+
+describe('calm pages (WP-6): the landing page and the full list', () => {
+  const kept = (state: string, current = true) => ({
+    state,
+    checked_at: ENDED_AT,
+    conflict_since: null,
+    told_at: null,
+    current,
+  });
+  const auto = (state: string) => ({
+    setting: 'on',
+    conditions: null,
+    effective: true,
+    state,
+    reason: null,
+    refusals: 0,
+    updated_at: ENDED_AT,
+  });
+  const ref = (number: number): PullRef => ({ repo: 'o/r', number });
+  const shown = () => screen.getAllByTestId('pulls.item').map((node) => node.dataset.pull);
+
+  /** Twelve open links of one task, newest first as the hub lists them, each with what the hub keeps of it. */
+  async function twelve(t: TaskWorld) {
+    const extra: Record<number, Record<string, unknown>> = {
+      1: { watch: kept('clean') },
+      2: { watch: kept('conflict') },
+      // no kept state yet
+      3: { watch: null },
+      4: { watch: kept('clean'), untold: { since: ENDED_AT, basis: 'read', reason: 'unread' } },
+      5: { watch: kept('clean'), auto_merge: auto('stopped') },
+      6: { watch: kept('clean'), auto_merge: auto('waiting') },
+    };
+    const items = [];
+    for (let number = 1; number <= 12; number += 1)
+      items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean'), ...extra[number] });
+    return items;
+  }
+
+  it('opens with the summary and the ten pull requests that need a person first, then "Show all 12"', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(10));
+    // a conflict, past the bound, a stopped auto-merge, no state yet, then the clean ones in the hub's order
+    expect(shown()).toEqual([
+      'o/r#2',
+      'o/r#4',
+      'o/r#5',
+      'o/r#3',
+      'o/r#1',
+      'o/r#6',
+      'o/r#7',
+      'o/r#8',
+      'o/r#9',
+      'o/r#10',
+    ]);
+    expect(screen.getByTestId('pulls.list')).toHaveAttribute('data-calm-list', '');
+    // the figures count the delivered rows with one exact value of the hub's fields, each a link to its filter
+    const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
+    expect(figure('open')).toHaveTextContent(/Open\s*12/);
+    expect(figure('open')).not.toHaveTextContent('loaded so far');
+    expect(figure('conflict')).toHaveTextContent(/With a conflict\s*1/);
+    expect(figure('conflict').querySelector('[data-tone]')).toHaveAttribute('data-tone', 'bad');
+    expect(figure('untold')).toHaveTextContent(/Not told or not read\s*1/);
+    expect(figure('waiting')).toHaveTextContent(/Auto-merge waiting\s*1/);
+    const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
+    expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('href', all);
+    expect(screen.getByTestId('pulls.summary.link.conflict')).toHaveAttribute('href', `${all}?state=conflict`);
+    expect(screen.getByTestId('pulls.summary.link.untold')).toHaveAttribute('href', `${all}?state=untold`);
+    expect(screen.getByTestId('pulls.summary.link.waiting')).toHaveAttribute('href', `${all}?auto=waiting`);
+    const more = screen.getByTestId('pulls.summary.show-all');
+    expect(more).toHaveTextContent('12');
+    expect(more).toHaveAttribute('href', all);
+    // the states in words, the conflict with its tone
+    expect(within(item(ref(2))).getByTestId('pulls.conflict')).toHaveTextContent('Conflict');
+    expect(within(item(ref(2))).getByTestId('pulls.conflict.label')).toHaveAttribute('data-tone', 'bad');
+    expect(within(item(ref(1))).getByTestId('pulls.conflict.label')).toHaveAttribute('data-tone', 'good');
+    // a figure leads to the full list with its filter set
+    fireEvent.click(screen.getByTestId('pulls.summary.link.conflict'));
+    expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?state=conflict');
+    await waitFor(() => expect(shown()).toEqual(['o/r#2']));
+    expect(screen.getByTestId('pulls.all.count')).toHaveTextContent('1 of 12');
+  });
+
+  it('shows the full list with its search, its filters and its two orders, and leads back', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    expect(await screen.findByTestId('pulls.all.title')).toHaveTextContent('All pull requests of');
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    // the default order is the landing page's: what needs a person first
+    expect(shown().slice(0, 5)).toEqual(['o/r#2', 'o/r#4', 'o/r#5', 'o/r#3', 'o/r#1']);
+    expect(screen.getByTestId('pulls.all.count')).toHaveTextContent('12');
+    // newest first: the hub's order
+    fireEvent.change(screen.getByTestId('pulls.all.sort'), { target: { value: 'newest' } });
+    await waitFor(() => expect(shown().slice(0, 3)).toEqual(['o/r#1', 'o/r#2', 'o/r#3']));
+    expect(router.state.location.search).toBe('?sort=newest');
+    // the search matches the pull request's address
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#12' } });
+    await waitFor(() => expect(shown()).toEqual(['o/r#12']));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    // the filters: the kept state, past the bound, none kept yet, and the hub's auto-merge state
+    const filter = (key: string, value: string) =>
+      fireEvent.change(
+        screen.getAllByTestId('calm.filter.select').find((node) => node.dataset.key === key)!,
+        { target: { value } },
+      );
+    filter('state', 'untold');
+    await waitFor(() => expect(shown()).toEqual(['o/r#4']));
+    filter('state', 'unknown');
+    await waitFor(() => expect(shown()).toEqual(['o/r#3']));
+    filter('state', 'clean');
+    await waitFor(() => expect(shown()).toHaveLength(10));
+    filter('auto', 'stopped');
+    await waitFor(() => expect(shown()).toEqual(['o/r#5']));
+    filter('state', '');
+    filter('auto', 'waiting');
+    await waitFor(() => expect(shown()).toEqual(['o/r#6']));
+    filter('auto', 'merging');
+    expect(await screen.findByTestId('pulls.all.none')).toBeInTheDocument();
+    // the way back to the landing page of the workgroup
+    expect(screen.getByTestId('pulls.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
+    fireEvent.click(screen.getByTestId('pulls.all.back'));
+    expect(await screen.findByTestId('pulls.screen')).toBeInTheDocument();
+  });
+
+  it('shows a failed "Load more" of the full list above the rows it loaded, with "Try again"', async () => {
+    // Review 2, defect 2: the failure of a further page must not hide behind the rows read before
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const first = await sealedRow(t, { task: TASK, ref: A });
+    const second = await sealedRow(t, { task: TASK, ref: B });
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (!target.includes('cursor=')) return { items: [first], next_cursor: 'c1' };
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: [second], next_cursor: null };
+    });
+    mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await screen.findByTestId('pulls.item');
+    const more = await screen.findByTestId('pulls.all.rows.load-more');
+    await waitFor(() => expect(more).toBeEnabled());
+    fireEvent.click(more);
+    const failed = await screen.findByTestId('pulls.error.list');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(within(screen.getByTestId('pulls.all.intro')).getByTestId('pulls.error.list')).toBe(failed);
+    expect(screen.getAllByTestId('pulls.item')).toHaveLength(1);
+    // "Try again" reads the list anew
+    fail = false;
+    fireEvent.click(screen.getByTestId('pulls.reload'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
+    // the first page is read anew; "Load more" is usable once that read is done
+    const next = await screen.findByTestId('pulls.all.rows.load-more');
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+  });
+
+  it('shows the word "Open" in the task tab, which lists every link of its task, and hides it in the open list', async () => {
+    // Review 2, defect 3
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    const tabState = await within(await screen.findByTestId('task.pulls')).findByTestId('pulls.state');
+    expect(tabState).toHaveTextContent('Open');
+    expect(tabState).not.toHaveClass('sr-only');
+    cleanup();
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const listState = await within(await screen.findByTestId('pulls.item')).findByTestId('pulls.state');
+    expect(listState).toHaveTextContent('Open');
+    expect(listState).toHaveClass('sr-only');
+  });
+
+  it('says Task and Workgroup in German, never Aufgabe or Arbeitsgruppe (C10, D-796-2)', () => {
+    // Review 1, defect 1: the measured defect of WP-6, "Aufgabe" and "Arbeitsgruppe" beside "Task" and "Workgroup"
+    const old = Object.entries(pullsDe as Record<string, string>).filter(([, text]) =>
+      /Aufgabe|Arbeitsgruppe/.test(text),
+    );
+    expect(old).toEqual([]);
+    expect(Object.keys(pullsDe).sort()).toEqual(Object.keys(pullsEn).sort());
+  });
+
+  it('offers no link and shows the "being unlocked" line while the key of the workgroup is missing', async () => {
+    // Review 1, defect 3: a link is sealed with the key of the current epoch, so "Link a pull request" waits for it
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    const reads = () => t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).length;
+    const keys = t.store.getState().orgs.byId[t.org]!.keys;
+    const setKeys = (value: typeof keys) =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: value } },
+      }));
+    act(() => {
+      setKeys(new Map());
+      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
+    });
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.title')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.link.open')).toBeNull();
+    expect(screen.queryByTestId('pulls.summary')).toBeNull();
+    // the full list keeps its heading, way back and filters, and shows the line in place of the list
+    act(() => void router.navigate(`/o/${t.org}/pulls/all`));
+    expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.all.back')).toBeInTheDocument();
+    expect(screen.getByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
+    expect(screen.queryByTestId('pulls.item')).toBeNull();
+    // nothing is read without the key: no body could be opened (Review 2, defect 1)
+    expect(reads()).toBe(0);
+    // with the key the list is read, its rows open, and the control comes
+    act(() => setKeys(keys));
+    expect(await screen.findByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7');
+    expect(screen.queryByTestId('pulls.unavailable')).toBeNull();
+    expect(screen.queryByTestId('unlocking')).toBeNull();
+    act(() => void router.navigate(`/o/${t.org}/pulls`));
+    expect(await screen.findByTestId('pulls.link.open')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('pulls.item')).toHaveAttribute('data-pull', 'Org/App#7'));
+  });
+
+  it('shows the full list of another workgroup, its load error and its empty state, and hides an unreadable one', async () => {
+    const t = await taskWorld();
+    const one = await idOf('wg pulls all');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    base(t, []);
+    t.client.on(`GET /v1/scopes/${one}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    // a failed read: no count of a list that is not known, the error with "Try again"
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    fireEvent.click(screen.getByTestId('pulls.reload'));
+    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+    // the level bar leads to the full list of the other workgroup
+    const levels = within(screen.getByTestId('pulls.all.intro')).getAllByTestId('pulls.level');
+    expect(levels.map((node) => node.dataset.wg)).toEqual([t.wg, one]);
+    expect(levels[1]).toHaveAttribute('href', `/o/${t.org}/w/${one}/pulls/all`);
+    fireEvent.click(levels[1]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${one}/pulls/all`));
+    expect(await screen.findByTestId('pulls.empty')).toBeInTheDocument();
+    cleanup();
+    const u = await taskWorld();
+    base(u, []);
+    mount(u, SCREEN, `/o/${u.org}/w/${await idOf('nowhere')}/pulls/all`);
+    expect(screen.getByTestId('pulls.not-found')).toBeInTheDocument();
   });
 });

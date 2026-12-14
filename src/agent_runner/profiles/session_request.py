@@ -3,7 +3,11 @@ section 3): every session start carries the session's effective rights profile.
 
 - `profile` of `POST /v1/sessions` (guest 0.4.0 and later, `PROFILE_GUEST`): the guest does not offer the tools the
   profile excludes and records an operation of another type as locally rejected. An older guest gets no field (its
-  contract is closed); the runner and the hub still check every request.
+  contract is closed); the runner and the hub still check every request. What the hub decided a device applies beyond
+  the types (`withheld_tools`, `brief`; rule E-76, ADR-1012 section 2) goes only to a guest with the change
+  `ADR-1012-tools` (`PROFILE_TOOLS`) or to a new VM; an older guest gets the profile without them and decides by the
+  name as before (a guest with `ADR-1012-guest` withholds the file tools of `task_orchestrator` and gives its brief, one
+  before it does neither - the hub and the runner still refuse every type outside the profile).
 - one line of the harness context for every guest: the profile, its types and reach, and the rule to ask instead of
   looking for another way. Without a profile nothing is added.
 - the amender runs for every start of the agent, also for a resume on the session's own VM (`on_resume`, ADR-320 §3):
@@ -23,6 +27,8 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
 
 PROFILE_GUEST = (0, 4, 0)
+PROFILE_TOOLS = guest_features.Change("ADR-1012-tools")
+"""The guest change that applies `withheld_tools` and `brief` of the profile (module docstring)."""
 _QUERY = "SELECT g.guest_version FROM runner.vm v JOIN runner.golden g ON g.version = v.golden_version WHERE v.id = %s"
 
 
@@ -55,8 +61,9 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
             cursor = await conn.execute(_QUERY, (session.vm_id,))
             row = await cursor.fetchone()
             version = None if row is None else str(row[0])
+        applied = await guest_features.current_guest(conn, session.vm_id, PROFILE_TOOLS)
     if session.vm_id is None or knows_profiles(version):
-        request["profile"] = profile.as_json()
+        request["profile"] = profile.for_guest(applied=applied)
     harness = request["harness"]
     harness["context_markdown"] = (
         str(harness["context_markdown"]).rstrip("\n") + "\n" + harness_line(profile, session.depth)

@@ -2,10 +2,10 @@
   "content": [
     {
       "type": "text",
-      "text": "a"
+      "text": "{}"
     },
     {
-      "type": "text",
+      "type": "resource",
       "text": "b"
     }
   ],

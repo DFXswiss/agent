@@ -17,6 +17,7 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
+import '../../../../core/i18n/lazy/credentials';
 
 type Loaded = { readonly kind: 'loading' } | { readonly kind: 'failed'; readonly code: string } | PersonalRules;
 

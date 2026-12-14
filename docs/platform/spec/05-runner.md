@@ -1306,9 +1306,10 @@ and a switch by hand (`Switch now`, ADR-093 section 5) does not override this ho
 `TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
 large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
 learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
-as the one exception, this cause also ends before the session's end: the next `github.commit` on that parent or a
-`github.checkout` of the directory records a whole tree, and after its push the next checkpoint is counted and can
-be `git`) -,
+as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
+tree is unknown (the branch head after its push) records a whole tree, and after that commit's push the next
+checkpoint is counted and can be `git`; a `github.checkout` of the directory records a pushed whole tree, so the next
+checkpoint is counted at once) -,
 a walk the kernel broke off, and an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`
 (`omitted_too_large`); for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries
 left out),
@@ -1845,6 +1846,11 @@ conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, 
 2026-12-08, which the runner also leaves out of an older guest's archive), as root with `O_NOFOLLOW` and only files
 of the session user; it never exports settings, `.claude.json`, commands, agents, skills or credentials, and never the
 workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12).
+A checkpoint holds no picture
+either (owner decision of 2026-12-12, ADR-072 addendum "a checkpoint holds no picture"): with the hub's rule of the
+order (`exclude`) every picture in a conversation line is replaced by the text `[image not stored: the hub stores no
+pictures]` with the JSON kept valid - by the guest, or for a guest without `CHECKPOINT-EXCLUDE` by the runner
+(`gitpart.strip`).
 With the request's `trees` (the
 blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
 file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
@@ -3980,8 +3986,11 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   no address or another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
-- **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
-  requester – every 2 s when it changed and after each click, at most 80 per login; a follow-up `{click: {x, y}}`
+- **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
+  its frame, not final, plaintext `{frame, image}`), goes to the hub's relay (`POST /v1/device/requests/{id}/picture`)
+  and then the response `verify {frame}`, which carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no
+  pictures; the request service refuses to seal a response body with a picture field) – every 2 s when it changed and
+  after each click, at most 80 per login; a follow-up `{click: {x, y}}`
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
   ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
   the pictures used up: `human_check`.
@@ -5175,7 +5184,7 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
 - **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
   decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
   all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
-  (`web.public`, as a web request; `rights_denied` otherwise).
+  (`address.public`, as a web request; `rights_denied` otherwise).
 - **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
   (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
   by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service
@@ -5514,10 +5523,12 @@ It enforces the effective profile three times:
   `subagent.request` with `profile` needs a name known in the
   workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
   A
-  session whose effective profile is the built-in `task_orchestrator` (the main session of a task handled by an
-  orchestrator session, [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a
-  known name: the hub checks the child's profile against the ceiling without the computed profile and answers the
-  child's own effective profile as `child_profile`, which the runner keeps for the child instead of its parent's.
+  session whose effective profile the hub marked `children_at_hub` (the built-in `task_orchestrator` of the main
+  session of a task handled by an orchestrator session,
+  [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a known name: the hub checks
+  the child's profile against the ceiling without the computed profile and answers the child's own effective profile
+  as `child_profile`, which the runner keeps for the child instead of its parent's. The runner decides this by the
+  field, never by the profile's name (rule E-76).
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -5530,8 +5541,15 @@ Every session start carries the profile in `POST /v1/sessions` (`profile`, guest
 not offer the excluded tools and records an excluded operation as locally rejected) and one harness line naming the
 profile.
 The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
-`orchestrator` or `task_orchestrator`, and gives the main session of `task_orchestrator` the brief "Orchestrator
-session" of the rules (ADR-1012 §2).
+`orchestrator` or with a profile whose `withheld_tools` names one of them, and gives a main session whose profile
+carries `brief: "orchestrator_session"` the brief "Orchestrator session" of the rules (ADR-1012 §2).
+What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
+a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
+`children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
+`task_orchestrator` only, so never for a child of the orchestrator session).
+The runner keeps them with the profile and sends `withheld_tools` and `brief` with `POST /v1/sessions` only to a
+guest with the change `ADR-1012-tools` (or a new VM); an older guest gets the profile without them and decides as its
+golden was built.
 Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
 duties are §12.1 and 03-api.md §9.
 

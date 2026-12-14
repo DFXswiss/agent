@@ -6,7 +6,7 @@
   "$defs": {
     "claude_session_id": {
       "type": "string",
-      "description": "Claude Code session ID (UUID of any version)",
+      "description": "Claude Code session ID, or the thread ID of the second agent program codex-app-server (ADR-1027) (UUID of any version)",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "boot_id": {
@@ -434,6 +434,57 @@
           "maxLength": 32
         }
       },
+      "additionalProperties": false
+    },
+    "context_exclude": {
+      "type": "object",
+      "description": "ADR-072 addendum 2026-12-12 (the hub stores no pictures): what a context checkpoint leaves out, decided by the hub (desired state contexts.exclude) and passed on by the runner with the export order; the guest only applies it. screenshot_dirs: workspace directories left out whole; download_dir with picture_suffixes: the files below it whose suffix is a picture suffix (compared without case); screenshot_tools: the tools whose written files (the path their answer names, wherever the agent put it) are left out; image_placeholder: the text block that replaces every image block of a .jsonl conversation line (another picture object keeps its shape, its base64/data strings replaced by the same text)",
+      "properties": {
+        "screenshot_dirs": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/rel_path"
+          }
+        },
+        "download_dir": {
+          "$ref": "#/$defs/rel_path"
+        },
+        "picture_suffixes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^\\.[a-z0-9]{1,16}$"
+          }
+        },
+        "screenshot_tools": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "browser_screenshot",
+              "workvm_browse"
+            ]
+          }
+        },
+        "image_placeholder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "screenshot_dirs",
+        "download_dir",
+        "picture_suffixes",
+        "screenshot_tools",
+        "image_placeholder"
+      ],
       "additionalProperties": false
     }
   }

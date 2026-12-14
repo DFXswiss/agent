@@ -199,7 +199,7 @@ must survive in a repository (committed and pushed), in your answer or in the ta
 For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page on the
 internet - use the platform browser with the `mcp__platform__browser_*` tools.
 It runs in a browser VM of its own:
-every action is recorded with a picture of the page and the user can watch it live.
+every action is recorded as text and the user can watch it live.
 
 1. The first `browser_*` call opens it.
    Request `browser.open` with `mcp__platform__request_operation` only for an
@@ -1003,8 +1003,14 @@ A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
 `.github/a38.json`, `.agent/ci.json`, the guard) stay with a person.
 The task's pull request page shows why a pull
-request still waits ("Auto-merge: waiting - <reason>"); tell the person when it waits for something only a person can
-give.
+request still waits ("Auto-merge: waiting - <reason>").
+The platform records each new reason on the task, except `workgroup_off` and `no_merge_account`, which only the page
+shows.
+Read them with `list_audit` (`task_id` of the task, `action` `pr.auto_merge`, the rows with the event `waiting`, their
+`reason` and facts).
+When your pull request is ready and still waits, read it and tell the person in one sentence what it waits
+for, above all when only a person or an operator can give it (for example `guard` with the fact `guard` `missing` in a
+repository whose approval gate does not judge yet).
 You may switch the mode off (`task.mode` with `on: false`) when the person asks for it.
 
 ## Working mode: monitor
@@ -1135,6 +1141,11 @@ The tools of the MCP server
     Connecting a bot, linking a Telegram account, removing one and
     disconnecting the bot are done in the web (settings, "Telegram") or by the user's own agent (`agent-platform
     telegram connect`, `link`, `unlink`, `disconnect`), never by you: you have no tool for them.
+12. A text about a monitor (a task with the working mode `monitor`) goes to that monitor, as the guide's section on
+    monitors says: its status with `monitor show` or `monitor list` (this wakes nothing); a question or an instruction,
+    also to acknowledge or mute a hit (only the monitor's session can), with `task prompt` to its task; pause and
+    resume with `task pause` and `task resume`.
+    Pass the monitor's answer on in your own chat.
 
 ## Orchestrator session
 

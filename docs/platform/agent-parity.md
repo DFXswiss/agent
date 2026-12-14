@@ -172,6 +172,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: jobs (CK re-wrap)
   - Command: `credentials rotate`
   - State: done
+- Action: model-credential-list
+  - Screen: settings/credentials ("Further model access" while the hub has `multi_agent` on: per kind of the families `openai` and `google` stored or not, its version and whether a central executor can use it now; ADR-1027)
+  - Command: `credentials provider list`
+  - State: done
+- Action: model-credential-set
+  - Screen: settings/credentials (save or replace the API key of `openai` or `google`, sealed to every central executor verified against the platform log; ADR-1027, ADR-538)
+  - Command: `credentials provider set --kind`
+  - State: done
+- Action: model-credential-remove
+  - Screen: settings/credentials (remove the stored access of a kind; the hub hides the record, E-66)
+  - Command: `credentials provider remove --kind`
+  - State: done
+- Action: model-credential-check
+  - Screen: settings/credentials (the check of a stored access on the central executor the hub prefers for `model_access`, never a runner device)
+  - Command: `credentials provider check --kind --request --wait`
+  - State: done
 - Action: quotas
   - Screen: screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642)
   - Command: `quotas`
@@ -695,7 +711,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: task-create
   - Screen: screens/home, screens/tasks
-  - Command: `task create --auto --github-identity`; `--device --vm` only for platform operators (rule E-78; the web offers no device)
+  - Command: `task create --auto --github-identity`; `task create --device --vm` only for platform operators (rule E-78; the web offers no device)
   - State: done
 - Action: task-github-identity
   - Screen: screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3)
@@ -771,8 +787,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `test list --session|--task`, `test show --session|--task`, `test log --session|--task --offset --limit --output`
   - State: done
 - Action: platform-browser
-  - Screen: screens/session (tab Browser: action record with pictures, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44)
-  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output`, `browser frames --session --output --follow --kbps --seconds`
+  - Screen: screens/session (tab Browser: action record as text, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
+  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -1008,6 +1024,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/task (the chips of the active modes with who chose them and how, ADR-098 §3)
   - Command: `task show --task`
   - State: done
+- Action: monitor-create
+  - Screen: – (the task form's "Arbeitsweisen" with the mode `monitor`; the interval of the web's monitor block follows with package P4 of ADR-940: the shorthand of the mode plus its interval, ADR-940 §1)
+  - Command: `task create --monitor`
+  - State: done
+- Action: monitors-list
+  - Screen: – (the page "Monitors" and the chip in the task list follow with package P4 of ADR-940: every monitor the user reads with its state, ADR-940 §8)
+  - Command: `monitor list`
+  - State: done
+- Action: monitor-view
+  - Screen: – (the monitor block of the task page follows with package P4 of ADR-940: state, reason, interval, last run, open hits, ADR-940 §8)
+  - Command: `monitor show --task`
+  - State: done
+- Action: monitor-pause
+  - Screen: – (pause and resume in the monitor block of the task page follow with package P4 of ADR-940, ADR-940 §6)
+  - Command: `task pause --task`, `task resume --task`
+  - State: done
 - Action: task-capture
   - Screen: screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107)
   - Command: `task capture --wg --title --description --assignee --topic|--new-topic --github-org --repo --urgency`
@@ -1173,9 +1205,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/config`
   - Actions: connect-agent, settings-model
 - Route: `POST /v1/device-requests`
-  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
+  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
 - Route: `GET /v1/device-requests/{request}`
-  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
+  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
 - Route: `PUT /v1/github-defaults/{scope}/{scope_id}`
   - Actions: github-company-accounts, github-wg-default
 - Route: `GET /v1/github-identities/{identity}`
@@ -1224,12 +1256,18 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: credential-api-key, credential-mailbox, credential-claude-login, telegram-connect, telegram-unlink
 - Route: `DELETE /v1/me/credentials/{kind}`
   - Actions: credential-delete, github-disconnect, telegram-disconnect
+- Route: `GET /v1/me/model-credentials`
+  - Actions: model-credential-list, model-credential-set
+- Route: `PUT /v1/me/model-credentials/{kind}`
+  - Actions: model-credential-set
+- Route: `DELETE /v1/me/model-credentials/{kind}`
+  - Actions: model-credential-remove
 - Route: `GET /v1/me/github-identities`
   - Actions: github-accounts, github-company-accounts, github-wg-default, task-github-identity, operations-identity, github-rewrap
 - Route: `GET /v1/me/invitees`
   - Actions: members-invitees
 - Route: `GET /v1/me/devices`
-  - Actions: github-connect, github-token, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts
+  - Actions: github-connect, github-token, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts
 - Route: `GET /v1/me/quotas`
   - Actions: quotas
 - Route: `GET /v1/me/subscriptions`
@@ -1598,6 +1636,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-mode-on
 - Route: `DELETE /v1/tasks/{task}/modes/{mode}`
   - Actions: task-mode-off
+- Route: `GET /v1/monitors`
+  - Actions: monitors-list
+- Route: `GET /v1/tasks/{task}/monitor`
+  - Actions: monitor-view
+- Route: `PUT /v1/tasks/{task}/monitor`
+  - Actions: monitor-create, monitor-pause
 
 ## The hosted orchestrator
 
@@ -1626,6 +1670,15 @@ capturing a task and managing other sessions it does as its person does in the w
 - Actions: task-mode-on
   - Hosted orchestrator: allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction`
   - Reason: ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49)
+- Actions: monitors-list, monitor-view
+  - Hosted orchestrator: allowed (`monitor list`, `monitor show`)
+  - Reason: reads; ADR-940 §7: a status question needs no wake
+- Actions: monitor-pause
+  - Hosted orchestrator: allowed (`task pause`, `task resume`); only `paused`, the interval and the bounds `403 forbidden` `paused_only`
+  - Reason: ADR-940 §7: an orchestration write like stopping a session (`PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`); §6: the interval and the bounds are a setting of persons
+- Actions: monitor-create
+  - Hosted orchestrator: allowed (`task create --monitor`) as task-modes-choose: the mode `monitor` only where its own task passes it on, any other `403 mode_needs_instruction`; an INTERVAL is refused (`403 forbidden` `paused_only`)
+  - Reason: as task-mode-on above
 - Actions: org-list, workgroups-list
   - Hosted orchestrator: allowed (`org list`, `wg list --org`)
   - Reason: reads (`GET`): where a task belongs; the ADR-320 §3 amendment of 2026-12-12 (the owner's requirement: it acts across the organizations its user may act in)

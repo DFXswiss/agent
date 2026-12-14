@@ -2,17 +2,17 @@
 
 Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-094](094-rights-profiles-and-agent-roles.md)
 §1 (the built-in profile `task_orchestrator` restricts only the session it is computed for, section 3) and
-[ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4)
+[ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4).
+Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
+2026-12-13).
 
-- Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
-  2026-12-13).
 - [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
 - Summary: Whoever creates a task chooses how it is handled: `todo` (only the task, nothing starts), `session` (one session works on it) or `orchestrator` (a main session that writes no code itself:
   the platform's built-in profile `task_orchestrator` refuses every operation and tool that writes or runs code and keeps coordination – subagents, reviews, comments, pull-request reads, merge under the existing merge rule, questions).
   The task stores the choice (`hub.task.handling`), shows it and filters by it.
   The models of the three roles (orchestrator, executor, single session) and the preselected handling of a new task are a setting of the organization (`hub.org_task_handling`, an admin's page); without a row the defaults are DFX's: orchestrator `claude-fable-5-2`, executor and single session `claude-opus-5-5`, handling `session`.
-  Everything new is behind the feature switch `task_handling` (on in `dev` and `local`).
+  Everything new is behind the feature switch `task_handling` (`src/agent_hub/features.json`).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -119,7 +119,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
   without a code path of its own, and a later change of the handling applies only to the next main session (section
   1).
   The intersection with the task's own snapshot stays (a person may narrow further), and the name stays
-  `task_orchestrator`, so runner and guest recognise it.
+  `task_orchestrator`; runner and guest do not decide by that name (rule E-76, below).
   A child of such a session takes its rights from the task's
   snapshot and its own chain **without** the computed profile: the executing agents write code, review children review
   and so on.
@@ -133,25 +133,45 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
   A child profile named by an orchestrator session is checked against the ceiling
   without the computed profile (H2b of `agent_hub.operations.register`), so it may start a child with `development`,
   `review` or `merge`.
-- **Three checks, the hub's binding** (ADR-094 §3):
+- **Three checks, the hub's binding** (ADR-094 §3), **the hub decides** (rule E-76; amended after the second review of
+  #1012):
   - *Hub*: H2b refuses every type the effective profile lacks (`denied`, `rights_denied`); the registration's answer to
     a `subagent.request` of an orchestrator session always carries the child's effective profile (`child_profile`,
     null for every right), so the runner starts the child with its own rights and never with its parent's.
+    It also decides what runner and guest apply beyond the types (`agent_hub.profiles.model.APPLIED`): the profile it
+    sends for a device (`agent_hub.profiles.device_state.device_json`: the device state's `agent_profiles` and
+    `child_profile`; `contracts/common.json#/$defs/device_agent_profile`) carries for `task_orchestrator`
+    `withheld_tools: ["Edit", "NotebookEdit", "Write"]`, `brief: "orchestrator_session"` and `children_at_hub: true`.
+    The computed profile is the main session's alone, so no child gets them.
+    Only a runner that announced `profile.tools` gets the fields; an older runner's parser refuses unknown fields of a
+    profile.
   - *Runner*: refuses the types and the work VM and browser tools by the profile the hub sends (unchanged); for a
-    `subagent.request` with a `profile` of an orchestrator session it leaves the ceiling check to the hub
-    (`agent_runner.profiles.check`).
-  - *Guest*: withholds the file tools that write (`Edit`, `NotebookEdit`, `Write`) from a session with the profile
-    `task_orchestrator` and its PreToolUse hook denies them (`agent_guest.profiles.writes_files`), so no file in its
-    workspace - `repos/` included - is written by it; `Read`, `Glob`, `Grep` and `github.checkout` stay, it reads code.
+    `subagent.request` with a `profile` of a session whose profile carries `children_at_hub` it leaves the ceiling
+    check to the hub (`agent_runner.profiles.model.ceiling_at_hub`, `agent_runner.profiles.check`); it hands
+    `withheld_tools` and `brief` to a guest with the change `ADR-1012-tools` and to a new VM
+    (`agent_runner.profiles.session_request`), never `children_at_hub`.
+  - *Guest*: withholds the file tools that write (`Edit`, `NotebookEdit`, `Write`) from a session whose profile names
+    one of them in `withheld_tools`, and its PreToolUse hook denies them (`agent_guest.profiles.writes_files`), so no
+    file in its workspace - `repos/` included - is written by it; `Read`, `Glob`, `Grep` and `github.checkout` stay, it
+    reads code.
+    It does not know the name `task_orchestrator`.
     Unlike the hosted orchestrator it keeps every platform tool that stands for an allowed type and its reads
     (`get_subagent_result`, `list_operations` and the others).
-    An older guest that does not know the name still offers the file tools; nothing it writes leaves the workspace,
-    because commit, push, test runs and the work VM are refused by hub and runner.
+  - *Older devices*: a runner without `profile.tools` gets the profile without the fields; its guest decides as its
+    golden was built - a guest with the change `ADR-1012-guest` withholds the file tools of `task_orchestrator` by name
+    and gives the brief, a guest before it offers the file tools and gives no brief.
+    A guest without `ADR-1012-tools` behind a new runner likewise gets the profile without the fields and decides as
+    its golden was built.
+    Such a guest's session may write files in its own workspace, but nothing it writes leaves it, because commit, push,
+    test runs and the work VM are refused by hub and runner.
+    A new runner behind a hub without this change gets no `children_at_hub` and checks a child profile with `within`,
+    so an orchestrator session's `development` child is refused locally until the hub is updated.
 - **The brief.**
   The harness names the section "Orchestrator session" of `images/harness/RULES.md` to a main session
-  with the profile (`agent_guest.harness`), like the analysis and hosted-orchestrator briefs: coordinate, start one
-  executing subagent per piece of work (`profile` `development`), have its result reviewed by review subagents, give
-  `review.verdict`, comment, and merge only under the repository's merge rule and the person's order.
+  whose profile carries `brief: "orchestrator_session"` (`agent_guest.harness`), like the analysis and
+  hosted-orchestrator briefs: coordinate, start one executing subagent per piece of work (`profile` `development`),
+  have its result reviewed by review subagents, give `review.verdict`, comment, and merge only under the repository's
+  merge rule and the person's order.
 
 ### 3. Who reviews and merges
 
@@ -250,8 +270,8 @@ orchestrator session delegates to a subagent.
 
 ### 6. Behind the feature switch `task_handling`
 
-The repository's mechanism is the versioned file `src/agent_hub/features.json` (ADR-906 §11): `task_handling` is on in
-`dev` and `local`, off in `stg` and `prd`; switching it on in an environment is a one-line change of that file in a pull
+The repository's mechanism is the versioned file `src/agent_hub/features.json` (ADR-906 §11): `task_handling` has
+one line per environment there; switching it on in an environment is a one-line change of that file in a pull
 request, and the release pull requests carry it along `develop` → `staging` → `main` (ADR-758).
 While it is off:
 
@@ -266,7 +286,7 @@ While it is off:
 
 ### 7. With the agent programs of ADR-1027 (the owner's decisions of 2026-12-13)
 
-[ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (KONZEPT [E-81](../KONZEPT.md#e-81)) pins every
+[ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) ([KONZEPT E-81](../KONZEPT.md#e-81)) pins every
 new task to an agent combination - program, provider family, access kind - and gives a workgroup a default combination
 that may name a model.
 Both features choose a new task's default model and both decide what an orchestrator task can

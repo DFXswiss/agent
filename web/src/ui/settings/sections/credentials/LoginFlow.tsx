@@ -29,6 +29,7 @@ import { BUTTON, DevicePicker, PRIMARY } from './DevicePicker';
 import { HumanCheck } from './HumanCheck';
 import { useRequestView } from './useRequestView';
 import '../../../../core/i18n/lazy/login-check';
+import '../../../../core/i18n/lazy/credentials';
 
 type Phase =
   | { readonly kind: 'pick' }

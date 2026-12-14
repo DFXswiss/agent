@@ -2324,9 +2324,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped"]}],
+            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting"]}],
             "attempt": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
             ],
             "reason": [
                 {

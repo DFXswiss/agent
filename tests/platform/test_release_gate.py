@@ -235,6 +235,7 @@ def run_release_gate(
     ends `success` and it judged something or the event is no `pull_request` (a judged pull request that did not pass,
     and a `pull_request` run that judged nothing, end red); `ok` True or False overrides that."""
     default_runs, default_jobs = green_runs()
+    tmp_path.mkdir(parents=True, exist_ok=True)  # a second run of one test gets a directory below its `tmp_path`
     (tmp_path / "gate.py").write_text(committed_script() if script is None else script, encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

@@ -31,10 +31,7 @@
   "live.age": "{age} alt",
   "live.alt": "Live-Bild des Browsers der Session",
   "live.failed": "Ein Live-Bild konnte nicht geöffnet werden: {reason}",
-  "recorded.badge": "Aufgezeichnetes Bild von {time}",
-  "recorded.alt": "Die Seite nach der Aktion {action}",
-  "picture.none": "Noch kein Bild. Es erscheint, sobald die Session ihren Browser verwendet.",
-  "picture.loading": "Das Bild wird geladen…",
+  "picture.none": "Kein Live-Bild. Es erscheint, solange der Browser der Session offen ist.",
   "kbps.label": "Bandbreite des Live-Bilds",
   "kbps.economical": "Sparsam (250 kbit/s)",
   "kbps.standard": "Standard (1000 kbit/s)",
@@ -57,8 +54,5 @@
   "record.title": "Titel",
   "record.notice": "Hinweis",
   "record.duration": "{seconds} s",
-  "record.unreadable": "Dieser Eintrag konnte nicht gelesen werden ({code}).",
-  "record.omitted.too_large": "Kein Bild: zu groß",
-  "record.omitted.unavailable": "Kein Bild: nicht verfügbar",
-  "record.no-picture": "Kein Bild"
+  "record.unreadable": "Dieser Eintrag konnte nicht gelesen werden ({code})."
 }

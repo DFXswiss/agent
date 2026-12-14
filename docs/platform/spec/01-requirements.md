@@ -1121,7 +1121,8 @@ row adds `R-` rows with their tests and replaces the row here.
   - Ref: [Idee 28](../KONZEPT.md#k-idee-28)
   - Requirement: Temporary browser VMs: isolated Ubuntu VM with a browser controlled through controlled interfaces, traceable and live, removed after use.
   - Status: gebaut
-  - As built today: Operations `browser.open`/`browser.close` with a temporary browser VM (torn down on close, idle, session end, task close, credit, restart; a failed VM is replaced on the next action), eleven browser tools for the session, every action an encrypted record entry with the picture after it, the live picture end to end encrypted and sent only while someone watches;
+  - As built today: Operations `browser.open`/`browser.close` with a temporary browser VM (torn down on close, idle, session end, task close, credit, restart;
+    a failed VM is replaced on the next action), eleven browser tools for the session, every action an encrypted record entry as text, without a picture (the hub stores no pictures, ADR-085 amendment of 2026-12-12), the live picture end to end encrypted and sent only while someone watches;
     the free browser of the work VM stays unwatched ([ADR-085](../adr/085-browser-as-platform-operation.md), [A6](../KONZEPT.md#a-6), [E-09](../KONZEPT.md#e-09)); E2E-66.
   - Package: KOR-44
 - ID: K-29
@@ -1750,7 +1751,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Whoever creates a task chooses how it is handled: to-do only (nothing starts), one session, or an orchestrator session that writes no code itself - it coordinates, starts executing subagents, accepts their results, runs the reviews and merges - and the platform, not only the prompt, refuses it every operation and tool that writes or runs code.
     The models of the three roles (orchestrator, executor, single session) are a setting of each organization; a new organization starts with DFX's setting.
   - Status: teilweise
-  - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling`, on in dev;
+  - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 
 ## R-P Assignment guardrails (`PROJECT.md`)

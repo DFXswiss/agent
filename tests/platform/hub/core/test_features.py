@@ -22,25 +22,15 @@ from agent_hub.errors import HubError
 from agent_hub.features import FeaturesInvalid, Switches
 from agent_hub.http.pipeline import POLICY_VIOLATION, check_query
 from agent_hub.http.routing import HubRouter, make_spec, off_parameters, served_routes
+from tests.platform import feature_switches
 from tests.platform.contracts.harness import CONTRACTS, load_json
 from tests.platform.hub.conftest import SWITCHED_OFF, FixedClock, HubHarness, hub_environ, start_hub
 from tests.platform.hub.conftest import switched_off as hub_switched_off
 
 HOSTS = load_json(CONTRACTS / "vectors" / "environment" / "hosts.json")["cases"]
-FILE: dict[str, Any] = {
-    "schema": "features/v1",
-    "features": {
-        "work_management": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "device_retirement": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "repo_overview": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "workspace_usage": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "cost_monitoring": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "multi_agent": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "task_handling": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "direct_messages": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-        "milestones": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
-    },
-}
+FILE: dict[str, Any] = feature_switches.test_file_data()
+"""A feature file of the tests (every feature on in `dev` and `local`, off in `stg` and `prd`), never the shipped one:
+the tests of this file check the mechanism, and switching a feature on or off changes no test (CONTRIBUTING.md)."""
 ALL = frozenset(
     {
         "work_management",
@@ -54,8 +44,7 @@ ALL = frozenset(
         "milestones",
     }
 )
-"""The features on in `dev` and for a hub outside the three environments."""
-DEV_AND_LOCAL = {"dev": True, "stg": False, "prd": False, "local": True}
+"""The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
 PUBLISHED_ON = dict.fromkeys(ALL, True)
 PUBLISHED_OFF = dict.fromkeys(PUBLISHED_ON, False)
 
@@ -76,45 +65,32 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
 # ------------------------------------------------------------------------------------------------- the feature file
 
 
-@pytest.mark.parametrize(
-    "feature",
-    [
-        features.WORK_MANAGEMENT,
-        features.DEVICE_RETIREMENT,
-        features.REPO_OVERVIEW,
-        features.WORKSPACE_USAGE,
-        features.COST_MONITORING,
-        features.MULTI_AGENT,
-        features.TASK_HANDLING,
-        features.DIRECT_MESSAGES,
-        features.MILESTONES,
-    ],
-)
-def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
-    """The decisions of ADR-906 section 11, ADR-1006, ADR-896 section 8, ADR-1010 section 6 and ADR-1012 section 6: DEV
-    on, STG off, production off; a hub outside the three is on."""
+def test_the_shipped_file_is_in_form_with_one_line_per_switch() -> None:
+    """The one test that reads the shipped file, and only for its form (CONTRIBUTING.md, "Switching a feature on or off
+    is a one-line change"): it loads (every known feature, every environment, a boolean each, no unknown key), and it
+    is written in the canonical form of two-space JSON, so every switch of every environment is a line of its own and
+    switching it is a change of exactly that line. Which value a switch has is never a test's business."""
+    text = features.PATH.read_text(encoding="utf-8")
     found = features.load()
-    assert json.loads(features.PATH.read_text(encoding="utf-8")) == FILE
-    assert found.switches == dict.fromkeys(ALL, DEV_AND_LOCAL)
-    assert {name: found.of(name).enabled(feature) for name in features.ENVIRONMENTS} == DEV_AND_LOCAL
+    assert set(found.switches) == set(features.FEATURES)
+    assert text == json.dumps(json.loads(text), indent=2) + "\n"
+    lines = text.splitlines()
+    # flipping any one switch is a change of exactly one line, and the flipped file still loads
+    for name in features.FEATURES:
+        for environment in features.ENVIRONMENTS:
+            data = json.loads(text)
+            switch = data["features"][name]["environments"]
+            switch[environment] = not switch[environment]
+            flipped = json.dumps(data, indent=2) + "\n"
+            assert sum(a != b for a, b in zip(lines, flipped.splitlines(), strict=True)) == 1, (name, environment)
+            assert features.parse(data).switches[name][environment] is switch[environment]
 
 
-def test_the_versioned_file_switches_multi_agent_on_in_dev_and_locally_only() -> None:
-    """ADR-1027: the agent programs beside the first one are on in DEV and locally, off in STG and production."""
-    found = features.load()
-    assert {name: found.of(name).enabled(features.MULTI_AGENT) for name in features.ENVIRONMENTS} == {
-        "dev": True,
-        "stg": False,
-        "prd": False,
-        "local": True,
-    }
-    assert features.MULTI_AGENT in features.FEATURES
-
-
-def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_only() -> None:
-    """ADR-1006 C1: the retirement of a device is on in DEV and for a local hub, off in STG and production; it names
-    no sealed event kind."""
+def test_the_features_the_hub_knows() -> None:
+    """ADR-1006 C1, ADR-1027, ADR-1049 and ADR-1050: the known features in their order; device retirement and direct
+    messages name no sealed event kind."""
     assert features.DEVICE_RETIREMENT == "device_retirement"
+    assert features.MULTI_AGENT in features.FEATURES
     assert features.FEATURES == (
         "work_management",
         "device_retirement",
@@ -126,15 +102,8 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
         "direct_messages",
         "milestones",
     )
-    assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
-
-
-def test_the_versioned_file_switches_direct_messages_on_in_dev_and_locally_only() -> None:
-    """ADR-1050 C1: direct messages are on in DEV and for a local hub, off in STG and production; the message is no
-    sealed event kind."""
     assert features.DIRECT_MESSAGES == "direct_messages"
-    assert features.load().switches["direct_messages"] == DEV_AND_LOCAL
     assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
 
 
@@ -246,15 +215,16 @@ def test_the_vectors_name_every_environment() -> None:
 
 
 def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path) -> None:
-    assert load_config(hub_environ()).features == Switches("local", ALL)
+    path = tmp_path / "features.json"
+    path.write_text(json.dumps(FILE), "utf-8")
+    assert load_config(hub_environ(), features_path=path).features == Switches("local", ALL)
     for url, expected in (
         ("https://dev-agent.example.org", Switches("dev", ALL)),
         ("https://stg-agent.example.org", Switches("stg")),
         ("https://agent.example.org", Switches("prd")),
     ):
-        assert load_config(hub_environ(AGENT_HUB_PUBLIC_URL=url)).features == expected
+        assert load_config(hub_environ(AGENT_HUB_PUBLIC_URL=url), features_path=path).features == expected
     # the file is the switch: another file, another answer for the same host
-    path = tmp_path / "features.json"
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "local"), False)), "utf-8")
     assert load_config(hub_environ(), features_path=path).features == Switches(
         "local",
@@ -271,6 +241,19 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
             }
         ),
     )
+
+
+def test_a_test_hub_reads_the_test_file_instead_of_the_shipped_one(test_feature_file: Path, tmp_path: Path) -> None:
+    """`tests/platform/feature_switches.py`: a configuration that would read the shipped file reads the file of the
+    test session, so the shipped value of a switch reaches no test; a file a test names itself stays its own."""
+    assert json.loads(test_feature_file.read_text(encoding="utf-8")) == FILE
+    assert load_config(hub_environ()).features == Switches("local", ALL)
+    assert load_config(hub_environ(AGENT_HUB_PUBLIC_URL="https://stg-agent.example.org")).features == Switches("stg")
+    assert features.switches("https://agent.example.org") == Switches("prd")
+    own = tmp_path / "features.json"
+    own.write_text(json.dumps(changed(("features", "milestones", "environments", "prd"), True)), "utf-8")
+    assert features.switches("https://agent.example.org", own) == Switches("prd", frozenset({"milestones"}))
+    assert feature_switches.all_off("https://dev-agent.example.org") == Switches("stg")
 
 
 def test_a_feature_file_out_of_form_stops_the_start(tmp_path: Path) -> None:

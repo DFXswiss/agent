@@ -84,10 +84,12 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
-    # context checkpoints: contracts/changes/KOR-33.md; trees and unsaved: contracts/changes/CONTEXT-NO-WORKSPACE.md
+    # exclude: the hub's rule of what leaves into its storage (contracts/changes/BROWSER-NO-PICTURES.md)
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head exclude", "files skipped omitted excluded"),
+    # context checkpoints: contracts/changes/KOR-33.md; trees and unsaved: contracts/changes/CONTEXT-NO-WORKSPACE.md;
+    # exclude: contracts/changes/BROWSER-NO-PICTURES.md
     ("POST", "/v1/sessions/{id}/context/export"): (
-        "workspace_max_bytes transcript_max_bytes trees",
+        "workspace_max_bytes transcript_max_bytes trees exclude",
         "v agent_kind agent_version claude_session_id session_id task_id cwd created_at transcript_files workspace"
         " workspace_files workspace_bytes workspace_omitted unsaved",
     ),

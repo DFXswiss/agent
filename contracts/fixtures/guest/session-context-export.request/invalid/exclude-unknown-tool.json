@@ -1,0 +1,15 @@
+{
+  "workspace_max_bytes": 1,
+  "transcript_max_bytes": 1,
+  "exclude": {
+    "screenshot_dirs": [],
+    "download_dir": ".browser/downloads",
+    "picture_suffixes": [
+      ".png"
+    ],
+    "screenshot_tools": [
+      "browser_click"
+    ],
+    "image_placeholder": "x"
+  }
+}

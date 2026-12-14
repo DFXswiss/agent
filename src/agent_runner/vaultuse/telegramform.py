@@ -24,12 +24,11 @@ import re
 import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from agent_runner.operations import hold
-from agent_runner.operations.extensions import CheckFailed
-from agent_runner.vaultuse import web
-from agent_runner.vaultuse.item import Opened
+from agent_runner.operations.failures import CheckFailed
+from agent_runner.vaultuse import address
 
 KIND = "telegram_account"
 MAX_TEXT = 4096
@@ -43,7 +42,7 @@ SESSION_RE = re.compile(r"1[A-Za-z0-9_-]{340,380}={0,2}")
 CHAT_RE = re.compile(r"me|@[A-Za-z][A-Za-z0-9_]{3,31}|-?[1-9][0-9]{0,19}")
 SESSION_BYTES = {263: 4, 275: 16}
 """The decoded length of a session and the length of its address (IPv4, IPv6): 1 + address + 2 + 256 bytes."""
-PUBLIC: Callable[[str], bool] = web.public
+PUBLIC: Callable[[str], bool] = address.public
 """Whether the device may connect to an address: the web request's rule (a public internet address only). Checked for
 the session's address when the item is opened (`account`) and again before every connection of the client, to any
 data centre (`agent_runner.vaultuse.telegram`); a test names its double's address."""
@@ -94,6 +93,20 @@ class Account:
     api_hash: str = field(repr=False)
     session: str = field(repr=False)
     address: str = field(repr=False)
+
+
+class Opened(Protocol):
+    """What `account` reads of an opened item (`vaultuse.item.Opened`, which this module does not import: the item's
+    opening needs the runner's store and hub client, the forms here need neither)."""
+
+    @property
+    def item_id(self) -> str: ...
+
+    @property
+    def scope(self) -> str: ...
+
+    @property
+    def fields(self) -> Mapping[str, str]: ...
 
 
 def account(found: Opened) -> Account:

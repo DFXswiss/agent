@@ -244,7 +244,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: workgroups (§7.2)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
-  - Screen: pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48)
+  - Screen: pull requests of the default / a workgroup, a calm landing page: the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6)
+  - Right: wg:read (link, fix: wg:write)
+- Route: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all`
+  - Screen: its full list: every open pull request of the workgroup with search, the filters state and auto-merge and two orders (§5.6)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch`
   - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`)
@@ -2681,15 +2684,16 @@ The Browser tab of the session detail (§5.5) shows:
   each `browser_live` frame is opened with the workgroup key of its epoch (`src/core/crypto/browserframe.ts`,
   `04-crypto.md` §4.13); frames of another browser session than the newest open one, older ones and foreign ones are
   dropped, a frame older than 30 s shows its age, the picture is scaled to the width (phones included)
-  and labelled "Live" with its age; without a live frame the newest recorded picture is shown, labelled with its time;
-  watch only – no input of any kind reaches the page;
+  and labelled "Live" with its age; without a live frame no picture is shown (the record holds none: the hub stores
+  no pictures, ADR-085 amendment of 2026-12-12); watch only – no input of any kind reaches the page;
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first, loaded page by page
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`) and shown in a window (never the whole record in the
-  page): time, tool and action, target, typed text (masked for passwords), URL, title, result or error, notice, and the
-  picture after the action (decoded only for rows in view); live entries arrive as `browser_action` frames (not
-  replayed on reconnect: the tab pulls the newest page again);
+  page): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
+  text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
+  `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
+  reconnect: the tab pulls the newest page again);
 - the note that the free browser of the work VM (`workvm_browse` and scripts) is neither recorded nor live (E-09).
 
 
@@ -2877,9 +2881,20 @@ Every frame
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch.
   A
   person's link can be removed ("Unlink"); a device's link stays.
-- **Volume** (ADR-086 §1): the rows of the view and of the tab are windowed lists (lists `pulls` and `task.pulls`,
-  50 rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
-  ("Load more").
+- **Calm pages** (rule E-70, ADR-796, calm pages WP-6; `ui/screens/pulls/`, `core/pulls/order.ts`).
+  The workgroup view is a landing page: the heading with one sentence, "Link a pull request" as one control that opens the form in a dialog (the task chosen with a search over the titles), the workgroup bar, the summary, the first ten rows and "Show all {n}".
+  The summary counts the delivered open links, those with a kept conflict, those the hub names past the bound of ADR-608 (`untold`) and those whose auto-merge waits; each is the number of delivered rows with one exact value of a field of the hub (rule E-58) and a link to the full list with that filter set.
+  While the hub has a further page the figures say that they count the loaded links, and the way on is "Show all pull requests" without a number.
+  The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
+  "Who worked on a pull request?" stands below the list, closed until asked for (C6).
+  While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
+  The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, the filters "State" (`?state=conflict|untold|checking|clean|unknown`) and "Auto-merge" (`?auto=waiting|merging|stopped`), the orders "Needs action first" and "Newest first" (`?sort=newest`), and "Load more".
+  A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions; then the task, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
+  "Details" holds who opened it, the migration check in full, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
+- **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
+  rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
+  ("Load more"); the landing page renders ten.
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
@@ -2887,7 +2902,11 @@ Every frame
   `pulls.conflict`, `pulls.github`, `pulls.task`, `pulls.fix`, `pulls.fix.sent`, `pulls.recheck`, `pulls.fixed`,
   `pulls.fork`, `pulls.connect`, `pulls.unlink`, `pulls.unavailable`, `pulls.more`, `pulls.link.input`,
   `pulls.link.task`, `pulls.link.submit`, `pulls.link.created`, `pulls.link.exists`, `pulls.link.invalid`,
-  `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; ADR-650:
+  `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; calm pages WP-6:
+  `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
+  `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
+  `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
+  `.rows`); ADR-650:
   `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
   `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
   `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
@@ -3678,7 +3697,10 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
   "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every
   5 s, and at once when the dialog closes with such a read due.
-- **Check for humans** (`HumanCheck`): a `verify` response shows the newest picture of the login sandbox; the owner's
+- **Check for humans** (`HumanCheck`): a `verify {frame}` response shows the picture of that frame of the login
+  sandbox, which the hub only relays (`picture` of `GET /v1/device-requests/{id}`, checked and opened like a response
+  with `seq` = its frame; ADR-100 amendment of 2026-12-12: the hub stores no pictures) – until it is there the check
+  says the picture is on its way and offers only the relay; the owner's
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`.
   The text says the owner does the check and the platform only carries the click.
@@ -4438,6 +4460,19 @@ the calm pages (ADR-796: the full lists and detail pages of "AI subscriptions" a
 fragment of the sign-in target to 225.2 KiB (measured on 44ec73ab); the areas `tickets`, `workvm`, `mac` and
 `profiles`, which only lazily loaded screens, task tabs and chat items use, are lazily added as well, which brings it
 to 221.6 KiB (measured on 44ec73ab with this change).
+Later packages took it to 225.5 KiB, the last step the error texts of the task model placement (#1011: `device_outdated`, `model_outdated`, 224.8 to 225.5 KiB; measured with
+`npm run build:check` on develop 8e3af63e); the area `credentials`, which only the lazily loaded settings sections use
+(the stored credentials, their forms and checks, the credential fields of the Telegram, GitHub, personal rules and
+subscription sections), is lazily added as well, and the names of the credential kinds and the rotation notice of the
+header stay in the first load as the area `credentials-shell`, which brings it to 223.3 KiB (measured on 8e3af63e with
+this change).
+The central repository overview (#1035) took it to 223.7 KiB (measured with `npm run build:check` on the merge of this
+change with develop bb586b23).
+Later packages took it to 225.2 KiB (the texts of the calm task pages,
+#1034 and #1054, and of the agent combinations, #1027; measured with `npm run build:check` on the merge of this change
+with develop 9698eee3); the area `recover`, which only the lazily loaded recovery screen uses, is lazily added as
+well, and the link to it on the sign-in page stays in the first load as the area `recover-shell`, which brings it to
+224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 
 ### 12.3 Accessibility
 

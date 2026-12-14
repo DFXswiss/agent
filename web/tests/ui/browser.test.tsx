@@ -1,9 +1,9 @@
 // U-WEB-ui-browser (KOR-44, ADR-085): the chat card of `browser.state` in every state (countdown, "Delayed", reason,
 // "Watch live" into the Browser tab), the operation cards of `browser.open` / `browser.close`, and the Browser tab of
-// the session detail: the live picture ("Live", its age, only the newest open browser session), the newest recorded
-// picture, the bandwidth choice, the windowed record newest first (typed text as stored, errors, notices, unreadable
-// entries, pictures only for rows in the window), refusal, failures, the work VM note, and a record of 5 000 actions
-// with bounded rows and decoded pictures.
+// the session detail: the live picture ("Live", its age, only the newest open browser session), the bandwidth choice,
+// the windowed record newest first without pictures (typed text as stored, errors, notices, unreadable entries, older
+// stored entries with their former picture fields), refusal, failures, the work VM note, and a record of 5 000 actions
+// with bounded rows.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
@@ -20,6 +20,7 @@ import {
   action,
   BROWSER,
   BROWSER2,
+  legacyAction,
   read,
   RecordHub,
   SESSION,
@@ -34,8 +35,8 @@ const START = Date.parse('2026-11-25T12:00:00.000Z');
 
 afterEach(() => vi.useRealTimers());
 
-/** The pictures in the page (data URLs of decoded JPEGs; the CSP allows no `blob:`). */
-const shownPictures = () => document.querySelectorAll('img[src^="data:image/jpeg;base64,"]').length;
+/** The pictures in the page (live frames are data URLs of decoded JPEGs; the CSP allows no `blob:`). */
+const shownPictures = () => document.querySelectorAll('img').length;
 
 describe('chat item browser.state', () => {
   // the card is a lazy chunk: it is loaded once here, so no test waits for the module to be transformed and the
@@ -193,15 +194,15 @@ const live = (seq: number, ts = new Date().toISOString(), browser = BROWSER) => 
 });
 
 describe('browser tab', () => {
-  it('shows the record newest first with every field and the newest recorded picture', async () => {
+  it('shows the record newest first with every field and without any picture', async () => {
     const t = await tab([
       read(1, { body: action(1, { tool: 'browser_navigate', action: 'navigate', target: null }) }),
       read(2, { body: action(2, { tool: 'browser_type', action: 'type', text: '••••', target: '#password' }) }),
       read(3, { body: action(3, { ok: false, error: 'No such element', notice: 'Dialog accepted', title: '' }) }),
-      read(4, { body: action(4, { image: null, image_omitted: 'too_large' }) }),
-      read(5, { body: action(5, { image: null }) }),
+      read(4, { body: action(4) }),
+      read(5, { body: action(5) }),
       read(6, { status: 'unverifiable' }),
-      read(7, { body: action(7, { ok: false, error: null, image: null }) }),
+      read(7, { body: action(7, { ok: false, error: null }) }),
     ]);
     expect(screen.getByTestId('browser.watch-only')).toHaveTextContent('Watch only – no input reaches the page.');
     expect(screen.getByTestId('browser.note.workvm')).toHaveTextContent(
@@ -210,10 +211,8 @@ describe('browser tab', () => {
     expect(screen.queryByTestId('browser.none')).toBeNull();
     expect(rows().map((row) => row.getAttribute('data-seq'))).toEqual(['7', '6', '5', '4', '3', '2', '1']);
     expect(rows()[1]).toHaveTextContent('This entry could not be read (signature_invalid).');
-    const [seven, , five, four, three, two, one] = rows();
+    const [seven, , , , three, two, one] = rows();
     expect(within(seven!).getByTestId('browser.record.result')).toHaveTextContent(/^Failed$/);
-    expect(within(five!).getByTestId('browser.record.no-picture')).toHaveTextContent('No picture');
-    expect(within(four!).getByTestId('browser.record.no-picture')).toHaveTextContent('No picture: too large');
     expect(within(three!).getByTestId('browser.record.result')).toHaveTextContent('Failed: No such element');
     expect(within(three!).getByTestId('browser.record.notice')).toHaveTextContent('Dialog accepted');
     expect(within(three!).queryByTestId('browser.record.title')).toBeNull();
@@ -225,18 +224,34 @@ describe('browser tab', () => {
     expect(within(one!).queryByTestId('browser.record.target')).toBeNull();
     expect(within(one!).getByTestId('browser.record.url')).toHaveTextContent('https://example.com/1');
     expect(within(one!).getByTestId('browser.record.title')).toHaveTextContent('Page 1');
-    await waitFor(() => expect(within(one!).getByTestId('browser.record.picture')).toHaveAttribute('src'));
-    // the newest recorded picture is the main picture, labelled with its time
-    const picture = await screen.findByTestId('browser.live');
-    expect(picture).toHaveAttribute('data-source', 'record');
-    expect(picture).toHaveAttribute('data-seq', '3');
-    expect(picture).toHaveAttribute('data-browser', BROWSER);
-    expect(picture).toHaveAttribute('alt', 'The page after the action click');
-    expect(screen.getByTestId('browser.live.badge')).toHaveTextContent('Recorded picture of');
+    // no picture of an action, and without a live frame no main picture either
+    expect(shownPictures()).toBe(0);
+    expect(screen.queryByTestId('browser.live')).toBeNull();
+    expect(screen.queryByTestId('browser.live.badge')).toBeNull();
+    expect(screen.getByTestId('browser.picture.none')).toHaveTextContent('No live picture.');
     expect(screen.getByTestId('browser.record.range')).toHaveTextContent('Entries 1–7 of 7, newest first');
     expect(screen.getByTestId('browser.record.range')).toHaveAttribute('aria-live', 'off');
     expect(screen.queryByTestId('browser.record.older')).toBeNull();
     expect(t.watch).toHaveBeenCalledWith(t.t.org, SESSION, expect.anything(), 1000);
+  });
+
+  it('shows an older stored action with its former picture fields like any other entry, without picture or error', async () => {
+    await tab([
+      read(1, { body: legacyAction(1) }),
+      read(2, { body: legacyAction(2, { image: null, image_omitted: 'too_large' }) }),
+      read(3, { body: action(3) }),
+    ]);
+    expect(rows().map((row) => row.getAttribute('data-seq'))).toEqual(['3', '2', '1']);
+    for (const [index, row] of rows().entries()) {
+      const seq = 3 - index;
+      expect(within(row).getByTestId('browser.record.action')).toHaveTextContent('browser_click · click');
+      expect(within(row).getByTestId('browser.record.result')).toHaveTextContent('Done');
+      expect(within(row).getByTestId('browser.record.url')).toHaveTextContent(`https://example.com/${seq}`);
+      expect(row).not.toHaveTextContent('could not be read');
+    }
+    expect(shownPictures()).toBe(0);
+    expect(screen.queryByTestId('browser.record.failed')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('shows live frames of the newest open browser session with "Live" and the age after 30 s', async () => {
@@ -244,8 +259,10 @@ describe('browser tab', () => {
     const [listener] = t.listeners;
     await act(async () => listener!.live(live(4)));
     const picture = await screen.findByTestId('browser.live');
-    await waitFor(() => expect(picture).toHaveAttribute('data-source', 'live'));
     expect(picture).toHaveAttribute('data-seq', '4');
+    expect(picture).toHaveAttribute('data-browser', BROWSER);
+    expect(picture.getAttribute('src')).toMatch(/^data:image\/jpeg;base64,/);
+    expect(screen.queryByTestId('browser.picture.none')).toBeNull();
     expect(picture).toHaveAttribute('alt', "Live picture of the session's browser");
     expect(screen.getByTestId('browser.live.badge')).toHaveTextContent('Live');
     expect(screen.getByTestId('browser.live.age')).not.toBeVisible();
@@ -261,10 +278,12 @@ describe('browser tab', () => {
     // a live entry arrives as a frame
     await act(async () => listener!.action({ scope_id: WG, scope_seq: 2, event: { header: {}, entry: read(2) } }));
     await waitFor(() => expect(rows()).toHaveLength(2));
-    // the browser session closes: the newest recorded picture again
+    // the browser session closes: no picture is shown any more (the record holds none)
     act(() => putEvents(t.t.store, WG, [read(2_000_000, { kind: 'browser.state', body: state({ state: 'closed' }) })]));
-    await waitFor(() => expect(screen.getByTestId('browser.live')).toHaveAttribute('data-source', 'record'));
-    expect(screen.getByTestId('browser.live')).toHaveAttribute('data-seq', '2');
+    await waitFor(() => expect(screen.queryByTestId('browser.live')).toBeNull());
+    expect(screen.queryByTestId('browser.live.badge')).toBeNull();
+    expect(screen.getByTestId('browser.picture.none')).toHaveTextContent('No live picture.');
+    expect(shownPictures()).toBe(0);
   });
 
   it('keeps the bandwidth choice in this browser and hands it to the watch', async () => {
@@ -289,7 +308,9 @@ describe('browser tab', () => {
     const t = await tab([], []);
     expect(screen.getByTestId('browser.none')).toHaveTextContent('This session has not opened a browser yet.');
     expect(screen.getByTestId('browser.record.empty')).toHaveTextContent('No actions recorded yet.');
-    expect(screen.getByTestId('browser.picture.none')).toHaveTextContent('No picture yet.');
+    expect(screen.getByTestId('browser.picture.none')).toHaveTextContent(
+      "No live picture. It appears while the session's browser is open.",
+    );
     expect(screen.queryByTestId('browser.live.badge')).toBeNull();
     expect(screen.queryByTestId('browser.refused')).toBeNull();
     act(() => t.listeners[0]!.refused());
@@ -382,7 +403,7 @@ describe('browser tab', () => {
     expect(rows()[0]).toHaveAttribute('data-seq', '25');
     fireEvent.click(screen.getByTestId('browser.record.newest'));
     expect(rows()[0]).toHaveAttribute('data-seq', '45');
-    await waitFor(() => expect(screen.getAllByTestId('browser.record.picture')).toHaveLength(RECORD_ROWS));
+    expect(shownPictures()).toBe(0);
     t.unmount();
     expect(t.handle.release).toHaveBeenCalled();
     expect(shownPictures()).toBe(0);
@@ -390,20 +411,16 @@ describe('browser tab', () => {
 });
 
 describe('record volume', () => {
-  it('opens a record of 5 000 actions with one request and keeps a window of rows and pictures', async () => {
+  it('opens a record of 5 000 actions with one request and keeps a window of rows', async () => {
     const t = await tab(Array.from({ length: 5000 }, (_, index) => read(index + 1)));
     expect(rows()).toHaveLength(RECORD_ROWS);
     expect(rows()[0]).toHaveAttribute('data-seq', '5000');
     // opening costs one page, as for a record of 20 actions
     expect(t.hub.requests).toHaveLength(1);
     expect(t.hub.read.mock.calls.flatMap(([, , items]) => items)).toHaveLength(RECORD_ROWS);
-    await waitFor(() => expect(screen.getAllByTestId('browser.record.picture')).toHaveLength(RECORD_ROWS));
-    // the window's pictures and the main picture are decoded, nothing else
-    expect(shownPictures()).toBeLessThanOrEqual(RECORD_ROWS + 1);
     for (let page = 0; page < 5; page += 1) fireEvent.click(screen.getByTestId('browser.record.older'));
     await waitFor(() => expect(rows()[0]).toHaveAttribute('data-seq', '4900'));
-    await waitFor(() => expect(screen.getAllByTestId('browser.record.picture')).toHaveLength(RECORD_ROWS));
-    expect(shownPictures()).toBeLessThanOrEqual(RECORD_ROWS + 1);
+    expect(shownPictures()).toBe(0);
     // paging back 100 entries read only the pages up to the window, not the record
     const pages = t.hub.requests.filter((target) => target.includes(`limit=${RECORD_ROWS}&`));
     expect(pages.length).toBe(6);

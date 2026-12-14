@@ -363,10 +363,12 @@ class GuestClient:
         paths: Sequence[str] | None = None,
         known: Sequence[str] | None = None,
         head: int | None = None,
+        exclude: Mapping[str, Any] | None = None,
     ) -> str:
         """Stream the tar answer chunk by chunk to `await write`; returns the `X-Manifest-Sha256` header. `known` are
         the keys of files the caller already has (their content is left out, FIX-02); `head` sends only the first bytes
-        of each file (ADR-390)."""
+        of each file (ADR-390); `exclude` is the hub's rule of what an export into the hub's storage leaves out
+        (ADR-072 addendum 2026-12-12, a guest with `CHECKPOINT-EXCLUDE`)."""
         path = f"/v1/sessions/{_segment(session_id, 'files_export')}/files/export"
         body: dict[str, Any] = {"dir": directory}
         if paths is not None:
@@ -375,6 +377,8 @@ class GuestClient:
             body["known"] = list(known)
         if head is not None:
             body["head"] = head
+        if exclude is not None:
+            body["exclude"] = dict(exclude)
         try:
             async with self._client.stream("POST", path, json=body, timeout=FILES_TIMEOUT_S) as response:
                 await self._check("files_export", response)
@@ -394,6 +398,7 @@ class GuestClient:
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        exclude: Mapping[str, Any] | None = None,
         folder_key: str | None = None,
         body: bytes | None = None,
     ) -> None:
@@ -403,12 +408,20 @@ class GuestClient:
         `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12): the whole JSON request body with the `trees` of the
         session's repositories, against which the guest counts what of the workspace git does not hold (`unsaved`) -
         built in a worker process (`contexts.offload.export_body`) and sent as these bytes, never encoded or copied on
-        the event loop; without it the request carries the two limits alone."""
+        the event loop; without it the request carries the two limits alone, and `exclude` - the hub's rule of what
+        the checkpoint leaves out (ADR-072 addendum 2026-12-12; a guest with `CHECKPOINT-EXCLUDE`, None for an older
+        one) - when given (a `body` carries the rule itself, `export_body`)."""
         path = f"/v1/sessions/{_segment(session_id, 'context_export')}/context/export"
         headers = {} if folder_key is None else {FOLDER_KEY_HEADER: folder_key}
         sent: dict[str, Any]
         if body is None:
-            sent = {"json": {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes}}
+            plain: dict[str, Any] = {
+                "workspace_max_bytes": workspace_max_bytes,
+                "transcript_max_bytes": transcript_max_bytes,
+            }
+            if exclude is not None:
+                plain["exclude"] = dict(exclude)
+            sent = {"json": plain}
         else:
             sent = {"content": body}
             headers["Content-Type"] = "application/json"

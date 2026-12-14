@@ -7,8 +7,9 @@ somebody looks at one session, so it never reaches a reader that did not ask for
 - `GET /v1/scopes/{scope}/events` returns it only when `kinds` lists it (`agent_hub.events.read`);
 - device pulls never return it and no device hint announces it (`agent_hub.device.pull`, `agent_hub.events.notify`);
 - the browser stream sends it as its own frame type, only to streams that watch the event's session with the kind's
-  stream parameter (`agent_hub.stream.sse`), and never replays it after its cursors (the pictures of
-  `browser.action` would fill the stream buffer, a viewer reads the record with the events route).
+  stream parameter (`agent_hub.stream.sse`), and never replays it after its cursors (a long record of `browser.action`
+  would fill the stream buffer, a viewer reads the record with the events route; the entries are text only, the hub
+  stores no pictures - ADR-085 amendment of 2026-12-12).
 
 The terminal recording (`session.terminal`, ADR-016) is no kind any more (E-46: text only); a session's view reads
 its text protocol, the events every reader receives.
