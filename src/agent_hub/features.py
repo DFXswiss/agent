@@ -71,6 +71,11 @@ DIRECT_MESSAGES = "direct_messages"
 MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+MAC_BOOKING = "mac_booking"
+"""A dedicated Mac is booked by a workgroup for at least 24 hours and moved between its sessions (ADR-1106): the
+booking decisions of the registration of `mac.request` and `mac.release` (`agent_hub.macbooking.registration`), the
+device-state section `mac_bookings` and the routes of `agent_hub.macbooking`. While it is off a Mac is ordered per task
+or session as ADR-325 built it; bookings made while it was on keep their rows and charges."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -81,6 +86,7 @@ FEATURES = (
     TASK_HANDLING,
     DIRECT_MESSAGES,
     MILESTONES,
+    MAC_BOOKING,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

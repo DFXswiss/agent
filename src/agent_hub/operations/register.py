@@ -101,6 +101,12 @@ registration runs in one transaction:
    lock, and an accepted run is booked on one of them under it and answered with `handed_to`; otherwise the copy is
    released (kept, never deleted: KONZEPT E-66) and the run starts on the session's device.
 
+5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
+   (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in
+   another device's stock is `rejected` (`workvm_unavailable`) before the decision is written; otherwise the accepted
+   operation books the workgroup's Mac, takes it for the session or releases the session's hold, and the answer names
+   the order (`mac_booking`), also on a repetition.
+
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
 After the commit the caller sends the recorded effects: the `operation` frame for the org's browsers (and, with a
@@ -133,6 +139,8 @@ from agent_hub.features import OFF, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.handover import runs
+from agent_hub.macbooking import registration as mac_registration
+from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
@@ -219,15 +227,19 @@ class RegistrationRequest(Strict):
     workspace_copy: WorkspaceCopy | None = None
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
+    mac_booking: mac_registration.MacFacts | None = None
+    """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
 
     def check_form(self) -> None:
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); a workspace copy
         only with a `test.run` that passed (`agent_hub.handover.runs`); `label_ci` only with `local_check: "passed"`
-        (the contract's `oneOf`)."""
+        (the contract's `oneOf`); `mac_booking` only with a `mac.request` that passed."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
+        if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
+            raise HubError("request_invalid", detail={"pointers": ["/mac_booking"]})
         runs.check_form(self.type, self.local_check, self.workspace_copy is not None)
 
 
@@ -458,6 +470,10 @@ def _replay(
     handed = runs.handed_to(connection, operation)
     if handed is not None:
         body["handed_to"] = str(handed)
+    if decision[0] == "accepted" and request.type in mac_registration.TYPES:
+        kept = mac_registration.replayed(connection, request.type, operation)
+        if kept is not None:
+            body["mac_booking"] = kept
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -780,6 +796,81 @@ def _write_decision(
     return executor
 
 
+def _mac_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    device: UUID,
+    *,
+    decision: tuple[str, str | None],
+    switches: Switches,
+    now: datetime,
+) -> tuple[str, str | None, mac_store.Session | None]:
+    """Step 5c (ADR-1106, `agent_hub.macbooking.registration`): the decision, refused `workvm_unavailable` for a
+    `mac.request` whose workgroup's booked box is in another device's stock, with the session whose registration
+    decides a booking (`registration.applies`); None for every other registration and every refused one."""
+    state, error_code = decision
+    if state != "accepted" or not mac_registration.applies(connection, request.type, device, switches):
+        return state, error_code, None
+    session = mac_store.Session(
+        id=UUID(request.session_id), task_id=task.id, wg_id=task.wg_id, org_id=task.org_id, device_id=device
+    )
+    refused = mac_registration.refusal(connection, session, request.type, now)
+    return ("rejected", refused, None) if refused is not None else (state, error_code, session)
+
+
+@dataclass(frozen=True)
+class _Accepted:
+    """What the work of an accepted operation reads (`_answer_work`)."""
+
+    accepted: bool
+    parent: Parent
+    person: UUID | None
+    booking: mac_store.Session | None
+    operation: UUID
+
+
+def _answer_work(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    decided: _Accepted,
+    *,
+    now: datetime,
+    switches: Switches,
+) -> None:
+    """The work an accepted operation does in its registration: a `person.request` captures its task, a `milestone.*`
+    answers its work, and a `mac.request` or `mac.release` whose registration decides a booking (step 5c, ADR-1106)
+    answers its order (`mac_booking`)."""
+    _answer_person_request(
+        connection,
+        outcome,
+        request,
+        task,
+        accepted=decided.accepted,
+        parent=decided.parent,
+        now=now,
+        switches=switches,
+    )
+    _answer_milestone(
+        connection,
+        outcome,
+        request,
+        task,
+        accepted=decided.accepted,
+        parent=decided.parent,
+        person=decided.person,
+        now=now,
+    )
+    if decided.accepted and decided.booking is not None:
+        ordered = mac_registration.order(
+            connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
+        )
+        if ordered is not None:
+            outcome.body["mac_booking"] = ordered
+
+
 def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
     """A routed operation's answer names its executor, which gets the hint `reconcile` after the commit."""
     if executor is not None:
@@ -883,6 +974,9 @@ def register(
         features=switches,
     )
     duplicate_of = None if held is None else held.operation_id
+    state, error_code, booking = _mac_decision(
+        connection, request, task, device, decision=(state, error_code), switches=switches, now=now
+    )
     state, error_code, device_of_child = _child_placement(
         connection, request, task, parent, (state, error_code), now=now, capacity_move=capacity_move
     )
@@ -962,11 +1056,14 @@ def register(
         )
         if handed is not None:
             outcome.body["handed_to"] = str(handed)
-    _answer_person_request(
-        connection, outcome, request, task, accepted=state == "accepted", parent=parent, now=now, switches=switches
-    )
-    _answer_milestone(
-        connection, outcome, request, task, accepted=state == "accepted", parent=parent, person=person, now=now
+    _answer_work(
+        connection,
+        outcome,
+        request,
+        task,
+        _Accepted(accepted=state == "accepted", parent=parent, person=person, booking=booking, operation=operation),
+        now=now,
+        switches=switches,
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     attention.refresh(connection, task.id, now, outcome.effects)

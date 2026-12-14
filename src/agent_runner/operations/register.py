@@ -37,6 +37,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `ci` on an issue or pull request (`label_ci.web_facts`), in plaintext, only towards a hub with
   `limits.api` 2 or more (`label_facts`, `label_ci.hub_takes_facts`): the hub never sees the parameters and refuses on
   these facts (`label_forbidden`), and it refuses such a type without them.
+- `mac_booking` (ADR-1106): for a `mac.request` that passed the local checks, its duration in plaintext
+  (`{duration_minutes}`), only towards a hub that decides bookings (`mac_facts`, `hub_books_macs`: its desired state
+  carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
+  `mac.request` or `mac.release`, which the pipeline keeps with the checks (`MAC_BOOKING`) for the executor.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -97,6 +101,15 @@ ORIGINAL_STATES = frozenset(
 )
 REFUSED = "refused"
 PERSON_REQUEST = "person.request"
+MAC_REQUEST = "mac.request"
+MAC_TYPES = frozenset({MAC_REQUEST, "mac.release"})
+MAC_BOOKING = "mac_booking"
+"""The key of the hub's booking order (ADR-1106) in the registration answer and in the operation's `checked`."""
+
+
+def hub_books_macs(desired: Mapping[str, Any] | None) -> bool:
+    """The hub decides the bookings of dedicated Macs (ADR-1106): its desired state carries `mac_bookings`."""
+    return desired is not None and isinstance(desired.get("mac_bookings"), list)
 
 
 class NoKey(Exception):
@@ -141,6 +154,8 @@ class Decision:
     """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
+    mac_booking: dict[str, Any] | None = None
+    """`mac.request` / `mac.release` (ADR-1106): the hub's booking order, which the executor carries out."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -209,9 +224,11 @@ async def build(
     extra: Mapping[str, object],
     attribution: Mapping[str, Any] | None = None,
     label_facts: bool = False,
+    mac_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
-    `label_ci` (`github.label_ci.hub_takes_facts`)."""
+    `label_ci` (`github.label_ci.hub_takes_facts`); `mac_facts`: the hub decides bookings of dedicated Macs
+    (`hub_books_macs`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -280,6 +297,9 @@ async def build(
             body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
+        if mac_facts and op.type == MAC_REQUEST:
+            minutes = params.get("duration_minutes")
+            body[MAC_BOOKING] = {"duration_minutes": minutes} if isinstance(minutes, int) else {}
         body.update(milestone_fields(op.type, params, workgroup_key=key, epoch=epoch))
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
@@ -356,10 +376,30 @@ DECISION_FIELDS = frozenset(
         "handed_to",
         "child_elsewhere",
         "milestone",
+        MAC_BOOKING,
     }
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
 """The fields of an accepted decision."""
+
+
+def parse_booking(value: object) -> dict[str, Any] | None:
+    """The hub's booking order (`api/device-operations.response.json` `mac_booking`): `{booking_id}` for a release,
+    with `ends_at` and `minimum_hours` for a request; ValueError for any other form."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or not isinstance(value.get("booking_id"), str):
+        raise ValueError("decision")
+    if not UUID_RE.fullmatch(str(value["booking_id"])):
+        raise ValueError("decision")
+    if set(value) == {"booking_id"}:
+        return {"booking_id": value["booking_id"]}
+    hours, ends = value.get("minimum_hours"), value.get("ends_at")
+    if set(value) != {"booking_id", "ends_at", "minimum_hours"} or not isinstance(ends, str):
+        raise ValueError("decision")
+    if not TIME_RE.fullmatch(ends) or type(hours) is not int or not 24 <= hours <= 10080:
+        raise ValueError("decision")
+    return {"booking_id": value["booking_id"], "ends_at": ends, "minimum_hours": hours}
 
 
 def parse_decision(data: Mapping[str, object]) -> Decision:
@@ -381,6 +421,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         milestone = data.get("milestone")
         if milestone is not None and not isinstance(milestone, Mapping):
             raise ValueError("decision")
+        booked = parse_booking(data.get(MAC_BOOKING))
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
@@ -393,6 +434,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             handed_to=None if data.get("handed_to") is None else _uuid(data.get("handed_to")),
             child_elsewhere=elsewhere is not None,
             milestone=None if milestone is None else dict(milestone),
+            mac_booking=booked,
         )
     if state == "duplicate":
         original = data.get("original")

@@ -95,6 +95,9 @@ TIMEOUT = (
     " the request keeps no place after this answer."
 )
 PREPARE_FAILED = "The dedicated Mac could not be prepared; it is erased. Request again."
+OTHER_WORKGROUP = "This dedicated Mac is booked by another workgroup; nothing changed."
+BOOKED = "workgroup"
+"""The scope of a Mac that carries out a workgroup's booking (ADR-1106)."""
 WAIT_REASONS = ("all_assigned", "erasing", "no_stock")
 SET_UP = (
     "set the box up, read its host key's fingerprint on the box (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub),"
@@ -174,8 +177,15 @@ class Macs:
     # -- request / release -------------------------------------------------------------------------------------
 
     async def request(
-        self, session: LocalSession, params: Mapping[str, Any], *, triggered_by: str | None = None
+        self,
+        session: LocalSession,
+        params: Mapping[str, Any],
+        *,
+        triggered_by: str | None = None,
+        order: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if order is not None:
+            return await self._booked(session, params, order, triggered_by=triggered_by)
         scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
         duration = timedelta(minutes=int(params.get("duration_minutes", DEFAULT_DURATION_MINUTES)))
         started = self.deps.now()
@@ -241,6 +251,137 @@ class Macs:
         )
         box, mac = await self._wait_for_box(waiting, build)
         return await self._prepare(box, mac, started)
+
+    # -- bookings of a workgroup (ADR-1106) ---------------------------------------------------------------------
+
+    async def _booked(
+        self, session: LocalSession, params: Mapping[str, Any], order: Mapping[str, Any], *, triggered_by: str | None
+    ) -> dict[str, Any]:
+        """Carry out the hub's booking order of a `mac.request` (`booking_id`, `ends_at`, `minimum_hours`): the
+        booking's live Mac is handed to the session - the previous holder's running jobs end, the box keeps its account
+        and files and is not erased, and no new minimum period starts -, or, without one, a free box is booked for the
+        booking with the session as its holder. A Mac of the booking held by another workgroup is never handed over
+        (the hub is not trusted: `records.set_holder` checks the workgroup as well)."""
+        booking_id = str(order["booking_id"])
+        ends = datetime.fromisoformat(str(order["ends_at"]).replace("Z", "+00:00"))
+        started = self.deps.now()
+        existing = await records.for_booking(self.deps.db, booking_id)
+        if existing is not None:
+            async with self._lock(existing.id):
+                return await self._take(session, existing.id, ends, started)
+        if self.deps.exhausted(session.org_id):
+            raise OperationFailed("credit_exhausted", message=NO_CREDIT)
+        counts = await records.stock(self.deps.db)
+        if sum(counts.values()) - counts["retired"] == 0:
+            raise OperationFailed("workvm_unavailable", message=NO_STOCK)
+        hours = timedelta(hours=int(order["minimum_hours"]))
+        mac_id = new_mac_id()
+
+        def build(box: Box) -> Mac:
+            now = self.deps.now()
+            return Mac(
+                id=mac_id,
+                box_id=box.id,
+                scope=BOOKED,
+                task_id=session.task_id,
+                session_id=None,
+                requested_by=session.id,
+                org_id=session.org_id,
+                wg_id=session.wg_id,
+                owner_id=session.owner_id,
+                triggered_by=triggered_by,
+                purpose=str(params["purpose"]),
+                account=new_account(),
+                state="assigned",
+                created_at=now,
+                last_used_at=now,
+                until=max(ends, now + hours),
+                booking_id=booking_id,
+                minimum_until=now + hours,
+                holder_session_id=session.id,
+                holder_task_id=session.task_id,
+            )
+
+        waiting = Mac(
+            id=mac_id,
+            box_id="",
+            scope=BOOKED,
+            task_id=session.task_id,
+            session_id=None,
+            requested_by=session.id,
+            org_id=session.org_id,
+            wg_id=session.wg_id,
+            owner_id=session.owner_id,
+            triggered_by=triggered_by,
+            purpose=str(params["purpose"]),
+            account="",
+            state="waiting",
+            created_at=started,
+            last_used_at=started,
+            until=max(ends, started + hours),
+            booking_id=booking_id,
+            minimum_until=started + hours,
+            holder_session_id=session.id,
+            holder_task_id=session.task_id,
+        )
+        box, mac = await self._wait_for_box(waiting, build)
+        return await self._prepare(box, mac, started)
+
+    async def _take(self, session: LocalSession, mac_id: str, ends: datetime, started: datetime) -> dict[str, Any]:
+        """Hand the booking's live Mac to the session (`_booked`), under the Mac's lock."""
+        existing = await records.mac(self.deps.db, mac_id)
+        assert existing is not None  # rows of dedicated Macs are never deleted
+        if existing.wg_id != session.wg_id:
+            raise OperationFailed("rights_denied", message=OTHER_WORKGROUP)
+        if existing.state != "assigned":
+            raise OperationFailed("timeout", retryable=True, message=RELEASING)
+        box = await records.box(self.deps.db, existing.box_id)
+        assert box is not None  # the foreign key
+        if existing.holder_session_id not in (None, session.id):
+            await self._hand_over(box, existing, reason="moved")
+        held = await records.set_holder(
+            self.deps.db, existing.id, wg_id=session.wg_id, session_id=session.id, task_id=session.task_id, at=started
+        )
+        if held is None:
+            raise OperationFailed("timeout", retryable=True, message=RELEASING)
+        minimum = held.minimum_until or started
+        extended = await records.set_mac(
+            self.deps.db, held.id, expect=("assigned",), until=max(held.until, ends, minimum)
+        )
+        current = extended or held
+        if existing.holder_session_id != session.id:
+            await self._emit_state(current, "assigned", box, reason="moved")
+            self.deps.log(f"runner.mac moved mac_id={current.id} box={box.name} booking_id={current.booking_id}")
+        return self._result(box, current, created=False, started=started)
+
+    async def _hand_over(self, box: Box, mac: Mac, *, reason: str) -> None:
+        """The holder of a booked Mac loses it (`moved` to another session of the workgroup, `released` by its
+        `mac.release`, `session_ended`): its running jobs are ended (TERM) and recorded, a job that does not end is
+        `lost`; the box, its account and its files stay - the booking and its data belong to the workgroup."""
+        try:
+            running = [job for job in await self._jobs(box) if job["state"] == "running"]
+            for job in running:
+                await self.deps.shell_for(box)(
+                    jobs.kill_argv(str(job["job_id"]), "TERM"), stdin=None, timeout=10.0, limit=4096
+                )
+        except (WorkVmError, MacError, OSError) as error:  # an unreachable box: its runs are settled as lost below
+            self.deps.log(f"runner.mac hand_over_kill_failed mac_id={mac.id} error={_code(error)}")
+        await self._settle_runs(box, mac, at_teardown=True)
+        await self._emit_state(mac, "released", box, reason=reason)
+
+    async def _unhold(self, mac: Mac, *, reason: str) -> None:
+        """The booked Mac's holder lets it go (`_hand_over`); the booking goes on without a holder."""
+        async with self._lock(mac.id):
+            current = await records.mac(self.deps.db, mac.id)
+            if current is None or current.state != "assigned" or current.holder_session_id is None:
+                return
+            box = await records.box(self.deps.db, current.box_id)
+            assert box is not None  # the foreign key
+            await self._hand_over(box, current, reason=reason)
+            await records.set_holder(
+                self.deps.db, current.id, wg_id=current.wg_id, session_id=None, task_id=None, at=self.deps.now()
+            )
+        self.deps.log(f"runner.mac unheld mac_id={mac.id} reason={reason}")
 
     async def _wait_for_box(self, waiting: Mac, build: Callable[[Box], Mac]) -> tuple[Box, Mac]:
         """Wait FIFO for a free box (module docstring); announce place and reason while waiting."""
@@ -309,7 +450,16 @@ class Macs:
             "ready_ms": max(0, int((self.deps.now() - started).total_seconds() * 1000)),
         }
 
-    async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
+    async def release(
+        self, session: LocalSession, params: Mapping[str, Any], *, order: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        if order is not None:
+            # ADR-1106: the holder lets the booked Mac go; the booking goes on until its end (the hub decided it)
+            booked = await records.for_booking(self.deps.db, str(order["booking_id"]))
+            if booked is None or booked.holder_session_id != session.id:
+                return {"released": False}
+            await self._unhold(booked, reason="released")
+            return {"released": True, "mac_id": booked.id}
         scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
         own = session.id if scope == "session" else None
         mac = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
@@ -597,10 +747,14 @@ class Macs:
         for mac in await records.live(self.deps.db, "assigned"):
             now = self.deps.now()
             reason: str | None = None
-            if self.deps.exhausted(mac.org_id):
+            paid = mac.minimum_until is not None and now < mac.minimum_until
+            if self.deps.exhausted(mac.org_id) and not paid:
                 reason = "credit_exhausted"
             elif now >= mac.until:
                 reason = "expired"
+            elif mac.booked:
+                # ADR-1106: a booking is not ended by idleness; only its end (`until`) or a lost box ends it
+                reason = await self._lost(mac, now)
             else:
                 box = await records.box(self.deps.db, mac.box_id)
                 assert box is not None
@@ -621,8 +775,25 @@ class Macs:
                 ended.append(mac.id)
         return ended
 
+    async def _lost(self, mac: Mac, now: datetime) -> str | None:
+        """`failed` for a booked Mac whose box did not answer for `lost_seconds`, else None (its runs are settled)."""
+        box = await records.box(self.deps.db, mac.box_id)
+        assert box is not None
+        try:
+            await self._settle_runs(box, mac, at_teardown=False)
+            await self._jobs(box)
+        except (WorkVmError, MacError, OSError):
+            first = self.lost.setdefault(mac.id, now)
+            return "failed" if now - first >= timedelta(seconds=self.deps.settings.lost_seconds) else None
+        self.lost.pop(mac.id, None)
+        return None
+
     async def session_ended(self, session: LocalSession, *, reason: str = "session_ended") -> None:
-        """Its session Mac goes; the task Mac goes when no other session of the task is active."""
+        """Its session Mac goes; the task Mac goes when no other session of the task is active. A booked Mac the
+        session held stays with the workgroup's booking, without a holder (ADR-1106)."""
+        held = await records.held_by(self.deps.db, session.id)
+        if held is not None:
+            await self._unhold(held, reason=reason)
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None:
             await self.end(own, reason=reason)
@@ -634,19 +805,27 @@ class Macs:
             await self.end(task_mac, reason=reason)
 
     async def close_task(self, task_id: str) -> list[str]:
-        """Every Mac of a closed task goes at once (`task_closed`)."""
+        """Every Mac of a closed task goes at once (`task_closed`); a booked Mac belongs to the workgroup and only
+        loses its holder when the holder's task closed (ADR-1106)."""
         ended: list[str] = []
         for mac in await records.live(self.deps.db):
-            if mac.task_id == task_id:
+            if mac.booked:
+                if mac.holder_task_id == task_id:
+                    await self._unhold(mac, reason="task_closed")
+            elif mac.task_id == task_id:
                 await self.end(mac, reason="task_closed")
                 ended.append(mac.id)
         return ended
 
     async def reconcile(self) -> None:
-        """After a restart (module docstring)."""
+        """After a restart (module docstring); a booked Mac whose holder is no longer active loses its holder only."""
         for mac in await records.live(self.deps.db):
             if mac.state == "releasing":
                 await self.end(mac, reason="failed")
+            elif mac.booked:
+                holder = mac.holder_session_id
+                if holder is not None and not await records.session_active(self.deps.db, holder):
+                    await self._unhold(mac, reason="session_ended")
             elif not await self._held(mac):
                 await self.end(mac, reason="session_ended")
         for box in await records.boxes(self.deps.db, "assigned"):
@@ -688,7 +867,9 @@ class Macs:
             "ended_at": None if ended is None else iso(ended),
             "runtime_ms": runtime,
         }
-        await self._emit(Identity(mac.org_id, mac.wg_id, mac.task_id, mac.session_id or mac.requested_by), body)
+        task = mac.holder_task_id or mac.task_id
+        session = mac.holder_session_id or mac.session_id or mac.requested_by
+        await self._emit(Identity(mac.org_id, mac.wg_id, task, session), body)
 
     async def _emit(self, identity: Identity, body: Mapping[str, Any], kind: str = "mac.state") -> None:
         try:
@@ -807,7 +988,11 @@ class Macs:
             raise CallFailed("unavailable", UNREADY) from None
 
     async def mac_of(self, session: LocalSession) -> Mac | None:
-        """A subagent works only on its own session Mac; a main session on its own, else the task's."""
+        """The booked Mac the session holds (ADR-1106); else a subagent works only on its own session Mac, a main
+        session on its own, else the task's."""
+        held = await records.held_by(self.deps.db, session.id)
+        if held is not None:
+            return held
         own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         if own is not None or session.parent_id is not None:
             return own

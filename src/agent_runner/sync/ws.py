@@ -96,6 +96,7 @@ FEATURES = (
     "orchestrator.lookups",
     "model.relay",
     "central.repo_overview",
+    "mac.booking",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -133,7 +134,10 @@ the hosted orchestrator by the profile name the hub sends and maps the browser t
 - it reports the guests' boot keys (`relay_key`) and provisions a session on a guest with a boot key with the sealed
 grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists such sessions to the central executor;
 `central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
-assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing."""
+assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing;
+`mac.booking` - it carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
+`mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106), so the hub answers the
+order only to such a device, whose parser takes the field."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
