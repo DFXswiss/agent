@@ -2,7 +2,7 @@
 // jsdom (06-web.md sections 5.2, 8.2, 11 job 5): every state of the forms, the device-request flows with sealed device
 // responses (Claude login relay and automation, credential and mailbox checks), the list with delete, and that no
 // token, key or password reaches the DOM.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
@@ -635,6 +635,108 @@ describe('Claude subscription', () => {
     await screen.findByTestId('claude.waiting');
     await d.setState(2, 'failed');
     expect(await screen.findByTestId('claude.failed')).toHaveAttribute('data-code', 'request_failed');
+  });
+});
+
+const PROGRAM_LOGIN = {
+  token: 'test-program-login-not-real-0004',
+  refresh_token: 'test-program-refresh-not-real-0005',
+  account_id: 'acc-1',
+  expires_at: '2026-12-31T12:00:00.000Z',
+  kind: 'oauth_login',
+};
+
+/** The world with the hub's routes of the second program's records and the switch `multi_agent` on (or off). */
+async function programWorld(multiAgent = true): Promise<CredWorld> {
+  const t = await world();
+  for (const kind of ['openai_api_key', 'openai_subscription']) {
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => {
+      const found = t.hub.records.get(kind);
+      if (found === undefined) throw new HubError('not_found', 404);
+      return { record: found.record };
+    });
+  }
+  t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
+  setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
+  return t;
+}
+
+describe('the second agent program’s login on a device', () => {
+  it('sends program.login to the chosen device, shows the address and the code, then lists the stored login', async () => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    const connect = await screen.findByTestId('openai-login.connect');
+    expect(connect).toHaveTextContent('Sign in on a device');
+    fireEvent.click(connect);
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    expect(await screen.findByTestId('openai-login.waiting')).toBeVisible();
+    expect(d.sent[0]).toMatchObject({ kind: 'program.login', follows: '' });
+    await d.respond(0, { step: 'authorize', url: 'https://auth.example.com/codex/device', user_code: 'ABCD-1234' });
+    const open = await screen.findByTestId('openai-login.open');
+    expect(open).toHaveAttribute('href', 'https://auth.example.com/codex/device');
+    expect(open).toHaveAttribute('target', '_blank');
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByTestId('openai-login.code')).toHaveTextContent('ABCD-1234');
+    // a read that fails says so and keeps the address
+    await d.setState(0, 'unreadable');
+    expect(await screen.findByTestId('openai-login.read-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('openai-login.open')).toBeVisible();
+    await d.setState(0, 'delivered');
+    // the device stored the record under CK itself and answers `done`: the list reads it again
+    await seed(t, 'openai_subscription', PROGRAM_LOGIN, { author: t.device });
+    await d.respond(0, { step: 'done' }, true);
+    expect(await screen.findByTestId('openai-login.done')).toBeVisible();
+    expect(await screen.findByTestId('credentials.item.openai_subscription')).toBeVisible();
+    expect(screen.queryByTestId('openai-login.read-failed')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(PROGRAM_LOGIN.token);
+    expect(document.body.innerHTML).not.toContain(PROGRAM_LOGIN.refresh_token);
+    fireEvent.click(screen.getByTestId('openai-login.close'));
+    expect(screen.queryByTestId('openai-login')).toBeNull();
+    expect(screen.getByTestId('openai-login.connect')).toHaveTextContent('Sign in again on a device');
+  });
+
+  it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    await screen.findByTestId('openai-login.waiting');
+    await d.respond(0, { step: 'authorize', url: 'https://auth.example.com/codex/device' });
+    expect(await screen.findByTestId('openai-login.open')).toBeVisible();
+    expect(screen.queryByTestId('openai-login.code')).toBeNull();
+    await d.respond(0, { step: 'failed', code: 'login_cli_failed' }, true);
+    expect(await screen.findByTestId('openai-login.failed')).toHaveAttribute('data-code', 'login_cli_failed');
+    expect(screen.queryByTestId('openai-login.open')).toBeNull();
+    fireEvent.click(screen.getByTestId('openai-login.retry'));
+    d.refuse(new HubError('device_not_assigned', 403));
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    expect(await screen.findByTestId('openai-login.failed')).toHaveAttribute('data-code', 'device_not_assigned');
+    expect(screen.queryByTestId('openai-login.starting')).toBeNull();
+    d.refuse(null);
+    fireEvent.click(screen.getByTestId('openai-login.retry'));
+    fireEvent.click(await screen.findByTestId('openai-login.start'));
+    expect(screen.getByTestId('openai-login.starting')).toBeVisible();
+    await screen.findByTestId('openai-login.waiting');
+    expect(d.sent[1]).toMatchObject({ kind: 'program.login', follows: '' });
+    await d.setState(1, 'expired');
+    expect(await screen.findByTestId('openai-login.failed')).toHaveAttribute('data-code', 'timeout');
+  });
+
+  it('offers no device that cannot run a login, and nothing while multi_agent is off', async () => {
+    const t = await programWorld();
+    const d = device(t);
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['login.cli_missing'])] }));
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-login.connect'));
+    expect(await screen.findByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', 'login_cli_missing');
+    expect(screen.queryByTestId('openai-login.start')).toBeNull();
+    expect(d.sent).toEqual([]);
+    cleanup();
+    await programWorld(false).then(credentialsPage);
+    await screen.findByTestId('credentials.section');
+    expect(screen.queryByTestId('openai-login.connect')).toBeNull();
   });
 });
 

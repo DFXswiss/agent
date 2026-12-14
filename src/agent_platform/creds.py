@@ -59,6 +59,11 @@
   subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
   chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
   another one the answer is `no_device` with `login_cli_missing`.
+- `program login`: the second agent program's subscription login (`program.login {kind: "openai_subscription"}`, the
+  owner decision of 2026-12-14), chosen like `claude login`: the device answers the address (opened in the user's
+  browser) and, where the program shows one, the code to confirm there, and stores the `openai_subscription` record
+  under `CK` itself; nothing goes back from the tool. Only on a hub with `multi_agent` on (`features.multi_agent` of
+  `GET /v1/config`), else `hub_refused` with `multi_agent_off` before anything is sent.
 """
 
 from __future__ import annotations
@@ -90,6 +95,7 @@ from agent_platform.credentials import (
 from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
     GITHUB_SIGN_IN,
+    PROGRAM_LOGIN,
     REQUEST,
     SUBSCRIPTION_LOGIN,
     choose_device,
@@ -598,6 +604,40 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
     return finish(prepared, found)
 
 
+PROGRAM_KIND = "openai_subscription"
+MULTI_AGENT = "multi_agent"
+
+
+def multi_agent_on(account: Account) -> bool:
+    """Whether the hub has the feature `multi_agent` on: `features.multi_agent` of its signed `GET /v1/config` is
+    true. Anything else is off; a failure of the request stays what it is (an unreachable hub is not a switched-off
+    one)."""
+    features = account.call("GET", "/v1/config").get("features")
+    return isinstance(features, dict) and features.get(MULTI_AGENT) is True
+
+
+def program_login(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`program login`: the second agent program's subscription login on a device (`program.login {kind:
+    "openai_subscription"}`, the owner decision of 2026-12-14), like `claude login`: the device runs the program's
+    device-code login and answers `authorize` with the address (opened in the user's browser) and, where the program
+    shows one, the code to confirm there; it stores the owner's `openai_subscription` record under `CK` itself and
+    answers `done`. No code goes back from here. Only on a hub with `multi_agent` on (else `hub_refused`
+    `multi_agent_off`, nothing is sent)."""
+    if not multi_agent_on(account):
+        raise PlatformError("hub_refused", reason="multi_agent_off")
+    if args.request is not None:
+        prepared = resume(account, args.request, (PROGRAM_LOGIN,))
+        return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+    # only a device whose login program is there (`subscription_login`, as for the first program's login)
+    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True)
+    prepared = submit(account, (device, keys), PROGRAM_LOGIN, {"kind": PROGRAM_KIND})
+    found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
+    if found["step"] == "authorize":
+        code = found.get("user_code")
+        show_in_browser(context.environ, found["url"], "sign in" if code is None else f"enter the code {code} at")
+    return finish(prepared, found)
+
+
 # --- commands ---
 
 
@@ -651,6 +691,10 @@ def _github_disconnect(account: Account, args: Any, context: Context) -> dict[st
 
 def _claude_login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return claude_login(account, args, context)
+
+
+def _program_login(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return program_login(account, args, context)
 
 
 def _flow_options(sub: Any) -> None:
@@ -837,4 +881,21 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--mode", choices=["manual", "automatic"], default="manual")
     sub.add_argument("--code", action="store_true", help="send the authorization code from stdin (with --request)")
+    _flow_options(sub)
+    _register_program(tree)
+
+
+def _register_program(tree: Tree) -> None:
+    """The command of the second agent program's subscription login (`program login`)."""
+    group = tree.group("program", "the second agent program's subscription")
+    sub = tree.command(
+        group,
+        "login",
+        _program_login,
+        "log a device in to the second agent program's subscription (the device stores it; needs multi_agent)",
+        writes=True,
+        example="agent-platform program login",
+        words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in",
+        then="agent-platform program login --request <request_id> --wait 120",
+    )
     _flow_options(sub)

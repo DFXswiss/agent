@@ -164,6 +164,8 @@ export type ResponseBody =
       readonly url: string;
       readonly automation?: 'failed';
       readonly reason?: AutomationReason;
+      /** `program.login`: the code to confirm at the address, where the program shows one. */
+      readonly user_code?: string;
     }
   | { readonly step: 'progress'; readonly stage: (typeof PROGRESS_STAGES)[number] }
   | { readonly step: 'verify'; readonly frame: number }

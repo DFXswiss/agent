@@ -210,6 +210,24 @@ def _login(body: dict[str, Any]) -> bool:
     return step == "done" and _keys(body, {"step"}, frozenset({"email"})) and email_valid
 
 
+PROGRAM_LOGIN = "program.login"
+"""The second agent program's subscription login (the owner decision of 2026-12-14), routed like `claude.login`."""
+PROGRAM_URL_RE = re.compile(r"https://[!-~]{1,2040}")
+PROGRAM_CODE_RE = re.compile(r"[A-Za-z0-9-]{4,32}")
+
+
+def _program_login(body: dict[str, Any]) -> bool:
+    """`contracts/requests/program.login.response.json`: `authorize` with the address and, where the program shows
+    one, the code to confirm there; `done` without a token (`failed` is checked for every kind)."""
+    if body.get("step") == "authorize":
+        return (
+            _keys(body, {"step", "url"}, frozenset({"user_code"}))
+            and _match(body.get("url"), PROGRAM_URL_RE)
+            and ("user_code" not in body or _match(body["user_code"], PROGRAM_CODE_RE, 32))
+        )
+    return body.get("step") == "done" and set(body) == {"step"}
+
+
 def _check(body: dict[str, Any]) -> bool:
     return body.get("step") == "done" and _keys(body, {"step", "valid"}) and isinstance(body.get("valid"), bool)
 
@@ -305,6 +323,7 @@ def _telegram_link(body: dict[str, Any]) -> bool:
 CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "github.connect": _github,
     "claude.login": _login,
+    PROGRAM_LOGIN: _program_login,
     "credential.check": _check,
     "mailbox.check": _check,
     "model.check": _check,  # ADR-1027: on the central executor only (`agent_platform.modelcreds`)

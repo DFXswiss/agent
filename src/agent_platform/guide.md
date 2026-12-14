@@ -1466,6 +1466,8 @@ agent-platform claude watch [--interval 300]                     # sync in a loo
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login                                      # Claude login through a device; then
 printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
+agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
+                                       # user opens the address and enters the code; the device stores the login
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code

@@ -235,6 +235,74 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("claude", "login", "--request", github)[1]["reason"] == "request_kind"
 
 
+PROGRAM_AUTHORIZE = {"step": "authorize", "url": "https://auth.example.com/codex/device", "user_code": "ABCD-1234"}
+
+
+def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> None:
+    """The second agent program's subscription login (`program.login`, the owner decision of 2026-12-14), chosen like
+    `claude login`: the request names the kind of its subscription, the address is opened in the browser with the code
+    to confirm there, and the device stores the record itself; nothing goes back from the tool. Answers outside the
+    contract are no answers."""
+    hub.features = {"multi_agent": True}
+    state_of(hub).announce = True
+    _org, _wg, device = assign_device(tool, hub, account)
+    relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]]
+    seen = len(tool.opened())
+    code, started = tool.run("program", "login", "--wait", "5")
+    assert code == 0, started
+    assert (started["step"], started["url"], started["user_code"], started["device_id"]) == (
+        "authorize",
+        PROGRAM_AUTHORIZE["url"],
+        "ABCD-1234",
+        device,
+    )
+    assert wait_for(lambda: tool.opened()[seen:]) == [PROGRAM_AUTHORIZE["url"]]
+    request = started["request_id"]
+    assert opened(hub, request) == {"kind": "openai_subscription"}
+    assert relay(hub).requests[request]["kind"] == "program.login"
+    assert tool.run("program", "login", "--request", request, "--wait", "0")[1]["step"] == "authorize"
+    respond(hub, request, {"step": "done", "token": "never"}, final=True)  # a body the contract does not allow
+    assert tool.run("program", "login", "--request", request, "--wait", "0")[1]["step"] == "authorize"
+    respond(hub, request, {"step": "done"}, final=True)
+    done = tool.run("program", "login", "--request", request, "--wait", "0")[1]
+    assert (done["step"], done["request_id"]) == ("done", request)
+    # an address without a code; a failure of the device; answers outside the contract
+    plain = {"step": "authorize", "url": "https://auth.example.com/codex/device"}
+    relay(hub).script["program.login"] = [[(plain, False)]]
+    seen = len(tool.opened())
+    assert "user_code" not in tool.run("program", "login", "--wait", "5")[1]
+    assert wait_for(lambda: tool.opened()[seen:]) == [plain["url"]]
+    relay(hub).script["program.login"] = [[({"step": "failed", "code": "login_cli_failed"}, True)]]
+    failed = tool.run("program", "login", "--wait", "5")[1]
+    assert (failed["error"], failed["failure"]) == ("device_request_failed", "login_cli_failed")
+    for body in (
+        {**plain, "url": "http://localhost/x"},
+        {**plain, "user_code": "a b"},
+        {**plain, "extra": 1},
+        {"step": "progress", "stage": "browser_started"},
+    ):
+        relay(hub).script["program.login"] = [[(body, False)]]
+        assert tool.run("program", "login", "--wait", "0")[1]["step"] == "waiting", body
+    # another kind's request is not continued as this login
+    github = tool.run("github", "connect", "--wait", "0")[1]["request_id"]
+    assert tool.run("program", "login", "--request", github)[1]["reason"] == "request_kind"
+
+
+def test_program_login_only_on_a_hub_with_multi_agent(tool: Tool, hub: HubFake, account: User) -> None:
+    """While the hub has `multi_agent` off (or names no switches) the tool sends nothing: `hub_refused` with
+    `multi_agent_off`, as for every part of the further programs."""
+    state_of(hub).announce = True
+    assign_device(tool, hub, account)
+    relay(hub).script["program.login"] = [[(PROGRAM_AUTHORIZE, False)]]
+    for features in ({"multi_agent": False}, {"work_management": True}, None):
+        hub.features = features
+        code, refused = tool.run("program", "login", "--wait", "5")
+        assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "multi_agent_off"), features
+        refused = tool.run("program", "login", "--request", uuid7(), "--wait", "0")[1]
+        assert refused["reason"] == "multi_agent_off"
+    assert not relay(hub).requests  # nothing was sent to the device
+
+
 def test_credential_checks(tool: Tool, hub: HubFake, account: User) -> None:
     assign_device(tool, hub, account)
     tool.run("credentials", "set-api-key", stdin="sk-ant-x\n")

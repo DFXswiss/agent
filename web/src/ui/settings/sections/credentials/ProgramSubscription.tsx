@@ -1,8 +1,10 @@
 // The subscription login of the second agent program (`openai_subscription`, 06-web.md section 8.2): handled exactly
 // like the first program's credentials (the owner decision of 2026-12-14, ADR-1027) - a record under the user's `CK`
 // in the same list (`CredentialList.tsx`), sealed and stored by the browser (`PUT /v1/me/credentials/openai_subscription`
-// with `expected_version`), opened by the devices that hold the user's `CK`. A password field for the login's token and
-// an optional expiry; the field is cleared after saving and the token is never shown again.
+// with `expected_version`), opened by the devices that hold the user's `CK`. Two ways in: the login on a device
+// (`ProgramLogin.tsx`, the request `program.login`, like the first program's login: the device stores the record
+// itself), or a password field for a login's token and an optional expiry; the field is cleared after saving and the
+// token is never shown again.
 import { type FormEvent, useState } from 'react';
 import { programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -10,6 +12,7 @@ import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { PRIMARY } from './DevicePicker';
+import { ProgramLogin } from './ProgramLogin';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 const TEST_ID = 'openai-subscription';
@@ -40,6 +43,7 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
       <p className="text-sm text-gray-600">{t('credentials.program-subscription.intro')}</p>
+      <ProgramLogin stored={stored} onDone={onSaved} />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>
           {stored ? t('credentials.program-subscription.replace') : t('credentials.program-subscription.label')}

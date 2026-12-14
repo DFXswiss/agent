@@ -152,6 +152,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: settings/credentials
   - Command: `claude login --device --mode --request --code --wait`
   - State: done
+- Action: credential-program-login
+  - Screen: settings/credentials
+  - Command: `program login --device --request --wait`
+  - State: done
 - Action: credential-api-key
   - Screen: settings/credentials
   - Command: `credentials set-api-key`
