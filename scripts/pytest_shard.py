@@ -27,10 +27,9 @@ A shard collects only its own test files where it can know them before collectio
 (`SECONDS_FILE` lies in the rootdir, `tests/platform`), `pytest_configure` lists the test files below the arguments of
 the run (`python_files`, the list `scripts/affected_tests.py` counts the shards of) and deals them out with `assign`,
 and `pytest_ignore_collect` skips every listed file of another shard below a directory argument. Collecting a file
-imports it with pytest's assertion rewriting, under the tracer of `coverage run`, in each of the four xdist workers: on
-14 December (run 49330913859, 39 shards of 1,595 files) the workers of a shard collected the whole suite for its 38
-files before the first test (176 s of 248 s for shard 21 on a 4-CPU work VM), so pytest printed nothing (its header
-waits for the collection) and many shards ran out of their 9 minutes without a line of output. The listing depends only
+imports it with pytest's assertion rewriting, under the tracer of `coverage run`, in each of the four xdist workers:
+without the listing the workers of a shard would collect the whole suite for its own files before the first test, and
+pytest prints nothing until then (its header waits for the collection). The listing depends only
 on the checkout, the arguments and the table, so every runner and every worker computes the same assignment. A
 collected file the listing lacks (outside the rootdir, or another suite) is collected by every shard and dealt out among
 those files alone, as before; in a suite whose table is elsewhere (`test.yml`) every file is. A file named as an

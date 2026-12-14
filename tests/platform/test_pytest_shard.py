@@ -235,13 +235,18 @@ class PluginManager:
 
 
 @pytest.mark.parametrize(
-    ("report", "worker", "registered"), [("", False, 0), ("r.json", True, 0), ("r.json", False, 1)]
+    ("report", "worker", "registered", "value"),
+    [("", False, 0, "3/12"), ("r.json", True, 0, "3/12"), ("r.json", False, 1, "3/12"), ("r.json", False, 1, "")],
 )
 def test_only_the_controlling_process_reports(
-    monkeypatch: pytest.MonkeyPatch, report: str, worker: bool, registered: int
+    monkeypatch: pytest.MonkeyPatch, report: str, worker: bool, registered: int, value: str
 ) -> None:
     monkeypatch.setenv(shard.REPORT_VARIABLE, report)
-    monkeypatch.setenv(shard.VARIABLE, "3/12")
+    # without the shard variable nothing is listed and the report names no shard
+    if value:
+        monkeypatch.setenv(shard.VARIABLE, value)
+    else:
+        monkeypatch.delenv(shard.VARIABLE, raising=False)
     # a rootdir without the table: nothing is listed before collection
     config = SimpleNamespace(pluginmanager=PluginManager(), rootpath=ROOT)
     if worker:
@@ -252,7 +257,7 @@ def test_only_the_controlling_process_reports(
         plugin, name = config.pluginmanager.registered[0]
         assert name == "pytest_shard_report"
         assert isinstance(plugin, shard.Report)
-        assert plugin.shard == "3/12"
+        assert plugin.shard == value
     assert not hasattr(config, shard.LISTED)
 
 
