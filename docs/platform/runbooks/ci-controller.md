@@ -147,7 +147,8 @@ uninstall first, then install.
 
 ### VM sizes of the checks and builds
 
-A VM size is the number of CPU cores, 1 to 12, with twice the cores in GiB of RAM (spec 16 §7.2).
+A VM size is the number of CPU cores, 1 to 12, with 2 GiB of RAM and 15 GiB of disk per core (spec 16 §7.2).
+The largest, 12 cores, has 24 GiB of RAM and 180 GiB of disk; this repository's `platform` check takes it.
 The configuration names no size for the checks: every check of the repository's `.agent/ci.json` names its own `cpus`,
 and a check without it, or with the former key `size`, fails with `vm_size_invalid` on `agent/ci`.
 Before the controller of this version serves a repository, its `.agent/ci.json` on every base branch names `cpus` for
@@ -272,8 +273,8 @@ Do not put it on any device.
      --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,release=develop>staging,release=staging>main,build=develop><namespace>/<image>:beta,build=staging><namespace>/<image>:stg,build_cpus=8'
    ```
 
-   `build_cpus=` is required with `build=`: the CPU cores of the build's VM, 1 to 12, with twice the cores in GiB of
-   RAM; without it install refuses with `vm_size_invalid`.
+   `build_cpus=` is required with `build=`: the CPU cores of the build's VM, 1 to 12, with 2 GiB of RAM and
+   15 GiB of disk per core; without it install refuses with `vm_size_invalid`.
 
    Install adds `images/` (the runner's, group of the controller, 0770) and `registry/` (the controller's, 0700) below
    `/var/agent-ci`, `images` to the runner's `area.json` (restart the runner: `sudo launchctl kickstart -k

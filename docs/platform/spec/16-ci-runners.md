@@ -695,11 +695,23 @@ There are no size names: every check of `.agent/ci.json` names its `cpus` (secti
 `standard`, `large` and `xlarge` are read as 4, 8 and 12 cores only in history and in a device's own configuration
 (section 18.7).
 
-| Cores N | RAM | Disk |
+RAM and disk follow from the cores alone: 2 GiB of RAM and 15 GiB of disk per core (`DISK_PER_PACKAGE_GIB` in
+`src/agent_runner/vm_size.py`).
+
+| Cores N | RAM (2 GiB × N) | Disk (15 GiB × N) |
 |---|---|---|
-| 1 to 4 | 2 GiB × N (2, 4, 6 or 8 GiB) | 50 GiB |
-| 5 to 8 | 2 GiB × N (10, 12, 14 or 16 GiB) | 100 GiB |
-| 9 to 12 | 2 GiB × N (18, 20, 22 or 24 GiB) | 200 GiB |
+| 1 | 2 GiB | 15 GiB |
+| 2 | 4 GiB | 30 GiB |
+| 3 | 6 GiB | 45 GiB |
+| 4 | 8 GiB | 60 GiB |
+| 5 | 10 GiB | 75 GiB |
+| 6 | 12 GiB | 90 GiB |
+| 7 | 14 GiB | 105 GiB |
+| 8 | 16 GiB | 120 GiB |
+| 9 | 18 GiB | 135 GiB |
+| 10 | 20 GiB | 150 GiB |
+| 11 | 22 GiB | 165 GiB |
+| 12 | 24 GiB | 180 GiB |
 
 A request without `cpus`, with a value outside 1 to 12, with a RAM that is not twice the cores or with a size name is
 refused with the code `vm_size_invalid`.
@@ -708,7 +720,8 @@ Its message starts with this fixed sentence and ends with the short reason (`cor
 
 > A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).
 
-The checks of this repository: `platform` 12 cores, `legacy` 8, `static` 4 and `web` 8.
+The checks of this repository: `platform` 12 cores (24 GiB RAM, 180 GiB disk), `legacy` 8 (16 GiB, 120 GiB),
+`static` 4 (8 GiB, 60 GiB) and `web` 8 (16 GiB, 120 GiB).
 
 - The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest
   worker - measured [OPS] (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with
@@ -2208,7 +2221,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
 
    At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
    status context `agent/<name>`), `command` up to 4096
-   characters, `cpus` the CPU cores of the check's VM, 1 to 12 with twice the cores in GiB of RAM (§7.2; required, no
+   characters, `cpus` the CPU cores of the check's VM, 1 to 12 with 2 GiB of RAM and 15 GiB of disk per core (§7.2; required, no
    default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–21600 (default 3600),
    `cwd` a relative path without `..`.
    A check without `cpus`, with a value outside 1 to 12 or with the former key `size` makes the file invalid with the
