@@ -114,7 +114,9 @@ function useSubscriptionsPage(rangeId: string | null) {
   );
   // the page lists subscriptions: also while the variant just switched to is read (its figures follow), so the switch,
   // the search and the order stay where they are
-  const listed = page !== null ? page.entries.size > 0 : read.summary !== null && rows !== null && rows.length > 0;
+  // (judged from the variant the newest read holds: an operator's token files are in the figures, not in the rows)
+  const held = read.summary === null ? null : fable ? read.summary.general : read.summary.fable;
+  const listed = page !== null ? page.entries.size > 0 : held !== null && rows !== null && entries(rows, held).size > 0;
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -477,11 +479,12 @@ export function SubscriptionsScreen() {
           </section>
         </>
       )}
+      {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}
+      {state.listed && <LoginSection state={state} />}
       {page !== null && page.entries.size > 0 && (
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
-          <LoginSection state={state} />
           <Figures state={state} variant={page.variant} found={page.entries} />
           <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} use={use} />
           <Rows state={state} variant={page.variant} found={page.entries} />
@@ -514,11 +517,9 @@ function AllBody({ state, view }: { readonly state: PageState; readonly view: Li
           {t('subscriptions.empty')}
         </p>
       )}
+      {state.listed && <LoginSection state={state} />}
       {page !== null && shown !== null && page.entries.size > 0 && (
-        <>
-          <LoginSection state={state} />
-          <SectionList sections={page.variant.sections} shown={shown} now={now} fable={fable} onLogin={state.onLogin} />
-        </>
+        <SectionList sections={page.variant.sections} shown={shown} now={now} fable={fable} onLogin={state.onLogin} />
       )}
       {rows !== null && <AddLink />}
     </>

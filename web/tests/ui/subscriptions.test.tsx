@@ -1712,6 +1712,32 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.hash).toBe('#settings-credentials');
   });
 
+  it('keeps a running login and the switch while the variant switched to is read (SUB-VARIANT)', async () => {
+    const t = await needWorld();
+    const original = t.client.routes.get(SUMMARY)!;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // the variant not shown first (general) is held: switching to it waits for its own read
+    t.client.on(SUMMARY, async (body: unknown, target: string) => {
+      if (target.includes('variant=general')) await held;
+      return original(body, target);
+    });
+    mount(t, ALL, `/subscriptions/all?login=${id(1)}&fable=1`);
+    const flow = await screen.findByTestId('sublogin.flow');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.fable')).not.toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    // the same login, never a second one
+    expect(screen.getByTestId('sublogin.flow')).toBe(flow);
+    await act(async () => release());
+    await screen.findByTestId('subscriptions.sections');
+    expect(screen.getByTestId('sublogin.flow')).toBe(flow);
+  });
+
   it('opens the login from a link on the full list as well, and from the line of a subscription there', async () => {
     const t = await needWorld();
     const { router } = mount(

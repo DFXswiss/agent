@@ -810,7 +810,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   their subscriptions.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
   Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; both variants a page holds are of one read, and when the other one of the newest read is not there (on its way or failed) the switch waits for its own read instead of showing an older one.
-  A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search and the order stay.
+  A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search, the order and a login running on the page stay; the figures, the charts and the lists of the variant show again with its answer, the levels of the full list closed.
   A page with a chart asks for the chart's code when it opens on a wide screen, beside its data (section 12.2a); a phone draws a sparkline and never asks for it.
   The
   parameter `?charts=1` that opened the charts from 2026-12-08 to 2026-12-11 is no longer read: the charts are always
