@@ -36,9 +36,9 @@ last live-channel connection (`agent_hub.device.features`):
 - `model_access` (ADR-1027, rule E-62): the check of the model-access records that never go through a runner device
   (`model.check`) and the subscription login of the family `google` - only the rows of central executors that take
   device requests, online first; `preferred` the first online one, else null (the hub refuses a `model.check` to any
-  other device, `agent_hub.requests.store.require_central`). The second agent program's subscription login (`model.login`
-  of `openai_subscription`) takes `subscription_login` like the first program's `claude.login` (the owner decision of
-  2026-12-14): the central executor where one exists, else a runner device.
+  other device, `agent_hub.requests.store.require_central`). The second agent program's subscription login
+  (`model.login` of `openai_subscription`) takes `subscription_login` like the first program's `claude.login` (the
+  owner decision of 2026-12-14): the central executor where one exists, else a runner device.
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.

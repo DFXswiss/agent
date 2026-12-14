@@ -150,11 +150,12 @@ def test_the_second_programs_login_goes_to_a_runner_device_like_the_first_progra
 def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`renewal: true` instead of a `request_id` (`subscriptions.api` 7; `agent_hub.credentials.renewal.measures_owner`):
-    only the device the hub names for the owner in `quota_poll_owners` - the one renewing party, as for the first
-    program's further subscriptions - renews the stored record; every other device is refused, also the one that wrote
-    the stored version. Only for `openai_subscription`, only with a stored record, never with a request as well; the
-    record checks and `expected_version` hold as for every device write."""
+    """`renewal: true` instead of a `request_id` (`subscriptions.api` 7;
+    `agent_hub.credentials.renewal.measures_owner`): only the device the hub names for the owner in
+    `quota_poll_owners` - the one renewing party, as for the first program's further subscriptions - renews the stored
+    record; every other device is refused, also the one that wrote the stored version. Only for `openai_subscription`,
+    only with a stored record, never with a request as well; the record checks and `expected_version` hold as for
+    every device write."""
     writer, device, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
     measuring: list[str] = []  # the device that measures the writer (`polling.polls_for`), none at first
     monkeypatch.setattr(renewal, "polls_for", lambda _c, found, *_args, **_kw: str(found) in measuring)

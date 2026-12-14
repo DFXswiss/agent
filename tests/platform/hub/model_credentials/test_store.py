@@ -378,9 +378,9 @@ def test_the_relay_serves_the_api_key_of_the_relayed_family_only() -> None:
     owner point of ADR-1027): only its API key is a relay kind; the second program's kinds are no relay kinds."""
     assert [kind for kind in sorted(sealed.KINDS) if store.relay_serves(kind)] == [sealed.GOOGLE_API_KEY]
     assert not store.relay_serves("anthropic_api_key")
-    assert store.MOVED_KINDS == {sealed.OPENAI_API_KEY, sealed.OPENAI_SUBSCRIPTION}
-    assert store.WRITE_KINDS == {sealed.GOOGLE_API_KEY, sealed.GOOGLE_SUBSCRIPTION}
-    assert store.OPEN_KINDS == {sealed.GOOGLE_SUBSCRIPTION}
+    assert {sealed.OPENAI_API_KEY, sealed.OPENAI_SUBSCRIPTION} == store.MOVED_KINDS
+    assert {sealed.GOOGLE_API_KEY, sealed.GOOGLE_SUBSCRIPTION} == store.WRITE_KINDS
+    assert {sealed.GOOGLE_SUBSCRIPTION} == store.OPEN_KINDS
 
 
 def _legacy_row(desk: Desk, owner: Actor, central: Actor, kind: str) -> str:

@@ -216,7 +216,7 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     assert writer.browser.delete("/v1/me/credentials/github").status_code == 404
 
 
-PARITY = (
+PARITY: tuple[tuple[tuple[str, dict[str, Any]], tuple[str, dict[str, Any]]], ...] = (
     (("anthropic_api_key", {"key": "k"}), ("openai_api_key", {"key": "k"})),
     (
         ("claude_subscription", {"token": "t", "email": None, "kind": "setup_token"}),

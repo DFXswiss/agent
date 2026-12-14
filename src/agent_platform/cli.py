@@ -647,6 +647,36 @@ STARTED_HELP = (
 )
 
 
+def _credential_commands(tree: Tree) -> None:
+    """The group `credentials`: the own API key of each provider family and the second agent program's subscription
+    login, records under the owner's `CK`."""
+    credentials = tree.group("credentials", "credential records")
+    sub = tree.add(
+        credentials,
+        "set-api-key",
+        writing(cmd_set_api_key),
+        "store an API key (stdin): Anthropic, or with --family openai the second agent program's",
+        example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
+        words="anthropic-schlüssel schlüssel hinterlegen speichern store openai codex",
+    )
+    sub.add_argument(
+        "--family",
+        choices=sorted(API_KEY_KINDS),
+        default="claude",
+        help="the provider family of the key: claude (default) or openai, the second agent program's",
+    )
+    sub = tree.add(
+        credentials,
+        "set-subscription",
+        writing(cmd_set_program_subscription),
+        "store the token of the second agent program's subscription login (stdin)",
+        example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
+        words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
+    )
+    sub.add_argument("--family", choices=["openai"], required=True, help="the provider family of the login")
+    sub.add_argument("--expires-at", help="the token's expiry (YYYY-MM-DDTHH:MM:SS.mmmZ) when the login names one")
+
+
 def _account_commands(tree: Tree) -> None:
     sub = tree.add(
         tree.commands,
@@ -779,31 +809,7 @@ def _account_commands(tree: Tree) -> None:
         choices=["on", "off"],
         help="when the organization's subscriptions are used up, continue on DFX access over OpenRouter (default on)",
     )
-    credentials = tree.group("credentials", "credential records")
-    sub = tree.add(
-        credentials,
-        "set-api-key",
-        writing(cmd_set_api_key),
-        "store an API key (stdin): Anthropic, or with --family openai the second agent program's",
-        example="printf '%s' \"$KEY\" | agent-platform credentials set-api-key",
-        words="anthropic-schlüssel schlüssel hinterlegen speichern store openai codex",
-    )
-    sub.add_argument(
-        "--family",
-        choices=sorted(API_KEY_KINDS),
-        default="claude",
-        help="the provider family of the key: claude (default) or openai, the second agent program's",
-    )
-    sub = tree.add(
-        credentials,
-        "set-subscription",
-        writing(cmd_set_program_subscription),
-        "store the token of the second agent program's subscription login (stdin)",
-        example="printf '%s' \"$TOKEN\" | agent-platform credentials set-subscription --family openai",
-        words="abo anmeldung login token hinterlegen speichern store openai codex chatgpt",
-    )
-    sub.add_argument("--family", choices=["openai"], required=True, help="the provider family of the login")
-    sub.add_argument("--expires-at", help="the token's expiry (YYYY-MM-DDTHH:MM:SS.mmmZ) when the login names one")
+    _credential_commands(tree)
     sub = tree.add(
         tree.commands,
         "diagnose",

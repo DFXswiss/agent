@@ -987,7 +987,9 @@ def program_step(connection: Connection, facts: Facts) -> Step:
     the owner's own record of the pinned kind under `CK` (`openai_api_key`, `openai_subscription`), checked exactly
     as the first program's own record (`_own_record`); free when the device may open it. The hub keeps no quota or
     limit of this family's own records, so a usable record is free."""
-    assert facts.pinned is not None and facts.pinned.further and not facts.pinned.relayed
+    assert facts.pinned is not None
+    assert facts.pinned.further
+    assert not facts.pinned.relayed
     return _own_record(connection, facts, facts.pinned.credential_kind) or Step(FREE)
 
 

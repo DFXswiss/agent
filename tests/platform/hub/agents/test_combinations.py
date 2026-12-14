@@ -82,7 +82,8 @@ def test_pointers_carry_a_prefix() -> None:
 def test_the_model_of_a_combination() -> None:
     claude_key, platform, relayed = ALLOWED[1], ALLOWED[2], ALLOWED[3]
     # the second program's family takes a model of its table although it is no relayed family any more
-    assert not relayed.relayed and relayed.further
+    assert not relayed.relayed
+    assert relayed.further
     assert combinations.model_allowed(CATALOG, relayed, "gpt-5.2-codex")
     assert combinations.model_allowed(CATALOG, ALLOWED[6], "gemini-4-neon-high")
     assert combinations.model_allowed(CATALOG, claude_key, None)

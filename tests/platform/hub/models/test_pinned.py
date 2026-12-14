@@ -590,7 +590,8 @@ def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
     assert asked == []
     with keys.hub.pool.connection() as connection:
         row = connection.execute("SELECT bound_family FROM hub.session WHERE id = %s", (session,)).fetchone()
-    assert row is not None and row[0] is None  # the pin is its binding, never a Claude family
+    assert row is not None
+    assert row[0] is None  # the pin is its binding, never a Claude family
     [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
     assert (entry["access"]["kind"], entry["agent_program"]) == (kind, "codex-app-server")
 
@@ -612,7 +613,8 @@ def test_the_second_programs_family_is_left_out_once_the_task_read_production_lo
     hub = keys.hub
     with hub.pool.connection() as connection:
         facts = access_module.facts_of(connection, session, T0, hub.config.platform_root_key)
-        assert facts is not None and not facts.logs
+        assert facts is not None
+        assert not facts.logs
 
         def never(*_args: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")

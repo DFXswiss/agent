@@ -16,8 +16,12 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
   `credentials/openai_subscription.json`: a pasted token `{token, expires_at?}`, or the program's device-code login of
   a device `{token, refresh_token, account_id, expires_at, kind: "oauth_login"}` (the runner's side writes it), or -
   after a refused renewal - the same without `token` and `refresh_token` and with `relogin: "renewal_refused"`.
-- `api/device-credential-put.request.json`: the same bytes as the runner's side of this change
+- `api/device-credential-put.request.json`: the same rule as the runner's side of this change
   (`contracts/changes/second-program-direct-access.md`): exactly one of `request_id` and `renewal` (`const true`).
+  It is a `oneOf` of two closed objects, each with one of the two fields, as `api/device-operations.request.json`;
+  no `not`, which the guest's schema check (`agent_guest.schema`) does not take.
+- `credentials/openai_subscription.json`: an `anyOf` of two closed objects with the same properties, one requiring
+  `token` and one requiring `relogin`; it accepts the same bodies.
   With `renewal` the device the hub names for the owner in `quota_poll_owners` - the one renewing party, as for the first
   program's further subscriptions (ADR-092 section 2), with the central executors that take the measurement - renews the
   owner's stored `openai_subscription` without a request (`agent_hub.credentials.renewal.measures_owner`).
@@ -43,6 +47,7 @@ The family `google` stays as `ADR-1027-credentials.md` describes it.
   party of that login.
 - `api/me-credentials-rotate.request.json`: `records` `maxItems` 9 -> 11 (one record of each kind,
   `agent_hub.credentials.routes.ROTATION_RECORDS`).
+- `api/me-credentials-list.response.json`: `credentials` `maxItems` 9 -> 11 (one primary record of each kind).
 - Audit `credential.put` and `credential.delete` take the two kinds through `credential_kind` (regenerated
   `agent_hub.audit.detail_schemas`).
 - Readers: exactly those of every `CK` record - the owner's browser and agent, the devices eligible for the owner's
