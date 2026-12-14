@@ -367,13 +367,24 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
     of its `further_state`/`own_usage` with the block, no release), a token file `other` with its entry `blocked`
     (`file_row`). Not usable without a known end (`unknown_release`, only `FILE`): a token file whose entry is
     `exhausted` without `until` (`file_row`: `exhausted`, no release) and whose window is not used up, so `outlook`
-    finds no reset that frees it."""
+    finds no reset that frees it. A new row goes where the hub puts it (`subscription_rows`: the records, newest change
+    first, then the token files by label, then the shared ones), and its section keeps the order of the rows; a token
+    file's entry and item agree as `operator_entry`, `file_row` and `subscription()` give them (a file that is not
+    exhausted with an `until` is released at the reset of its fullest window)."""
     for variant in (answer["general"], answer["fable"]):
-        items = {item["key"]: item for item in variant["subscriptions"]}
+        rows: list[Json] = variant["subscriptions"]
+        items = {item["key"]: item for item in rows}
         if key not in items:
             template = json.loads(json.dumps(items["operator:seat-b" if source == "operator" else VIEW]))
             items[key] = {**template, "key": key, "source": source, "category": category}
-            variant["subscriptions"].append(items[key])
+            rank = SOURCES.index(source)
+            later = (
+                index
+                for index, row in enumerate(rows)
+                if SOURCES.index(row["source"]) > rank
+                or (source == "operator" and row["source"] == "operator" and row["key"] > key)
+            )
+            rows.insert(0 if source == "record" else next(later, len(rows)), items[key])
         item = items[key]
         figure = {"free_percent": 0.0, "usable": False, "at": None}
         endless = key == FILE
@@ -382,14 +393,36 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
         if "entry" in item:
             entry = {**item["entry"], "label": key.removeprefix("operator:"), "state": "blocked"}
             if endless:
-                window = {"binds": True, "free": 50.0, "reset": False, "resets_at": None, "used_percent": 50.0}
-                item["factors"] = [{**window, "window": "fullest"}]
-                entry.update(state="exhausted", until=None, used_percent=50.0, free_percent=50.0, release_at=None)
+                window = {"binds": True, "free": 50.0, "reset": False, "used_percent": 50.0}
+                item["factors"] = [{**window, "resets_at": entry["resets_at"], "window": "fullest"}]
+                entry.update(state="exhausted", until=None, used_percent=50.0, free_percent=50.0)
+            entry["release_at"] = entry["resets_at"]
             item["entry"] = entry
         section = next(found for found in variant["sections"] if found["category"] == item["category"])
-        parts = [part for part in section["subscriptions"] if part["key"] != key]
-        section["subscriptions"] = [*parts, {"free_percent": 0.0, "key": key, "left": None}]
+        parts = {part["key"]: part for part in section["subscriptions"]}
+        parts[key] = {**parts.get(key, {"key": key}), "free_percent": 0.0, "left": None}
+        order = [row["key"] for row in rows]
+        section["subscriptions"] = sorted(parts.values(), key=lambda part: order.index(part["key"]))
         _settle(variant, section)
+
+
+SOURCES = ("record", "operator", "shared")
+"""The order of the hub's rows by source (`subscription_rows`)."""
+
+
+def assert_hub_order(answer: Json) -> None:
+    """What the hub's order allows in both variants: the rows by source (`SOURCES`), the token files by label; every
+    section's parts and every list of `held` keep the order of the rows (`held_of` walks them)."""
+    for variant in (answer["general"], answer["fable"]):
+        rows = variant["subscriptions"]
+        order = [row["key"] for row in rows]
+        assert [SOURCES.index(row["source"]) for row in rows] == sorted(SOURCES.index(row["source"]) for row in rows)
+        files = [row["key"] for row in rows if row["source"] == "operator"]
+        assert files == sorted(files)
+        lists = [[part["key"] for part in section["subscriptions"]] for section in variant["sections"]]
+        lists += [item.get("subscriptions", []) for line in variant["preview"]["lines"] for item in line["held"]]
+        for keys in lists:
+            assert keys == sorted(keys, key=order.index), keys
 
 
 def beside(hub: HubFake, account: User, answer: Json) -> None:
@@ -435,7 +468,9 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     `history --preview`, and gives the command that logs one in again exactly where `subscriptions list` gives it."""
     seed(hub, account)
     other = "0193002d-0000-7000-8000-00000000b0b0"
-    blocked = [NAMED, "operator:seat-b", PRIMARY, other, POOL]
+    # in the hub's order of the rows: the records (in the fixture a3, a2, a1), the token file, the shared one - neither
+    # alphabetical nor by key, so the test proves the tool keeps the hub's order
+    blocked = [NAMED, POOL, PRIMARY, "operator:seat-b", other]
     # the provider refuses seat-a (the hub's need: a login); the primary one too, which is also a `duplicate` (its
     # `next` removes it); the device of Zeta stored a need without a blocker, which wins over the block: renewing
     needs, since = state_of(hub).needs, "2026-12-14T08:00:00.000Z"
@@ -454,6 +489,8 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             {"reason": "blocked", "count": 5, "subscriptions": blocked},
             {"reason": "unknown_release", "count": 1, "subscriptions": [FILE]},
         ]
+    assert_hub_order(answer)
+    assert [row["key"] for row in answer["general"]["subscriptions"]][-3:] == ["operator:seat-b", FILE, other]
     state_of(hub).summary = answer
     beside(hub, account, answer)  # the shared row is under `shared` of the list too, usable through the pool
     code, listed = tool.run("subscriptions", "list")
@@ -470,10 +507,10 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
             "count": 5,
             "subscriptions": [
                 {"id": NAMED, "name": "seat-a", "next": f"agent-platform subscriptions login --id {NAMED}"},
-                {"id": "operator:seat-b", "name": "seat-b"},
-                {"id": PRIMARY, "name": "own sessions"},
-                {"id": other, "name": "shared-0000b0b0"},
                 {"id": POOL, "name": "Zeta"},
+                {"id": PRIMARY, "name": "own sessions"},
+                {"id": "operator:seat-b", "name": "seat-b"},
+                {"id": other, "name": "shared-0000b0b0"},
             ],
         },
         # not usable without a known end: a token file has no entry of `subscriptions list`, so no command
@@ -482,8 +519,8 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     assert [category["not_recovering"] for category in found["categories"]] == [shown, []]
     assert found["lines"][0] == (
         "DFX Workspace: 7 subscriptions, usable now: 0 of 6, net 0% free, 1 not verifiable, not recovering without an"
-        " action (left out of the preview): 5 refused by the provider (a new login: seat-a, seat-b, own sessions,"
-        " shared-0000b0b0, Zeta), 1 not usable without a known end (seat-c)"
+        " action (left out of the preview): 5 refused by the provider (a new login: seat-a, Zeta, own sessions,"
+        " seat-b, shared-0000b0b0), 1 not usable without a known end (seat-c)"
     )
     assert "not recovering" not in found["lines"][1]
     code, found = tool.run("subscriptions", "history", "--preview")
@@ -521,15 +558,18 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     needs[records["renewing"]] = {"cause": "token_refused", "blocker": None, "since": since}
     # the primary one needs a login as well, but `subscriptions list` gives it no login command: none here either
     needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
-    refused = list(records.values())
     answer = json.loads(json.dumps(ANSWER))
     hold(answer, PRIMARY, category="workspace")
-    for key in refused:
+    for key in records.values():
         hold(answer, key)
+    # in the hub's order: the newest change first, so the record added last leads
+    refused = [row["key"] for row in answer["general"]["subscriptions"] if row["key"] in records.values()]
+    assert refused == list(reversed(records.values()))
     for name in ("general", "fable"):
         lines = answer[name]["preview"]["lines"]
         lines[0]["held"] = [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
         lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
+    assert_hub_order(answer)
     state_of(hub).summary = answer
     beside(hub, account, answer)
     code, listed = tool.run("subscriptions", "list")
@@ -569,9 +609,9 @@ def test_a_held_record_the_hub_would_not_hold_follows_the_list_rule_as_well(
         "logged_in": add(hub, account.id, sealed(hub, account, body(name="G"))),
     }
     answer = json.loads(json.dumps(ANSWER))
-    keys = list(records.values())
-    for key in keys:
+    for key in records.values():
         hold(answer, key)
+    keys = [row["key"] for row in answer["general"]["subscriptions"] if row["key"] in records.values()]
     for name in ("general", "fable"):
         answer[name]["preview"]["lines"][1]["held"] = [{"reason": "unknown_release", "count": 3, "subscriptions": keys}]
     state_of(hub).summary = answer
