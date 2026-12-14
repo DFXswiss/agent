@@ -15,6 +15,7 @@ Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amend
 On DFXswiss/agent#1105 the same Review 1 of the same head (`8379f042`) was posted twice, 30 seconds apart.
 The two comments differed in one line only, which said that the comment was posted a second time after the label `ci` was set, so that the gate starts the light checks of the draft.
 The cause was the CI start rule of ADR-902: the gate `.github/workflows/ci-after-review-1.yml` starts the light checks of a draft only when it carries `ci` at the time of the Review 1 comment, nothing starts on GitHub when the label comes later, and the documents named a second Review 1 comment as one way out.
+On DFXswiss/agent#1142 the same order problem showed: its Review 1 comment was posted before `ci` could be set (ADR-983 refuses `ci` until that comment exists), so the light checks of the draft did not start.
 The owner: the hub must prevent this.
 
 ## Decision
@@ -33,6 +34,8 @@ Instead the platform starts the gate itself:
 ### 2. The platform's own Review 1 comes after the label
 
 `github.comment` with a defect-free first-run review the A38 guard counts, on an open draft without `ci`, adds `ci` (`POST /repos/{r}/issues/{n}/labels`) right before it posts the comment.
+The label is set only after the A38 guard check of that very comment passed (`github.a38.check`: the guard's own parser, the current head, the pull request's author, the pass lanes with the provider, model and model number of the review session's model), so `ci` still comes only with a defect-free Review 1 of the current head, as ADR-983 intends.
+A guard refusal posts neither the label nor the comment.
 A refusal of the label fails the operation and posts nothing, since the order would be wrong again.
 This is the one exception to ADR-983's rule that only a person sets `ci` before the comment exists: the comment the guard counts is posted in the same operation.
 

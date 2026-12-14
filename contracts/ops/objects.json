@@ -2290,7 +2290,7 @@
           },
           "minItems": 0,
           "maxItems": 20,
-          "description": "replaces every label of the pull request; the label ci (any case, trimmed) only while the pull request carries it already or a defect-free Review 1 comment names its current head (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the pull request, so it allows the name)"
+          "description": "replaces every label of the pull request; the label ci (any case, trimmed) only while the pull request carries it already or a defect-free Review 1 comment names its current head (ADR-983: the hub refuses it otherwise with label_forbidden, on the facts the runner's pre-check reads; a schema cannot see the pull request, so it allows the name); on an open draft, adding ci starts the gate of the light checks for the head (ADR-1145). The platform's own github.comment of a defect-free Review 1 sets ci itself, only after the A38 guard check of that very comment passed for the current head and immediately before posting it (ADR-1145), so no label update is needed for it"
         },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",

@@ -24,6 +24,7 @@ from agent_runner.github import a38, app, comments, pull_update, review_once, te
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import register
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.subagents import guest_features
 
 from ..operations.kit import OKit
@@ -460,30 +461,56 @@ def test_a_refused_label_posts_nothing() -> None:
     assert hub.writes == []
 
 
-def test_the_executor_sets_the_label_before_it_posts(monkeypatch: pytest.MonkeyPatch) -> None:
-    hub = Hub()
-
-    async def check(*_args: Any) -> a38.Checked:
-        return checked()
-
-    monkeypatch.setattr(a38, "check", check)
-    monkeypatch.setattr(a38, "finish", lambda *_args: {"run": "first"})
-    log: list[str] = []
-    ctx = SimpleNamespace(
+def comment_ctx(log: list[str]) -> Any:
+    return SimpleNamespace(
         params={"repo": REPO, "number": 1105, "body": review_body(), "a38_review": True},
         data={},
         operation=SimpleNamespace(id="op"),
         context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
     )
 
+
+def post(hub: Hub, ctx: Any) -> dict[str, Any]:
     async def main() -> dict[str, Any]:
         async with client_of(hub) as client:
-            return await comments.comment(ctx, client)  # type: ignore[arg-type]
+            return await comments.comment(ctx, client)
 
-    result = asyncio.run(main())
+    return asyncio.run(main())
+
+
+def test_the_executor_sets_the_label_after_the_guard_check_and_before_it_posts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-983 as amended by ADR-1145: `ci` comes only after the A38 guard check of that very comment passed for the
+    current head, and immediately before the comment - never the comment first (the order problem of #1142)."""
+    hub = Hub()
+    order: list[str] = []
+
+    async def check(*_args: Any) -> a38.Checked:
+        order.append(f"check writes={len(hub.writes)}")
+        return checked()
+
+    monkeypatch.setattr(a38, "check", check)
+    monkeypatch.setattr(a38, "finish", lambda *_args: {"run": "first"})
+    log: list[str] = []
+    result = post(hub, comment_ctx(log))
     assert result["comment_id"] == 1
+    assert order == ["check writes=0"]  # nothing was written before the guard check passed
     assert [write[:2] for write in hub.writes] == [LABEL[:2], ("POST", f"/repos/{REPO}/issues/1105/comments")]
     assert log == ["runner.github a38_review operation_id=op label=ci\n"]
+
+
+def test_a_comment_the_guard_would_not_count_gets_no_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusal of the guard check (another head, not the author, model lanes that do not match) sets no `ci` and
+    posts nothing: the label never comes without a defect-free Review 1 of the current head (ADR-983)."""
+    hub = Hub()
+
+    async def check(*_args: Any) -> a38.Checked:
+        raise OperationFailed("params_invalid", message=a38.REFUSED + "review head does not match")
+
+    monkeypatch.setattr(a38, "check", check)
+    with pytest.raises(OperationFailed):
+        post(hub, comment_ctx([]))
+    assert hub.writes == []
+    assert hub.labels == []
 
 
 def update(hub: Hub, params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:

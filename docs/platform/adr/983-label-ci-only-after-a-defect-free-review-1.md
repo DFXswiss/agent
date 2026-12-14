@@ -51,6 +51,7 @@ Because `labels` replaces the whole set, a request that names a `ci` the target 
 nothing and passes, and a request that leaves `ci` out removes it and passes.
 An issue has no head and no Review 1:
 the platform never adds `ci` to it, and a new issue never carries it.
+Amendment of [ADR-1145](1145-one-review-comment-per-head.md): the platform's own `github.comment` of a defect-free Review 1 sets `ci` on an open draft without it after the A38 guard check of that very comment passed for the current head and immediately before posting it (section 3); a Review 1 comment is never posted first and `ci` set afterwards by the platform for this.
 
 A Review 1 comment counts as the gate counts it (`agent_runner.github.label_ci.review1_head`, held equal to the gate's
 script by `tests/platform/runner/github/test_label_ci.py`): the gate's job condition - the marker, the title `First
@@ -103,9 +104,12 @@ seen.
     or its query string (split on `&` and `;`) has a value `ci` or a label key other than a list of names (`labels[][id]`), and a body that is no JSON, names a key of an object twice or nests deeper than 64 levels counts there as well;
     a GraphQL request counts when any decoded text of its body or its query string - query or variables, also a batch, and the texts of every text that is itself JSON - holds `mutation` and `label` or `template` (an issue template assigns its labels;
     no word boundary, so a keyword after a newline counts), or when they cannot be read to the end (nested deeper than 64 levels or than four JSON texts in one another, a key twice, escapes left); a web request never carries a Review 1, so it never adds `ci`, also after a clean Review 1 (stricter than the rule; `github.update_pull_request` is the way then)
-- Path: `POST`/`PUT /repos/{r}/issues/{n}/labels`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci`, GraphQL mutations that name a label or an issue template in their query or their variables (also in a batch)
-  - Closed by: no operation of the platform sends them; through `web.request` they count as `requested`
-- Path: `github.create_pull_request`, `github.comment` and every other type
+- Path: `POST /repos/{r}/issues/{n}/labels` of the executor of `github.comment` (amendment of [ADR-1145](1145-one-review-comment-per-head.md))
+  - Closed by: the executor sends it only with the labels `["ci"]`, only for a defect-free first-run review whose A38 guard check (`github.a38.check`, the guard's own parser) of that very comment passed for the pull request's current head, only on an open draft without `ci`, and immediately before it posts that comment; a refused label posts nothing.
+    So `ci` comes only with a defect-free Review 1 of the current head, which is this rule's intent; it is the one way the platform sets `ci` before the comment exists, so that the gate of ADR-902 finds the label when the comment arrives.
+- Path: `POST`/`PUT /repos/{r}/issues/{n}/labels` otherwise, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci`, GraphQL mutations that name a label or an issue template in their query or their variables (also in a batch)
+  - Closed by: no other operation of the platform sends them; through `web.request` they count as `requested`
+- Path: `github.create_pull_request`, `github.comment` (apart from the label of its Review 1 above) and every other type
   - Closed by: they carry no labels; `host.exec` and `host.file` run in the owner's own account and stay outside, below
 
 The platform has no generic GitHub pass-through for a session.
