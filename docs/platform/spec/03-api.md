@@ -253,13 +253,18 @@ The hub is operated as exactly one process
     Used when the new passkey gives no PRF output (KOR-22, ADR-055)
 - Endpoint: `PUT /v1/me/settings`
   - Right: user
-  - Request → Response: `{model_access,model_id,locale,fallback?:{own_to_dfx,operator_to_platform},theme?}` → settings; without `fallback` the stored fallback settings stay; `settings` (also in `GET /v1/me`) always carries `fallback` (defaults `own_to_dfx: false`, `operator_to_platform: true`; KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1).
+  - Request → Response: `{model_access,model_id,locale,fallback?:{own_to_dfx,operator_to_platform},theme?,subagent_model_id?}` → settings; without `fallback` the stored fallback settings stay; `settings` (also in `GET /v1/me`) always carries `fallback` (defaults `own_to_dfx: false`, `operator_to_platform: true`;
+    KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1).
     `theme` (`system` | `light` | `dark`; WM-04, [ADR-906](../adr/906-work-management.md) §10) is the theme the person chose for the web client, `system` – follow the device – being the value of a person who chose nothing: without it the stored theme stays, and while the feature `work_management` is on, `settings` (also in `GET /v1/me`) and the audit row `settings.put` carry it.
     While the feature is off, `theme` in the request is `400 request_invalid` with the pointer `/theme` and no answer and no audit row carries it (ADR-906 §11, §12 invariants 10 and 11).
     **(ADR-906 §9, WM-16a)** While the feature `work_management` is on, `settings` also carries `work_notifications`, the person's preference per notification kind of work management (§4.9): one boolean per preference key (`assigned`, `status`, `changed`, `mentioned`; a later package adds the key of its kind), true unless the person switched it off;
     stored centrally (rule E-50, `hub.user_settings.work_notifications`).
     The PUT takes it optionally (`work_notifications?:{<key>:bool}`, at least one key): the named keys are set, the others stay, and a request without the field keeps every preference;
-    a key the hub does not know and an empty object are `400 request_invalid` at `/work_notifications`, and while the feature is off the field is refused exactly like a field the PUT does not take (the same status, body and pointers); the audit row `settings.put` names each preference the request changed (`notify_<key>`)
+    a key the hub does not know and an empty object are `400 request_invalid` at `/work_notifications`, and while the feature is off the field is refused exactly like a field the PUT does not take (the same status, body and pointers); the audit row `settings.put` names each preference the request changed (`notify_<key>`).
+    `subagent_model_id` ([ADR-1032](../adr/1032-a-personal-model-for-subagents.md)) is the model of the person's subagents - a child session of `subagent.request` of a task the person owns that names no model itself runs it, as a required model, before the task's model and the person's default (§8.3); `model_id` stays the model of the main agent.
+    It is not read for a task handled by `orchestrator`, whose subagents keep the models of ADR-1012 §4.
+    A model sets it - checked exactly like `model_id` of the same request, else `400 params_invalid` with the pointer `/subagent_model_id` -, `null` clears it (like the main agent, the default), and without the field the stored value stays.
+    `settings` (also in `GET /v1/me`) carries it only while one is set, the answer of this request and the audit row `settings.put` also whenever the request named it (`null` for a cleared one); it changes no existing session
 - Endpoint: `GET /v1/me/devices`
   - Right: user
   - Request → Response: → devices eligible for device requests of this user (assigned to a wg in which the user is a member), with presence, announced `features` and the purposes each `can` serve (computed by the hub:
@@ -620,7 +625,8 @@ New audit actions: `auth.method_add`,
     a subagent accepted before the choice that still waits to start (`requested`) on such a device is ended the same way (`failed`) and not continued - on the parent's own device that device stops it at its next reconcile, at the earliest 60 s after the child was created (`FRESH_S`;
     a start it already began may run on the access default until then), and the parent reads it `stopped` (its device answers `get_subagent_result` from its own store); on another device (ADR-631 §7, `AGENT_HUB_CAPACITY_MOVE` on) the parent's remote record takes the `failed`, so its waiting `subagent.request` fails with `upstream_error` and a read answers `failed`;
     either way the parent may ask again; audit `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions:
-    the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start (KONZEPT E-65, ADR-641 §1–3)
+    the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start
+    (unless the task's owner set a model for their subagents, `settings.subagent_model_id`, which comes before the task's model, ADR-1032) (KONZEPT E-65, ADR-641 §1–3)
 - Endpoint: `PUT /v1/tasks/{task}/github-identity`
   - Right: wg:write
   - Request → Response: `{identity_id|null}` → `{}`: set or clear the task's GitHub identity (same checks as at creation, and the task owner must also be able to use it: the task acts with the owner's records, whoever of its writers chooses, ADR-628, ADR-636 - `403 identity_forbidden` for another writer's own record; clearing is always allowed; audit `task.github_identity`; KOR-47)
@@ -692,7 +698,7 @@ New audit actions: `auth.method_add`,
   - Right: task:write
   - Request → Response: `{chunks,size,digest}` → `{completed_at,replayed}`: the caller's upload of the workgroup (`404 not_found` for another workgroup or none, `403 forbidden` for another uploader) becomes `complete` when `chunks` is the number of stored chunks with the indexes `0..chunks-1`,
     `size` their sealed bytes and `digest` the digest over their SHA-256 in index order (`400 request_invalid` at the field); audit `attachment.stored {chunks,size}`; the same values again `replayed: true`, other values after the commit `409 id_conflict`.
-    An upload without a chunk for 6 h is removed (job `attachments.expire`; its rows move to `attachment_object_removed` / `attachment_chunk_removed`, E-66)
+    An upload without a chunk for 6 h is removed (job `attachments.expire`; the object moves to `attachment_object_removed`, E-66; its chunks are deleted without a copy since 2026-12-14, ADR-111 addendum 2026-12-14)
 - Endpoint: `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` **(new, ATT-01)**
   - Right: wg:read
   - Request → Response: → `{ct}` of a chunk of a **complete** attachment of the workgroup; read log `read.workgroup.attachment.chunk`; an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`.
@@ -756,6 +762,23 @@ New audit actions: `auth.method_add`,
     Both lists are in the order of the request.
     In the sealed text a mention is written `@[<name>](user:<user id>)`; the hub never sees it.
     `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader without `task:write`
+- Endpoint: `GET /v1/tasks/{task}/worklogs?before&limit` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:read
+  - Request → Response: → `{worklogs:[work_log],next_before,time}`: every work log of the task, live and voided, newest first (`created_at`, then the log's ID, both descending), `limit` 1–200 (default 50) with the cursor of the other lists; `work_log` `{worklog_id,user_id,started_at,seconds,created_at,created_by,voided_at,voided_by,replaces_id}`;
+    `time {original,remaining,spent}` of the task (§4.6.10); read log `read.task.worklogs`; `404 not_found` for a task the caller cannot read
+- Endpoint: `POST /v1/tasks/{task}/worklogs` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{worklog_id,started_at,seconds,user_id?,adjust?,remaining_seconds?,replaces_id?}` → `{worklog,time}`: work logged on the task (§4.6.10): `seconds` 60–604800, `started_at` in the years 1900–2999, `user_id` whose work (default the caller, and for an edit the person of the replaced log, so an admin's correction stays that person's work;
+    another person: an admin of the organization, `403 forbidden` otherwise;
+    the person is an active member with access to the task's workgroup, else `400 request_invalid` at `/user_id`), `adjust` `auto` (default) | `set` (with `remaining_seconds`, 0–999999999, and only with it: `400` at `/remaining_seconds`) | `leave`, `replaces_id` the live log of this task the new one corrects (it is voided in the same transaction;
+    another task's or an unknown one `400` at `/replaces_id`, a voided one `409 conflict` `detail.reason: voided`).
+    A repetition of `worklog_id` with the same values changes nothing; other values are `409 id_conflict`.
+    The 2001st live log of a task is `413 quota_exceeded` `{scope: task, limit, used}`.
+    Audit `task.worklog`; the task's frame is sent, its last activity stays
+- Endpoint: `POST /v1/tasks/{task}/worklogs/{worklog}/void` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
+    Audit `task.worklog_void`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -799,6 +822,10 @@ orchestrator is `400 request_invalid` at `/start`; a repetition with `start` of 
 captured one) is `409 id_conflict`.
 `GET /v1/workgroups/{wg}/tasks`
 filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`), and by `mine` ("My tasks", below).
+Every task row names `monitor_state` (ADR-940 section 8) for a task that has a monitor: its state as
+`GET /v1/tasks/{task}/monitor` names it (`off` for a closed task), read in the row's own statement (one LEFT JOIN on
+`hub.monitor` and the mode); absent for a task that never had the mode monitor.
+Every change of a monitor's state publishes the `task` frame with the new `monitor_state`.
 Title, description, GitHub organisation and
 repository are sealed in `task.meta` (§10), topic names in `topic.profile`.
 
@@ -2039,6 +2066,67 @@ The new fields of a task, and
 what a request's triggers changed on the task and its sub-tasks (`status`, `status_id`, `resolution_id`,
 `key_number`), are audited in `task.fields`.
 
+#### 4.6.10 Work logs and time estimates (WM-16b, ADR-906 §9)
+
+Everything here belongs to the feature `work_management` (§4.6, ADR-906 §11): while it is off the three routes of the
+work logs answer like an unknown path, the two fields are refused at their pointer, a task row carries no `time` and an
+answer no `reader`; stored logs and estimates stay as they are, and the trigger of a log stays on.
+The tables are
+02-data-model.md §2.4.8, the contracts `contracts/changes/WM-16b.md`.
+
+- **Units are presentation.**
+  The hub holds seconds: a log 60–604800, an estimate 0–999999999
+  (`agent_hub.worklogs.store.ESTIMATE_MAX`, the same bound in the CHECKs, the contracts and the agent tool).
+  Both
+  clients read and write `2w 3d 4h 30m` with a day of 8 hours and a week of 5 days.
+- **Estimates.**
+  `PUT /v1/tasks/{task}/fields` takes `estimate_seconds` (the original estimate) and
+  `remaining_seconds`, each an integer 0–999999999 or null (anything else `400 request_invalid` at the field); the route
+  writes the value as it is - setting the original estimate does not set the remaining one -, audits it in
+  `task.fields` and tells the watchers `task.changed`.
+- **The remaining estimate follows a log** by `adjust`: `auto` lowers it by the logged seconds, not below zero - from
+  the remaining estimate, or from the original one while the task has none, and not at all while it has neither; for an
+  edit (`replaces_id`) by the difference between the new and the replaced log, never above 999999999 -; `set` sets it,
+  `leave` leaves it.
+  A void leaves it unless it names `remaining_seconds`.
+  Every change of it is in the audit row
+  (`remaining_before`, `remaining_after`) and its old value in the history (`task_history_time`).
+- **The time spent** is the sum of the live logs of a task; a voided or replaced log counts nowhere, its replacement
+  once.
+  `task_row.time {original, remaining, spent}` (every route that answers task rows, and the task frames).
+  The
+  hub sends the task's frame after every log, edit and void.
+- **The per-reader object** gains `time_children {original, remaining, spent}` - the sums over the task's direct
+  children (estimates over the children that hold one, null when none does; the time spent over their live logs) - and
+  `time_total`, the task's own figures plus those, so no client adds them (ADR-906 §12 invariant 7).
+  A tree lives in one
+  workgroup, so the sums are the same for every reader of the task.
+- **Who.**
+  A person who may write the task logs their own work and corrects and voids their own logs; another
+  person's work needs an admin of the organization who may write the task.
+  The person of a log is an active member with
+  access to the task's workgroup: a support person logs nothing (ADR-906 §12 invariant 16).
+- **Concurrency.**
+  Every write of the time takes the task's row lock first (step 3 of
+  `agent_hub.workitems.store.LOCK_ORDER`) and the audit lock last; no lock is added.
+  Logs, edits, voids and the fields
+  route's write of the estimates of one task run one after the other: no log is counted twice, voided twice or replaced
+  twice, and no change of the remaining estimate is lost.
+  A deadlock or serialization failure the database still chooses such a write for (the previous hub code during a
+  rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, never a `5xx`.
+  The ID of a log is unique over every task, and the insert takes a conflict as an answer (`ON CONFLICT DO NOTHING`): an ID or a replacement that a writer outside the task's row lock committed meanwhile is answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
+- **Watchers** (§4.9): a log, an edit and a void tell the task's watchers `task.changed` with the fields `worklogs`,
+  and `remaining_seconds` when the remaining estimate changed; a change of an estimate through the fields route tells
+  `task.changed` with the field's name.
+- **The note** of a log is the sealed workgroup event `task.worklog` `{note}` (1–500 characters), header `task` the task
+  and `ref` the log's ID, written by a person with write access to the workgroup (`POST /v1/events`); the newest
+  verified event of a ref is the note.
+  The hub never sees it.
+- **The query** (ADR-906 §6, WM-10): the hub fields `original_estimate` (alias `originalestimate`),
+  `remaining_estimate` (alias `remainingestimate`) - both empty without an estimate, the list is ordered by them - and
+  `time_spent` (alias `timespent`; derived from the live logs, never empty, no order), each a number of seconds; the
+  rows carry all three (`time.original`, `time.remaining`, `time.spent`).
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -2847,14 +2935,16 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
   - Answer: `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off`
 - Method and path: `GET /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `task:read`
-  - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing; `404` for a task that never had the mode (read resource `task.monitor`)
+  - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off or the task is closed: closing the task ends the monitor) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing;
+    `404` for a task that never had the mode (read resource `task.monitor`)
 - Method and path: `PUT /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `wg:write` (`task:write`)
-  - Answer: `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off;
+  - Answer: `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off or the task is closed (nothing is written);
     the hosted orchestrator's agent sends only `paused` (`403 forbidden` reason `paused_only` for any other field, ADR-940 §7); audit `monitor.update` (the changed fields) and `monitor.state`; the task's devices get `reconcile {}`
 - Method and path: `GET /v1/monitors` **(ADR-940)**
   - Auth, right: browser, `user`
-  - Answer: `{monitors: [monitor], truncated}`: the monitors of the tasks the user reads, the newest change first, at most 100; `truncated` says the list was cut (read resource `monitors`)
+  - Answer: `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads (a record, or the mode on without one yet: the defaults, as the task route shows them), the newest change first, at most 100;
+    `total` and `by_state` count every monitor of those tasks (the state as `monitor` names it), `truncated` is true when the list leaves some out - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`)
 
 `POST /v1/tasks` takes the optional `modes` (names, at most 16): the creating person chooses them in the same
 transaction (ways as above).
@@ -3243,12 +3333,16 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `GET /v1/device/state`
   - Right: device:any
   - Request → Response: pending device → `{state:"pending_certification",hub_time}`; active device → desired state: `{state:"active",last_origin_seq,orgs:[{org_id,log_head}],assigned:[{org_id,wg_id}],sessions:[{session_id,task_id,org_id,wg_id,state,parent_session_id,depth,owner_id,model_access_pref,model_id_pref,model_required?` (the model a child's `subagent.request` asked for,
-    or the hub chose for it - the executor model of a subagent of an orchestrator task at any depth whose request named no model (`session.requested_model`, ADR-818 §5, ADR-1012 §4) -, else the task's model when one is chosen for the task, as `model_id_pref`;
-    with `model_required: true` - a required model the session runs on only where the catalog allows it - only for a model a person chose (the request's `model_id` or a person's model of the task), never for the executor model or a role model the hub chose (a preference, `access.REQUIRED_MODEL`, ADR-1012 §4);
+    or the hub chose for it - the executor model of a subagent of an orchestrator task at any depth whose request named no model (`session.requested_model`, ADR-818 §5, ADR-1012 §4) -,
+    else, for a child that took it, the model of its owner's setting for subagents, before the task's model (`session.subagent_setting_model`, ADR-1032 §2 and §5; such a child is listed no binding of its parent),
+    else the task's model when one is chosen for the task, as `model_id_pref`;
+    with `model_required: true` - a required model the session runs on only where the catalog allows it - only for a model a person chose (the request's `model_id`, the model of the owner's setting for subagents or a person's model of the task),
+    never for the executor model or a role model the hub chose (a preference, `access.REQUIRED_MODEL`, ADR-1012 §4);
     else, for a child whose parent runs on another device, the model its parent runs on, not required (ADR-631 §7); else the owner's default;
     KONZEPT E-65, ADR-641 §2)`,binding?:{family,model_id}` (ADR-791: the provider family `claude`|`openrouter` and the model the session is bound to for its lifetime, set by the hub with its first order of a model access that a runner carries out (ADR-818 §11:
     the hub decides only inside the bound family and for the bound model, and a child session nobody chose a model for takes its parent's binding), else by its first transition that reported a model access, else that of the session it continues after a device failure or a failed attempt, `failover_of`,
-    else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none) nor its `subagent.request` named a model (`requested_model`, ADR-818 §5) - its parent's binding (ADR-791 §2;
+    else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none)
+    nor its `subagent.request` (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (ADR-1032) named a model - its parent's binding (ADR-791 §2;
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?,vm_new_allowed?` (no longer sent,
     ADR-075 addendum 2)`,vm_dedicated?,task_closed?,orchestrator_kept?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
@@ -3301,8 +3395,9 @@ receive → browser frame: p95 < 300 ms on LAN.
     `requested_at`: the hub's time and identity of the request, new for every new request after `busy`, after its timeout or after the session's next start), each `requested_at` answered once with `session_release` (05-runner.md §6.7);
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
-    `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
-    each while the parent's device has not completed the operation; `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
+    `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
+    each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
+    `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
     `handed_runs:[{operation_id,session_id,task_id,wg_id,object_id,decided_at?,cancel?}]` – test runs of other devices' sessions the hub handed to this device with the object of their workspace copy (`13-work-vm.md` §12.2a), each while it has not started and a started one while it must end:
     `decided_at` the hub time of the operation's acceptance (the hub expires the run 30 minutes later while it has not started), `cancel` `"task_closed"|"session_ended"|"operation_ended"` – the device ends the run of that operation alone (`operation_ended`: the hub or the session's device ended the operation while its session and task live on);
     `handed_runs_out:[{operation_id,state:"succeeded"|"failed"|"expired",error_code,result_event_id}]` – the test runs this device handed away that ended in the last hour, with the hub's final state, from which the device ends them and takes only the attested result;
@@ -3326,6 +3421,7 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `GET /v1/device/pull`
   - Right: device:wg / org
   - Request → Response: `?cursor=<scope_id>:<seq>` (repeatable) `&kinds=` `&limit=` → every event kind except the watched kinds `session.terminal` and `browser.action` and the workgroup kinds no device reads (`support.info`, ADR-096; `ci.check`, ADR-691; `task.fields`, ADR-455 §2: sessions never need a task's custom values;
+    `milestone.profile` and `milestone.item`, ADR-1049: the web and the hub read them;
     `agent_hub.device.pull.WG_KINDS`) in the wg scopes of assigned workgroups, plus `org.profile`, `wg.profile`, `member.profile`, `device.profile` and org-level `whiteboard.*` in the org scope (needed for `get_task_messages`, restarted sessions and duplicate results) and `settings.skills` (the skill sources of every session start, ADR-433 §1);
     at most `limit` events and at most 4 MiB of stored event bytes over all scopes (always at least one event; a scope that leaves events behind ends the page, `more` true; HOT-29);
     per scope only events sealed with an epoch at or above the first epoch the device held by the hub's verified log (the epochs whose holders include it, 05-runner.md §2.3), lowered to the epochs of the keys of an invitation package it accepted and to the oldest epoch of a wrap stored for it - the older ones are never returned, so the cursor moves past them with the first page,
@@ -3476,7 +3572,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device:session
   - Request → Response: `{session_id,ct,kind?}` (`ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11; `kind` `context` (default), `workspace` (ADR-631 §8, only to a hub that sends `capacity_move`: the sealed copy of a workspace a `test.run` or a CI check is handed over with, committed like a checkpoint and read by the target device with the reads below;
     released (kept, no longer readable) when the run or check ends, never deleted (KONZEPT E-66), never a checkpoint) or `log` (KOR-43: a log, chunks up to 256 KiB + 28 B, `04-crypto.md` §4.12; it may belong to a subagent session; a chunk of another kind than its object's is `409 id_conflict`; quotas `AGENT_HUB_LOG_MAX_OBJECT_BYTES` per log and `AGENT_HUB_LOG_ORG_BYTES` apart from the checkpoints;
-    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP` (moved to `context_object_removed` / `context_chunk_removed`, E-66); checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
+    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP` (the objects move to `context_object_removed`, E-66; their chunks are deleted since 2026-12-14); checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
     Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint (a log or a workspace copy: `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; `limit` names the limit that applied), `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
@@ -3485,7 +3581,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
     `chunks`/`size`/`digest` equal the stored chunks `0..chunks-1` (`400` at the field).
     Atomically `complete`; the same manifest and signature again `replayed`, anything else afterwards `409 id_conflict`.
-    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables and move to `context_object_removed` / `context_chunk_removed` (E-66); audit `session.context_saved {chunks,size,pruned}`
+    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables: the objects move to `context_object_removed` (E-66), their chunks are deleted without a copy (since 2026-12-14, ADR-111 addendum 2026-12-14); audit `session.context_saved {chunks,size,pruned}`
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`
@@ -4237,7 +4333,8 @@ the organization level (audit rows without a workgroup, the organization's billi
 The
 runner checks every row of the hub's answer (organization and workgroup, the contract's form) and drops the rest; an
 audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,32}`, values integers, booleans, null or
-strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters), a `target_id` outside that alphabet as null.
+strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters).
+A `target_id` outside `[A-Za-z0-9_.:/@+=-]{1,128}` is null.
 The hub chooses at most 16 detail entries of a row (§6.1): `event`, `reason`, `code`, `attempt` and `state` first,
 then the key the value of `reason` names when the detail has it, then the others by key order (ADR-097 §3).
 
@@ -4293,13 +4390,16 @@ profile as `child_profile` (`null` = every right); without one the answer has no
 parent's rights.
 The access order (ADR-818 §5): the hub decides the model access of the child in the registration's transaction - for
 `child_model` when the registration names it (the `model_id` the request asked for and the runner allowed, plaintext,
-only to a hub with `subscriptions.api >= 6`; kept as `session.requested_model`, a required model), else for the task's
-or the owner's model - and answers the order as `child_access` (the form of `sessions[].access`, §6.1; `null` while
+only to a hub with `subscriptions.api >= 6`; kept as `session.requested_model`, a required model), else for the model
+of the task owner's setting for subagents (ADR-1032, below), else for the task's or the owner's model - and answers the order as `child_access` (the form of `sessions[].access`, §6.1; `null` while
 the hub made no decision), because the child starts before the next device state lists it, and with it
 `child_model:{model_id,required}`: the model the child runs, read after the order was recorded
 (`agent_hub.models.access.model_of`).
-The hub decides the access for the registration's `child_model`, else the task's
-(both required models, ADR-641 §2: a child that names no model runs the task's), else - for a child nobody chose a
+The hub decides the access for the registration's `child_model`, else the
+model of the task owner's setting for subagents, else the task's (the request's and the task's required when a person
+chose them, a preference when the hub chose them as an executor or role model, ADR-1012 §4; the setting's always
+required; ADR-641 §2 as amended by
+ADR-1032: a child that names no model runs the setting's model, else the task's), else - for a child nobody chose a
 model for - the model of the binding it takes over from its parent (ADR-791 §2, ADR-818 §11: the parent's family and
 model), else the owner's default.
 An order with an access binds the child in the same transaction, and the answer
@@ -4309,13 +4409,39 @@ binding -, else the default of the ordered kind: the platform default with `requ
 `model_id: null` with `required: false` for a subscription or an API key (the agent's own default runs there; also
 for a parent's binding to its family's default).
 While the order bound nothing (it names no access): the
-registration's `child_model`, else the task's, both with `required: true`, else the owner's default with
+registration's `child_model`, else the subagent setting's, else the task's, with `required: true` unless the hub chose
+it as an executor or role model (ADR-1012 §4), else the owner's default with
 `required: false`; `model_id` `null` when none of them names one.
 The runner starts the
 child on that model, as a required one where the hub says so.
 Only a device whose
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
 of this answer, and for such a runner the order is recorded as not applied.
+The model of the subagents ([ADR-1032](../adr/1032-a-personal-model-for-subagents.md)): between the registration's
+`child_model` and the task's model stands the model of the task owner's setting for subagents
+(`settings.subagent_model_id`, §4.1) - the request's model, else the setting's, else the task's, else the owner's
+default.
+The hub reads the setting once, in the transaction that creates the child, and keeps it with the child
+(`session.subagent_setting_model`; a later change of the setting changes no existing child).
+For a child of a task handled by `orchestrator` the hub does not read the setting: its subagents keep the models of
+ADR-1012 §4 (§4.1, `executor_model`).
+It is a required model
+like the request's and the task's (only access kinds whose catalog allows it, never another model), a child on it
+takes no binding of its parent and is bound by its own first order to the family of that model, and `child_model`
+then also carries `source: "subagent_setting"` (absent for every other model): a child the hub ordered no access for
+fails at its start with the order's reason (`model_access_unavailable`, `model_quota_exhausted`, or
+`combination_unavailable` on a task pinned to a combination whose access does not serve the model), and its runner fails
+the `subagent.request` with a sentence that names the model, the setting it came from, that reason and the two ways on
+(an explicit `model_id`, or another setting).
+A child the hub placed on another device fails its request with the same sentence: the hub lists it to the parent's
+device with `remote_children[].setting_failure` `{model_id, reason}` (§6.1).
+While the requesting device has not announced `model.access_order`, a `subagent.request` whose child would take the
+setting is `denied` with `model_not_allowed` and no child is created, whatever `AGENT_HUB_CAPACITY_MOVE` says, and a
+child placed on another device goes only to a device that announced it - the rule of the task's model (ADR-641,
+amendment 2026-12-12): such a runner gets no `child_model` (and does not name the
+model its request asked for), so it would start the child on another model.
+With the setting null nothing of this
+applies, and every answer is the one of before.
 Central executors (ADR-538 §4, step P1, §4.16a): an accepted operation that needs a credential (`github.*`,
 `mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b, `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a, `telegram.find`, `telegram.send` of ADR-904 S2b) of a session on a platform device goes to a central executor when the registering runner
 announced `central.handover` and an online valid central executor that announced `central.operations` serves the
@@ -5138,7 +5264,7 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)
   - Value: chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 32 MiB (ADR-111 addendum 2026-12-08), 1 per task in the live tables (`AGENT_HUB_CONTEXT_KEEP`) and 30 days after the task closed, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); a log has its own object limit, 8 GiB (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`), never the 32 MiB of a checkpoint;
-    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal is a move into the archives `context_*_removed`
+    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal moves the object into `context_object_removed`; its chunks are deleted without a copy since 2026-12-14 (ADR-111 addendum 2026-12-14)
 - Item: List reads (ADR-086 §2)
   - Value: pages: events and logs ≤ 1000 (default 200), lists ≤ 200 (default 50); hard caps without paging: whiteboard history 10 000 events, invitations 1 000, device lists 10 000, the log of `GET /v1/platform/enrollments` 10 000 entries, monitoring overview 2 000 sessions; UI health read 10 000 rows
 - Item: UI health report

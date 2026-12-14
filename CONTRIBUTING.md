@@ -42,6 +42,8 @@ The review does not change files.
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.
   Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
+  The one decided exception is the amendment of 2026-12-14 ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), [ADR-111 addendum 2026-12-14](docs/platform/adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)): rows nothing reads and nothing needs are deleted.
+  The retention of the chunks, receipts, samples, rollups and nonces deletes without a copy (`agent_hub.storage.history`, class `deleted`); the audit, the platform log, the events and everything else stay under E-66.
 - **The hub stores no copies of code** ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](docs/platform/adr/072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)): a rule of the owner, in the owner's words: „agent hub soll keine code kopieren speichern, das macht git“.
   Git (GitHub) holds the code.
   Never build anything that makes the hub store a copy of code or of a repository's files in any form, also not encrypted, also not in part:
@@ -90,6 +92,7 @@ The review does not change files.
   Tests check the mechanism of the switches (the form of the file, behaviour with switches they set themselves), never the shipped value of a real switch.
   Every hub of the test process reads the test file of `tests/platform/feature_switches.py` instead of the shipped one, and the hubs of the end-to-end suites run with every feature on (`scripts/hub_test_server.py`, `e2e/platform/orchestrator/services.py`).
   `tests/platform/test_feature_switch_pins.py` fails on a test that reads the shipped file or serves a hub process of its own, except the form test of the file and the two tests of the entry point `python -m agent_hub`, which assert nothing that depends on a switch.
+  The approval gate's switch per environment (`environments` in `src/agent_runner/github/approval-policy.json`) follows the same rule, and the same guard fails on a test that reads it outside the form test of that file.
   Documents, comments and examples name the switch and point to the configuration file; they do not state which environment has it on or off.
   A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull request of its own.
 - **Markdown: one sentence per line** ([ADR-1040](docs/platform/adr/1040-one-sentence-per-line.md)).
@@ -189,6 +192,9 @@ The review does not change files.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without blocking defects.
   A heavy suite that did not run is no missing check: it runs only by hand.
   The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
+  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
+  The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
+  the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
   only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).
@@ -315,7 +321,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in twenty-eight shards with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.

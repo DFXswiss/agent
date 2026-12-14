@@ -10,7 +10,8 @@
 // control below the row's link – never inside it – that shows what it means and since when on a press, by keyboard
 // and by touch (C7: nothing is reachable by hover only); in the detail of a situation entry it is plain text.
 // The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
-// section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each
+// section 3) – in the task lists and the situation view alike; a monitor's task then carries the chip with the state
+// word of the hub's `monitor_state` (`MonitorChip`, ADR-940 section 8). Below the title the ticket fields of ADR-107, each
 // with its name:
 // "Ticket: Begun" (the status, a person's bookkeeping, never a state of the agent), urgency, the person and the topic
 // when set (their names come in the item).
@@ -42,6 +43,7 @@ import { useAppEnv } from '../../shell/context';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { ModeChips } from '../../modes/ModeChips';
+import { MonitorChip } from '../../monitors/parts';
 import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
@@ -298,6 +300,7 @@ function Columns({
           handle={label === null || label.kind !== 'handle'}
         />
         <ModeChips row={row} testId="tasks.row.modes" />
+        <MonitorChip row={row} testId="tasks.row.monitor" />
         {label !== null ? (
           // work management (ADR-906 section 10; WM-06): the ticket parts beside the agent's status mark
           <TicketParts row={row} person={assignee} status={!card} testId="tasks.row.ticket">

@@ -114,7 +114,9 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
 ### 4. When checkpoints are taken (runner, continuous)
 For main sessions (depth 0) the runner takes a checkpoint when the guest reports `idle`, `suspended`, `stopped` or
 `failed` (the guest keeps directories after an end, so this works after the agent ended), and every
-`context_interval_s` (default 600 s) while the session is `working`, and before a VM is stopped, deleted or replaced
+`context_interval_s` (default 600 s) of work while the session is `working` (since 2026-12-14 counted from the start
+of the turn - the guest's `prompt_accepted`, never a guest `working`, which may come in the middle of a turn - when
+the checkpoint before was taken, not across the idle time before it), and before a VM is stopped, deleted or replaced
 by a new golden (bounded wait; a due checkpoint stays due until the VM runs again or is gone).
 One checkpoint per
 session runs at a time; a due checkpoint during a running one is coalesced.
@@ -179,7 +181,7 @@ task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`, default 30 days):
 only - a log of ADR-080 has its own `AGENT_HUB_LOG_MAX_OBJECT_BYTES`, default 8 GiB, so logs are unchanged),
 `AGENT_HUB_CONTEXT_KEEP` (default 1 complete
 checkpoint per task, the one a continuation needs; 3 before HOT-37 part 2; older ones leave the live tables when a newer one completes, never one pinned for a successor; since rule
-[E-66](../KONZEPT.md#e-66) they move into `hub.context_object_removed` / `hub.context_chunk_removed`, ADR-111 §7), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
+[E-66](../KONZEPT.md#e-66) their objects move into `hub.context_object_removed`, ADR-111 §7, and since 2026-12-14 their chunks are deleted without a copy, ADR-111 addendum 2026-12-14), `AGENT_HUB_CONTEXT_ORG_BYTES` (default
 200 GiB per organisation; refusal `413 quota_exceeded` with the numbers; the hub writes the audit row
 `session.context_refused {reason, scope, limit, used, requested, declared?}` (`declared`: the object size the chunk
 declared, [ADR-111](111-bounded-hub-storage.md) addendum "a refused checkpoint stores nothing"); the runner keeps the

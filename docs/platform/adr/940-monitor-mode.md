@@ -446,7 +446,11 @@ run:
 - Kind: route
   - Name: `GET /v1/monitors`
   - Who: `user`
-  - What: the monitors of the tasks the user may read, newest first, each with the fields of the task page's overview
+  - What: the monitors of the tasks the user may read, newest first (at most 100), each with the fields of the task page's overview; the hub's `total`, the counts per state (`by_state`) and `truncated` over all of them
+- Kind: task row
+  - Name: `monitor_state`
+  - Who: `task:read`
+  - What: the state of the task's monitor in every task row (task lists, task, frames), read in the row's statement with one LEFT JOIN on `hub.monitor` and the mode; absent for a task that never had the mode
 - Kind: device route
   - Name: `PUT /v1/device/tasks/{task}/monitor/runs/{run}`
   - Who: `device:wg`
@@ -490,15 +494,17 @@ run:
 
 The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
 with rows in `agent-parity.md`.
-The web shows the monitor's state, last run, last hit and open hits on the task page.
-The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).
+The web shows the monitor's state, last run, last hit and open hits on the task page, and the chip with the state word
+of `monitor_state` on a monitor's task in the task list.
+The page "Monitors" opens with the hub's figures and the newest ten rows; its full list is on request
+([ADR-796](796-calm-pages.md)).
 
 ### 9. Records (hub migration of P1)
 
 - `hub.monitor (task_id PK, org_id, wg_id, state running|degraded|stale|paused, reason, interval_s, wakes_per_hour,
   daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, last_reported_at, last_hit_at,
   last_error_code, paused_by, cap_since, cost_day, cost_base_micro_usd, state_at, created_at, updated_at)`; `off` is
-  the API's word for a record whose mode is off.
+  the API's word for a record whose mode is off or whose task is closed (closing the task ends the monitor).
 - `hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)`.
   Every version is kept.
 - `hub.monitor_run (id, task_id, session_id, device_id, check_version, state ordered|ok|error|timeout, error_code,
@@ -559,7 +565,7 @@ A session of a monitor:
   - Content: Orchestrator: `hub.monitor_notice` and its delivery as platform prompts of the hosted orchestrator (built with P2 in pull request #949); `PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`, `task pause|resume`, `monitor list|show`, `task create --monitor`, the orchestrator guide's routing of monitor questions from Telegram (pull request #948)
   - Needs: P1, P2
 - Package: P4
-  - Content: Web: the task page's monitor block, the chip in the task list, the page "Monitors", the text of `monitor.alert`
+  - Content: Web: the task page's monitor block, the chip in the task list (the hub's task row field `monitor_state`), the page "Monitors" with the figures of `GET /v1/monitors` (`total`, `by_state`, `truncated`), the text of `monitor.alert`
   - Needs: P1
 
 Until P2 the mode is offered only on hubs configured for tests.

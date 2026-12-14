@@ -27,6 +27,12 @@ starts a child whose parent is elsewhere only while the switch is on. For a pare
 candidates are judged for the model (`load.for_model`), so a child placed elsewhere goes only to a device that runs
 it.
 
+**The subagent setting** (ADR-1032 section 6), by the same rule: a child that would take the model of its owner's
+setting for subagents needs a runner that starts it on the model the hub names (`model.access_order`). While the
+parent's device has not announced it (`outdated_for_setting`), that `subagent.request` is refused the same way
+(`model_not_allowed`, no child, whatever the switch), and for a parent whose device announced it the candidates are
+judged for the feature (`_for_setting`), so such a child placed elsewhere goes only to a device that announced it.
+
 The terms are those of ADR-631 section 1 as ADR-819 amended it (`agent_hub.capacity.room`), never judged a second
 time here:
 
@@ -41,6 +47,7 @@ sessions without a VM) and the test runs and CI checks handed to it (`agent_hub.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -48,7 +55,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.capacity import room as capacity_room
-from agent_hub.device.features import TASK_MODEL, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, announced, outdated_devices
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions.taskstate import TaskRow
@@ -101,12 +108,37 @@ def outdated_parent(connection: Connection, task: TaskRow, parent_device: UUID) 
     return load.task_model(connection, task.id) and not announced(connection, parent_device, TASK_MODEL)
 
 
+def outdated_for_setting(connection: Connection, device: UUID) -> bool:
+    """The device has not announced `model.access_order` (module docstring, "The subagent setting"): its runner would
+    not start a child on the model of the owner's setting for subagents, which the hub names in the registration
+    answer."""
+    return not announced(connection, device, MODEL_ACCESS_ORDER)
+
+
+def _for_setting(connection: Connection, found: list[Candidate]) -> list[Candidate]:
+    """The candidates for a child that takes the subagent setting: a device that has not announced
+    `model.access_order` counts with `runs_model` False, like one without `task.model` for a task's model
+    (`load.with_model`)."""
+    outdated = set(outdated_devices(connection, [item.device_id for item in found], MODEL_ACCESS_ORDER))
+    return [replace(item, runs_model=False) if item.device_id in outdated else item for item in found]
+
+
 def device_for(
-    connection: Connection, task: TaskRow, parent_device: UUID, now: datetime, online_seconds: int
+    connection: Connection,
+    task: TaskRow,
+    parent_device: UUID,
+    now: datetime,
+    online_seconds: int,
+    *,
+    setting: bool = False,
 ) -> UUID | None:
     """The device of the child of the locked task whose parent runs on `parent_device` (module docstring); None
-    whenever the parent's device does not run the task's chosen model (`outdated_parent`): the request is refused."""
+    whenever the parent's device does not run the task's chosen model (`outdated_parent`) or, for a child that takes
+    the subagent setting (`setting`), has not announced `model.access_order` (`outdated_for_setting`): the request is
+    refused."""
     if outdated_parent(connection, task, parent_device):
+        return None
+    if setting and outdated_for_setting(connection, parent_device):
         return None
     if _bound(connection, task):
         return parent_device
@@ -116,7 +148,8 @@ def device_for(
         load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id),
         load.task_model(connection, task.id),
     )
-    ordered = [item for item, _fit in capacity_room.eligible(found.candidates, now)]
+    candidates = _for_setting(connection, found.candidates) if setting else found.candidates
+    ordered = [item for item, _fit in capacity_room.eligible(candidates, now)]
     own = str(parent_device)
     for item in ordered:
         if item.device_id == own and room(connection, item, now):

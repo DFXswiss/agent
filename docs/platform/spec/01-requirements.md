@@ -574,7 +574,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.3
   - Ref: [§7 b2](../KONZEPT.md#k-7-b2)
   - Requirement: … and historised.
-  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows kept in their archives ([E-66](../KONZEPT.md#e-66), ADR-111 §7); Prometheus retention as in the existing stack.
+  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows deleted without a copy since 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14; kept in archives from 2026-12-08 until then); Prometheus retention as in the existing stack.
   - Comp: HUB, MON
   - Spec: 02 §2.8
   - Tests: E2E-17
@@ -1622,7 +1622,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-65
   - Ref: [E-65](../KONZEPT.md#e-65)
   - Rule (short): Whoever starts an agent (a task in the web form, `task create` or `task start` of the agent tool, `window new`) chooses its cloud model freely from every model the platform can run on the person's accesses, older ones included;
-    the choice holds per task for its main session and every subagent that names no model of its own, is visible at the task and the session and changeable for the task's next session (change of 2026-12-08: every session keeps one model and provider family for its lifetime); without a choice the person's default applies.
+    the choice holds per task for its main session and every subagent that names no model of its own
+    (change of 2026-12-11: unless the task's owner set a model for their subagents, `settings.subagent_model_id`, by default empty = like the main agent - such a subagent then runs that model, before the task's, as a required model that is never replaced),
+    is visible at the task and the session and changeable for the task's next session (change of 2026-12-08: every session keeps one model and provider family for its lifetime); without a choice the person's default applies.
     The list of models comes from the platform, one source for web and tool, with the access that offers each and the reason one does not; a model the provider does not offer is listed with its reason and never replaced by another.
     Quota and billing follow the chosen model; the desktop program asks nothing (E-56).
   - Status: gebaut

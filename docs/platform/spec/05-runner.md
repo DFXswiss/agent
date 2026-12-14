@@ -2537,7 +2537,9 @@ Deltas of different subscriptions are not merged.
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
   `stopped` or `failed` (observer `contexts.checkpoint`), every `CONTEXT_INTERVAL_SECONDS` (600) while it is
-  `working`, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
+  `working` - counted from the start of the turn (the guest's `prompt_accepted`, not a guest `working`) when the
+  checkpoint before was taken (`store.working_since`), so
+  the idle time before a turn never makes a second checkpoint of it -, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
@@ -3558,6 +3560,16 @@ what the runner does: it carries the order out and reports facts.
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
   runs on, as a preference.
+  The hub may name the model of such a subagent as the one of its task owner's setting for
+  subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
+  task's, which the runner starts the child on in the same way.
+  It decides nothing about it: when the hub ordered
+  no access for that model, the child fails at its start with the order's reason, and the runner fails the
+  `subagent.request` with a sentence that names the model, the setting, that reason and the two ways on
+  (`model.orders.setting_failure`, the operation's `upstream_error` with that message).
+  The setting is no part of
+  the session environment of §10.3: `CLAUDE_CODE_SUBAGENT_MODEL` and the other model slots stay as they are, and the
+  agent's own helper tools stay disallowed (ADR-1032 §7).
 - **Exhaustion and limits.**
   The runner keeps none.
   A gateway `usage` record with status `401`, `403`, `429` or
@@ -5359,7 +5371,8 @@ The device decides nothing (rule E-76); the hub decides every use.
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.
   A child that names no model runs the model
-  of the answer: the task's as a required model (ADR-641 §2), else the model of the binding it takes over from its
+  of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
+  a required model (ADR-641 §2), else the model of the binding it takes over from its
   parent (ADR-791 §2), else the owner's default; when nothing of the answer is remembered any more (the device
   state lists the child already, or the daemon restarted) the model of the child's own entry
   (`controller.listed_model`), and only without either the model its parent runs, as a preference.
@@ -5451,7 +5464,9 @@ The device decides nothing (rule E-76); the hub decides every use.
   (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
   placed child whose request event it cannot take with `agent_start_failed`, which also ends its booking at the hub:
   `PARAMS_WAIT_S` (600 s) after a pull since it first saw the child drained the workgroup's inbox scope (no `more`, not
-  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
+  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains
+  (a failed child the hub lists with `setting_failure` fails the request with the sentence that names the task
+  owner's setting for subagents instead, ADR-1032 §3, `model.orders.listed_setting_failure`);
   `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
   (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
   succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the
