@@ -123,7 +123,8 @@
         "no_permission",
         "too_large",
         "failed",
-        "hub_error"
+        "hub_error",
+        "no_browser"
       ]
     }
   },

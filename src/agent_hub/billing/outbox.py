@@ -15,7 +15,9 @@
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
   item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
   recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. `runtime_ms` may not exceed the
-  interval `to - from`, and `to` may not lie after the receive time by more than the clock skew allowance.
+  interval `to - from`, the interval may not be longer than one hour (`MAX_INTERVAL`), and `to` may not lie after the
+  receive time by more than the clock skew allowance; an item that breaks one of them is refused (`request_invalid`)
+  before the extension records anything.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
@@ -53,6 +55,10 @@ from agent_hub.usage.outbox import platform_work
 
 SKEW = timedelta(seconds=300)
 """How far a measured time may lie after the hub's receive time (device clock skew)."""
+MAX_INTERVAL = timedelta(hours=1)
+"""The longest interval `to - from` of one `runtime` item (`contracts/outbox/objects.json` `body_runtime`: at most one
+hour per item; the runner sends a longer gap in pieces of `agent_runner.billing.meter.MAX_ITEM_MS`). A longer one is
+refused: the hour rows of `hub.cost_hour` an item writes (`agent_hub.costs.record.reserved`) stay bounded by it."""
 COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 INSERT_CHARGE = (
     "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, part, kind, at,"
@@ -211,7 +217,8 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     """The runtime charge of one `runtime` item (module docstring)."""
     ids = served_session(item, body.session_id)
     start, end = parse_time(body.from_), parse_time(body.to)
-    if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or end > item.now + SKEW:
+    too_long = end - start > MAX_INTERVAL
+    if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or too_long or end > item.now + SKEW:
         raise HubError("request_invalid")
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line

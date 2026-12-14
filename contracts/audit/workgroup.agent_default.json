@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/workgroup.agent_default.json",
+  "title": "audit detail workgroup.agent_default",
+  "description": "detail of audit rows with action workgroup.agent_default: an admin of the organization changed the default combination of agent program, provider family, access kind and model that new tasks of a workgroup take (ADR-1027); the workgroup is target_id (target_kind workgroup). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "agent_program": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex-app-server",
+        "antigravity-cli"
+      ]
+    },
+    "provider_family": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "openrouter",
+        "openai",
+        "google"
+      ]
+    },
+    "access_kind": {
+      "type": "string",
+      "enum": [
+        "subscription",
+        "api_key",
+        "platform"
+      ]
+    },
+    "model_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/model_id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "agent_program",
+    "provider_family",
+    "access_kind",
+    "model_id"
+  ],
+  "additionalProperties": false
+}

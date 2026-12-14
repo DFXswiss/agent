@@ -24,7 +24,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from agent_platform import eventio, hostbridge, hostgate
+from agent_platform import cli, eventio, hostbridge, hostgate
 from agent_platform.errors import PlatformError
 from agent_platform.hostbridge import Refusal
 from agent_platform.hub import AgentClient
@@ -1083,11 +1083,13 @@ def _pid(path: Path) -> int:
 
 
 def _ended(pid: int) -> bool:
-    """The process ended (gone, or a zombie its new parent has not reaped yet), waiting up to five seconds."""
+    """The process ended (gone, or a zombie its new parent has not reaped yet), waiting up to five seconds. A process
+    reaped while its `stat` is read answers `ESRCH` (`ProcessLookupError`): gone as well (Review 1 pass 9 of #1044,
+    once under load)."""
     for _ in range(100):
         try:
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             return True
         if state in ("Z", "X"):
             return True
@@ -1114,12 +1116,16 @@ def test_a_process_that_left_the_group_is_stopped_at_the_timeout(
     home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch, listing: str
 ) -> None:
     """Defect 1, probe 2: a child that left the process group (`setsid`) and holds the output is stopped with it -
-    found as a descendant through `/proc` (Linux) or `ps` (macOS)."""
+    found as a descendant through `/proc` (Linux) or `ps` (macOS). The command waits until the child wrote its number,
+    so the child exists before the timeout on a busy machine too (Review 1 pass 9 of #1044: once a race under load)."""
     monkeypatch.setattr(hostgate, "STEP", 0.05)
     if listing == "ps":
         monkeypatch.setattr(hostbridge, "PROC", "/nonexistent/proc")
     started = time.monotonic()
-    command = "setsid sh -c 'echo $$ > escaped; exec sleep 9' & sleep 100"
+    command = (
+        "setsid sh -c 'echo $$ > escaped.tmp; mv escaped.tmp escaped; exec sleep 9' &"
+        " while [ ! -s escaped ]; do sleep 0.01; done; sleep 100"
+    )
     result = hostbridge.run_command(home, {"command": command, "timeout_seconds": 1}, user_home)
     assert time.monotonic() - started < 5
     assert result["timed_out"] is True
@@ -1615,3 +1621,16 @@ def test_the_bridge_polls_as_one_that_takes_the_relayed_parameters(home: Home) -
     account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): view(False)})
     hostbridge.serve(account, {}, once=True)
     assert ("POST", "/v1/me/host/poll", {"relay": True}) in account.calls
+
+
+def test_the_host_commands_are_registered() -> None:
+    """The `host` commands of the agent tool and their arguments (`hostbridge.register`), without a hub."""
+    parser = cli.build_parser()
+    allowed = parser.parse_args(["host", "allow", "--task", TASK, "--category", "browser", "--minutes", "5"])
+    assert (allowed.task, allowed.category, allowed.minutes) == (TASK, "browser", 5)
+    assert parser.parse_args(["host", "on", "--once", "--respect-off"]).respect_off is True
+    assert parser.parse_args(["host", "release", "--wg", TASK, "--off"]).off is True
+    assert parser.parse_args(["host", "confirm", "off"]).state == "off"
+    assert parser.parse_args(["host", "revoke"]).task is None
+    for argv in (["host", "off"], ["host", "status"]):
+        assert parser.parse_args(argv).command == "host"

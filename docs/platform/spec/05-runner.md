@@ -176,10 +176,11 @@ CPU and disk.
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
 | `STORE_CONNECTIONS` | empty = one per daemon task plus one per GiB of the host's memory (at least 32) for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), a quarter of them (at least 8) a read lane for the sessions' reads (HOT-42); no fixed share - the platform device of 512 GiB takes 512 for the sessions, and the daemon starts its own cluster with the `max_connections` this needs (one restart of the cluster at the daemon's start, `store.cluster.ensure_connections`); 8 writer connections stay open while quiet, and a request waits up to 30 s for a connection (20 s on the read lane; no queue, a wait is a bug) before `PoolTimeout`, which raises the alert; session starts and resumes are counted, never held back (`sessions.gate`, metric `agent_runner_device_session_starts`; HOT-42, owner 2026-12-01: a wait for a place while the host has reserves is a bug); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
 | `MAC_IDLE_SECONDS` / `MAC_QUEUE_SECONDS` / `MAC_LOST_SECONDS` | 3600 / 3600 / 300 | ADR-325: a dedicated Mac without a call and without a running job is released (60–604800), how long `mac.request` waits for a free box (0–86400), a box that does not answer is released `failed` (30–86400; 17-dedicated-mac.md §5) |
+| `RELAY_URL` / `RELAY_LISTEN` | empty / empty | ADR-538 §3a, a central executor only (refused on org devices; both or neither): the base URL at which the guests reach its central model relay (`https://…/relay/v1`, named in every grant it issues) and the `host:port` the relay listens on behind the host's TLS front (§10.2a) |
 | `MAC_MDM_COMMAND` / `MAC_OPERATORS` | empty / empty | ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`) |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
-| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each open task is always kept, a closed task's go with its wipe, §6.8, ADR-776), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
+| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each open task is always kept, a closed task's go with its wipe, §6.8, ADR-776), no workspace is saved at any size since the ADR-072 addendum of 2026-12-12 - the workspace limit only bounds an older guest's export, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`); transcript above the limit cannot be checkpointed |
 | `CONTEXT_WAIT_SECONDS` | 180 | how long a restore waits for the final checkpoint of the session it continues and retries transient hub failures (0–3600, §6.6) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` / `OPERATOR_GITHUB_ORG` | empty / empty / empty | the operator's GitHub token (absolute path), the approved user IDs (comma-separated UUIDs) and the organization that owns the operator's account (an org UUID, KOR-47, ADR-078 §7); the file needs the users or the organization, each of them needs the file; platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `GITHUB_CLIENT_ID` | required for the device flow | public client ID of the GitHub App; users approved for the operator's GitHub account (§11.4) connect without it |
@@ -919,7 +920,8 @@ orchestrator's main session the hub marks `orchestrator_kept` whose state is kep
 terminal is attached to, ADR-544) and judges again; one
 that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
-checkpoint is complete: not due, taken with workspace state `full` or `empty` (`runner.context_session.
+checkpoint is complete: not due, taken with workspace state `git` (git holds the whole workspace, ADR-072 addendum
+2026-12-12) - or `full` or `empty` of a checkpoint sealed before - (`runner.context_session.
 checkpoint_state`, written with every taken or identical checkpoint, `dropped` when a request ended without one), its
 newest object in the local cache and no failed restore from that object (retire hook `checkpoints`, §6.6) – or that
 has nothing to save (HOT-24): it never worked (no prompt accepted for it on this device, `runner.prompt_delivery`) or
@@ -935,7 +937,14 @@ child on the VM that has not ended: it has its own workspace and no checkpoint; 
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
 VM drains. A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
 until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
-`workspace_incomplete` (above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
+`workspace_incomplete` (`git_unsaved`: work git does not hold - changed, deleted, outside or unread entries -, which
+ends when a later checkpoint is complete (the session commits and pushes) or the session ends; or a workspace that
+could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
+and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
+(`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, or an export the guest refused as too
+large with them (`size_exceeded`, taken again without them) - and a walk the kernel broke off; for a checkpoint
+sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
@@ -987,8 +996,11 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    it. A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
 
 The paused sessions keep their `vm_id`; their next prompt resumes them (§6.3) on a VM of the workgroup – normally the
-new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM … your files
-were carried over" and the audit `session.context_restored` carries `moved: golden`. The status goes to the hub with
+new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM (it was updated
+while the session was paused); your workspace starts empty, because the platform stores no copies of code - git holds
+it …", followed by the repositories to check out and what git did not hold (ADR-072 addendum 2026-12-12; before it, of
+a checkpoint that still carried the workspace: "… your files were carried over"), and the audit
+`session.context_restored` carries `moved: golden`. The status goes to the hub with
 `vm_state` (`upgrade`, `null` once current) whenever it changes, only to a hub whose desired state names `vm_switch`
 (an older hub refuses unknown fields). The desired state's `vm_switch` lists the VMs a member with administration
 rights asked to switch now (`POST /v1/workgroups/{wg}/vms/{vm}/switch`); reconcile step `vm_switch` (order 85) hands
@@ -1244,10 +1256,11 @@ use it up to 100 %.
   as below). While the newest ready golden reaches the minimum, no session starts or resumes on a VM below it
   (`vm.guest_unsupported`; preferences included): the session gets a running VM with room, a stopped or a new VM of a
   supported guest (§3.3, the room check of HOT-32 applies to them as to every VM). A device whose golden is still below
-  the minimum is unchanged. ADR-538 §4 raises the minimum to the guest of step P3 (the guest change
-  `ADR-538-P3-boot-key`), so that VMs without a boot key are replaced as they become idle; that raise comes with the
-  central model relay, the first user of the boot key, and is not built yet: until then a guest without a boot key
-  stays supported and keeps the former path.
+  the minimum is unchanged. **Raised with ADR-538 step P3** (§4 of the decision), with the central model relay, the
+  first user of the boot key: the minimum also requires the guest change `ADR-538-P3-relay`
+  (`vm.guest_stand.MIN_CHANGES`) - a guest with the boot key of `ADR-538-P3-boot-key` that also opens the session grant
+  of the central model relay (§10.2a) - so the VMs of an older golden, also those with a boot key but without the
+  relay change, are replaced as they become idle once the newest ready golden has it.
 - **Clean-up** of unused goldens: §3.1.
 - **Figures**: `status` and `doctor` (§1.2) read the store and the Lima home only (allocated blocks of the instance
   directories); no `limactl` call.
@@ -1373,11 +1386,21 @@ exactly one session and serves only that session's data.
 Context checkpoints (ADR-072 §§2, 7; `agent_guest/contexts.py`; review KOR-33): the export reads only the
 conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, its companion directory,
 `todos/<id>*`; every `.jsonl` cut after its last line feed; never Claude Code's `file-history/<id>/`, ADR-072 addendum
-2026-12-08, which the runner also leaves out of an older guest's archive) and the workspace, as root with
-`O_NOFOLLOW` and only files of the session user; it never exports settings, `.claude.json`, commands, agents, skills
-or credentials. The workspace keeps execute bits (`0755`/`0644`), empty directories and links whose target stays
-inside it; protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), links leaving it, devices, foreign
-and unreadable files are left out and counted (`context.json` `workspace_omitted`). A staged context lives in
+2026-12-08, which the runner also leaves out of an older guest's archive), as root with `O_NOFOLLOW` and only files
+of the session user; it never exports settings, `.claude.json`, commands, agents, skills or credentials, and never the
+workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12). With the request's `trees` (the
+blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
+file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
+`context.json` (`workspace: "none"`, `unsaved {changed, deleted, outside, unread, paths}`, at most 50 paths); a link
+counts like a file whose content is its target (git keeps it that way), and an entry the walk cannot read (a special
+file, a file of another owner, an unreadable file or directory) is `unread` with its path; only protected names (`.git`,
+`.claude`, `CLAUDE.md`, `AGENTS.md`, ...), which no session writes, are not counted. A runner that
+sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
+`CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, and when it asks again
+without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
+causes is `workspace_incomplete` in §3.6. The guest answers it with zero counts and no `unsaved`: not counted, never the complete `empty`. The stage and the restore still take the `work/` of a checkpoint sealed
+before (execute bits, empty directories, links inside it). A staged context lives in
 `/srv/sessions/.contexts/<id>` (root 0700, hidden from sessions by `TemporaryFileSystem=/srv/sessions`, removed
 after 6 h unused); the stage accepts only the files of the conversation named in `context.json`, does not parse
 transcript lines (integrity comes from the runner's AEAD, digest and signed manifest), and already replaces the old
@@ -1808,8 +1831,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
   minute) once the host holds its final state - for a main session a context export that began after its end and was
   handed out to its last byte, or that found nothing to save (§6.6: the runner takes that final checkpoint on
   `stopped`/`failed`); for a subagent at its end, as a child has no checkpoint (ADR-072) and nothing reads its sandbox
-  after its end. A complete export that left the workspace out (above `CONTEXT_WORKSPACE_MIB`, or entries left out)
-  releases the session too: the host holds the conversation and can never hold that workspace (ADR-539 §3). They go 1 h after that (`SAVED_GRACE_SECONDS`), and while less than 30 % of the size of the guest's
+  after its end. Since the ADR-072 addendum of 2026-12-12 every complete export leaves the workspace out, so it
+  releases the session: the host holds the conversation and never the workspace, which git holds (ADR-539 §3; before,
+  only an export above `CONTEXT_WORKSPACE_MIB` or with entries left out did). They go 1 h after that (`SAVED_GRACE_SECONDS`), and while less than 30 % of the size of the guest's
   file system is free for the sessions (`DISK_PRESSURE_FREE_FRACTION`, `f_bavail`) already 15 min after it
   (`PRESSURE_SETTLE_SECONDS`: the runner seals and caches an export within seconds, and a checkpoint that failed after
   its export is taken again within its retry window - 8 attempts, 5 s doubling, the last about 635 s after the first),
@@ -1900,20 +1924,26 @@ null only for such a session resolved before the label was stored. Deltas of dif
   golden). A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Export: guest `POST /v1/sessions/{id}/context/export` (workspace limit `CONTEXT_WORKSPACE_MIB`, transcript limit
-  `CONTEXT_TRANSCRIPT_MIB`, 4096 each) into the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links
-  only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
-  unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
+  `CONTEXT_TRANSCRIPT_MIB`, 4096 each; for a guest with `CONTEXT-NO-WORKSPACE` the `trees` of `gittree.tips`) into
+  the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links only inside `work/`; transcript lines are not
+  refused); `gitpart.strip` writes the archive again without any `work/` member (an older guest still exports one;
+  its unsaved files are counted from it first) and without the file history, with `git.json` v2 - repository, branch,
+  pushed commit and an unpushed one per repository directory, no file content (ADR-072 addendum 2026-12-12); the
+  checkpoint's state is `git` or `git_unsaved` (`runner.context_session.checkpoint_state`; `git_unsaved` holds a golden
+  switch); a restore names in its note the `github.checkout` of each branch and what git did not hold, and the session
+  checks the code out itself; an archive whose transcript and `unsaved` are unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
   since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
   the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, 2 MiB pieces
   sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
   `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
-  the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
+  the daemon's event loop (HOT-49): the archive walks (check, strip, and the expansion of a checkpoint sealed before
+  2026-12-12) run in worker processes
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
   scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
   waits for a place - and ends a thread after 30 s without a step; separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
-  its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
-  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` (with the object's sealed
+  nothing of its workspace changed (its transcript does); only an archive whose transcript and `unsaved` are both
+  unchanged (and, of an older guest, its workspace members) ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` (with the object's sealed
   `size` when the desired state carries the section `contexts`, so the hub refuses an object above its limit before
   it stores a chunk; ADR-111, addendum "a refused checkpoint stores nothing") then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
@@ -1941,7 +1971,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   work VM), which the guest delivers with the current session facts as the session notice of §8 - not in the
   harness file, which a resumed model never reads. An archive whose conversation holds no complete turn is refused
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
-  `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
+  `session.context_restored {object_id, workspace, stale, moved?, unsaved?}` (`workspace` `git`/`git_unsaved` with
+  `unsaved` for a hub with `contexts.api` 2, ADR-072 addendum 2026-12-12) once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
   `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
   reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
@@ -2142,8 +2173,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
   never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
   blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
-  `runner.context_blob_use`; the blobs under the store's exclusive lock, a checkpoint or restore holding it holds the
-  wipe: `blobs`); in one transaction every row of every table of the schema `runner` but
+  `runner.context_blob_use`; the blobs under the store's exclusive lock, a restore of a checkpoint sealed before
+  2026-12-12 holding it holds the wipe: `blobs` - since the ADR-072 addendum of 2026-12-12 no checkpoint records, writes
+  or locks a blob); in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
   `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
   such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
@@ -2508,6 +2540,40 @@ What stays on the runner is execution, its own check, measurement and reporting:
   (provider is only known after the response starts).
 - Egress only from the `platform` UID (nftables §4.3).
 
+### 10.2a The central model relay (ADR-538 §3 and §3a, step P3 part 2)
+
+On a platform device whose hub names `relay` in `central.functions` (a valid central executor announced
+`central.relay`) and whose runner announces `model.relay`, the gateway's upstream is the central model relay:
+
+- **Runner** (`agent_runner.model.relay`): reports the boot key of every start and resume answer of a session
+  (`relay_key`), provisions a session whose guest reported a boot key with the relay form of `PUT .../credential` from
+  `sessions[].relay` (the sealed grant whose `boot_key` is the guest's current one) and builds no body with a secret
+  for it; the guest's answer `200 {grant: "stale", boot_key}` reports the guest's new key and waits for the grant the
+  hub lists next. A session without a grant for its current key gets no provisioning yet: its start waits for the
+  hub's answer (at most 90 s, transport, then `model_access_unavailable`); a running session keeps what its gateway
+  holds. The ordered access must serve the session's model (`ordered.model_of`; `access_refused` with
+  `model_not_served` otherwise, as on the direct path). The usage records of a relayed session report nothing about
+  its access (`model.usage`): only the relay reports what the provider answered. A guest without a boot key and every
+  device of an organization keep the provisioning of §10.1 and §10.2 (ADR-538 §4, D-538-1).
+- **Guest** (`agent_guest.relay_grant`, control process): opens the grant with the boot key of this start
+  (`ControlContext.boot_key`, `BootKey.open(info, sealed)`, 04-crypto.md §4.15b) and hands the API process a
+  credential with the upstream `<relay>/<wire>` and `Authorization: Bearer <token>`; the gateway keeps every check of
+  §10.2 and injects no provider header for it. A seal its boot key cannot open is answered `200 {grant: "stale",
+  boot_key}` - the runner keeps that key as a start answer's (`runner.session.boot_key`, `sessions.bootkey.reported`)
+  and reports it -, a document that is not a grant of this session and grant ID `400 request_invalid`
+  (`/relay/sealed`) (04-crypto.md §4.15d).
+- **Central executor** (`agent_runner.relay`, settings `RELAY_LISTEN`, `RELAY_URL`): runs only while a central
+  certificate in the desired state names the device and verifies under `PLATFORM_ROOT_KEY` (with step P2 the role
+  check of `agent_runner.central.role`; no setting names the role); a runner with only the two settings never listens, opens no secret and issues no DFX key. It
+  issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
+  it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
+  carries no list, checks the grant of every request, resolves the credential of the session's current access order,
+  injects it per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
+  windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
+  observation. At most 256 connections at once (one more is answered `503`), every socket operation of a client
+  bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
+  executor's.
+
 ### 10.3 Session environment (allow-list; nothing inherited)
 
 `ANTHROPIC_BASE_URL=http://127.0.0.1:7700/model`, `ANTHROPIC_AUTH_TOKEN=<session token>`, `ANTHROPIC_API_KEY=`
@@ -2544,7 +2610,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the owner's sessions may run on another device), poll `ANTHROPIC_USAGE_URL` every 900 s (`Authorization: Bearer`, `anthropic-beta:
   oauth-2025-04-20`, 8 s timeout, no redirects; 429 → wait `max(retry-after, 300 s)`); parse with
   `agent_cli.usage.windows_snapshot`; outbox `quota`. Only one device polls per owner (the online device
-  with the smallest ID among those that can open the credential); a record not cached on that device is fetched
+  with the smallest ID among those that can open the credential; since ADR-538 step P2 among the central executors
+  that take the measurement only, for every owner one of them is eligible for, §10.6b); a record not cached on that device is fetched
   from the hub after the desired state and the logs were refreshed (the owner may be ahead of the device's log copy;
   at most once per 900 s; `404` or a failed fetch skips the owner until then). For setup tokens the usage
   endpoint refuses access (`403 permission_error`: a setup token has only `user:inference`, KOR-71): quota polling is feature-detected (first 401/403 ⇒ `quota_unavailable` for that
@@ -2572,7 +2639,9 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
-  device no longer measures are still written (the hub accepts the device that wrote the stored version). Setup-token
+  device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
+  the hub says the measurement runs centrally: then a runner device hands each row to the central executor instead
+  of writing it (§10.6b). Setup-token
   records are never renewed. Neither request nor answer is logged. The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
@@ -2582,6 +2651,56 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
   renewal); the only exception is the login's own plaintext store in `tmp/login-<id>` while a full login runs (§11.6),
   removed on every path and, after a crash, at the next start of the daemon.
+
+### 10.6b The central executor (ADR-538 §1, §2 and §6, step P2)
+
+A central executor is this program on a host of its own (`agent_runner.central`) while a valid central certificate
+names it (`central.role.acting`: the certificate of the desired state verifies under the root key, and the verified
+platform log certifies this device with its own keys at or before the certificate's `seq`); it is then no runner
+device. There is no setting of the role (ADR-820 §3: the root names the executor, the hub sends the certificate, the
+device only checks it). While it acts, by the desired state of the last reconcile (`central.role.current`): the
+heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm pool is empty (`VmEnv.pool_size` 0, its
+pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
+logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
+device state and the stored platform log. Every runner of this release announces the features `central.requests` and
+`central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
+`RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
+The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
+`quota_poll_owners` names, with the code of §10.6.
+
+**What the device reads of `central`** (`central.role`): `functions` - what runs centrally now -, and `certificates`,
+which it checks itself (zero trust): a certificate names an executor only when its signature verifies under the
+configured root key and the platform log this device verified certifies its device now, by a certification made at
+or before the certificate's `seq` (04-crypto.md §4.15a). The executor's keys come from that log.
+
+**A runner device hands its pending renewals over** (`central.renewals.hand`): while `functions` names `measurement`
+and no valid certificate names this installation, the `quota` task does not write a row of
+`runner.subscription_renewal` itself. On every tick (30 s) it seals each row for every central executor it confirmed
+(at most 8, by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`. The hub's
+answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
+stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
+… reason=handed_over_<outcome>`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
+newest copy of every executor is `refused`; while one copy is refused and another - of another executor or of the same
+executor's newer certification - is still open it is `confirmed: false` and the row stays. No confirmed executor, a refusal or a transport error: the row stays, the log says
+so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again. The device never writes a
+renewal the hub did not hand back to it.
+
+**A central executor takes them** (`central.renewals.take`, only while a valid certificate names the installation):
+for each entry of `central.renewals` it checks the sender's signature with the sender's key from its own verified
+platform log, opens the seal with its device key and checks that the two records name the record, the owner and the
+versions `base_version` and `base_version + 1`; then the row is kept as its own pending renewal and written by
+§10.6 (which also settles a record that changed meanwhile). When the row is gone it confirms with how it ended -
+`written`, `gone`, `superseded` - (`POST /v1/device/renewal-handovers/confirm`). An entry that does not open or names
+other records is confirmed `refused`; one from a sender its platform log shows decertified or whose signature fails is
+refused only once its verified copy reached the hub's head (`central.platform_head`) and waits before
+(`reason=log_behind`: the sender may be certified again with new keys, ADR-471); a sender its platform log does not
+know yet waits for the log (`reason=sender_unknown`); a record it is itself writing a renewal for, or of which it took
+another entry not yet confirmed, is taken after that one ended. A refusal closes only this executor's copy at the hub.
+Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
+
+Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
+issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
+and are candidates of the election as before (D-538-1).
 
 ### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
 
@@ -2984,7 +3103,9 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P2):
 > `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
-> from its keys); the login VMs leave the runner devices of the platform with P6.
+> from its keys); the login VMs leave the runner devices of the platform with P6. Built with step P2 (§10.6b): the hub
+> prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
+> installation keeps the login VMs.
 > `session` and `mac` stay on the runner device. Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
 > by the runner as part of the residual of the dedicated Macs. This section describes the state built today.
@@ -3207,6 +3328,16 @@ session's agent took it (its platform prompt accepted), and a session that ends 
 is sealed for the hub; a notice is attributed in the audit to the person of the last turn, else to the person sealed
 into a notice the hub relays for the link (ADR-636: attribution only). A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
+ADR-608 amendment of 2026-12-12: an assignment item with `tell` true is the hub's order to tell its conflict by the
+watch itself in every live state - an idle or suspended session too (resumed), with the keeper's prompt ID and text,
+so the conflict is still told once; the device decides nothing about it and `tell` absent or false leaves an idle
+session to the keeper as above. Every report of `checking`, and of a conflict not told, carries `reason`: what
+happened this round - `unopened` (no record of the session, a link or epoch it cannot open), `owner_gone`/`no_owner`,
+`identity`, `not_connected`, `repo_not_allowed`, `quota`, `pending` (GitHub or the keeper's merge has not settled it),
+`github`, `failed`; for a conflict `keeper` (left to the keeper's round), `waiting` (a person's prompt, a pause or the
+session's lock comes first), `handed` (not taken yet), `in_turn` (the same files on the same head in a turn). An item
+may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
+item carries, like any link.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
@@ -3918,6 +4049,11 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
   sees a work VM's jobs; ADR-904 decision 5 therefore admits the bridge only for sessions on an own device of the
   owner's private organization (the hub refuses every other device). Nothing of the parameters or the result is logged
   here; the hub audits `host.use` without content.
+- **Stage S4b** adds `host.applescript` (an AppleScript the bridge runs with `osascript`; the result of `host.exec`)
+  and `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate`, `.screenshot` (a tab of its own in the
+  owner's Chrome; the result `result_host_browser`, the page after the action) on the same path: the same executor
+  (`hostbridge.executors.TYPES`), the same hub decision and the same opening of the answer, which `answer.fits`
+  checks against the type's result.
 
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
@@ -4350,7 +4486,8 @@ request in session mode (`not_in_session`) and verifies every answer with the hu
 only the session that is the **claimed** orchestrator (any other session `404 not_found`) and forwards the JSON-RPC body
 (≤ 1 MiB) to the tool's MCP server on `/run/agent-orch/mcp.sock`. Claude Code gets the server (`orchestrator`, tools
 `search` and `run`, KOR-63) from `/opt/agent-guest/mcp-orchestrator.json` as a second `--mcp-config` only after the
-claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
+claim (the reload once idle, then every launch of the claimed session, also its resume after a pause in the same VM;
+the route answers while the session starts or runs); Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
 long-running server), and refuses every option that writes or reads a path (`--output`, `--config`, and since ADR-908
@@ -4378,9 +4515,13 @@ its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pa
 > is empty before the strip. The text below describes the state built today.
 
 The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
-a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
+a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
 `suspended` or `resuming` when its control process starts again and serves the tool once the session runs, then reloads
-the agent with the second MCP server between turns.
+the agent with the second MCP server between turns. A suspend whose VM keeps running (a billing, model or golden pause:
+only the agent's unit stops) keeps the claim and the tool's server; the resume on the same VM (a golden pause only when
+the session is woken before the switch moves it, which otherwise takes it to the new guest, below) starts the agent anew, and every launch
+of the claimed orchestrator's session carries `/opt/agent-guest/mcp-orchestrator.json`
+(`agent_guest.orchestrator.launch_configs`), which `/mcp-orchestrator` answers from `agent_starting` on (§17.5).
 
 For a VM switch (ADR-093), a VM made anew after a failed restart (HOT-34) or a move for lack of room (HOT-48) the
 runner keeps the claimed orchestrator's state (`orchestrator.moves`, table `runner.orchestrator_state`, migration

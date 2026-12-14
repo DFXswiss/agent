@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/repo-watches-add.request.json",
+  "title": "POST /v1/orgs/{org}/repo-watches request",
+  "description": "body of POST /v1/orgs/{org}/repo-watches (03-api.md section 4.19, ADR-1035): a new watched repository of the organization (org admins) with the ID the client made, its name sealed by the client and bound to that ID",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "wg_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "sealed": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "minLength": 251,
+      "maxLength": 251
+    }
+  },
+  "required": [
+    "epoch",
+    "id",
+    "sealed",
+    "wg_id"
+  ],
+  "additionalProperties": false
+}

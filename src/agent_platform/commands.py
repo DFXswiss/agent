@@ -109,6 +109,10 @@ def with_account(work: Work, around: Around | None = None) -> Handler:
     def handler(args: argparse.Namespace, context: Context) -> dict[str, Any]:
         account = context.account(args)
         try:
+            # a key wherever a command names a task (ADR-906 section 2): resolved before the command sees it
+            from agent_platform import taskkeys  # noqa: PLC0415 - the keys module reads the hub through modules that import this one
+
+            taskkeys.accept(account, args)
             if around is None:
                 return work(account, args, context)
             return around(account, lambda: work(account, args, context))

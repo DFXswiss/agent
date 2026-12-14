@@ -6,6 +6,7 @@
   "list.count.one": "1 Eintrag",
   "list.count.filtered": "{shown} von {total} Einträgen",
   "list.none": "Kein Eintrag passt zu dieser Auswahl.",
+  "list.none.loaded": "Kein bisher geladener Eintrag passt zu dieser Auswahl.",
   "filter.label": "Filter",
   "filter.all": "Alle",
   "filter.more": "Weitere Filter",

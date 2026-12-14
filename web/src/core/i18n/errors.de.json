@@ -99,6 +99,16 @@
     "body": "Diese Seite verwendet ein Format, das die Plattform nicht mehr annimmt.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "combination_fixed": {
+    "title": "Agent des Tasks ist festgelegt",
+    "body": "Ein Task behält Agentenprogramm, Anbieter und Zugangsart sein ganzes Leben lang; das Modell lässt sich nur beim selben Anbieter ändern.",
+    "action": "Wähle ein Modell des Anbieters dieses Tasks oder starte einen neuen Task mit einem anderen Agenten."
+  },
+  "combination_unavailable": {
+    "title": "Agent kann nicht laufen",
+    "body": "Die Kombination aus Agentenprogramm, Anbieter und Zugang, an die dieser Task gebunden ist, kann gerade nicht laufen – es fehlt eine Geräte-Laufzeit für das Programm, ein gespeicherter Zugang der gebundenen Art, das zentrale Modell-Relay oder die Funktion selbst. Mit einem anderen Agenten wird nichts versucht.",
+    "action": "Auf der Task-Seite steht, was fehlt; der Task startet, sobald es da ist."
+  },
   "community_epoch_exists": {
     "title": "Community-Schlüssel existiert bereits",
     "body": "Ein anderer Browser hat den Community-Schlüssel im selben Moment angelegt.",
@@ -476,7 +486,7 @@
   },
   "model_outdated": {
     "title": "Für das gewählte Modell verschoben",
-    "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht in einer neuen Session auf einem Gerät weiter, das das Modell ausführt – von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt. Ein so beendeter Subagent wird nicht fortgesetzt: sein Hauptagent sieht ihn als fehlgeschlagen und kann ihn neu anfordern.",
+    "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht von selbst in einer neuen Session auf einem Gerät weiter, das das Modell ausführt; nur wenn jemand den wartenden Start unterbrochen hat, während keine Anweisung wartete, geht sie mit deinem nächsten Prompt weiter. Ein so beendeter Subagent wird nicht fortgesetzt. Wartete er auf dem Gerät seines Hauptagenten, stoppt ihn dieses Gerät, frühestens eine Minute nachdem er angefordert wurde, und der Hauptagent sieht ihn dann als beendet; wartete er auf einem anderen Gerät, schlägt die Anforderung des Hauptagenten fehl und er sieht ihn als fehlgeschlagen. In beiden Fällen kann der Hauptagent ihn neu anfordern.",
     "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf den Standard zurück."
   },
   "model_quota_exhausted": {

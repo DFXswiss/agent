@@ -358,6 +358,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_budgets",
+      "group": "read"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
@@ -602,8 +606,48 @@
       "group": "platform"
     },
     {
+      "action": "relay_grant.put",
+      "group": "platform"
+    },
+    {
+      "action": "central_secret.put",
+      "group": "platform"
+    },
+    {
       "action": "read.platform.central",
       "group": "read"
+    },
+    {
+      "action": "central_credential.put",
+      "group": "credential"
+    },
+    {
+      "action": "central_credential.remove",
+      "group": "credential"
+    },
+    {
+      "action": "read.me.model_credentials",
+      "group": "read"
+    },
+    {
+      "action": "read.device.model_credential",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "read.device.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "renewal_handover.put",
+      "group": "platform"
+    },
+    {
+      "action": "renewal_handover.confirm",
+      "group": "platform"
     },
     {
       "action": "read.device.credential",
@@ -803,6 +847,14 @@
     },
     {
       "action": "read.org.usage.hours",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.person",
       "group": "read"
     },
     {
@@ -1115,6 +1167,10 @@
     },
     {
       "action": "workgroup.auto_merge",
+      "group": "settings"
+    },
+    {
+      "action": "workgroup.agent_default",
       "group": "settings"
     },
     {
@@ -1514,6 +1570,26 @@
       "group": "read"
     },
     {
+      "action": "repo_watch.add",
+      "group": "repo_watch"
+    },
+    {
+      "action": "repo_watch.remove",
+      "group": "repo_watch"
+    },
+    {
+      "action": "read.org.repo_watches",
+      "group": "read"
+    },
+    {
+      "action": "read.org.repo_overview",
+      "group": "read"
+    },
+    {
+      "action": "read.device.repo_overview",
+      "group": "read"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },
@@ -1579,6 +1655,38 @@
     },
     {
       "action": "read.task.transitions",
+      "group": "read"
+    },
+    {
+      "action": "issue_type.put",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.archive",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.types",
+      "group": "settings"
+    },
+    {
+      "action": "topic.keys_start",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.issue_types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.key",
       "group": "read"
     }
   ]

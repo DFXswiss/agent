@@ -42,7 +42,9 @@ Small decisions taken while building ADR-087; architecture-relevant ones are in 
     placed by the scheduler like any new session (finding 17).
 14. **Test runs are not re-run by the platform:** the successor's workspace is the checkpoint's; the session repeats
     the run when it repeats the interrupted instruction. A run's log survives a runner restart when its VM does; after
-    a loss of the whole host it is gone (finding 10). Incremental log upload during a run was not built (E-25).
+    a loss of the whole host it is gone (finding 10). Incremental log upload during a run was not built (E-25). Status
+    2026-12-12: a checkpoint holds no workspace any more (ADR-072 addendum); the successor checks its branches out
+    from git, so its workspace is what git held.
 15. **Browser sessions (KOR-44, merged while this package was built):** a `browser.*` operation of the lost session that
     is `accepted` or `executing` ends `failed`/`device_failed` like any other; the browser VM of the failed device goes
     with it, and the successor opens a new browser when it repeats the interrupted instruction (ADR-087 §5). The record

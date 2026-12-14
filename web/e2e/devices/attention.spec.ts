@@ -9,6 +9,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { openDetail, showTile } from '../helpers/home.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
@@ -26,14 +27,11 @@ async function home(page: Page): Promise<void> {
   await expect(page.getByTestId('overview')).toBeVisible();
 }
 
-/** Shows the list of one tile of the overview. */
-async function show(
+/** Shows the list of one tile of the overview (a tile behind "More situations" after opening that control). */
+const show = (
   page: Page,
   tile: 'answer' | 'person' | 'merge' | 'decision' | 'stuck' | 'result' | 'working' | 'done',
-): Promise<void> {
-  await page.getByTestId(`overview.count.${tile}`).click();
-  await expect(page.getByTestId(`overview.count.${tile}`)).toHaveAttribute('aria-pressed', 'true');
-}
+): Promise<void> => showTile(page, tile);
 
 const tile = (page: Page, name: string) => page.getByTestId(`overview.count.${name}`);
 
@@ -71,6 +69,11 @@ test('a question waits under "Waiting for an answer" and is answered from the pa
   await home(page);
   const entry = entryIn(page, 'answer', 'Prepare the release notes');
   await expect(entry.getByTestId('attention.item.state')).toHaveText('Question for you');
+  // the entry is one line: the question, the answer and the other columns of the task are its detail, closed until
+  // it is asked for – its control names the next step
+  await expect(entry.getByTestId('attention.question')).toHaveCount(0);
+  await expect(entry.getByTestId('attention.item.detail.toggle')).toHaveText('Next step');
+  await openDetail(entry);
   await expect(entry.getByTestId('attention.question')).toHaveText('Which version should the notes cover?');
   await expect(entry.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
   await expect(tile(page, 'answer')).toHaveAttribute('data-count', '1');
@@ -95,6 +98,7 @@ test('an approval is given with a comment and starts with exactly "Approved."', 
   await home(page);
   const entry = entryIn(page, 'answer', 'Deploy the website');
   await expect(entry.getByTestId('attention.item.reason')).toHaveText('The agent asks for your approval');
+  await openDetail(entry);
   await expect(entry.getByTestId('attention.question')).toHaveText('May I deploy version 3 to production?');
   await expect(entry.getByTestId('attention.decline')).toBeVisible();
   await entry.getByTestId('attention.comment').fill('Only after 18:00');
@@ -142,18 +146,25 @@ test('a missing connection, a refused action and a failed session show under the
   await show(page, 'stuck');
   const blocked = entryIn(page, 'stuck', 'Push the hotfix');
   await expect(blocked.getByTestId('attention.item.reason')).toHaveText('An action was refused');
-  // a refused action has no other next step than opening the task
+  // a refused action has no other next step than opening the task: its detail (named "Details", not "Next step")
+  // holds no action, and the title is the link to the task
+  await expect(blocked.getByTestId('attention.item.detail.toggle')).toHaveText('Details');
+  await openDetail(blocked);
+  await expect(blocked.getByTestId('attention.item.toggle')).toBeVisible();
   await expect(blocked.getByTestId('attention.actions')).toHaveCount(0);
   await expect(blocked.getByTestId('attention.open')).toBeVisible();
   const crashed = entryIn(page, 'stuck', 'Build the site');
   await expect(crashed.getByTestId('attention.item.reason')).toHaveText('The agent stopped with an error');
   await expect(tile(page, 'stuck')).toHaveAttribute('data-count', '2');
   // "Try again" sends the newest prompt again: a new main session starts and the task leaves "Stuck"
+  await expect(crashed.getByTestId('attention.item.detail.toggle')).toHaveText('Next step');
+  await openDetail(crashed);
   await crashed.getByTestId('attention.retry').click();
   await expect(entryIn(page, 'stuck', 'Build the site')).toHaveCount(0);
   await show(page, 'working');
   await expect(entryIn(page, 'working', 'Build the site')).toBeVisible();
   await show(page, 'decision');
+  await openDetail(connect);
   await connect.getByTestId('attention.connect').click();
   // GitHub is connected on the settings page of the connections (06-web.md section 2.4, #642)
   await expect(page).toHaveURL(/\/settings\/connections$/);
@@ -175,6 +186,9 @@ test('a running task shows its phase and opens its agent tree with the subagents
   const entry = entryIn(page, 'working', 'Review the repository');
   await expect(entry.getByTestId('attention.item.state')).toHaveText('Agent is working');
   await expect(entry.getByTestId('attention.item.since')).toContainText('Running for');
+  await expect(entry.getByTestId('attention.tree')).toHaveCount(0);
+  // the agent tree is asked for in the entry's detail
+  await openDetail(entry);
   await expect(entry.getByTestId('attention.tree')).toHaveCount(0);
   await entry.getByTestId('attention.item.toggle').click();
   const nodes = entry.getByTestId('attention.tree.node');
@@ -231,8 +245,12 @@ test('a member never sees a task of a workgroup they cannot read, not even in a 
   const decisions = page.getByTestId('attention.group.situation:answer').getByTestId('attention.item');
   await expect(decisions).toHaveCount(1);
   await expect(decisions.getByTestId('tasks.row.title')).toHaveText('Market report for Switzerland');
+  // a reader has no next step: the detail is named "Details" and holds the task's columns without any action
+  await expect(decisions.getByTestId('attention.item.detail.toggle')).toHaveText('Details');
+  await openDetail(decisions);
   await expect(decisions.getByTestId('tasks.row.wg')).toHaveText('Research');
   await expect(decisions.getByTestId('tasks.row.owner')).toHaveText('Ada Lovelace');
+  await expect(decisions.getByTestId('attention.item.toggle')).toBeVisible();
   await expect(decisions.getByTestId('attention.actions')).toHaveCount(0);
   await expect(decisions.getByTestId('attention.open')).toBeVisible();
   // the tile counts only the task Bob reads
@@ -243,5 +261,7 @@ test('a member never sees a task of a workgroup they cannot read, not even in a 
   await home(adaPage);
   await expect(adaPage.getByTestId('attention.group.situation:answer').getByTestId('attention.item')).toHaveCount(2);
   await expect(tile(adaPage, 'answer')).toHaveAttribute('data-count', '2');
+  const adaEntries = adaPage.getByTestId('attention.group.situation:answer').getByTestId('attention.item');
+  for (const index of [0, 1]) await openDetail(adaEntries.nth(index));
   await expect(adaPage.getByTestId('attention.answer')).toHaveCount(2);
 });

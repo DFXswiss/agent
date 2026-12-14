@@ -233,6 +233,15 @@
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
               },
+              "agent_program": {
+                "type": "string",
+                "enum": [
+                  "claude-code",
+                  "codex-app-server",
+                  "antigravity-cli"
+                ],
+                "description": "the agent program the session's task is pinned to (hub.task_combination, ADR-1027 owner decision 6): every start and resume of the session names it to the guest, which runs exactly it or refuses; absent for a task that is not pinned (the first program, as before)"
+              },
               "logs_read": {
                 "type": "boolean",
                 "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside Anthropic; kept after the task's close, the runner's wipe and a move to another device; absent means false"
@@ -240,6 +249,28 @@
               "task_closed": {
                 "type": "boolean",
                 "description": "the session's task is closed: its work VMs go at once (ADR-080 section 5); absent means false"
+              },
+              "relay": {
+                "type": "object",
+                "description": "ADR-538 section 3a: the newest session grant of the central model relay for the session, sealed to the boot key its runner reported last (04-crypto.md section 4.15d); only for a runner that announced model.relay, absent without one",
+                "properties": {
+                  "grant_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "boot_key": {
+                    "$ref": "../common.json#/$defs/b64u_32"
+                  },
+                  "sealed": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{64,4096}$"
+                  }
+                },
+                "required": [
+                  "grant_id",
+                  "boot_key",
+                  "sealed"
+                ],
+                "additionalProperties": false
               },
               "interrupt_at": {
                 "$ref": "../common.json#/$defs/time",
@@ -296,6 +327,69 @@
               "access": {
                 "$ref": "../common.json#/$defs/access_order",
                 "description": "the access order of the session (ADR-818 section 5; from a hub with subscriptions.api >= 6): the model access the hub decided for it. Absent for a session the hub has not decided yet and from an older hub: a runner that obeys the orders (feature model.access_order) then starts and resumes it on no model access (session failure reason access_order_missing), and a running session keeps what it holds"
+              },
+              "program": {
+                "type": "object",
+                "description": "the hub's decision for a session of a further agent program (agent_hub.agents.programs, ADR-1027, rule E-76), with agent_program only: model_id - the model the session runs, null for the program's own default (model_id_pref and model_required follow it); models_allowed - the allow-list of the pinned provider family (the relay form's models_allowed, which the guest gateway enforces); permitted_kinds and disabled_tools - the tool kinds the guest may allow on a permission request and the program's built-in tools switched off for the session, both passed to the guest's start as tools",
+                "properties": {
+                  "model_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/model_id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "models_allowed": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "model_id": {
+                          "$ref": "../common.json#/$defs/model_id"
+                        },
+                        "context_window": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "required": [
+                        "model_id",
+                        "context_window"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
+                  },
+                  "permitted_kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    "maxItems": 64,
+                    "uniqueItems": true
+                  },
+                  "disabled_tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    "maxItems": 64,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "models_allowed",
+                  "permitted_kinds",
+                  "disabled_tools"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -1183,7 +1277,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "contexts interface version"
+              "description": "contexts interface version: 1 the limits and size with a chunk upload; 2 (ADR-072 addendum 2026-12-12) also session.context_restored with workspace git or git_unsaved and unsaved, stored as context_reason workspace_from_git or workspace_unsaved - a runner names them only to a hub with api 2 or more, else full or partial without unsaved"
             },
             "max_object_bytes": {
               "$ref": "../common.json#/$defs/count"
@@ -1344,24 +1438,97 @@
         },
         "central": {
           "type": "object",
-          "description": "rule E-62, ADR-538 step P1 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour. Always sent by a hub of this release, absent from older hubs",
+          "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15c); platform_head (api 2, step P2) - for a central executor, the seq of the hub's stored platform-log head, up to which it verifies its copy before it refuses a handed renewal. Always sent by a hub of this release, absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "central interface version"
+              "description": "central interface version (2 since ADR-538 step P2: the function measurement and the field renewals)"
             },
             "functions": {
               "type": "array",
-              "maxItems": 3,
+              "maxItems": 6,
               "items": {
                 "type": "string",
                 "enum": [
+                  "measurement",
                   "operations",
                   "pull_outcomes",
-                  "requests"
+                  "relay",
+                  "requests",
+                  "secrets"
                 ]
               }
+            },
+            "relay": {
+              "type": "object",
+              "description": "ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md): only for a valid central executor that announced central.relay - the live sessions on platform devices whose runner announced model.relay and reported a boot key; the executor issues a grant for each listed without one (grant_id null) and serves the newest grant the hub lists",
+              "properties": {
+                "sessions": {
+                  "type": "array",
+                  "maxItems": 10000,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "session_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "device_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "org_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "owner_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "boot_key": {
+                        "$ref": "../common.json#/$defs/b64u_32"
+                      },
+                      "family": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      },
+                      "access": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/access_order"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "the session's current access order, the object of sessions[].access (ADR-818 section 5); null while it has none"
+                      },
+                      "grant_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/uuid"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "session_id",
+                      "device_id",
+                      "org_id",
+                      "owner_id",
+                      "boot_key",
+                      "family",
+                      "access",
+                      "grant_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "sessions"
+              ],
+              "additionalProperties": false
             },
             "executor": {
               "type": "boolean"
@@ -1498,6 +1665,53 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "renewals": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "handover_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "device_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "subscription_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "owner_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "base_version": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "sealed": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "minLength": 64,
+                    "maxLength": 262144
+                  },
+                  "sig": {
+                    "$ref": "../common.json#/$defs/b64u_64"
+                  }
+                },
+                "required": [
+                  "handover_id",
+                  "device_id",
+                  "subscription_id",
+                  "owner_id",
+                  "base_version",
+                  "sealed",
+                  "sig"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "platform_head": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "api 2, step P2: for a central executor, the seq of the hub's stored platform-log head (absent while the hub stores none). An executor whose verified copy of the platform log is behind it waits with a handed renewal whose sender its copy shows decertified or whose signature fails, and refuses one only at this head (ADR-471: the sender may be certified again)"
             }
           },
           "required": [

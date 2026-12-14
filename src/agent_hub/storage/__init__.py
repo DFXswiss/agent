@@ -7,6 +7,7 @@
 - `counts`: what a pass removed;
 - `history`: what the hub keeps of a row it deletes or overwrites (rule E-66).
 
-What a checkpoint holds at all - the transcript, a git reference and only what git does not hold - is decided by the
-runner before it seals it (`agent_runner.contexts.gitpart`).
+What a checkpoint holds at all - the transcript and a git reference, never the workspace: the hub stores no copies of
+code (rule E-67, ADR-072 addendum 2026-12-12) - is decided by the guest and the runner before it is sealed
+(`agent_guest.contexts`, `agent_runner.contexts.gitpart.strip`).
 """

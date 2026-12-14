@@ -39,7 +39,7 @@ own computer and makes the session visible and operable on agent.dfx.swiss – n
   leaves Claude Code running, sessions can be reopened, several run in parallel; choosing an existing session at start
   is not part of V1.
 - [E-46](../KONZEPT.md#e-46): the platform stores and transfers text only; Claude Code is logged as text (prompts,
-  output, tool calls with their results).
+  output, tool calls - since 2026-12-12 only their facts, no result text).
 - The person's computer must not appear in the organization's device list, offer VM slots, build an image, keep a VM
   or run a service as root (the owner's rule above).
 - Only a device may author the `session.*` records of a session ([04-crypto.md](../spec/04-crypto.md) §4.3) – the rule

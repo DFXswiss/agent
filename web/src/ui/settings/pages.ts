@@ -51,6 +51,10 @@ export function pagePath(page: SettingsPage, org: string | null): string | null 
 /** The anchor of a section on its page: the ID of its heading (`settings-<id>`, `SettingsScreen`). */
 export const sectionAnchor = (id: string): string => `settings-${id}`;
 
+/** The anchor of the market price list in the section "Credit and usage" (ADR-477 section 7), the one place of the
+ *  list with its sources: the info sheets of the cost monitoring link to it (ADR-1010 section 5). */
+export const MARKET_ANCHOR = 'billing-market';
+
 /**
  * Where the former address `/settings#<anchor>` leads – the anchor the section's heading carries (`settings-<id>`) or
  * the bare section ID (`<id>`): the page of the section with its anchor, the one place of a removed section, or null

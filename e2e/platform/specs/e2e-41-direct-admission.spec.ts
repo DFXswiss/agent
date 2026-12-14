@@ -19,6 +19,7 @@ import {
   expectAnswerInChat,
   home,
   mainSessions,
+  openComposer,
   operator,
   platformDevice,
   poolReady,
@@ -213,6 +214,8 @@ test('@E2E-41 @R-1.13 @needs-vm an admin admits an existing account directly and
   await expect(bobEntry.getByTestId('members.item.given')).toHaveCount(0);
   await namesWithoutIds(page, [ada.user.userId, bob.user.userId]);
   await navigate(bob.page, `/o/${org}`);
+  await expect(bob.page.getByTestId('home.new.toggle')).toBeVisible({ timeout: 30_000 });
+  await openComposer(bob.page);
   const select = bob.page.getByTestId('home.wg');
   await expect(select.locator('option', { hasText: WG_NAME })).toHaveCount(1, { timeout: 30_000 });
   await select.selectOption({ label: WG_NAME });

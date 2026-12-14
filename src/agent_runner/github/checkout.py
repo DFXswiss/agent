@@ -208,7 +208,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         # with the execute bits where the guest keeps them (HOT-62): the directory then holds git's modes
         kept = executable if ctx.data.get("modes") is True else frozenset()
         await merge_prep.remember(conn, ctx.session.id, target, merge_prep.known_of(files, executable=kept))
-        # what git holds of the directory now: checkpoints leave it out (HOT-37)
+        # what git holds of the directory now: the reference a checkpoint names (ADR-072 addendum 2026-12-12)
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(
         f"runner.github checkout operation_id={ctx.operation.id} files={found.stats.files}"

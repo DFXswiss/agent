@@ -74,7 +74,10 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
     return str(canceller_job(workflows, target)["concurrency"]["group"])
 
 
-CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml"})
+RELEASE_GATE_FILE = "platform-release-gate.yml"
+"""A38 stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the
+records of the head through the API and posts the commit status `a38/release-gate`, which main's protection requires."""
+CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
 gate of agent.dfx.swiss judges A38 itself (ADR-871 section 7, phase 3), so a guard workflow added again starts on an
@@ -85,6 +88,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
+    RELEASE_GATE_FILE: "3a8304d2d90bda30c274e6343ff0c5efb10203e3fda56377c2508b98c5c0dc1d",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -104,6 +108,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
+    f"{WF}{RELEASE_GATE_FILE}": "efa5306f95a8fb5b4227e79077c8363ad279d9218b0384315426df01f22b261b",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -221,7 +226,53 @@ RELEASE_GATE = (
     "(github.head_ref == 'staging' && github.base_ref == 'main'))"
 )
 """The exact job condition of the release signal of the consumer example (`examples/a38-pr-event.yml`)."""
-RELEASE_GATED: dict[tuple[str, str], str] = {}
+RELEASE_GATE_CONDITION = (
+    "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
+    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.head_ref == 'staging' && github.base_ref == 'main') || "
+    "(github.event_name == 'issue_comment' && github.event.issue.pull_request && "
+    "(contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || "
+    "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) || "
+    "(github.event_name == 'workflow_run' && "
+    "github.event.workflow_run.head_repository.full_name == github.repository && "
+    "github.event.workflow_run.head_branch == 'staging')"
+)
+"""The exact job condition of the release gate: a person's dispatch on main, the release pull request staging -> main of
+this repository, a comment on a pull request whose body holds the release-record marker or held it before the edit, or
+a completed run of a light workflow or heavy suite on staging. Any other pull request into main gets a skipped job,
+which posts no status; a skipped job counts as passed for a required workflow, so this job holds nothing for such a
+pull request by itself: the required workflow `release source branch` (`platform-release-source.yml`, `REFUSAL`), which
+runs on every pull request into main and fails for any head other than staging of this repository, blocks it, and the
+status main requires stays missing. A record comment on a pull request into
+develop takes a runner for seconds: the script judges the open release pull request again through the API (a stated
+deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
+RELEASE_GATE_GROUP = (
+    "${{ github.workflow }}-${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
+    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.head_ref == 'staging' && github.base_ref == 'main') || "
+    "(github.event_name == 'issue_comment' && github.event.issue.pull_request && "
+    "(contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || "
+    "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) || "
+    "(github.event_name == 'workflow_run' && "
+    "github.event.workflow_run.head_repository.full_name == github.repository && "
+    "github.event.workflow_run.head_branch == 'staging')) && "
+    "(github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'release') || "
+    "format('none-{0}', github.run_id) }}"
+)
+"""The release gate's exact group: the `pull_request` runs of a pull request in `pr-<number>` (the run main's ruleset
+requires; a newer head cancels the older head's run, and no comment or suite run ever cancels it), every other judging
+run in `release` (each judges the open release pull request as it is now, so the newest judges last), every run whose
+job is skipped in a group of its own, so it never cancels a judgement."""
+RELEASE_GATE_FOLLOWS = [
+    "platform-static",
+    "platform-pr-check",
+    "test",
+    "platform-runner",
+    "platform-web",
+    "platform-web-e2e",
+]
+"""The workflows whose completed runs the release gate follows (`workflow_run`): the six workflows it judges."""
+RELEASE_GATED: dict[tuple[str, str], str] = {(RELEASE_GATE_FILE, "gate"): RELEASE_GATE_CONDITION}
 """Every job that may take a runner on `pull_request`, with its exact condition."""
 REFUSAL = frozenset({("platform-release-source.yml", "source")})
 """Stated deviation: the refusal of a pull request into staging or main that is no release pull request runs on every
@@ -332,6 +383,12 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET,
     "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
+    RELEASE_GATE_FILE: {
+        "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
+        "issue_comment": {"types": ["created", "edited", "deleted"]},
+        "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": ["completed"]},
+        "workflow_dispatch": {},
+    },
     "platform-runner.yml": MANUAL_ONLY,
     "platform-static.yml": LIGHT_TRIGGER_SET,
     "platform-web-e2e.yml": MANUAL_ONLY,
@@ -440,6 +497,8 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
         # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
         if name in LIGHT_FILES:
             want = light_group(data)
+        elif name == RELEASE_GATE_FILE:
+            want = RELEASE_GATE_GROUP
         elif "pull_request" in on or "pull_request_target" in on:
             want = GROUP
         else:
@@ -540,7 +599,7 @@ def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
     return found
 
 
-RELEASE_WORKFLOWS = ("platform-release-source.yml",)
+RELEASE_WORKFLOWS = ("platform-release-source.yml", RELEASE_GATE_FILE)
 """Every workflow with a `pull_request` trigger for the release pull requests (the canceller's `closed` aside). The
 light workflows have none: a release pull request takes the result of its head's push run (ADR-957)."""
 RELEASE_COMMIT_RULE = (
@@ -620,7 +679,13 @@ def test_a_release_pull_request_s_newer_commit_without_a_conflict_starts_a_newer
     assert not {"paths", "paths-ignore"} & set(trigger)
     assert "synchronize" in trigger["types"]
     group = _group(data) or ""
-    assert "github.event.pull_request.number" in group or group == normal(light_group(data))
+    # the release gate keys every judging run by the constant `release` (each judges the open release pull request as
+    # it is now), which is the same for every commit as well
+    assert (
+        "github.event.pull_request.number" in group
+        or group == normal(light_group(data))
+        or (name == RELEASE_GATE_FILE and group == normal(RELEASE_GATE_GROUP))
+    )
     assert "github.sha" not in group
     assert "head.sha" not in group
     assert data["concurrency"]["cancel-in-progress"] is True
@@ -768,11 +833,20 @@ def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any
     A38 guard, is removed (ADR-871 section 7, phase 3), and the approval gate of agent.dfx.swiss judges A38 on the
     platform, with no runner of this repository."""
     found: list[str] = []
+    allowed = {(GATE_FILE, GATE_JOB): GATE_CONDITION, (RELEASE_GATE_FILE, "gate"): RELEASE_GATE_CONDITION}
     if "issue_comment" in on:
         for job_name, job in jobs.items():
-            if (name, job_name) != (GATE_FILE, GATE_JOB) or normal(str(job.get("if") or "")) != normal(GATE_CONDITION):
+            want = allowed.get((name, job_name))
+            if want is None or normal(str(job.get("if") or "")) != normal(want):
                 found.append(f"{name}/{job_name}: takes a runner on issue_comment of an ordinary pull request")
-    if "workflow_run" in on:
+    if "workflow_run" in on and name == RELEASE_GATE_FILE:
+        # the release gate follows exactly the six workflows it judges, and only their runs on staging (its condition)
+        if (on.get("workflow_run") or {}) != {"workflows": RELEASE_GATE_FOLLOWS, "types": ["completed"]}:
+            found.append(f"{name}: workflow_run follows {on.get('workflow_run')}, not the six judged workflows")
+        for job_name, job in jobs.items():
+            if (job_name, normal(str(job.get("if") or ""))) != ("gate", normal(RELEASE_GATE_CONDITION)):
+                found.append(f"{name}/{job_name}: takes a runner on workflow_run of an ordinary pull request")
+    elif "workflow_run" in on:
         follows = (on.get("workflow_run") or {}).get("workflows")
         found.append(f"{name}: workflow_run follows {follows}; no workflow of this repository follows another")
         for job_name in jobs:
@@ -1034,6 +1108,7 @@ PADDED_TARGETS: tuple[tuple[str, str | None], ...] = (
     (CANCEL_NOTHING, None),
     (GATE_FILE, "dispatch"),
     ("platform-release-source.yml", "source"),
+    (RELEASE_GATE_FILE, "gate"),
 )
 """Every pinned job condition (None: the one job of `ci-cancel-nothing.yml`)."""
 
@@ -1232,7 +1307,7 @@ def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
     required = (
         {f"{WF}{GATE_FILE}"}
         | {f"{WF}{name}" for name in CANCELLERS}
-        | {f"{WF}platform-release-source.yml"}
+        | {f"{WF}platform-release-source.yml", f"{WF}{RELEASE_GATE_FILE}"}
         | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
     )
     assert set(CONTROL_FILE_PINS) == required
@@ -5169,6 +5244,7 @@ TOUCHED_WORKFLOWS = (
     f".github/workflows/{GATE_FILE}",
     *(f".github/workflows/{name}" for name in sorted(CANCELLERS)),
     ".github/workflows/platform-release-source.yml",
+    f".github/workflows/{RELEASE_GATE_FILE}",
     "examples/a38-guard.yml",
     "examples/a38-pr-event.yml",
 )

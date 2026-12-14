@@ -17,6 +17,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
+| `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -482,6 +483,9 @@ class Area:
     """Writes an event `ci.check` of the owner's session with `ref` = the run (`report`); None: no reports."""
     images: Path | None = None
     """Where a build's image archive goes (`area.json`, ADR-865); None: no builds on this device."""
+    budgets: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any] | None]] | None = None
+    """Sends the controller's GitHub budgets to the hub and answers its view (`github.budgets.exchange`, ADR-1051);
+    None: not offered (`unknown_op`)."""
 
     @property
     def db(self) -> Any:
@@ -501,11 +505,25 @@ class Area:
             "browser": self.browser,
             "app": self.app,
             "build": self.build,
+            "budgets": self.github_budgets,
         }
         handler = handlers.get(op)
         if handler is None:
             raise LinkRefused("unknown_op")
         return await handler(body)
+
+    async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub
+        (`github.budgets.exchange`, which raises the alarms); the hub's answer. `hub_unavailable` when the hub did not
+        take it, `request_invalid` for a body without the three lists."""
+        if self.budgets is None:
+            raise LinkRefused("unknown_op")
+        if not all(isinstance(body.get(name), list) for name in ("budgets", "apps", "owners")):
+            raise LinkRefused("request_invalid")
+        answer = await self.budgets({name: body[name] for name in ("budgets", "apps", "owners")})
+        if answer is None:
+            raise LinkRefused("hub_unavailable")
+        return dict(answer)
 
     # -- lookups ---------------------------------------------------------------------------------------------------
 

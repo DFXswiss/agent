@@ -1,6 +1,6 @@
-"""The hub's side of the laptop bridge (ADR-904 section 4 and stage S4a; 03-api.md sections 4.1, 4.5 and 6.1).
+"""The hub's side of the laptop bridge (ADR-904 section 4, stages S4a and S4b; 03-api.md sections 4.1, 4.5 and 6.1).
 
-The session's runner registers `host.exec` or `host.file` as usual (rights, profile, the class `run`) and, when it
+The session's runner registers a host operation (`TYPES`) as usual (rights, profile, the class `run`) and, when it
 executes it, asks the hub with the operation, its session, the attempt and the session's `wait_seconds`, and with its
 first ask the whole parameters sealed by the device (kind `host.params`). The hub stores no content (owner decision
 of 2026-12-12): the sealed `operation.params` event holds the parameters' stored form only (sizes and SHA-256 of a
@@ -19,7 +19,8 @@ every use, the device decides nothing (rule E-76):
    platform device would see every command and output in plaintext);
 7. the bridge is connected (`hub.host_bridge`: switched on, last poll at most `ONLINE` ago) - else `host_offline` at
    once with the time the bridge was last seen, unless the session asked to wait (`wait_seconds` 1-300): then the
-   request waits that long for the bridge to come back, and no longer;
+   request waits that long for the bridge to come back, and no longer, and the owner gets the notification
+   `host.waiting` - in the app and as a push notification, without any content (stage S4b);
 8. at most `MAX_OPEN_OWNER` requests of the owner are open at once (`limit_exceeded`);
 9. the device sent the sealed parameters of this operation (`PARAMS_KIND`, `_envelope_fits`) - else `upstream_error`
    (`NO_PARAMS`: a runner older than this rule).
@@ -59,10 +60,22 @@ from agent_hub.crypto.encoding import b64u_decode, format_time, require_keys
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.hostbridge.relay import RELAY
+from agent_hub.notifications import rules
+from agent_hub.notifications.rules import Notification
 from agent_hub.vault.store import owner_only
 
 Connection = psycopg.Connection[Any]
-TYPES = ("host.exec", "host.file")
+BROWSER_TYPES = (
+    "host.browser.navigate",
+    "host.browser.snapshot",
+    "host.browser.click",
+    "host.browser.type",
+    "host.browser.evaluate",
+    "host.browser.screenshot",
+)
+TYPES = ("host.exec", "host.file", "host.applescript", *BROWSER_TYPES)
+"""The operations of the laptop bridge: S4a's `host.exec` and `host.file`, S4b's `host.applescript` and the owner's
+Chrome (`host.browser.*`); the hub decides each the same way."""
 OPEN_STATES = ("accepted", "executing")
 ENDED = ("stopped", "failed")
 ANSWER_KIND = "host.answer"
@@ -117,8 +130,12 @@ BUSY = (
 )
 REFUSED_TOOL = (
     "The laptop bridge refuses the credential tools of the laptop (the GitHub CLI, git push, the model's own CLI, ssh,"
-    " security and the like, a best-effort list): GitHub, model access and SSH to company hosts use the platform's"
-    " operations; nothing ran."
+    " security and the like, a best-effort list) and AppleScript that reaches the keychain or a hardware key: GitHub,"
+    " model access and SSH to company hosts use the platform's operations; nothing ran."
+)
+NO_BROWSER = (
+    "The owner's Chrome has no developer connection open for the laptop bridge on the laptop (a one-time setup of the"
+    " owner, the agent tool's guide); nothing ran."
 )
 REASONS: Mapping[str, tuple[str, str]] = {
     "host_offline": (
@@ -160,6 +177,7 @@ REASONS: Mapping[str, tuple[str, str]] = {
         "The laptop bridge could not read the operation's parameters from the hub (no connection, a server error, the"
         " rate limit or a refused answer); nothing ran. Ask again.",
     ),
+    "no_browser": ("upstream_error", NO_BROWSER),
     "params_lost": (
         "upstream_error",
         "The hub restarted before the laptop bridge took the operation; it holds the parameters only in memory and"
@@ -189,6 +207,7 @@ BRIDGE_REASONS = frozenset(
         "too_large",
         "failed",
         "hub_error",
+        "no_browser",
     }
 )
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.host.' || %s::text))"
@@ -328,6 +347,16 @@ def serves(connection: Connection, user: UUID, wg: UUID) -> bool:
     return released(connection, user, wg) and owner_only(connection, wg, user)
 
 
+def require_personal(connection: Connection, user: UUID, agent: UUID) -> None:
+    """The agent is the user's personal agent tool - an agent paired to no platform session (`hub.agent.session_id`
+    null) - else `403 forbidden` with `personal_agent_only` (`routes` module docstring)."""
+    row = connection.execute(
+        "SELECT session_id IS NULL FROM hub.agent WHERE id = %s AND user_id = %s", (agent, user)
+    ).fetchone()
+    if row is None or row[0] is not True:
+        raise HubError("forbidden", detail={"reason": "personal_agent_only"})
+
+
 def _seen(found: Bridge | None) -> str:
     return "never" if found is None or found.seen_at is None else format_time(found.seen_at)
 
@@ -393,9 +422,11 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
         raise Refused("upstream_error", NO_PARAMS)
 
 
-def admit(connection: Connection, device: UUID, request: Request, now: datetime) -> None:
+def admit(connection: Connection, device: UUID, request: Request, now: datetime) -> list[Notification]:
     """Admit one attempt (module docstring) inside the caller's transaction; a repeat of an admitted attempt changes
-    nothing. `Refused` (audited) or `HubError`."""
+    nothing. `Refused` (audited) or `HubError`. An admitted attempt that waits for a bridge that is not connected
+    (`wait_seconds`) notifies the owner - "a session wants your laptop" (`rules.host_waiting_rule`, ADR-904 section 4):
+    the rows to send after the commit."""
     operation = _operation(connection, device, request)
     connection.execute(LOCK, (operation.owner_id,))
     attempts = [
@@ -405,7 +436,7 @@ def admit(connection: Connection, device: UUID, request: Request, now: datetime)
         ).fetchall()
     ]
     if request.attempt in attempts:
-        return
+        return []
     try:
         if attempts:
             raise Refused("rights_denied", REPEATED)
@@ -451,6 +482,18 @@ def admit(connection: Connection, device: UUID, request: Request, now: datetime)
         now=now,
         result="ok",
         detail={"attempt": request.attempt, "type": operation.type, "outcome": "started"},
+    )
+    found = bridge(connection, operation.owner_id)
+    if found is not None and found.online(now):
+        return []
+    return rules.host_waiting_rule(
+        connection,
+        operation.owner_id,
+        org=operation.org_id,
+        wg=operation.wg_id,
+        task=operation.task_id,
+        operation=request.operation_id,
+        now=now,
     )
 
 

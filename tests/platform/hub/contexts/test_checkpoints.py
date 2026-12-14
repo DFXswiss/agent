@@ -486,7 +486,7 @@ def test_abandoned_uploads_expire(checkpoints: Checkpoints, caplog: pytest.LogCa
     caplog.set_level(logging.INFO, logger="agent_hub.contexts")
     clock = checkpoints.outbox.hub.clock
     hub = SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=clock)
-    (job,) = jobs.JOBS
+    job = jobs.JOBS[0]
     assert (job.name, job.interval_seconds, job.run) == ("contexts.expire", 600.0, jobs.expire)
     task, session = checkpoints.outbox.session()
     saved = checkpoints.saved(task, session)
