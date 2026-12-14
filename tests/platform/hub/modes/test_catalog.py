@@ -78,7 +78,7 @@ def test_needs_all_is_the_transitive_closure(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_offered_and_found_only_where_configured() -> None:
     assert [entry["name"] for entry in catalog.offered(True)] == ["test", "auto_merge", "monitor"]
-    assert [entry["name"] for entry in catalog.offered(False)] == ["auto_merge"]
+    assert [entry["name"] for entry in catalog.offered(False)] == ["auto_merge", "monitor"]
     found = catalog.find("test", True)
     assert found is not None
     assert (found.name, found.version, found.needs, found.passes_on) == ("test", 1, (), True)
@@ -94,3 +94,12 @@ def test_auto_merge_is_offered_everywhere_and_passes_on_to_no_subtask() -> None:
         assert found is not None
         assert (found.name, found.version, found.needs, found.passes_on) == ("auto_merge", 1, (), False)
         assert (found.entry["drivers"], found.entry["operations"], found.entry["test"]) == ([], [], False)
+
+
+def test_monitor_is_offered_everywhere_with_its_operations() -> None:
+    """ADR-940 P2: the mode `monitor` is no test mode any more; its runs are the hub's (no driver)."""
+    operations = ["monitor.set_check", "monitor.result", "monitor.mute", "monitor.configure"]
+    for test in (True, False):
+        found = catalog.find("monitor", test)
+        assert found is not None
+        assert (found.entry["drivers"], found.entry["operations"], found.entry["test"]) == ([], operations, False)

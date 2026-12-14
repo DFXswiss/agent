@@ -7,8 +7,12 @@ commit the files came from and which blob each path had there:
 
 - `record_checkout`: the imported commit (`pushed`: GitHub has it under the ref it was resolved from); the earlier
   rows of the directory go (the directory was replaced).
-- `record_commit`: a commit made from the directory, its tree = the parent's row with the commit's entries applied
-  (only when the parent's tree is known); `pushed` false - the object is on GitHub, no branch names it yet.
+- `record_commit`: a commit made from the directory, its tree = the parent's tree with the commit's entries applied -
+  the parent's row, else the parent's tree as GitHub lists it (`parent_files`: the parent is the head of the branch at
+  GitHub, which the runner need not have recorded - the base moved before the branch was made, a branch of another
+  ref, a push of another session); `pushed` false - the object is on GitHub, no branch names it yet. When neither is
+  known, `record_unknown` records the commit with `UNKNOWN` as its tree: it is the directory's reference all the same,
+  and a checkpoint naming it counts nothing (`Tip.known`) - never every file of the directory as changed.
 - `record_push`: the pushed commit becomes the directory's base, with its branch.
 - `bases`: the newest pushed row of every directory of a session; `tips` adds the newest unpushed commit after it: the
   reference a checkpoint carries instead of the workspace (`gitpart.Reference`, ADR-072 addendum 2026-12-12) and the
@@ -20,7 +24,8 @@ commit the files came from and which blob each path had there:
   adopts the references its newest checkpoint carried (`context_session.checkpoint_refs`,
   `agent_runner.contexts.checkpoint`).
 
-Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON.
+Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON (`encode`), or as
+`UNKNOWN` for a commit whose tree the runner could not learn.
 """
 
 from __future__ import annotations
@@ -33,17 +38,23 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.github import tarsafe
 from agent_runner.sessions import records
 
 KEEP_DAYS = 30
 PRUNE_BATCH = 500
+UNKNOWN = b""
+"""The stored `files` of a commit whose tree the runner could not learn (`record_unknown`); never a gzip."""
+REGULAR_MODES = frozenset({"100644", "100755"})
+"""The modes of the files a checkout writes (`tarsafe.repack`: regular files only, no links or submodules)."""
 
 
 @dataclass(frozen=True)
 class Base:
     """A repository directory of the workspace at a commit: `files` maps each path to its blob SHA. Read with
     `decoded=False` (`tips`), `files` is empty and `packed` holds the stored form (`encode`) - decoding up to 100 000
-    paths is left to a worker process (`offload.export_body`, `offload.strip`), never the daemon's event loop."""
+    paths is left to a worker process (`offload.export_body`, `offload.strip`), never the daemon's event loop.
+    `known` False: the commit's tree is `UNKNOWN` (`files` empty, nothing can be counted against it)."""
 
     dir: str
     repo: str
@@ -51,6 +62,7 @@ class Base:
     branch: str | None
     files: Mapping[str, str]
     packed: bytes | None = field(default=None, compare=False, repr=False)
+    known: bool = True
 
 
 def encode(files: Mapping[str, str]) -> bytes:
@@ -67,13 +79,20 @@ def decode(data: bytes) -> dict[str, str]:
 
 
 async def _insert(conn: AsyncConnection[Any], session_id: str, base: Base, *, pushed: bool) -> None:
+    files = encode(base.files) if base.known else UNKNOWN
     await conn.execute(
         "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, dir, commit_sha) DO UPDATE SET"
         " repo = EXCLUDED.repo, branch = COALESCE(EXCLUDED.branch, runner.git_tree.branch), files = EXCLUDED.files,"
         " pushed = runner.git_tree.pushed OR EXCLUDED.pushed, updated_at = now()",
-        (session_id, base.dir, base.commit, base.repo, base.branch, encode(base.files), pushed),
+        (session_id, base.dir, base.commit, base.repo, base.branch, files, pushed),
     )
+
+
+def checked_out(listing: Mapping[str, tuple[str, str]]) -> dict[str, str]:
+    """The `{path: blob}` a checkout records of a commit's leaf entries (`gitobj.flatten`: `{path: (mode, sha)}`):
+    its regular files without protected names, as `tarsafe.repack` writes them - no link, no submodule."""
+    return {path: sha for path, (mode, sha) in listing.items() if mode in REGULAR_MODES and not tarsafe.protected(path)}
 
 
 async def record_checkout(conn: AsyncConnection[Any], session_id: str, base: Base) -> None:
@@ -92,16 +111,22 @@ async def record_commit(
     parent: str,
     commit: str,
     entries: Iterable[Mapping[str, Any]],
+    parent_files: Mapping[str, str] | None = None,
 ) -> bool:
-    """A commit of the directory (`github.commit`); False when the parent's tree is unknown (nothing recorded)."""
-    cur = await conn.execute(
-        "SELECT files FROM runner.git_tree WHERE session_id = %s AND dir = %s AND commit_sha = %s",
-        (session_id, directory, parent),
-    )
-    row = await cur.fetchone()
-    if row is None:
-        return False
-    files = decode(row[0])
+    """A commit of the directory (`github.commit`): the parent's tree - `parent_files` (`checked_out` of GitHub's
+    listing), else the parent's row - with the commit's entries applied; False when neither is given nor recorded with
+    its tree (nothing recorded: the caller asks GitHub, `commit._record`)."""
+    if parent_files is None:
+        cur = await conn.execute(
+            "SELECT files FROM runner.git_tree WHERE session_id = %s AND dir = %s AND commit_sha = %s",
+            (session_id, directory, parent),
+        )
+        row = await cur.fetchone()
+        if row is None or bytes(row[0]) == UNKNOWN:
+            return False
+        files = decode(row[0])
+    else:
+        files = dict(parent_files)
     for entry in entries:
         path, sha = str(entry["path"]), entry.get("sha")
         if sha is None:
@@ -110,6 +135,14 @@ async def record_commit(
             files[path] = str(sha)
     await _insert(conn, session_id, Base(directory, repo, commit, branch, files), pushed=False)
     return True
+
+
+async def record_unknown(
+    conn: AsyncConnection[Any], session_id: str, *, directory: str, repo: str, branch: str, commit: str
+) -> None:
+    """A commit of the directory whose tree the runner could not learn (neither recorded nor listed by GitHub): the
+    directory's reference all the same (`record_push` makes it the base), with `UNKNOWN` as its tree."""
+    await _insert(conn, session_id, Base(directory, repo, commit, branch, {}, known=False), pushed=False)
 
 
 async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, commit: str) -> int:
@@ -133,6 +166,8 @@ async def bases(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = 
 
 
 def _base(directory: str, repo: str, commit: str, branch: str | None, data: bytes, *, decoded: bool) -> Base:
+    if bytes(data) == UNKNOWN:
+        return Base(directory, repo, commit, branch, {}, None if decoded else UNKNOWN, known=False)
     if decoded:
         return Base(directory, repo, commit, branch, decode(data))
     return Base(directory, repo, commit, branch, {}, bytes(data))
@@ -141,7 +176,7 @@ def _base(directory: str, repo: str, commit: str, branch: str | None, data: byte
 @dataclass(frozen=True)
 class Tip:
     """A repository directory of a session: its base (the newest pushed commit) and, when a commit made from the
-    directory after it was not pushed yet, that commit (`head`, with its tree when the parent's tree was known)."""
+    directory after it was not pushed yet, that commit (`head`, with its tree, or `UNKNOWN`: `known`)."""
 
     base: Base
     head: Base | None = None
@@ -150,6 +185,12 @@ class Tip:
     def tree(self) -> Mapping[str, str]:
         """The `{path: blob}` the directory's unsaved files are counted against: the head's, else the base's."""
         return (self.head or self.base).files
+
+    @property
+    def known(self) -> bool:
+        """Whether that tree is known: False for a commit recorded with `record_unknown` - a checkpoint naming it
+        counts nothing (`Checkpointer._trees`)."""
+        return (self.head or self.base).known
 
     @property
     def packed(self) -> bytes:

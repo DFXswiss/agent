@@ -81,6 +81,18 @@ export function exactTime(epochMs: number, { locale, timeZone }: Pick<TimeOption
   ).format(epochMs);
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The exact local date of a time, without its time of day (`08.12.2026`): a day such as the target day of a
+ *  milestone, in the zone it is meant in. */
+export function exactDate(epochMs: number, { locale, timeZone }: Pick<TimeOptions, 'locale' | 'timeZone'>): string {
+  return cached(
+    dateFormats,
+    `${locale} ${timeZone}`,
+    () => new Intl.DateTimeFormat(locale, { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }),
+  ).format(epochMs);
+}
+
 /** The time of a log line: local `HH:MM:SS`, the date in front when it is not today (the event time without its
  *  milliseconds). */
 export function logTime(epochMs: number, options: TimeOptions): string {

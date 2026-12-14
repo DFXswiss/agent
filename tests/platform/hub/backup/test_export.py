@@ -8,7 +8,7 @@ import hashlib
 import io
 import json
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import psycopg
@@ -76,6 +76,9 @@ VALUES = [
     ("boolean", True, True),
     ("timestamp with time zone", datetime(2026, 11, 21, 12, 0, 0, 123456, tzinfo=UTC), "2026-11-21T12:00:00.123456Z"),
     ("date", date(2026, 11, 21), "2026-11-21"),
+    # the local target time of a milestone, time(0) (ADR-1049); fractions only where a value has them
+    ("time without time zone", time(17, 30), "17:30:00"),
+    ("time without time zone", time(0, 0, 5, 250), "00:00:05.000250"),
     ("bytea", b"\x00\xff", "AP8"),
     ("jsonb", {"a": [1, "b"]}, {"a": [1, "b"]}),
     ("real", 0.25, 0.25),
@@ -103,6 +106,8 @@ def test_values_are_written_by_column_type_and_read_back(kind: str, stored: obje
         ("boolean", 1),
         ("timestamp with time zone", "2026"),
         ("date", datetime(2026, 1, 1, tzinfo=UTC)),
+        ("time without time zone", "17:30"),
+        ("time without time zone", time(17, 30, tzinfo=UTC)),
         ("bytea", "text"),
         ("real", float("nan")),
         ("double precision", float("inf")),
@@ -129,6 +134,11 @@ def test_a_value_outside_its_form_is_unwritable(kind: str, stored: object) -> No
         ("timestamp with time zone", "2026-13-21T12:00:00.123456Z"),
         ("date", "2026-02-30"),
         ("date", "21.11.2026"),
+        ("time without time zone", "17:30"),
+        ("time without time zone", "25:00:00"),
+        ("time without time zone", "T17:30:00"),
+        ("time without time zone", "17:30:00.5"),
+        ("time without time zone", 1730),
         ("bytea", "a+b/"),
         ("real", True),
         ("real", "0.5"),

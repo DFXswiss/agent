@@ -30,7 +30,12 @@ import { useAppEnv } from '../shell/context';
 const BUTTON = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 const FIELD = 'min-h-11 rounded border border-gray-400 px-3';
 
-const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = { waiting: 'warn', merging: 'busy', merged: 'good', stopped: 'bad' };
+const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = {
+  waiting: 'warn',
+  merging: 'busy',
+  merged: 'good',
+  stopped: 'bad',
+};
 
 /** Whether the row shows the line (module comment). */
 export const shownLine = (autoMerge: AutoMerge): boolean =>

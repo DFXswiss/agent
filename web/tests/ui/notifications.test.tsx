@@ -5,7 +5,9 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { SKILLS_KIND } from '../../src/core/notifications/text';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { DIRECT_KIND, SKILLS_KIND } from '../../src/core/notifications/text';
+import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { type NotificationRow, receive } from '../../src/core/store/slices/notifications';
 import { setActiveOrg } from '../../src/core/store/slices/session';
@@ -14,6 +16,7 @@ import { Bell, headerItem, TOAST_MS } from '../../src/ui/shell/header/bell';
 import { boardWorld } from '../core/whiteboards/world';
 import { notification } from '../core/notifications/rows';
 import { mount } from './chat-world';
+import basic from '../../../contracts/fixtures/api/config.response/valid/basic.json';
 
 afterEach(() => vi.useRealTimers());
 
@@ -151,6 +154,30 @@ describe('notification center', () => {
     const other = mount(w, ROUTES, '/notifications');
     fireEvent.click(await screen.findByTestId('notifications.item'));
     await waitFor(() => expect(other.router.state.location.pathname).toBe('/support'));
+  });
+
+  it('opens a direct message in its conversation only while the hub has the feature on (ADR-1050)', async () => {
+    const w = await world();
+    const from = '0190f000-0000-7000-8000-0000000000b1';
+    const direct = (id: string) =>
+      orgRow(w.org, id, {
+        kind: DIRECT_KIND,
+        detail: { from, message: '0190f000-0000-7000-8000-0000000000b2' },
+        target: { kind: 'messages', org: w.org, with: from },
+      });
+    w.client.on('GET /v1/notifications', () => ({ notifications: [direct('n2'), direct('n1')], next_before: null }));
+    // the feature is off: the row is shown and a click marks it read, but there is no route to lead to
+    setConfig(w.store, { ...basic, features: { direct_messages: false } } as PlatformConfig);
+    const { router } = mount(w, ROUTES, '/notifications');
+    const items = await screen.findAllByTestId('notifications.item');
+    expect(items).toHaveLength(2);
+    fireEvent.click(items[0]!);
+    await waitFor(() => expect(w.store.getState().notifications.rows.n2!.read_at).not.toBeNull());
+    expect(router.state.location.pathname).toBe('/notifications');
+    // the feature is on: the conversation with the sender
+    act(() => setConfig(w.store, { ...basic, features: { direct_messages: true } } as PlatformConfig));
+    fireEvent.click(screen.getAllByTestId('notifications.item')[1]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/messages/${from}`));
   });
 
   it('navigates even when marking read fails', async () => {

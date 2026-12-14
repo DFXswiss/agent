@@ -29,6 +29,10 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 1048576
+    },
+    "exclude": {
+      "$ref": "objects.json#/$defs/context_exclude",
+      "description": "ADR-072 addendum 2026-12-12: the hub's rule of what leaves out of an export that goes into the hub's storage (the workspace of a handed-over run); the entries it names and the files the screenshot tools it lists wrote are neither sent nor listed"
     }
   },
   "required": [

@@ -95,6 +95,11 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
         {"item", "url"},
         {"method", "place", "headers", "body", "timeout_seconds"},
     ),
+    # ADR-940 section 8 (P2)
+    "monitor.set_check": ({"path"}, {"interpreter"}),
+    "monitor.result": ({"run_id"}, set()),
+    "monitor.mute": ({"key"}, {"hours", "ack"}),
+    "monitor.configure": ({"interval_s"}, set()),
     # ADR-904 stage S2a
     "mail.draft": ({"mailbox"}, {"to", "cc", "bcc", "subject", "body"}),
     "mail.send": ({"mailbox", "to", "subject", "body"}, {"cc", "bcc"}),
@@ -113,6 +118,11 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-904 stage S2b
     "telegram.find": ({"item"}, {"chat", "query", "before_id", "limit"}),
     "telegram.send": ({"item", "chat", "text"}, {"reply_to"}),
+    # ADR-1049 section 8
+    "milestone.list": (set(), {"state"}),
+    "milestone.show": ({"milestone_id"}, set()),
+    "milestone.link_pr": ({"milestone_id", "repo", "number"}, set()),
+    "milestone.link_task": ({"milestone_id"}, set()),
 }
 MANDATORY = [
     "agent.dfx.swiss",
@@ -180,7 +190,8 @@ MANDATORY = [
     # ADR-085 (KOR-44): the platform browser for what a person does in a browser, recorded and watched live
     "For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page",
     "use the platform browser with the `mcp__platform__browser_*` tools",
-    "every action is recorded with a picture of the page and the user can watch it live",
+    # ADR-085 amendment of 2026-12-12: the record is text only, the hub stores no pictures
+    "every action is recorded as text and the user can watch it live",
     "The first `browser_*` call opens it.",
     "Close it with type `browser.close` when you are done",
     "The platform browser reaches the internet, not your work VM.",

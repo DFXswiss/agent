@@ -402,6 +402,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
+  'src/ui/screens/messages/MessagesScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
+  },
   'src/ui/analysis/AnalysisButton.tsx': {
     count: 2,
     reason: 'native <option>s of the writable workgroups and of the four period presets (ADR-097 section 6)',
@@ -535,6 +539,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
+  // milestones (ADR-1049 section 9)
+  'src/ui/milestones/TaskMilestones.tsx': {
+    count: 1,
+    reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',
+  },
+  'src/ui/screens/milestones/MilestoneForm.tsx': {
+    count: 3,
+    reason:
+      'native <option>s of the form: the scopes the person may create in (the organization and the workgroups they ' +
+      'write), the zones of the zone database (a closed list) and the responsible candidates (the org members, ' +
+      'complete by design, ADR-086 section 2)',
+  },
+  'src/ui/screens/milestones/MilestoneScreen.tsx': {
+    count: 2,
+    reason:
+      'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
+      'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
+  },
   'src/ui/screens/pulls/PullsScreen.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
@@ -569,10 +591,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
-    count: 2,
+    count: 3,
     reason:
       'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
-      'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
+      'provider (a closed set) – with its three marks (50, 75 and 100 % free), and one sentence per line of the ' +
+      'chart on the subscriptions held out of it (`PreviewHeld`)',
   },
   'src/ui/subscriptions/UsageParts.tsx': {
     count: 1,
@@ -615,6 +638,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/calm/FullListPage.tsx': {
     count: 1,
     reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
+  },
+  'src/ui/composer/AgentChoice.tsx': {
+    count: 2,
+    reason:
+      "native <option>s of the allowed combinations (the hub's one table, at most 64, ADR-1027) and one note per " +
+      'distinct reason a combination is held (a closed list of the hub)',
+  },
+  'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
+    count: 1,
+    reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
+  },
+  'src/ui/screens/repos/ManageScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
+  },
+  'src/ui/screens/repos/parts.tsx': {
+    count: 1,
+    reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
   },
 };
 

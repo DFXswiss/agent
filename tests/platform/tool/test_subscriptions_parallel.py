@@ -15,11 +15,13 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import devicereq, subscriptions
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
+from agent_platform.state import Home
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.relay import opened, relay, respond
+from .fakes.relay import Picture, opened, relay, relay_picture, respond, verify
 from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import assign_device
@@ -27,7 +29,11 @@ from .test_subscriptions import body, sealed, stored
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
 JPEG = base64.b64encode(b"\xff\xd8\xff\xe0 picture").decode()
-VERIFY = {"step": "verify", "frame": 1, "image": {"width": 960, "height": 600, "data": JPEG}}
+IMAGE: Json = {"width": 960, "height": 600, "data": JPEG}
+VERIFY = Picture(1, IMAGE)
+"""A check for humans as the device answers it: the picture into the hub's relay, then `verify {frame}` (ADR-100
+amendment of 2026-12-12: the hub stores no pictures)."""
+VERIFY_BODY = {"step": "verify", "frame": 1}
 AUTHORIZE = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
 PASSWORD = "mailbox-password-of-the-test"
 MAILBOX = ("--mailbox-host", "imap.example.com", "--mailbox-user", "sub@example.com")
@@ -425,7 +431,7 @@ def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
 
     def answering(account_: Any, target: Any, kind: str, body_: Json, *rest: Any, **options: Any) -> Json:
         prepared = original(account_, target, kind, body_, *rest, **options)
-        respond(hub, root, {**VERIFY, "frame": 2})
+        verify(hub, root, 2, IMAGE)
         return prepared
 
     monkeypatch.setattr(subscriptions, "submit", answering)
@@ -434,6 +440,12 @@ def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
     follow = [item for item in relay(hub).requests.values() if item["follows"] == root]
     assert [opened(hub, item["request_id"]) for item in follow] == [{"click": {"x": 0.25, "y": 0.5}}]
     monkeypatch.setattr(subscriptions, "submit", original)
+    # a `verify` whose picture has not reached the relay yet (or is of another frame): nothing is written
+    respond(hub, root, {"step": "verify", "frame": 3})
+    late = tmp_path / "late.jpg"
+    waiting = tool.run("subscriptions", "check", "--request", root, "--out", str(late))[1]
+    assert (waiting["step"], waiting["frame"], "picture" in waiting, late.exists()) == ("verify", 3, False, False)
+    verify(hub, root, 2, IMAGE)  # back at frame 2, as the click test below expects
     # no newer picture: the click waits up to --wait
     unchanged = tool.run("subscriptions", "check", "--request", root, "--click", "0.5,0.5", "--wait", "1")[1]
     assert (unchanged["step"], unchanged["frame"]) == ("verify", 2)
@@ -502,24 +514,48 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(tool: Tool, hub: HubFake
 
 def test_the_new_responses_are_parsed() -> None:
     parse = devicereq.response_body
-    assert parse("claude.login", VERIFY) == VERIFY
+    assert parse("claude.login", VERIFY_BODY) == VERIFY_BODY
     assert parse("claude.login", {**AUTHORIZE, "automation": "failed", "reason": "consent_missing"}) is not None
     for stage in ("mail_code_received", "registered", "verified"):
         assert parse("claude.login", {"step": "progress", "stage": stage}) is not None
-    image = VERIFY["image"]
-    assert isinstance(image, dict)
     for broken in (
         {**AUTHORIZE, "automation": "failed", "reason": "solved"},
-        {**VERIFY, "frame": 0},
-        {**VERIFY, "frame": True},
-        {**VERIFY, "frame": 101},
-        {"step": "verify", "frame": 1},
-        {**VERIFY, "image": "jpeg"},
-        {**VERIFY, "image": {**image, "width": 0}},
-        {**VERIFY, "image": {**image, "height": 5000}},
-        {**VERIFY, "image": {**image, "data": "not base64!"}},
-        {**VERIFY, "image": {**image, "data": "AA"}},
-        {**VERIFY, "image": {**image, "data": 7}},
-        {**VERIFY, "image": {**image, "other": 1}},
+        {**VERIFY_BODY, "frame": 0},
+        {**VERIFY_BODY, "frame": True},
+        {**VERIFY_BODY, "frame": 101},
+        {**VERIFY_BODY, "image": IMAGE},  # a stored response never carries the picture (ADR-100, 2026-12-12)
     ):
         assert parse("claude.login", broken) is None, broken
+
+
+def test_the_relayed_picture_is_shown_only_when_it_verifies(tool: Tool, hub: HubFake, account: User) -> None:
+    """`devicereq.picture`: the view's relayed picture is checked like a response with `seq` = its frame, not final,
+    and opened; anything else is no picture (ADR-100 amendment of 2026-12-12: the hub stores no pictures)."""
+    parallel_device(tool, hub, account)
+    relay(hub).script["claude.login"] = [[(VERIFY, False)]]
+    root = tool.run("subscriptions", "add", "--name", "P", "--automatic", "--wait", "5")[1]["request_id"]
+    account_ = Account.open(Home.from_env(tool.env))
+    prepared = devicereq.resume(account_, root, ("claude.login",))
+    assert devicereq.read(account_, prepared)["picture"] == {"frame": 1, "image": IMAGE}
+    for body_, options in (
+        ({"frame": 1, "image": IMAGE}, {"seq": 2}),  # listed under another frame
+        ({"frame": 1, "image": IMAGE}, {"final": True}),
+        ({"frame": 2, "image": IMAGE}, {}),  # its body names another frame
+        ({"frame": 1, "image": {**IMAGE, "width": 0}}, {}),
+        ({"frame": 1, "image": {**IMAGE, "height": 5000}}, {}),
+        ({"frame": 1, "image": {**IMAGE, "data": "not base64!"}}, {}),
+        ({"frame": 1, "image": {**IMAGE, "data": "AA"}}, {}),
+        ({"frame": 1, "image": {**IMAGE, "data": 7}}, {}),
+        ({"frame": 1, "image": {**IMAGE, "other": 1}}, {}),
+        ({"frame": 1, "image": "jpeg"}, {}),
+        ({"frame": 1}, {}),
+        (["not", "an", "object"], {}),
+    ):
+        relay_picture(hub, root, body_, frame=1, **options)
+        assert devicereq.read(account_, prepared)["picture"] is None, (body_, options)
+    relay_picture(hub, root, {"frame": 101, "image": IMAGE}, frame=101)
+    assert devicereq.read(account_, prepared)["picture"] is None  # beyond the frames of a login
+    pictured = {**prepared, "kind": "github.connect"}
+    assert devicereq.picture(account_, pictured, {"frame": 1, "envelope": {}}) is None  # only a login has one
+    for item in (None, "junk", {"frame": 1}, {"frame": 1, "envelope": {"header": {}}}):
+        assert devicereq.picture(account_, prepared, item) is None, item

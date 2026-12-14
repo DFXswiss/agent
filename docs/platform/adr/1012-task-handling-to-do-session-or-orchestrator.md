@@ -2,10 +2,10 @@
 
 Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-094](094-rights-profiles-and-agent-roles.md)
 §1 (the built-in profile `task_orchestrator` restricts only the session it is computed for, section 3) and
-[ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4)
+[ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4).
+Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
+2026-12-13).
 
-- Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
-  2026-12-13).
 - [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
 - Summary: Whoever creates a task chooses how it is handled: `todo` (only the task, nothing starts), `session` (one session works on it) or `orchestrator` (a main session that writes no code itself:
@@ -266,7 +266,7 @@ While it is off:
 
 ### 7. With the agent programs of ADR-1027 (the owner's decisions of 2026-12-13)
 
-[ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (KONZEPT [E-81](../KONZEPT.md#e-81)) pins every
+[ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) ([KONZEPT E-81](../KONZEPT.md#e-81)) pins every
 new task to an agent combination - program, provider family, access kind - and gives a workgroup a default combination
 that may name a model.
 Both features choose a new task's default model and both decide what an orchestrator task can

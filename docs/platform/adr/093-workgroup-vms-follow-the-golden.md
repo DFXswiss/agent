@@ -115,7 +115,9 @@ Otherwise it is **held**, with one entry per cause (`holds`, at most 16, session
   - Ends when: a checkpoint is taken
 - `reason`: `workspace_incomplete`
   - Who holds: a paused session whose newest checkpoint left (part of) the workspace out (`session_id`); since the ADR-072 addendum of 2026-12-12: whose newest checkpoint is `git_unsaved` - work git does not hold, or not counted
-  - Ends when: a later complete checkpoint (`git`: everything committed and pushed) or the session's end; a workspace that could not be counted (too many entries, a walk the kernel broke off, or no trees sent to the guest - every cause in 05-runner.md section 3.6) only at the session's end - a person ends the session in its task to release the VM.
+  - Ends when: a later complete checkpoint (`git`: everything committed and pushed) or the session's end;
+    a workspace that could not be counted (too many entries, a walk the kernel broke off, no trees sent to the guest, or an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`, `omitted_too_large` - every cause in 05-runner.md section 3.6) only at the session's end - a person ends the session in its task to release the VM;
+    a commit's tree the runner could not learn also ends with a later complete checkpoint once a commit on that parent or a checkout records a whole tree and is pushed.
     A switch by hand (section 5) does not override this hold: only `checkpoint_impossible` is forceable (addendum HOT-24 point 4)
 - `reason`: `capacity`
   - Who holds: the device has no free slot for the new VM without stopping another workgroup's VM
@@ -253,9 +255,13 @@ The hub learns no content (only IDs, reasons and times).
   Since then (`git_unsaved`, visible as `workspace_incomplete`, 05-runner.md section 3.6): a session paused with work
   git does not hold (changed, deleted, outside or unread entries) keeps its VM on the old golden until a checkpoint
   finds everything committed and pushed (`git`) or the session ends; a session whose workspace could not be counted
-  (a walk above 100 000 entries or one the kernel broke off, or no trees sent - more than `TREE_DIRS_MAX`
-  directories or `TREE_FILES_MAX` paths, a body over `TREE_REQUEST_BYTES`, a `413 size_exceeded` of the request with
-  them) keeps it until the session ends.
+  (a walk above 100 000 entries or one the kernel broke off, no trees sent - more than `TREE_DIRS_MAX`
+  directories or `TREE_FILES_MAX` paths, a body over `TREE_REQUEST_BYTES`, a repository whose commit's tree the runner
+  could not learn, a `413 size_exceeded` of the request with them -, or an older guest's export that left its
+  workspace out above `CONTEXT_WORKSPACE_MIB`, `omitted_too_large`) keeps it until the session ends; the one
+  exception is a repository whose commit's tree the runner could not learn, whose hold also ends when the next
+  `github.commit` on that parent or a `github.checkout` of the directory records a whole tree and, after the push,
+  the next checkpoint is counted and finds everything held by git (`git`).
 - E2E-69 (T1): a VM on an old golden with two paused sessions is switched; until 2026-12-12 both continued on the new
   VM with their files, since the ADR-072 addendum both continue with their conversation and check their branches out
   from git again (the task line "… git held all of the work …").

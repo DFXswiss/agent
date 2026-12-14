@@ -106,7 +106,7 @@ NEXT: dict[str, str] = {
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
         "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
-        "organization of the user."
+        "organization of the account."
     ),
     # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
@@ -420,6 +420,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
+    ("no_device", "central_unavailable"): (
+        "No central executor of the platform takes model access yet (ADR-1027, ADR-538): nothing was sealed or sent; "
+        "run the command again once the platform runs one."
+    ),
+    ("hub_refused", "device_not_assigned"): (
+        "A central executor the hub named does not verify against the platform log (its certificate, its "
+        "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
+    ),
     ("hub_refused", "hub_outdated"): (
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
         "nothing was changed. Run the command again once the platform is updated."
@@ -473,6 +481,42 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform, not by a setting of yours: close the device for new sessions "
         "instead (`agent-platform device pause`), and run the command again once it is switched on."
     ),
+    ("hub_refused", "milestones_off"): (
+        "Milestones are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
+        "switched per environment by the platform, not by a setting of yours: keep the goal on a whiteboard "
+        "(`agent-platform whiteboard add`) meanwhile, and run the command again once they are switched on."
+    ),
+    ("hub_refused", "milestone_ended"): (
+        "The milestone is reached or cancelled: its target, responsible member, pull requests, tasks and checklist "
+        "stay as they are (its title and goal may still be corrected with `milestone edit --title --goal`); nothing "
+        "was changed. Create a new milestone for further work (`agent-platform milestone create`)."
+    ),
+    ("hub_refused", "milestone_field"): (
+        "The hub refused a field of the milestone (`field`), nothing was changed: `target` a day YYYY-MM-DD of the "
+        "years 1900-2999, `time` a local time HH:MM that exists on that day in that zone (not the hour a clock skips), "
+        "`tz` UTC or a region's zone the hub lists, `responsible` a member of the organization (of a workgroup "
+        "milestone one with write access there), `wg` a workgroup of the organization (of a workgroup milestone only "
+        "its own), `task` a task of the milestone's workgroup. Correct it and run the command again."
+    ),
+    ("invalid_argument", "milestone_field"): (
+        "A field of the milestone is out of form (`field`): `title` one line of 1-120 characters, `goal` 1-500 "
+        "characters, `text` (a checklist item) 1-300 characters, `target` a day YYYY-MM-DD of the years 1900-2999, "
+        "`time` HH:MM, `tz` UTC or a region's zone such as Europe/Zurich, `wg` the milestone's own workgroup. Nothing "
+        "was sent."
+    ),
+    ("invalid_argument", "pr_in_milestone"): (
+        "The milestone holds this pull request already, under another link (`link_id`: it was linked to another task "
+        "or in another workgroup); nothing was changed. `agent-platform milestone show --milestone <milestone_id>` "
+        "lists it; take it out with `milestone unlink-pr` first to link the other one."
+    ),
+    ("invalid_argument", "profile_locked"): (
+        "The milestone's title and goal cannot be opened with the keys held here, so one of them cannot be kept; "
+        "nothing was changed. Give both, `--title` and `--goal`."
+    ),
+    ("not_found", "not_in_milestone"): (
+        "The pull request or task is not in the milestone (or not one you can read): "
+        "`agent-platform milestone show --milestone <milestone_id>` lists what it holds."
+    ),
     ("hub_refused", "repo_overview_off"): (
         "The repository overview is switched off on this hub, or the hub does not have it yet; nothing was read or "
         "changed. It is switched per environment by the platform, not by a setting of yours: read pull requests with "
@@ -487,6 +531,27 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Cost monitoring is switched off on this hub, or the hub does not have it yet; nothing was read. It is "
         "switched per environment by the platform: use `agent-platform billing --org <org_id>` and `agent-platform "
         "task usage --task <task_id>`, and run the command again once it is switched on."
+    ),
+    ("hub_refused", "direct_messages_off"): (
+        "Direct messages are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
+        "switched per environment by the platform, not by a setting of yours: write on a whiteboard instead "
+        "(`agent-platform whiteboard add`), and run the command again once they are switched on."
+    ),
+    ("hub_refused", "readers_changed"): (
+        "The members of the organization changed while the message was sealed (a person or an agent joined or left); "
+        "nothing was stored. Run the command again: it reads the organization anew."
+    ),
+    ("hub_refused", "message_unverified"): (
+        "The message to answer could not be verified (its signature, its header, its readers or its persons do not "
+        "match the organization's verified log), or it is not one of yours; nothing was sent. Write with "
+        "`agent-platform message send --org <org_id> --to <user_id>` instead."
+    ),
+    ("invalid_argument", "to"): (
+        "The recipient is no other member of the organization: find the user IDs with `agent-platform member list "
+        "--org <org_id>`; you cannot write to yourself."
+    ),
+    ("invalid_argument", "text"): (
+        "The text must hold 1 to 2000 characters after cleaning (no control characters but line breaks and tabs)."
     ),
     ("not_found", "topic_unknown"): (
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
@@ -650,6 +715,23 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("not_found", "mode_or_task"): (
         "The task or the mode is not known: check the task ID with `task list --wg <wg_id>` and the mode's name with "
         "`modes list`."
+    ),
+    ("not_found", "monitor_or_task"): (
+        "This task is no monitor (it never had the mode `monitor`) or is not known: `monitor list` names the monitors "
+        "you read; make a task a monitor with `task mode on --task <task_id> --mode monitor`."
+    ),
+    ("hub_refused", "monitor_off"): (
+        "The task's mode `monitor` is off, so its monitor takes no change: switch the mode on again with `task mode on "
+        "--task <task_id> --mode monitor`, or leave it off."
+    ),
+    ("hub_refused", "paused_only"): (
+        "The hosted orchestrator only pauses and resumes a monitor (`task pause --task <task_id>` / `task resume "
+        "--task <task_id>`); the interval and the bounds are no setting of the orchestrator (ADR-940 section 6). "
+        "Nothing was changed."
+    ),
+    ("invalid_argument", "interval_invalid"): (
+        "The interval of a monitor is seconds, or a number with s, m or h (for example 300, 90s, 5m, 1h), from 60 "
+        "seconds to 24 hours. Nothing was sent; run the command again with such an interval."
     ),
     ("device_request_failed", "github_not_connected"): (
         "No GitHub connection may read this pull request: connect one with `agent-platform github connect --from-gh` "

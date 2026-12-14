@@ -11,7 +11,7 @@ import os
 import tarfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -20,8 +20,8 @@ from agent_runner.contexts.gitpart import Blobs, Reference, Unsaved
 from agent_runner.contexts.gittree import Base, decode, encode
 from agent_runner.github import gitobj, tarsafe
 
+from .kit import CONVERSATION, TURN, context_json
 from .kit import archive as context_archive
-from .kit import context_json
 
 LIMITS = archive.limits_for(64 * 1024 * 1024, 64 * 1024 * 1024)
 REPO = "repos/example-org/example-repo"
@@ -268,6 +268,84 @@ def test_the_file_history_is_left_out(tmp_path: Path) -> None:
     assert any(path.startswith("transcript/projects/") and path.endswith(".jsonl") for path in found)
     assert (measured.history_files, measured.history_bytes) == (2, len(b"old content\n") + len(b"newer\n"))
     assert "history_files=2 history_bytes=18" in measured.line()
+
+
+def test_the_hubs_rule_takes_the_pictures_out_of_an_older_guests_conversation(tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-12 "a checkpoint holds no picture": an older guest (without `CHECKPOINT-EXCLUDE`)
+    exports the pictures of its conversation; with the hub's rule `strip` replaces every picture of a conversation line
+    by the rule's placeholder - only with the rule, and the rest stays byte for byte. Its workspace, pictures included,
+    leaves with or without the rule (the addendum "a checkpoint holds no workspace")."""
+    from agent_hub.contexts.device_state import EXCLUDE  # noqa: PLC0415
+
+    rule = {key: list(value) if isinstance(value, list) else value for key, value in EXCLUDE.items()}
+    picture = json.dumps(
+        {"type": "user", "message": {"content": [{"type": "image", "source": {"data": "iVBORw0KGgo="}}]}}
+    ).encode()
+    conversation = TURN + picture + b"\n" + b'{"type":"assistant","note":"image"'
+    work = {".browser/screenshots/a.png": b"\x89PNG", ".browser/downloads/photo.jpg": b"\xff\xd8"}
+    source = tmp_path / "older.tar"
+    source.write_bytes(context_archive(work=work, transcript=conversation))
+    target = tmp_path / "older-stripped.tar"
+    gitpart.strip(source, target, [], {}, LIMITS, exclude=rule)
+    found = members(target)
+    assert not any(path == "work" or path.startswith("work/") for path in found)
+    cleaned = cast(bytes, found[CONVERSATION])
+    assert cleaned.startswith(TURN)
+    assert b"iVBORw0KGgo=" not in cleaned
+    assert json.loads(cleaned.split(b"\n")[2])["message"]["content"] == [
+        {"type": "text", "text": rule["image_placeholder"]}
+    ]
+    assert cleaned.endswith(b'{"type":"assistant","note":"image"')  # an incomplete last line as it is
+    assert not list(tmp_path.glob("*.conversation"))  # the staged conversation is gone
+    # without the rule the conversation stays byte for byte (a guest with the change cleaned it itself)
+    gitpart.strip(source, tmp_path / "plain.tar", [], {}, LIMITS)
+    plain = members(tmp_path / "plain.tar")
+    assert plain[CONVERSATION] == conversation
+    assert not any(path == "work" or path.startswith("work/") for path in plain)
+
+
+def test_the_hubs_rule_takes_the_pictures_out_of_an_older_guests_other_transcript_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1041: an older guest also exports the tool results Claude Code saved in the companion directory
+    with their pictures; with the hub's rule `strip` writes them without - picture objects of a JSON file and data URLs
+    become the placeholder (also across two pieces), a picture file and a file that names a picture above
+    `COMPANION_CLEAN_MAX` leave, the rest stays byte for byte; without the rule nothing changes."""
+    from agent_hub.contexts.device_state import EXCLUDE  # noqa: PLC0415
+
+    monkeypatch.setattr(gitpart, "PIECE", 64)
+    monkeypatch.setattr(gitpart, "COMPANION_CLEAN_MAX", 4096)
+    rule = {key: list(value) if isinstance(value, list) else value for key, value in EXCLUDE.items()}
+    placeholder = str(rule["image_placeholder"])
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+    companion = CONVERSATION[: -len(".jsonl")]
+    blocks = [{"type": "text", "text": "page"}, {"type": "image", "source": {"type": "base64", "data": png}}]
+    written = {
+        f"{companion}/tool-results/blocks.json": json.dumps(blocks).encode(),
+        f"{companion}/tool-results/page.txt": b"x" * 100 + f"data:image/png;base64,{png} end".encode(),
+        f"{companion}/tool-results/shot.PNG": b"\x89PNG",
+        f"{companion}/tool-results/large.txt": b"y" * 5000 + f"data:image/png;base64,{png}".encode(),
+        f"{companion}/tool-results/plain.txt": b"nothing to see\n",
+    }
+    extra: list[tuple[str, bytes | None]] = [(companion, None), (f"{companion}/tool-results", None)]
+    extra += list(written.items())
+    source = tmp_path / "older.tar"
+    source.write_bytes(context_archive(work={}, extra=extra))
+    gitpart.strip(source, tmp_path / "ruled.tar", [], {}, LIMITS, exclude=rule)
+    found = members(tmp_path / "ruled.tar")
+    assert not [path for path, data in found.items() if data and png.encode() in data]
+    assert json.loads(cast(bytes, found[f"{companion}/tool-results/blocks.json"])) == [
+        blocks[0],
+        {"type": "text", "text": placeholder},
+    ]
+    assert found[f"{companion}/tool-results/page.txt"] == b"x" * 100 + f"{placeholder} end".encode()
+    assert f"{companion}/tool-results/shot.PNG" not in found
+    assert f"{companion}/tool-results/large.txt" not in found
+    assert found[f"{companion}/tool-results/plain.txt"] == b"nothing to see\n"
+    assert not list(tmp_path.glob("*.companion"))  # the staged copies are gone
+    gitpart.strip(source, tmp_path / "plain.tar", [], {}, LIMITS)
+    plain = members(tmp_path / "plain.tar")
+    assert {path: plain[path] for path in written} == written
 
 
 def test_kept_members() -> None:

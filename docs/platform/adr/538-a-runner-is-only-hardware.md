@@ -26,6 +26,8 @@ Amended 2026-12-12 (pull request #1030, step P3 part 2): section 3a fixes the re
 the hub, the session grant issued by the central executor and sealed to the guest's boot key, the relay form of the
 gateway's provisioning, the relay's checks and reports - and the interface of provider families and wires through
 which ADR-1027 adds further families without changing the relay.
+Amended 2026-12-14 (owner decision 14.12.2026, pull request #1069, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section "Amendment (2026-12-14, pull request #1069)"): §3 - the credentials of the family `openai` are owner records under `CK` like the first program's and take its dual path (the relay while one is online, §3a; the direct provisioning otherwise);
+the family `google` stays relay only.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -255,6 +257,32 @@ sentence names devices of an organization itself, that sentence holds.
   central executor (section 2).
   They plug into the relay's interface per provider family (section 3a, pull request
   #1030, P3 part 2), which must land before a session of these families can run; until then the hub fails such a start with `combination_unavailable`, detail `relay`.*
+- *Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), section "Amendment (2026-12-14,
+  pull request #1069)" (owner decision 14.12.2026: „codex und claude vollständig identisch machen“; it supersedes owner
+  decision 1 of 12.12.2026 in ADR-1027 for the family `openai`): the second agent program (`codex-app-server`, family
+  `openai`) runs exactly like the first.
+  Its credentials `openai_api_key` and `openai_subscription` are records of
+  the owner under the owner's credential key `CK`, like `claude_subscription` and `anthropic_api_key` (no longer
+  sealed only to the central executor), and take the first program's dual path: the central model relay while a
+  relay is online (section 3a, "Rollout"; the relay opens them as it opens the Claude records, row `openai`), the
+  direct path otherwise (the runner opens the record under `CK` and hands it to the guest's gateway, which injects it;
+  the program holds only the session's gateway token).
+  There is no program-only host, path or operator step.
+  **This
+  widens the open deviation of E-62 to the family `openai`**: two new credential kinds are opened by runner devices
+  and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths.
+  Under
+  [E-78](../KONZEPT.md#e-78) point 8 only the owner may do that; the widening rests on the owner's decision of
+  14.12.2026 (wording only „codex und claude vollständig identisch machen“) as the owner's instruction of that day,
+  verified by the platform as sent by the owner through the owner's own agent, reads it - that agent's reading, in
+  neutral words: "keep security parity: a key of the second program is handled exactly like a credential of the first
+  program is handled today" (recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)).
+  The widened deviation ends with P6 for both programs (section 7).
+  The ChatGPT plan login (`openai_subscription`) is allowed like a Claude subscription; its
+  token is injected by the gateway or the relay and never reaches the program's sandbox.
+  The previous bullet holds
+  for the family `google` (`google_api_key`, `google_subscription`): relay only, sealed only to the central
+  executor.*
 - **Devices of an organization** (a customer's own hardware): their sessions' model traffic would pass DFX's central
   relay.
   That is open decision D-538-1 (section 9); until it is taken they keep today's model provisioning, as part of
@@ -548,7 +576,7 @@ changes.
       save cost and order work, they protect no secret, and the size stays bounded by the device's `WORKVM_MAX_SIZE` and its
       free resources.
     - The `browser.action` event of every browser step (action, target, typed text - masked for a password field -,
-      URL, title and the picture of the page; `workvm/browser.py` `_action_event`) is built by the runner and sealed
+      URL and title, no picture since the ADR-085 amendment of 2026-12-12; `workvm/browser.py` `_action_event`) is built by the runner and sealed
       under the workgroup key today.
       It is one more function that needs the workgroup key on the runner (the list
       above): with P7 the browser VM's guest builds the record and hands it sealed, and the party D-538-3 names for the
@@ -874,6 +902,11 @@ path is removed only after every running session moved over by itself.
 1. **P0** (this pull request): rule E-62, this decision, the `hardware_only` check next to `login_cli`, the runbooks
    with the strip procedure.
    No behaviour of a running device changes; nothing new is moved onto a runner device.
+   *Amended 2026-12-14 (owner decision 14.12.2026, section 3, [E-78](../KONZEPT.md#e-78) addendum): the one exception
+   to "nothing new" is the family `openai` - its records `openai_api_key` and `openai_subscription`, their opening for
+   the direct path and the OpenAI login and renewal take the first program's paths, resting on the owner's decision as the owner's
+   instruction of 14.12.2026 reads it;
+   P6 removes them from the runner devices together with the first program's.*
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central.

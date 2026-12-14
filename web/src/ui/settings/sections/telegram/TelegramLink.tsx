@@ -22,6 +22,7 @@ import { useAppEnv } from '../../../shell/context';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useRequestView } from '../credentials/useRequestView';
 import { useReason } from '../github/reason';
+import '../../../../core/i18n/lazy/credentials';
 
 const ID = 'tglink';
 

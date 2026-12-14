@@ -1,0 +1,7 @@
+{
+  "summary": "Repairs the change file of the Telegram operations, which listed telegram_chat_ref although that part did not change with them; no field changes.",
+  "parts": [],
+  "covers": [
+    "ce9daa5d6393d2719bb46fe0ad15ee4a113ad4f1"
+  ]
+}
