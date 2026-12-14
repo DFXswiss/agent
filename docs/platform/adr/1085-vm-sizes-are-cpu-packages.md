@@ -9,6 +9,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.072 USD per package and hour (with 10 % referral included) is added but not put in force.
   The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page; this pull request adds the public hub route `GET /api/public/vm-offers` with the offers, their prices and the cost calculation, and a separate pull request builds the page, which sells autonomous agents in high numbers.
+  These figures are those of device class M6, the only class sold; the operator's own devices form class M5 with 6 GiB RAM and 24 GiB disk per core, never charged and never offered to other organizations, but its consumption is computed in USD with the hub's market prices like every consumption, and the hub derives the class from the device the work runs on (D15).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -27,6 +28,10 @@ On the Mac mini: „ein macMini kostet gleich viel wie das 12 Kern CPU VM“ (D1
 On the calculator: „wir sollten auf der webiste auch einen kleinen rechner haben wo man auswählen kann wieviel ram ein agent braucht und dann kann man sich ausrechnen was es kostet welche anzahl von ki agenten autonom laufen zu lassen. wichtig: wir vermarkten vor allem autonome agenten die man in hoher stückzahl laufen lassen kann“ (D14).
 On what the page sells (verbatim in [E-83](../KONZEPT.md#e-83)): AI agents in the cloud that can use a whole Mac mini, rented as a Mac mini, or request an Ubuntu VM, so they work autonomously with the environment they need and scale beyond local hardware (D14):
 „Es geht hier darum, Agenten einfach laufen lassen zu können in hoher Zahl mit hoher Zuverlässigkeit, die alles besitzen, was sie brauchen, um arbeiten zu können.“
+On device classes (D15): „ok, klarer Plan: wir machen verschiedene M Klassen.
+Bei M6 ist es wie bereits besprochen.
+Bei M5 machen wir ein anderes Ratio das auf unsere geräte optimiert ist“ and „für andere Teams verkaufen wir ausschliesslich M6 Leistung, die M5er bleiben dfx workspace geräte die nicht verrechnet werden“.
+Corrected the same day: „doch preis musst du trotzdem setzen, jedes mal wenn Leistung verbraucht wird muss immer ein Verbrauch erreichnet werden! auch wenn er nicht bezahlt erden muss, es muss immer ein Verbrauch mit USD Equivalent errechnet werden“; asked with which price, the owner chose the market prices already stored in the hub.
 
 What was built before this decision:
 
@@ -65,9 +70,10 @@ Reason: the owner's order „der festplattenplatz wird analog dem ram gratis zur
 
 Why 15 GiB per package (measurements on the platform's Mac mini M6 on 2026-12-14):
 
-- the device's disk limit is about 245 GB;
+- the device's 256 GB SSD gives about 245 GB = 228 GiB;
 - session VMs used 8.5 to 12.4 GB of their 20 GiB disks, and work VMs had 50 GiB;
-- 12 packages × 15 GiB = 180 GiB leave about 65 GB for macOS, the images and the runner;
+- 12 packages × 15 GiB = 180 GiB leave 48 GiB (about 52 GB) for macOS, the images and the runner;
+- 15 is the largest whole number with a safe margin: 16 GiB per package would leave 36 GiB, no room for a macOS update;
 - 20 GiB per package (240 GiB) would not fit.
 
 Consequence: a session VM, which had 20 GiB, now gets 15 GiB per core (4 cores = 60 GiB), and a work VM of 4 cores gets 60 GiB instead of 50, one of 8 cores 120 instead of 100, and the largest 180 instead of the 200 of the former `xlarge`.
@@ -149,7 +155,8 @@ Origin of 0.072 USD, the owner's rule: the purchase of one device plus its elect
 - Check: 26'280 × 0.072 × 0.9 = USD 1'702.94.
 
 This replaces the earlier 0.065 USD (the same calculation without the referral).
-The referral itself is not built: no payment path exists, and on what the 10 % are paid, to whom and for how long the owner has not decided.
+How the referral is paid is not part of this decision: it is rule E-84, pull request #1104.
+How a whole Mac mini is booked (for 24 hours) is rule E-85, pull request #1106; this decision sets only its price.
 
 Reason: the owner's orders quoted in the context, and for the Mac „ein macMini kostet gleich viel wie das 12 Kern CPU VM“; deriving the Mac price from the package price keeps the two from ever drifting apart when the package price changes.
 
@@ -194,6 +201,39 @@ This replaces the earlier versions of this decision (first no price on the page,
 Reason: the owner's orders to show the 12 offers, to sell parallelism and autonomous agents in high numbers, to use the entry price per hour in marketing (now 0.072 USD, D11) and to offer a calculator;
 one catalogue and one price list keep the route, the page, the refusal sentence of D2, what a device creates and what is charged from ever differing, and the separate page pull request keeps this one to the sizes.
 
+### D15 - Device classes: the ratio of RAM and disk belongs to the class of the device
+
+The ratio of RAM and disk to the cores belongs to a device class.
+The input stays the same in every class: the number of cores N, 1 to 12 (D1).
+
+- **Class M6** is everything D1 to D14 say: per core 2 GiB RAM and 15 GiB disk, 0.072 USD per package and hour.
+  It is the only class sold to other teams and the only one on the public route and page, in the offers, the calculator and the price list.
+- **Class M5** is the operator's own devices: a MacBook Pro M5 Max with 18 cores and about 124 GiB for VMs, and two Mac Studio M5 Ultra with 36 cores each and about 232 and 488 GiB.
+  Per core it gives 6 GiB RAM and 24 GiB disk.
+  6 GiB is the largest whole number with which every core is usable on all three devices, verified against the runner's accounting: in the worst case, full of 1-core VMs, the MacBook needs 111.7 of 124 GiB and a Mac Studio 223.3 of 232 GiB; 7 GiB would need 129.7 and 259.3 GiB.
+  24 GiB is the largest disk per core that fits a Mac Studio with 1 TB, the smallest SSD of an M5 Ultra; for the MacBook it cannot be verified, and the runtime check of free disk protects it; to be confirmed on the devices.
+  Class M5 is never charged, never offered to another organization, has no customer price and is not on the public route or page.
+
+Every consumption is computed, in every class and on every device, also on own devices that are never charged: each is recorded with its USD equivalent, and "not charged" never means "not computed".
+The valuation uses the market prices the hub already stores ([ADR-477](477-what-every-task-has-consumed.md) §7): vCPU-hour 0.02290217 USD, GiB-hour 0.003069707 USD, plus disk and network egress as today.
+Side by side, per package and hour, before disk and egress:
+
+- class M5 (1 vCPU + 6 GiB): computed at about 0.0413 USD, never charged;
+- class M6 (1 vCPU + 2 GiB): computed at about 0.0290 USD, priced at 0.072 USD.
+
+Real costs (charged against the credit, class M6 only) and computed costs (the USD equivalent) stay apart, as [ADR-1010](1010-cost-monitoring.md) shows them.
+Reason: the owner's correction quoted in the context; choosing the stored market prices adds no second price list for a class that is never sold.
+
+The class is a property of the device, kept on the hub and set by the operator.
+The hub derives the class of a VM from the device the work runs on, and sends the RAM and disk that follow with the order; no member names a class, and no input other than the cores exists.
+Reason: the owner's wording ties the class to the devices („die M5er bleiben dfx workspace geräte“), and a device decides nothing ([E-76](../KONZEPT.md#e-76)): the device does not choose its own ratio, the hub sends it.
+
+Consequences for [E-79](../KONZEPT.md#e-79): a VM of class M5 (up to 12 cores and 72 GiB) does not fit the minimum hardware, a Mac mini M6 with 32 GB, so it runs only on devices of class M5 (point 3); and capacity is now tied to a class (point 4).
+The catalogue `contracts/vm/packages.json` (D14) carries the classes and their ratios; the price list prices class M6 only.
+
+Open, and not done in this task: the two Mac Studios also serve other organizations today.
+Restricting the devices of class M5 to the operator's workspace is a change on the live hub and an operation of the owner.
+
 ## Running VMs
 
 A running VM keeps its size until it is replaced: a workgroup VM until the next VM of its workgroup is created, a work VM until a larger declaration replaces it (D8) or it ends.
@@ -222,8 +262,9 @@ The guest tools change with the runner, because the guest is part of the runner'
 ## What stays open
 
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
-- The 10 % referral (D11): no payment path exists; on what it is paid, to whom and for how long is a decision of the owner; not built in this task.
 - The public page itself: a separate pull request (D14).
+- Restricting the devices of class M5 (the two Mac Studios also serve other organizations today) to the operator's workspace: a change on the live hub, an operation of the owner (D15).
+- The M5 disk of 24 GiB per core is to be confirmed on the devices (D15); the 6 GiB RAM are verified.
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
 - Overbooking: not ordered (for the disk it is excluded by D3).
