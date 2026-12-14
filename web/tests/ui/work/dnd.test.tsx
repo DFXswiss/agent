@@ -453,6 +453,17 @@ describe('a move the place keeps while it is not shown (option `place`)', () => 
     }
   });
 
+  it('leaves its waiting move as it is when the store holds another waiting move of the place', async () => {
+    const t = await workWorld();
+    const { onMove } = answered();
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+    dropOnBegun();
+    const waiting = t.store.getState().work.moves.list!;
+    act(() => keepMove(t.store, 'list', { ...waiting }));
+    expect(within(screen.getByTestId('zone.inProgress')).getByTestId('pending.a')).toBeInTheDocument();
+    expect(screen.queryByTestId('work.dnd.refused')).toBeNull();
+  });
+
   it('writes no answer into the store of a later sign-in', async () => {
     const t = await workWorld();
     const { answer, onMove } = answered();

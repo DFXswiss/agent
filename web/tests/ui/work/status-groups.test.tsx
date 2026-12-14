@@ -7,6 +7,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { keepMove } from '../../../src/core/store/slices/work';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { OverviewScreen } from '../../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
@@ -124,6 +126,41 @@ describe('the status groups of the task list', () => {
     await waitFor(() => expect(screen.getByTestId('tasks.move.refused')).toHaveAttribute('data-reason', 'condition'));
     expect(rowIn('todo', A)).not.toBeNull();
     expect(screen.getByTestId('tasks.move.refused')).toHaveTextContent('it first needs a person');
+  });
+
+  it('name a kept refusal of a task the list does not hold by the store row, else as a title not read yet', async () => {
+    const t = await workWorld();
+    serve(t);
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    // the list's name for its kept move: the one a move of it writes
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await waitFor(() => expect(Object.keys(t.store.getState().work.moves)).toHaveLength(1));
+    const place = Object.keys(t.store.getState().work.moves)[0]!;
+    cleanup();
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    putTasks(t.store, [taskRow(t, { task_id: C, status: 'todo', number: 3 }) as TaskRow]);
+    for (const [task, words] of [
+      [C, /^#3 /],
+      ['0190f000-0000-7000-8000-00000000000d', /^Loading/],
+    ] as const) {
+      act(() =>
+        keepMove(t.store, place, {
+          phase: 'refused',
+          item: task,
+          from: 'todo',
+          to: 'completed',
+          reason: 'forbidden',
+          conditions: [],
+        }),
+      );
+      await mount(t);
+      await waitFor(() => expect(screen.getByTestId('tasks.move.live')).toHaveTextContent(words));
+      expect(screen.getByTestId('tasks.move.live')).toHaveTextContent('was not moved');
+      cleanup();
+    }
   });
 
   it('move a row by "Move to …" to the place the hub answers', async () => {
