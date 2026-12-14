@@ -59,5 +59,10 @@ jobs:
       - run: npm run build:check
       # the merged gate of the Playwright teardown reads the raw Vitest coverage of the same job
       - run: npm run test:coverage
+      # The image's apt source packages.microsoft.com answered 403 and was "no longer signed" on 14 December (run
+      # 49248094058 of platform-runner): `apt-get update` then ends with exit code 100. No step needs a package of it.
+      - name: Drop the image's packages.microsoft.com apt sources
+        working-directory: .
+        run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
