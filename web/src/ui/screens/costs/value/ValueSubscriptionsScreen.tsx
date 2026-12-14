@@ -1,8 +1,8 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
 // period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
-// the organization's member list, as the operator's pool or as a record without an owner in the organization, with its
-// short name and the ID on request - its stored tier, when its record was created, its active days and cost, and why
+// the organization's member list, as the operator's pool or as a record without an owner in the organization, the ID
+// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its stored tier, when its record was created, its active days and cost, and why
 // it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
 // admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
 // stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
@@ -21,17 +21,9 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
-import { PeriodBar, Truncated, useMoney } from '../parts';
+import { PeriodBar, ReadState, StaleFailure, Truncated, useMoney } from '../parts';
 import { useCostPeriod } from '../useCosts';
-import {
-  NotCharged,
-  QUIET,
-  SettingsState,
-  tierName,
-  useSubscriptionLabel,
-  ValueReadState,
-  ValueStaleFailure,
-} from './parts';
+import { NotCharged, QUIET, tierName, useSubscriptionLabel } from './parts';
 import { useOrgAdmin } from './ValueAssumptionsScreen';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
@@ -149,8 +141,8 @@ export function ValueSubscriptionsScreen() {
             <NotCharged />
             <p className="text-sm text-gray-700">{t('value.subscriptions.intro')}</p>
             <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
-            <ValueStaleFailure read={read} />
-            {admin && stored.answer === null && <SettingsState stored={stored} />}
+            <StaleFailure read={read} area="value" />
+            {admin && <ReadState read={stored} asked area="value.settings" />}
             {answer?.subscriptionsTruncated === true && (
               <Truncated cap={answer.limits.subscriptions} testId="value.subscriptions.truncated" />
             )}
@@ -173,7 +165,7 @@ export function ValueSubscriptionsScreen() {
         }
         empty={
           answer === null ? (
-            <ValueReadState read={read} asked={period.query !== null} />
+            <ReadState read={read} asked={period.query !== null} area="value" />
           ) : (
             <p className="text-gray-700" data-testid="value.subscriptions.none">
               {t(answer.subscriptions === null ? 'value.subscriptions.admin-only' : 'value.subscriptions.none')}

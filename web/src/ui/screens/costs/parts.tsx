@@ -173,24 +173,33 @@ export function PeriodBar({
 
 /** While the answer is not there: a failed read with its reason and "Reload", else "Loading"; nothing once it is
  *  read, nothing while the chosen span is no span, and nothing for a refusal of a field of the period (the period
- *  switch says both at their place). */
-export function ReadState({ read, asked }: { readonly read: CostRead<unknown>; readonly asked: boolean }) {
+ *  switch says both at their place). `area`: the text area whose `failed`, `reload` and `loading` the line says and
+ *  names its test ids after (the AI value overview's own words, ADR-1164). */
+export function ReadState({
+  read,
+  asked,
+  area = 'costs',
+}: {
+  readonly read: CostRead<unknown>;
+  readonly asked: boolean;
+  readonly area?: string;
+}) {
   const { t } = useI18n();
   const reason = useReason();
   if (!asked || read.refused !== null) return null;
   if (read.error !== null)
     return (
-      <p role="alert" className="text-sm text-red-800" data-testid="costs.failed" data-code={read.error}>
-        {t('costs.failed', { reason: reason(read.error) })}{' '}
-        <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid="costs.reload">
-          {t('costs.reload')}
+      <p role="alert" className="text-sm text-red-800" data-testid={`${area}.failed`} data-code={read.error}>
+        {t(`${area}.failed`, { reason: reason(read.error) })}{' '}
+        <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid={`${area}.reload`}>
+          {t(`${area}.reload`)}
         </button>
       </p>
     );
   if (read.answer === null)
     return (
-      <p role="status" className={QUIET} data-testid="costs.loading">
-        {t('costs.loading')}
+      <p role="status" className={QUIET} data-testid={`${area}.loading`}>
+        {t(`${area}.loading`)}
       </p>
     );
   return null;
@@ -199,9 +208,9 @@ export function ReadState({ read, asked }: { readonly read: CostRead<unknown>; r
 /** A failed read beside the answer a list page still shows (an automatic re-read on the interval, when the page is
  *  visible again or after a reconnect, or a further page): its reason and "Reload" above the kept rows, so they never
  *  look current. Nothing without an answer: the page's empty state says the read then (`ReadState`). */
-export function StaleFailure({ read }: { readonly read: CostRead<unknown> }) {
+export function StaleFailure({ read, area = 'costs' }: { readonly read: CostRead<unknown>; readonly area?: string }) {
   if (read.answer === null || read.error === null) return null;
-  return <ReadState read={read} asked />;
+  return <ReadState read={read} asked area={area} />;
 }
 
 /** The (i) of a figure: the button and, opened, the sheet with how it is computed. */
@@ -642,8 +651,11 @@ export function PersonLink({ name, id, to }: { readonly name: string; readonly i
   );
 }
 
+/** What `TaskName` needs of a task: the cost monitoring's row and the AI value overview's (ADR-1164) both carry it. */
+type NamedTask = Pick<TaskCosts, 'taskId' | 'number' | 'readable'>;
+
 /** The title of a task the caller reads, read once it is shown. */
-function ReadableTitle({ task }: { readonly task: TaskCosts }) {
+function ReadableTitle({ task }: { readonly task: NamedTask }) {
   const { t } = useI18n();
   const title = useTaskTitle(task.taskId);
   const number = t('costs.task.number', { number: task.number });
@@ -652,7 +664,7 @@ function ReadableTitle({ task }: { readonly task: TaskCosts }) {
 
 /** A task by its number and, where the caller reads it, its title, linking to its tab "Consumption"; a task of a
  *  workgroup the caller does not read is its number alone, without a link (ADR-1010 section 5). */
-export function TaskName({ task, org }: { readonly task: TaskCosts; readonly org: string }) {
+export function TaskName({ task, org }: { readonly task: NamedTask; readonly org: string }) {
   const { t } = useI18n();
   if (!task.readable)
     return (

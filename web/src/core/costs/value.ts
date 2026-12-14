@@ -63,6 +63,12 @@ export const METHOD_ASSUMPTIONS: readonly Assumption[] = [
   'view_only_not_counted',
 ];
 
+/** The hub's reasons why an answer has no factor (`factor_reason`): no subscription counted in the span, subscriptions
+ *  counted but none with a tier that had a price in force, or a priced subscription whose cost is 0. */
+export const FACTOR_REASONS = ['no_subscriptions', 'no_priced_subscription', 'subscription_cost_zero'] as const;
+/** `other`: a code this client has no sentence for (a newer hub); the page says a generic sentence, never a guess. */
+export type FactorReason = (typeof FACTOR_REASONS)[number] | 'other';
+
 /** How a subscription is counted: its use names the organization, it served one of its sessions, or both. */
 export const COUNTED_BY = ['use', 'served', 'both'] as const;
 export type CountedBy = (typeof COUNTED_BY)[number];
@@ -156,6 +162,8 @@ export interface ValueAnswer {
   };
   /** How many times the API value exceeds the subscription value; null when it has no subscription cost or tokens. */
   readonly factor: number | null;
+  /** The hub's reason why `factor` is null; null while it is a number. */
+  readonly factorReason: FactorReason | null;
   readonly tiers: readonly ValueTier[];
   readonly unassigned: { readonly subscriptions: number; readonly activeDays: number };
   /** The counted subscriptions: an admin's answer only (null for every other member, who gets the tiers only). */
@@ -217,6 +225,10 @@ const oneOf =
     (list as readonly unknown[]).includes(value) ? (value as T) : bad();
 
 const tier = oneOf(TIERS);
+
+/** A reason of the hub as this client knows it, `other` for a code it has no sentence for. */
+const factorReason = (value: unknown): FactorReason =>
+  (FACTOR_REASONS as readonly string[]).includes(text(value)) ? (value as FactorReason) : 'other';
 
 /** `parse` of the value, null for null. */
 const orNull = <T>(value: unknown, parse: (value: unknown) => T): T | null => (value === null ? null : parse(value));
@@ -349,6 +361,8 @@ export function parseValue(body: unknown): ValueAnswer {
       pricedSubscriptions: count(subscription.priced_subscriptions),
     },
     factor: orNull(raw.factor, days),
+    // a required field: a missing one is no text and makes the answer malformed
+    factorReason: orNull(raw.factor_reason, factorReason),
     tiers: list(raw.tiers, tierRow),
     unassigned: { subscriptions: count(unassigned.subscriptions), activeDays: days(unassigned.active_days) },
     // absent for a member who is no admin: none, not an empty list

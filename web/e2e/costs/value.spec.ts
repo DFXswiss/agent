@@ -82,7 +82,7 @@ test('the AI value of 7 days in both views, and a price of the admin saved and r
   await expect(page.getByTestId('value.figures.figure.value')).toContainText(usd(subscription.value_micro_usd!));
   // no subscription is counted: no factor, and the hub's reason
   expect(overview.factor).toBeNull();
-  expect(overview.assumptions).toContain('no_subscriptions');
+  expect(overview.factor_reason).toBe('no_subscriptions');
   await expect(page.getByTestId('value.factor')).toHaveText(
     'No factor: the organization counts no subscription in this period.',
   );

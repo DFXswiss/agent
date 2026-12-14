@@ -87,6 +87,7 @@ describe('the shared fixtures of the contract', () => {
       api: { valueMicroUsd: 90_000_000, perMillionMicroUsd: 3_000_000, spreadMicroUsd: 30_000_000 },
       subscription: { valueMicroUsd: 60_000_000, costMicroUsd: 60_000_000, subscriptions: 3, pricedSubscriptions: 2 },
       factor: 1.5,
+      factorReason: null,
       unassigned: { subscriptions: 1, activeDays: 7 },
       subscriptionsTruncated: false,
       tasksMore: 0,
@@ -139,6 +140,8 @@ describe('a malformed answer', () => {
     ['a negative amount', admin({ tasks_more: -1 })],
     ['a fraction of a micro-dollar', admin({ models_count: 1.5 })],
     ['a factor of text', admin({ factor: '1.5' })],
+    ['no reason for the factor', admin({ factor_reason: undefined })],
+    ['a reason that is no text', admin({ factor: null, factor_reason: 5 })],
     ['a list that is none', admin({ tasks: {} })],
     ['a tier list that is none', admin({ tiers: null })],
     ['a column of another length', admin({ series: { ...(admin().series as object), api: [1] } })],
@@ -169,6 +172,16 @@ describe('a malformed answer', () => {
     expect(found.subscriptions).toHaveLength(2);
     expect(found.assumptions).toEqual(body.assumptions);
     expect(found.api.bases).toEqual(['list_price']);
+  });
+
+  it.each([
+    ['no_subscriptions', 'no_subscriptions'],
+    ['no_priced_subscription', 'no_priced_subscription'],
+    ['subscription_cost_zero', 'subscription_cost_zero'],
+    // a code of a newer hub: `other`, never one of the known reasons
+    ['a_newer_code', 'other'],
+  ])('reads the hub reason %s why there is no factor', (code, reason) => {
+    expect(parseValue(admin({ factor: null, factor_reason: code })).factorReason).toBe(reason);
   });
 
   it('reads no rows of a field that is no list where the answer may leave it out', () => {

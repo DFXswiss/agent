@@ -102,6 +102,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskMonitor: 'src/ui/task-tabs/details/DetailsTab.tsx',
   MonitorsScreen: 'src/ui/screens/monitors/routes.tsx',
   MonitorsAllScreen: 'src/ui/screens/monitors/routes.tsx',
+  // ADR-1164: the subscription assumptions of the AI value overview (the tiers with their cost and the assumptions of
+  // the period) on its assumptions page only; the overview has one line with the link there
+  Tiers: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
+  PeriodAssumptions: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
 };
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
@@ -294,6 +298,22 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'a building block of one sentence per missing part, for two different facts: the refusal of a send in the ' +
       "composer (no task exists yet) and the card of an existing task's waiting or failed session in the head of its " +
       'page - the chat names that failure by its title only',
+  },
+  // the AI value overview (ADR-1164, 06-web.md section 9.3a): its API value is the token value of the cost monitoring
+  ValueHeadline: {
+    modules: ['src/ui/screens/costs/value/ValueScreen.tsx'],
+    reason:
+      'the headline API value of `/o/:org/costs/value` repeats the computed token costs of `/o/:org/costs`: the AI ' +
+      'value pages keep both figures, because their job is the comparison of the two values under one view switch ' +
+      'and they must work while `cost_monitoring` is off; while it is on, the page links to `/o/:org/costs`',
+  },
+  ValueModelsScreen: {
+    modules: ['src/ui/screens/costs/routes.tsx'],
+    reason:
+      '`/o/:org/costs/value/models` in the API view shows the per-model token value and tokens of ' +
+      '`/o/:org/costs/models` (the overview\'s "By model" its first five): the AI value pages keep both figures, ' +
+      'because their job is the comparison of the two values under one view switch and they must work while ' +
+      '`cost_monitoring` is off; while it is on, the page links to `/o/:org/costs/models`',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {

@@ -148,6 +148,14 @@ export function open(path: string, answer: Answer, options: Options = {}) {
   return { router, request, calls, gets, settingsGets, address, view, store };
 }
 
+/** Switches the hub's feature `cost_monitoring` on in the store's configuration (`GET /v1/config`). */
+export function costMonitoring(store: ReturnType<typeof createStore>): void {
+  store.update('config', (config) => ({
+    ...config,
+    config: { ...config.config, features: { cost_monitoring: true } } as never,
+  }));
+}
+
 /** The parameters of a recorded request target. */
 export const paramsOf = (target: string): Record<string, string> =>
   Object.fromEntries(new URL(target, 'https://hub.example').searchParams);

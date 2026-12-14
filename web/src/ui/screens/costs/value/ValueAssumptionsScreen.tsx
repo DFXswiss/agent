@@ -25,20 +25,10 @@ import { useI18n } from '../../../i18n';
 import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
 import { useOrgView } from '../../tasks/hooks';
-import { LINK, MAIN, PeriodBar } from '../parts';
+import { LINK, MAIN, PeriodBar, ReadState } from '../parts';
 import type { CostRead } from '../useCosts';
 import { useCostPeriod } from '../useCosts';
-import {
-  Assumptions,
-  methodAssumptions,
-  NotCharged,
-  PeriodAssumptions,
-  QUIET,
-  tierName,
-  Tiers,
-  SettingsState,
-  ValueReadState,
-} from './parts';
+import { Assumptions, methodAssumptions, NotCharged, PeriodAssumptions, QUIET, tierName, Tiers } from './parts';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
 const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
@@ -187,7 +177,7 @@ export function ValueAssumptionsScreen() {
       </header>
       <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
       {/* a failed re-read stands above the figures still shown */}
-      <ValueReadState read={read} asked={period.query !== null} />
+      <ReadState read={read} asked={period.query !== null} area="value" />
       {answer !== null && (
         <>
           <section className="flex min-w-0 flex-col gap-2" data-testid="value.assumptions.tiers">
@@ -207,7 +197,7 @@ export function ValueAssumptionsScreen() {
             <h2 className="font-semibold">{t('value.prices.title')}</h2>
             {admin ? (
               stored.answer === null ? (
-                <SettingsState stored={stored} />
+                <ReadState read={stored} asked area="value.settings" />
               ) : (
                 <PriceEditor org={org} stored={stored} read={read} />
               )

@@ -4,9 +4,11 @@
 // view's value of its rows, in the hub's order (`tasks_sort`, `people_sort`, `models_sort`: the chosen view's value,
 // the tokens in the API view, the task's number or the number of tasks; the client orders nothing), with the period
 // and the view of the overview kept in the address, a search in the rows the page holds and the hub's line when it
-// cut the list.
+// cut the list. The models page shows the per-model tokens and token value of the cost monitoring's
+// `/o/:org/costs/models` too, kept for the comparison of both values (06-web.md section 9.3a); while the hub has the
+// cost monitoring on, it links there.
 import '../../../../core/i18n/lazy/value';
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { SORT_KEY } from '../../../../core/calm/query';
 import { sortOf } from '../../../../core/costs/costs';
@@ -20,9 +22,10 @@ import {
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useI18n } from '../../../i18n';
-import { PeriodBar, Truncated, usePersonName } from '../parts';
+import { costsPath, PeriodBar, ReadState, StaleFailure, Truncated, usePersonName } from '../parts';
 import { type CostPeriodState, type CostRead, useCostPeriod } from '../useCosts';
 import {
+  CostsLink,
   ModelRow,
   modelAttributes,
   modelKey,
@@ -36,8 +39,6 @@ import {
   taskAttributes,
   taskKey,
   useModelName,
-  ValueReadState,
-  ValueStaleFailure,
   type ViewItem,
   ViewSwitch,
 } from './parts';
@@ -76,24 +77,28 @@ interface ListState {
   readonly read: CostRead<ValueAnswer>;
 }
 
-/** Above the rows: the period, the view, a failed re-read beside the rows and the hub's line of a cut list. */
+/** Above the rows: the period, the view, a failed re-read beside the rows, the hub's line of a cut list, and `children`
+ *  (the models page's way to the cost monitoring's list of the same models). */
 function Intro({
   list,
   truncated,
   cap,
   testId,
+  children,
 }: {
   readonly list: ListState;
   readonly truncated: boolean;
   readonly cap: number;
   readonly testId: string;
+  readonly children?: ReactNode;
 }) {
   return (
     <>
       <NotCharged />
       <PeriodBar state={list.period} bucket={list.read.answer?.bucket ?? null} refused={list.read.refused} />
       <ViewSwitch view={list.view} setView={list.setView} />
-      <ValueStaleFailure read={list.read} />
+      {children}
+      <StaleFailure read={list.read} area="value" />
       {truncated && <Truncated cap={cap} testId={testId} />}
     </>
   );
@@ -101,7 +106,7 @@ function Intro({
 
 /** The line of a page without rows: the read's state until it is there, then that the period has none. */
 function Empty({ list, none, testId }: { readonly list: ListState; readonly none: string; readonly testId: string }) {
-  if (list.read.answer === null) return <ValueReadState read={list.read} asked={list.period.query !== null} />;
+  if (list.read.answer === null) return <ReadState read={list.read} asked={list.period.query !== null} area="value" />;
   return (
     <p className="text-gray-700" data-testid={testId}>
       {none}
@@ -208,7 +213,13 @@ export function ValueModelsScreen() {
           truncated={answer?.modelsTruncated === true}
           cap={answer?.limits.models ?? 0}
           testId="value.models.truncated"
-        />
+        >
+          <CostsLink
+            to={`${costsPath(list.org)}/models${list.period.search}`}
+            text={t('value.costs.models')}
+            testId="value.costs.models"
+          />
+        </Intro>
       }
       empty={<Empty list={list} none={t('value.models.none')} testId="value.models.empty" />}
       testId="value.models.page"

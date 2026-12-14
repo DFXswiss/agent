@@ -1,9 +1,11 @@
 // The parts of the pages of the AI value overview (ADR-1164 section 7, 06-web.md section 9.3a), built from the calm
-// blocks of `ui/calm/` and the parts of the cost monitoring: the view switch "Subscription value" / "API value", the
-// state of a read, the headline figures of the chosen view with the comparison of both prices per million tokens and
-// the factor, the course of the chosen view per bucket, the rows of tasks, people and models with the chosen view's
-// value, the tiers of the subscription assumptions and the assumptions as sentences. Every figure, share, count and
-// order is the hub's answer as it is; the view only chooses which of the hub's figures a part shows.
+// blocks of `ui/calm/` and the parts of the cost monitoring (the state of a read, `ReadState` with the area `value`,
+// and the name of a task, `TaskName`, are theirs): the view switch "Subscription value" / "API value", the way to the
+// cost monitoring's page of the same figure, the headline figures of the chosen view with the comparison of both
+// prices per million tokens and the factor, the course of the chosen view per bucket, the rows of tasks, people and
+// models with the chosen view's value, the tiers of the subscription assumptions and the assumptions as sentences.
+// Every figure, share, count, order and reason is the hub's answer as it is; the view only chooses which of the hub's
+// figures a part shows.
 import '../../../../core/i18n/lazy/value';
 import { Link } from 'react-router-dom';
 import {
@@ -22,6 +24,7 @@ import {
 } from '../../../../core/costs/value';
 import { formatCompact, formatNumber } from '../../../../core/i18n';
 import type { ChartData, Range } from '../../../../core/monitoring/series';
+import { costMonitoringOn } from '../../../../core/work/features';
 import { NameWithId } from '../../../calm/NameWithId';
 import { Overview } from '../../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../../calm/ResponsiveTable';
@@ -29,14 +32,13 @@ import { UsageBar } from '../../../calm/UsageBar';
 import { Chart } from '../../../charts/Chart';
 import { RangeSwitch } from '../../../charts/RangeSwitch';
 import type { SeriesToken } from '../../../charts/types';
+import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
-import { useTaskTitle } from '../../../pulls/hooks';
-import { useReason } from '../../../settings/sections/github/reason';
+import { useAppEnv } from '../../../shell/context';
 import { useUnits } from '../../monitoring/units';
 import { COMPUTED_PALETTE } from '../palette';
-import { consumptionPath, LINK, useMoney, usePersonName } from '../parts';
-import type { CostRead } from '../useCosts';
+import { LINK, TaskName, useMoney, usePersonName } from '../parts';
 
 export const QUIET = 'text-sm text-gray-600';
 
@@ -89,55 +91,38 @@ export function NotCharged() {
   );
 }
 
-/** While the answer is not there: a failed read with its reason and "Reload", else "Loading"; nothing once it is read,
- *  nothing while the chosen span is no span, and nothing for a refusal of a field of the period (the period switch
- *  says both at their place). */
-export function ValueReadState({ read, asked }: { readonly read: CostRead<unknown>; readonly asked: boolean }) {
-  const { t } = useI18n();
-  const reason = useReason();
-  if (!asked || read.refused !== null) return null;
-  if (read.error !== null)
-    return (
-      <p role="alert" className="text-sm text-red-800" data-testid="value.failed" data-code={read.error}>
-        {t('value.failed', { reason: reason(read.error) })}{' '}
-        <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid="value.reload">
-          {t('value.reload')}
-        </button>
-      </p>
-    );
-  if (read.answer === null)
-    return (
-      <p role="status" className={QUIET} data-testid="value.loading">
-        {t('value.loading')}
-      </p>
-    );
-  return null;
+/** The way to the page of the cost monitoring that shows the same figure (`to`), while the hub has the cost monitoring
+ *  on: the AI value pages keep the figure, because they compare both values under one view switch and work while the
+ *  cost monitoring is off (ADR-1164, 06-web.md section 9.3a). */
+export function CostsLink({
+  to,
+  text,
+  testId,
+}: {
+  readonly to: string;
+  readonly text: string;
+  readonly testId: string;
+}) {
+  const { app } = useAppEnv();
+  const on = useStore(costMonitoringOn, app.store);
+  if (!on) return null;
+  return (
+    <Link className={LINK} to={to} data-testid={testId}>
+      {text}
+    </Link>
+  );
 }
-
-/** A failed read beside the answer a page still shows (an automatic re-read, a save): its reason and "Reload". */
-export function ValueStaleFailure({ read }: { readonly read: CostRead<unknown> }) {
-  if (read.answer === null || read.error === null) return null;
-  return <ValueReadState read={read} asked />;
-}
-
-/** Why the answer has no factor: the first code of the period that explains it, else that it has no subscription
- *  cost. */
-const FACTOR_REASONS: readonly Assumption[] = [
-  'no_tokens',
-  'no_subscriptions',
-  'subscriptions_without_tier',
-  'tiers_without_price',
-];
 
 /** The headline: the chosen view's value, its price per million tokens, the tokens and the tasks; the comparison of
- *  both prices per million tokens and the factor (or why there is none), what the view's value is, and the spread
- *  of the hours before the exact recording. */
-export function Headline({ answer, view }: { readonly answer: ValueAnswer; readonly view: ValueView }) {
+ *  both prices per million tokens and the factor (or the hub's reason why there is none, `factor_reason`), what the
+ *  view's value is, and the spread of the hours before the exact recording. */
+export function ValueHeadline({ answer, view }: { readonly answer: ValueAnswer; readonly view: ValueView }) {
   const { t, locale } = useI18n();
   const money = useMoney();
   const per = answer[view].perMillionMicroUsd;
   const prices = [answer.api.perMillionMicroUsd, answer.subscription.perMillionMicroUsd];
-  const reason = FACTOR_REASONS.find((code) => answer.assumptions.includes(code)) ?? 'cost';
+  // a null factor without the hub's reason gets the generic sentence, never a guess
+  const reason = answer.factorReason ?? 'other';
   const spread = answer.recordedSince !== null && answer.assumptions.includes('spread_before_recorded_since');
   const time = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: answer.timeZone });
   return (
@@ -262,33 +247,8 @@ function Share({ item, name }: { readonly item: ViewItem<ValuePerson | ValueMode
   );
 }
 
-/** The title of a task the caller reads, read once it is shown. */
-function ReadableTitle({ task }: { readonly task: ValueTask }) {
-  const { t } = useI18n();
-  const title = useTaskTitle(task.taskId);
-  const number = t('costs.task.number', { number: task.number });
-  return <>{title.status === 'verified' ? t('costs.task.titled', { number, title: title.text }) : number}</>;
-}
-
-/** A task by its number and, where the caller reads it, its title with the link to its tab "Consumption"; a task of a
- *  workgroup the caller does not read is its number alone, without a link (as the costs pages show it). */
-function TaskName({ task, org }: { readonly task: ValueTask; readonly org: string }) {
-  const { t } = useI18n();
-  if (!task.readable)
-    return (
-      <span className="inline-flex min-h-11 flex-wrap items-baseline gap-x-2" data-testid="value.task.hidden">
-        <span>{t('costs.task.number', { number: task.number })}</span>
-        <span className={QUIET}>{t('costs.task.unreadable')}</span>
-      </span>
-    );
-  return (
-    <Link className={LINK} to={consumptionPath(org, task.taskId)} data-testid="value.task.link">
-      <ReadableTitle task={task} />
-    </Link>
-  );
-}
-
-/** One task: its name, its responsible person, the chosen view's value and the tokens. */
+/** One task: its name as the costs pages show it (`TaskName`), its responsible person, the chosen view's value and the
+ *  tokens. */
 export function TaskRow({ item }: RowProps<TaskItem>) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="value.task.row">
@@ -355,46 +315,18 @@ export const modelAttributes = (item: ViewItem<ValueModel>) => ({ 'data-model': 
 export const tierName = (t: (key: string) => string, tier: Tier | null): string =>
   t(tier === null ? 'value.tier.none' : `value.tier.${tier}`);
 
-/** A subscription by its short name (`shared-` and the last eight characters of its ID, ADR-703), its ID on request. */
-export const subscriptionName = (row: ValueSubscription): string => `shared-${row.subscriptionId.slice(-8)}`;
-
 /** A subscription for an admin: its owner by the organization's member list, the operator's pool, or the plain
- *  wording of a record without an owner in the organization (a former member or a removed record), each with its
- *  short name as the part that tells two of one owner apart. */
+ *  wording of a record without an owner in the organization (a former member or a removed record). No part of its ID
+ *  is shown (C9, ADR-796): the row's tier and the creation of its record tell two of one owner apart, and
+ *  `NameWithId` hands out the ID on request. */
 export function useSubscriptionLabel(org: string): (row: ValueSubscription) => string {
   const { t } = useI18n();
   const person = usePersonName(org);
   return (row) => {
-    const short = subscriptionName(row);
-    if (row.pool) return t('value.subscription.pool', { short });
-    if (row.ownerId === null) return t('value.subscription.former', { short });
-    return t('value.subscription.owner', { name: person(row.ownerId), short });
+    if (row.pool) return t('value.subscription.pool');
+    if (row.ownerId === null) return t('value.subscription.former');
+    return person(row.ownerId);
   };
-}
-
-/** While the stored settings of an admin are not read: a failure with its reason and "Reload", else "Loading". */
-export function SettingsState({ stored }: { readonly stored: CostRead<unknown> }) {
-  const { t } = useI18n();
-  const reason = useReason();
-  if (stored.error !== null)
-    return (
-      <p role="alert" className="text-sm text-red-800" data-testid="value.settings.failed" data-code={stored.error}>
-        {t('value.settings.failed', { reason: reason(stored.error) })}{' '}
-        <button
-          type="button"
-          className="min-h-11 underline"
-          onClick={stored.reload}
-          data-testid="value.settings.reload"
-        >
-          {t('value.reload')}
-        </button>
-      </p>
-    );
-  return (
-    <p role="status" className={QUIET} data-testid="value.settings.loading">
-      {t('value.settings.loading')}
-    </p>
-  );
 }
 
 /** A time in days as the hub computed it. */

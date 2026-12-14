@@ -4,23 +4,24 @@
 // the headline figures of the chosen view with the comparison of both prices per million tokens and the factor; the
 // people and the tasks with the highest value in the chosen view, the first `OVERVIEW_ROWS` of the hub's lists each,
 // with "Show all {n}" to their full lists; then, closed until asked for (C6), the models (the first five, the rest on
-// `/o/:org/costs/value/models`), the course per bucket and the subscription assumptions with the way to every
-// assumption and to the prices per tier. Every figure and order is the hub's answer for the period and view of the
-// address (`useValue.ts`); the view only chooses which of the hub's figures and orders the page shows.
+// `/o/:org/costs/value/models`) and the course per bucket; last one line with the way to the subscription assumptions
+// (their one place is `/o/:org/costs/value/assumptions`). While the hub has the cost monitoring on, a link below the
+// headline leads to its overview, where the API value's token costs are its computed token costs. Every figure and
+// order is the hub's answer for the period and view of the address (`useValue.ts`); the view only chooses which of the
+// hub's figures and orders the page shows.
 import '../../../../core/i18n/lazy/value';
 import { Link, useParams } from 'react-router-dom';
 import { Disclosure } from '../../../calm/Disclosure';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
-import { LINK, MAIN, MODELS_SHOWN, PeriodBar, usePersonName } from '../parts';
+import { costsPath, LINK, MAIN, MODELS_SHOWN, PeriodBar, ReadState, usePersonName } from '../parts';
 import { useCostPeriod } from '../useCosts';
 import {
-  Headline,
+  CostsLink,
   ModelRow,
   modelAttributes,
   modelKey,
   NotCharged,
-  PeriodAssumptions,
   PersonRow,
   personAttributes,
   personKey,
@@ -28,9 +29,8 @@ import {
   TaskRow,
   taskAttributes,
   taskKey,
-  Tiers,
   ValueCourse,
-  ValueReadState,
+  ValueHeadline,
   ViewSwitch,
 } from './parts';
 import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
@@ -61,7 +61,7 @@ export function ValueScreen() {
         <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
       </div>
       <ViewSwitch view={view} setView={setView} />
-      <ValueReadState read={read} asked={period.query !== null} />
+      <ReadState read={read} asked={period.query !== null} area="value" />
       {answer !== null && (
         <>
           {answer.assumptions.includes('no_tokens') && (
@@ -69,7 +69,8 @@ export function ValueScreen() {
               {t('value.empty')}
             </p>
           )}
-          <Headline answer={answer} view={view} />
+          <ValueHeadline answer={answer} view={view} />
+          <CostsLink to={`${costsPath(org)}${period.search}`} text={t('value.costs.link')} testId="value.costs.link" />
           <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
             <section className="flex min-w-0 flex-col gap-2" data-testid="value.people">
               <h2 className="font-semibold">{t(`value.people.title.${view}`)}</h2>
@@ -150,15 +151,16 @@ export function ValueScreen() {
           <Disclosure summary={t('value.course.title')} urlKey="course" testId="value.course-detail">
             <ValueCourse answer={answer} view={view} />
           </Disclosure>
-          <Disclosure summary={t('value.tiers.title')} urlKey="tiers" testId="value.tiers-detail">
-            <div className="flex min-w-0 flex-col gap-3">
-              <Tiers answer={answer} />
-              <PeriodAssumptions answer={answer} />
-              <Link className={LINK} to={`${base}/assumptions${search}`} data-testid="value.assumptions.link">
-                {t('value.assumptions.link')}
-              </Link>
-            </div>
-          </Disclosure>
+          {/* the subscription assumptions have their one place on the assumptions page: here only the way there */}
+          <p
+            className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-700"
+            data-testid="value.assumptions.way"
+          >
+            <span>{t('value.assumptions.line')}</span>
+            <Link className={LINK} to={`${base}/assumptions${search}`} data-testid="value.assumptions.link">
+              {t('value.assumptions.link')}
+            </Link>
+          </p>
         </>
       )}
     </main>
