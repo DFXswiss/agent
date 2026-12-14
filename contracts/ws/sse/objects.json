@@ -311,16 +311,6 @@
         },
         "untold": {
           "$ref": "../../api/objects.json#/$defs/pr_untold"
-        },
-        "auto_fix": {
-          "anyOf": [
-            {
-              "$ref": "../../api/objects.json#/$defs/pr_link_auto_fix"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [

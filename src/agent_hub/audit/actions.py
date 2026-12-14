@@ -311,6 +311,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",
         "attachment.stored",

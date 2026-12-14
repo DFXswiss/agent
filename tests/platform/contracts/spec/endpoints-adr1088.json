@@ -1,6 +1,7 @@
 {
-  "description": "Endpoints added by ADR-1088 (contracts/changes/PR-AUTO-FIX.md; feature auto_fix_conflicts): the auto-fix setting of a pull request of the central state (03-api.md section 4.6) and the hand-over of the hub's orders to the device (03-api.md section 6.1).",
+  "description": "Endpoints added by ADR-1088 (contracts/changes/PR-AUTO-FIX.md; feature auto_fix_conflicts): the auto-fix of pull requests of the central state by repository and number, read and set (03-api.md section 4.6), and the hand-over of the hub's orders to the device (03-api.md section 6.1).",
   "rights": [
+    "org:member",
     "wg:write",
     "device:wg"
   ],
@@ -10,8 +11,16 @@
   ],
   "endpoints": [
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/auto-fix",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
       "method": "PUT",
-      "path": "/v1/orgs/{org}/pulls/{pull_id}/auto-fix",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
       "rights": [
         "wg:write"
       ],

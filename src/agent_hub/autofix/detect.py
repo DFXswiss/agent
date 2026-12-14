@@ -70,22 +70,16 @@ def _signalled(connection: store.Connection, state: port.PullState, now: datetim
 
 def _candidates(connection: store.Connection, state: port.PullState, now: datetime) -> list[UUID]:
     """The pull requests of one pass: those the change feed signals, then the conflicting ones and those with an open
-    order, the one decided longest ago first."""
+    order; each list is read in the database the one decided longest ago first (`hub.pr_fix_state.decided_at`)."""
     signalled = _signalled(connection, state, now)
     conflicting = [pull.id for pull in state.conflicting(connection, limit=SWEEP_LIMIT)]
     rows = connection.execute(
         "SELECT f.pull_id FROM hub.pr_fix f LEFT JOIN hub.pr_fix_state s ON s.pull_id = f.pull_id"
-        " WHERE f.state IN ('ordered', 'handed', 'taken') GROUP BY f.pull_id"
+        " WHERE f.state IN ('ordered', 'handed', 'taken') AND f.settled_at IS NULL GROUP BY f.pull_id"
         " ORDER BY min(s.decided_at) NULLS FIRST, f.pull_id LIMIT %s",
         (SWEEP_LIMIT,),
     ).fetchall()
-    decided = dict(
-        connection.execute(
-            "SELECT pull_id, decided_at FROM hub.pr_fix_state WHERE pull_id = ANY(%s)", (conflicting,)
-        ).fetchall()
-    )
-    fresh = sorted(conflicting, key=lambda pull_id: (decided.get(pull_id) is not None, decided.get(pull_id) or 0))
-    return list(dict.fromkeys([*signalled, *fresh, *(cast(UUID, row[0]) for row in rows)]))
+    return list(dict.fromkeys([*signalled, *conflicting, *(cast(UUID, row[0]) for row in rows)]))
 
 
 def _forgotten(decision: store.Decision, known: dict[UUID, port.Pull], wanted: list[UUID]) -> None:
@@ -94,7 +88,7 @@ def _forgotten(decision: store.Decision, known: dict[UUID, port.Pull], wanted: l
         if pull_id in known:
             continue
         found = store.orders(decision.connection, pull_id)  # a candidate it does not know has an order (`_candidates`)
-        if not store.hold(decision.connection, pull_id, found[0].org_id, decision.now):
+        if not store.hold(decision.connection, pull_id, found[0].org_id):
             continue
         decision.connection.execute(
             "UPDATE hub.pr_fix_state SET decided_at = %s WHERE pull_id = %s", (decision.now, pull_id)
@@ -102,17 +96,23 @@ def _forgotten(decision: store.Decision, known: dict[UUID, port.Pull], wanted: l
         store.end(decision, store.orders(decision.connection, pull_id, lock=True), store.OPEN, store.OUTDATED)
 
 
-def _orders(connection: store.Connection, condition: str) -> list[store.Order]:
+def _waiting(connection: store.Connection) -> list[store.Order]:
+    """The `ordered` orders to look at for a wake, the one looked at longest ago (or never) first (`checked_at`)."""
     rows = connection.execute(
-        f"SELECT {store.COLUMNS} FROM hub.pr_fix WHERE {condition} ORDER BY ordered_at, id LIMIT %s",
+        f"SELECT {store.COLUMNS} FROM hub.pr_fix WHERE state = 'ordered'"
+        " ORDER BY checked_at NULLS FIRST, ordered_at, id LIMIT %s",
         (SWEEP_LIMIT,),
     ).fetchall()
     return [store.Order(*row) for row in rows]
 
 
+def _checked(connection: store.Connection, order: store.Order, now: datetime) -> None:
+    connection.execute("UPDATE hub.pr_fix SET checked_at = %s WHERE id = %s", (now, order.id))
+
+
 def _held(decision: store.Decision, order: store.Order) -> store.Order | None:
     """The order again under its pull request's decision row, None when another transaction holds that row."""
-    if not store.hold(decision.connection, order.pull_id, order.org_id, decision.now):
+    if not store.hold(decision.connection, order.pull_id, order.org_id):
         return None
     return store.order_of(decision.connection, order.id, lock=True)
 
@@ -133,10 +133,11 @@ def sweep_pass(
     known = state.pulls(connection, wanted)
     _forgotten(decision, known, wanted)
     decision.events.extend(decide_pulls(connection, list(known), switches=switches, now=now, effects=effects))
-    for order in _orders(connection, "state = 'ordered'"):
+    for order in _waiting(connection):
         held = _held(decision, order)
         if held is not None:
             wake.wake(decision, held, online_seconds=online_seconds)
+            _checked(connection, held, now)
     taken_rows = [held for order in blocked.taken_orders(connection, SWEEP_LIMIT) if (held := _held(decision, order))]
     blocked.refusals(decision, taken_rows)
     return decision.events

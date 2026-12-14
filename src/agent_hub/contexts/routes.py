@@ -42,7 +42,6 @@ from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub.audit.recorder import unchanged
-from agent_hub.autofix import store as autofix
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
@@ -379,12 +378,11 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             item.notice,
             None if item.auto_merge is None else item.auto_merge.report(),
             item.reason,
-            text=None if item.text is None else tuple(item.text),
+            None if item.text is None else tuple(item.text),
         )
         for item in body.items
     ]
     counted: list[str] = []
-    switches = context.config.features
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
@@ -396,15 +394,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         context,
         principal,
         lambda connection, view, device: watch.report(
-            connection,
-            view,
-            device,
-            items,
-            now=now,
-            online_seconds=online,
-            effects=effects,
-            counted=counted,
-            switches=switches,
+            connection, view, device, items, now=now, online_seconds=online, effects=effects, counted=counted
         ),
     )
     effects.flush()
@@ -481,8 +471,6 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=now).get((epoch, tag))
         found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
         found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
-        if autofix.enabled(context.config.features):  # ADR-1088 section 10
-            found.update(autofix.link_fields(connection, wg, [(epoch, tag)])[(epoch, tag)])
         return found
 
 
@@ -529,7 +517,6 @@ def _pr_links(
             now=context.clock(),
             online_seconds=context.config.device_online_seconds,
             open_only=open_only,
-            auto_fix=autofix.enabled(context.config.features),
         )
 
 
@@ -652,13 +639,7 @@ def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         return involvement.read(
-            connection,
-            wg,
-            epoch,
-            tag,
-            now=context.clock(),
-            online_seconds=context.config.device_online_seconds,
-            auto_fix=autofix.enabled(context.config.features),
+            connection, wg, epoch, tag, now=context.clock(), online_seconds=context.config.device_online_seconds
         )
 
 
@@ -726,12 +707,7 @@ def _places(at: list[str] | None) -> list[who.Place]:
 def _who(context: HubContext, user: UUID, places: list[who.Place]) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return who.lookup(
-            connection,
-            user,
-            places,
-            now=context.clock(),
-            online_seconds=context.config.device_online_seconds,
-            auto_fix=autofix.enabled(context.config.features),  # ADR-1088 section 10: `pr show` reads this route
+            connection, user, places, now=context.clock(), online_seconds=context.config.device_online_seconds
         )
 
 

@@ -5940,6 +5940,22 @@
         "leave"
       ],
       "description": "how a work log changes the task's remaining estimate (ADR-906 section 9): auto (the default) lowers it by the logged seconds, not below zero - from the original estimate while the task has no remaining one, not at all without either; for an edit by the difference to the replaced log -, set sets it to remaining_seconds, leave leaves it"
+    },
+    "github_owner": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$",
+      "description": "ADR-1088 section 13: the owner of a GitHub repository (a user or organization login)"
+    },
+    "github_repo_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,100}$",
+      "description": "ADR-1088 section 13: the name of a GitHub repository"
+    },
+    "pull_number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647,
+      "description": "ADR-1088 section 13: the number of a pull request of a repository"
     }
   }
 }

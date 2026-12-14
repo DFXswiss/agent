@@ -1006,6 +1006,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.pulls_auto_fix",
+      "group": "read"
+    },
+    {
       "action": "read.device.attachment.chunk",
       "group": "read"
     },

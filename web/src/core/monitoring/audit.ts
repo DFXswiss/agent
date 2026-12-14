@@ -200,6 +200,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.context.chunk',
   'read.device.credential',
   'read.device.fix_orders',
+  'read.org.pulls_auto_fix',
   'read.device.github_events',
   'read.device.github_identities',
   'read.device.github_identity',

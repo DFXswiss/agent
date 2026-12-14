@@ -4816,27 +4816,6 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
-            "pull_id": {
-              "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-              "anyOf": [
-                {
-                  "$ref": "../common.json#/$defs/uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "auto_fix": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/pr_link_auto_fix"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -4918,27 +4897,6 @@
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             },
-            "pull_id": {
-              "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-              "anyOf": [
-                {
-                  "$ref": "../common.json#/$defs/uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "auto_fix": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/pr_link_auto_fix"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
@@ -5012,27 +4970,6 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
-            },
-            "pull_id": {
-              "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-              "anyOf": [
-                {
-                  "$ref": "../common.json#/$defs/uuid"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "auto_fix": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/pr_link_auto_fix"
-                },
-                {
-                  "type": "null"
-                }
-              ]
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -7640,27 +7577,6 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
-                },
-                "pull_id": {
-                  "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-                  "anyOf": [
-                    {
-                      "$ref": "../common.json#/$defs/uuid"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "auto_fix": {
-                  "anyOf": [
-                    {
-                      "$ref": "objects.json#/$defs/pr_link_auto_fix"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
                 }
               },
               "required": [
@@ -7715,27 +7631,6 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
-                },
-                "pull_id": {
-                  "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-                  "anyOf": [
-                    {
-                      "$ref": "../common.json#/$defs/uuid"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "auto_fix": {
-                  "anyOf": [
-                    {
-                      "$ref": "objects.json#/$defs/pr_link_auto_fix"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
                 }
               },
               "required": [
@@ -7783,27 +7678,6 @@
                 },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
-                },
-                "pull_id": {
-                  "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-                  "anyOf": [
-                    {
-                      "$ref": "../common.json#/$defs/uuid"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "auto_fix": {
-                  "anyOf": [
-                    {
-                      "$ref": "objects.json#/$defs/pr_link_auto_fix"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
                 }
               },
               "required": [
@@ -8872,7 +8746,7 @@
     },
     "pr_link_auto_fix": {
       "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: auto-fix of a pull request as the hub decides it on its central pull request state (ADR-1088 section 10), present only while the feature auto_fix_conflicts is on; on a link read null when the link maps to no pull request of a core repository: the setting (on without a row), whether it is in effect (the setting is on, the pull request is open, its repository is live and a task's link maps to it), the state (idle, or that of the newest order: ordered, handed, taken, blocked), the reason of a blocked state, when the hub last ordered a fix, the newest order and the step that unblocks a blocked state (for fork_unwritable the install link of the platform's App on the fork's owner, else the reason with a null url)",
+      "description": "contracts/changes/PR-AUTO-FIX.md: auto-fix of a pull request as the hub decides it on its central pull request state (ADR-1088 section 10), present only while the feature auto_fix_conflicts is on and read by repository and number (GET /v1/orgs/{org}/pulls/auto-fix, the answer of the PUT; no link row carries it): the setting (on without a row), whether it is in effect (the setting is on, the pull request is open, its repository is live and a task is linked to it), the state (idle, or that of the newest order: ordered, handed, taken, blocked), the reason of a blocked state, when the hub last ordered a fix, the newest order and the step that unblocks a blocked state (for fork_unwritable the install link of the platform's App on the fork's owner, else the reason with a null url)",
       "properties": {
         "setting": {
           "type": "string",
@@ -9567,14 +9441,20 @@
     },
     "auto_fix_open": {
       "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: open is true while an order of the link's pull request is open (ordered, handed) or taken and its turn has not ended; the device then hands no conflict notice of its own for the link (ADR-1088 section 6)",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: fixing names the pull requests (owner/name#n) of the orders of the link's watching task that are open (ordered, handed) or taken while their turn runs; the device hands no conflict notice of its own for a link whose pull request it opened is one of them, and reports that link told by the session that took the order (told_session_id); the hub cannot read which pull request a link names (ADR-1088 section 6)",
       "properties": {
-        "open": {
-          "type": "boolean"
+        "fixing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,9}$"
+          },
+          "maxItems": 50,
+          "uniqueItems": true
         }
       },
       "required": [
-        "open"
+        "fixing"
       ],
       "additionalProperties": false
     },

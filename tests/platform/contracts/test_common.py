@@ -291,6 +291,22 @@ CASES: list[tuple[str, object, bool]] = [
     ("rules_text_set", "Rules\n# Level 4 mine", False),
     ("rules_text_set", "x\x00", False),
     ("rules_text_set", "x" * 20001, False),
+    ("github_owner", "DFXswiss", True),
+    ("github_owner", "a" * 39, True),
+    ("github_owner", "a" * 40, False),
+    ("github_owner", "-dfx", False),
+    ("github_owner", "dfx/agent", False),
+    ("github_owner", "", False),
+    ("github_repo_name", "agent", True),
+    ("github_repo_name", "a.b_c-d", True),
+    ("github_repo_name", "a" * 101, False),
+    ("github_repo_name", "a/b", False),
+    ("github_repo_name", "", False),
+    ("pull_number", 1, True),
+    ("pull_number", 2147483647, True),
+    ("pull_number", 0, False),
+    ("pull_number", 2147483648, False),
+    ("pull_number", "1", False),
 ]
 
 

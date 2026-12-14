@@ -9,14 +9,16 @@ The mapping of ADR-1088's interface (its section "Interface with the hub's centr
   `base_sha` is the base the merge state was computed for (`mergeable_base_sha`); `base_tip` the listed base branch's
   head, else - for a base the hub lists no branch of - that same base while the hub reports it current.
   `live`: the repository is listed, readable (`read_error` null) and its reader `ok`.
-  `version`: the time the row was written (`read_at`, microseconds). `wg_id`: the workgroup of the responsible task's
-  newest link (ADR-1137 keeps no workgroup). Fork, head owner and maintainer edits are not kept: a head is no fork.
+  `version`: the time the row was written (`read_at`, microseconds). `wg_id`: the workgroup of the task of the pull
+  request's newest task link (ADR-1137 keeps no workgroup). Fork, head owner and maintainer edits are not kept: a head
+  is no fork.
 - I-2 `mergeable`: `clean` or `conflict` only while `mergeable_current` and for the current head; else `unknown`
   (ADR-1137 never stores GitHub's UNKNOWN, it keeps the last answer with `mergeable_current` false). Commits of 64
   characters (SHA-256 repositories) are `unknown` too: an order names commits of 40.
-- I-3 `tasks_of`: the rows of `core_pull_task`. `pull_of_link` maps no link of a task (`hub.pr_link`, a sealed tag)
-  to a pull request: ADR-1137 keeps no tag (inert, ADR-1088 I-3).
-- I-4 `changed`: the change feed `core_pull_change` (kinds that can change the decision), read by the sweep.
+- I-3 `tasks_of`: the rows of `core_pull_task`. No link of a task (`hub.pr_link`, a sealed tag) is mapped to a pull
+  request; clients name a pull request by repository and number (`find`), which they hold in the clear.
+- I-4 `changed`: the change feed `core_pull_change` (kinds that can change the decision) after auto-fix's last
+  decision, read by the sweep; `conflicting` and `changed` take the rows decided longest ago first (no starvation).
 - I-6 `installed`: ADR-1137 keeps no App installations: not known for every owner (inert).
 """
 
@@ -94,21 +96,42 @@ class CoreState:
         return {cast(UUID, row[0]): _pull(row) for row in rows}
 
     def conflicting(self, connection: port.Connection, *, limit: int) -> list[port.Pull]:
+        """The open, current conflicts, the one auto-fix decided longest ago (or never) first, so no row starves."""
         rows = connection.execute(
-            f"{_PULL} WHERE p.state = 'open' AND p.mergeable = 'conflict' AND p.mergeable_current"
-            " ORDER BY p.id LIMIT %s",
+            f"{_PULL} LEFT JOIN hub.pr_fix_state s ON s.pull_id = p.id"
+            " WHERE p.state = 'open' AND p.mergeable = 'conflict' AND p.mergeable_current"
+            " ORDER BY s.decided_at NULLS FIRST, p.id LIMIT %s",
             (limit,),
         ).fetchall()
         return [_pull(row) for row in rows]
 
     def changed(self, connection: port.Connection, *, since: datetime, limit: int) -> dict[UUID, datetime]:
+        """The pull requests with a change of `CHANGE_KINDS` since `since` after auto-fix's last decision of them (or
+        never decided), the oldest change first; a decided one leaves the answer, so no row starves."""
         rows = connection.execute(
             "SELECT p.id, max(c.at) FROM hub.core_pull_change c"
             " JOIN hub.core_pull p ON p.repo_id = c.repo_id AND p.number = c.number"
-            " WHERE c.at >= %s AND c.kind = ANY(%s) GROUP BY p.id ORDER BY max(c.at), p.id LIMIT %s",
+            " LEFT JOIN hub.pr_fix_state s ON s.pull_id = p.id"
+            " WHERE c.at >= %s AND c.kind = ANY(%s) GROUP BY p.id, s.decided_at"
+            " HAVING s.decided_at IS NULL OR s.decided_at < max(c.at) ORDER BY max(c.at), p.id LIMIT %s",
             (since, list(CHANGE_KINDS), limit),
         ).fetchall()
         return {cast(UUID, row[0]): cast(datetime, row[1]) for row in rows}
+
+    def find(
+        self, connection: port.Connection, org_id: UUID, refs: Iterable[tuple[str, int]]
+    ) -> dict[tuple[str, int], port.Pull]:
+        """The pull requests of the organization by repository (`owner/name`, lower case) and number; of a repository
+        listed twice (an unlisted row beside a new one) the listed one."""
+        wanted = list(refs)
+        if not wanted:
+            return {}
+        rows = connection.execute(
+            f"{_PULL} WHERE p.org_id = %s AND (r.full_name, p.number) IN"
+            " (SELECT * FROM unnest(%s::text[], %s::int[])) ORDER BY r.unlisted_at DESC NULLS LAST",
+            (org_id, [repo for repo, _number in wanted], [number for _repo, number in wanted]),
+        ).fetchall()
+        return {(cast(str, row[3]), cast(int, row[5])): _pull(row) for row in rows}
 
     def tasks_of(self, connection: port.Connection, ids: Iterable[UUID]) -> dict[UUID, list[port.PullTask]]:
         found: dict[UUID, list[port.PullTask]] = {}
@@ -121,11 +144,6 @@ class CoreState:
         for row in rows:
             found.setdefault(cast(UUID, row[0]), []).append(port.PullTask(row[1], row[2], row[3], row[4]))
         return found
-
-    def pull_of_link(self, connection: port.Connection, links: Iterable[port.Link]) -> dict[port.Link, UUID]:
-        """None: ADR-1137 keeps no link tag (module docstring, I-3)."""
-        del connection, links
-        return {}
 
     def installed(self, connection: port.Connection, app_slug: str, owner_ids: Iterable[int]) -> dict[int, bool | None]:
         """Not known for any owner: ADR-1137 keeps no App installations (module docstring, I-6)."""

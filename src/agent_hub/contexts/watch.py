@@ -117,10 +117,10 @@ itself. It decides centrally **who** watches what and keeps the result:
   waits - then the device's; the job
   `contexts.pr_watch_untold` audits it on the task once per reason (`untold_pass`), also when no device reports at all.
 - **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`): the decision is the hub's own on its central pull request state
-  (`agent_hub.autofix`); here, while the switch is on, an item carries `auto_fix {open}` - an order of its pull request
-  is open, or taken and its turn not ended (`autofix.store.open_links`) - so the device hands no conflict notice of its
-  own for it, and the frame `pr_watch` carries the link's `auto_fix` (`autofix.store.link_states`). The responsible task
-  of auto-fix is this watch's rule (`WATCHER`, `WATCHING_TASK`). A session auto-fix started
+  (`agent_hub.autofix`). While the switch is on, an item carries `auto_fix {fixing}`: the pull requests (`owner/name#n`)
+  of an order of the link's watching task that is open, or taken while its turn runs (`autofix.store.fixing`); the
+  device hands no conflict notice of its own for a link whose pull request it opened is one of them, and reports the
+  link told by the session that took the order (`told_session_id`). A session auto-fix started
   (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`).
 - **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
   item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
@@ -277,8 +277,8 @@ def watched_for(link: str) -> str:
 
 _TASK = "COALESCE(i.task_id, l.task_id)"
 WATCHER, WATCHING_TASK = _WATCHER, _TASK
-"""`_WATCHER` and the watching task `_TASK`, imported by auto-fix (`agent_hub.autofix.store.task_links`, `open_links`,
-ADR-1088 section 6), so an order of a task stands for the conflicts of the links this watch watches for that task."""
+"""`_WATCHER` and the watching task `_TASK`, imported by auto-fix (`agent_hub.autofix.store.fixing`, ADR-1088 section
+6), so an item names the pull requests the orders of the task this watch watches the link for fix."""
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task
@@ -379,8 +379,8 @@ def assigned(
 ) -> dict[str, Any]:
     """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a candidate for
     auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2); every item
-    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open}` while auto-fix is on (`switches`, module
-    docstring "Auto-fix")."""
+    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {fixing}` while auto-fix is on (`switches`,
+    module docstring "Auto-fix")."""
     wgs = [UUID(wg) for _org, wg in view.assigned()]
     rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
     candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
@@ -408,9 +408,9 @@ def assigned(
     if autofix_on(switches):
         from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
 
-        opened = autofix.open_links(connection, [(UUID(i["wg_id"]), i["epoch"], i["tag"]) for i in items])
+        fixing = autofix.fixing(connection, [(UUID(i["wg_id"]), i["epoch"], i["tag"]) for i in items])
         for item in items:
-            item["auto_fix"] = {"open": opened[(UUID(item["wg_id"]), item["epoch"], item["tag"])]}
+            item["auto_fix"] = {"fixing": fixing[(UUID(item["wg_id"]), item["epoch"], item["tag"])]}
     found = connection.execute(_NOTICES, (wgs, device, list(ENDING), NOTICES_MAX)).fetchall()
     notices = [
         {
@@ -730,7 +730,6 @@ def _one(
     online: int,
     effects: Effects,
     locked: frozenset[UUID],
-    switches: Switches | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """The answer of one item, the `pr.conflict` events it audited and the auto-merge events it audited (counted after
     the commit); a session is started only for a task whose prompt lock the report took first (`locked`) - a session
@@ -746,7 +745,6 @@ def _one(
     previous: tuple[Any, ...] | None = None
     told_key: str | None = None
     before: Any = None
-    key = (item.wg_id, item.epoch, item.tag)
     texted = False
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
@@ -783,7 +781,7 @@ def _one(
     # session told or another reason, which leave the state as it was
     shown = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
     if _shown_anew(previous, item, now) or shown != before or texted:
-        link_frame(connection, effects, scope.org_id, key, now=now, shown=shown, switches=switches)
+        link_frame(connection, effects, scope.org_id, (item.wg_id, item.epoch, item.tag), now=now, shown=shown)
     return answer, events, merged
 
 
@@ -852,46 +850,21 @@ def autofix_on(switches: Switches | None) -> bool:
     return autofix.enabled(switches)
 
 
-def _fixed(connection: Connection, link: tuple[str, int, str], switches: Switches | None) -> Any:
-    """`auto_fix` of the link for its frame (`autofix.store.link_states`), `_ABSENT` while auto-fix is off."""
-    if not autofix_on(switches):
-        return _ABSENT
-    from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
-
-    wg_id, epoch, tag = link
-    return autofix.link_states(connection, wg_id, [(epoch, tag)])[(epoch, tag)]
-
-
-_ABSENT = object()
-
-
 def link_frame(
-    connection: Connection,
-    effects: Effects,
-    org_id: UUID,
-    link: tuple[str, int, str],
-    *,
-    now: datetime,
-    shown: Any,
-    switches: Switches | None = None,
+    connection: Connection, effects: Effects, org_id: UUID, link: tuple[str, int, str], *, now: datetime, shown: Any
 ) -> None:
     """The `pr_watch` frame `{wg_id, epoch, tag, watch, untold}` of the link `(wg, epoch, tag)` with its `watch` as the
     list serves it and its `untold` (`shown`, null within the bound), sent after the commit (`effects`): a client sets
     or clears both from it, so the line never mixes a new state with an old reason."""
     wg_id, epoch, tag = link
     kept = watches(connection, UUID(wg_id), [(epoch, tag)], now=now).get((epoch, tag))
-    _send(effects, org_id, link, kept, shown, fixed=_fixed(connection, link, switches))
+    _send(effects, org_id, link, kept, shown)
 
 
-def _send(
-    effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any, *, fixed: Any = _ABSENT
-) -> None:
-    """Queue the `pr_watch` frame of the link with its `watch` (`kept`), `untold` (`shown`) and, while auto-fix is
-    on, its `auto_fix` (`fixed`; ADR-1088 section 10) (`link_frame`)."""
+def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any) -> None:
+    """Queue the `pr_watch` frame of the link with its `watch` (`kept`) and `untold` (`shown`) (`link_frame`)."""
     wg_id, epoch, tag = link
     data = {"wg_id": wg_id, "epoch": epoch, "tag": tag, "watch": kept, "untold": shown}
-    if fixed is not _ABSENT:
-        data["auto_fix"] = fixed
     effects.org_frame(org_id, FRAME, data, wg_id=wg_id)
 
 
@@ -945,7 +918,6 @@ def report(
     online_seconds: int,
     effects: Effects,
     counted: list[str] | None = None,
-    switches: Switches | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
     conflict, a session told and a session started are audited `pr.conflict`, an order or outcome of auto-merge
@@ -956,15 +928,7 @@ def report(
     audited = False
     for item in items:
         answer, events, merged = _one(
-            connection,
-            view,
-            device,
-            item,
-            now=now,
-            online=online_seconds,
-            effects=effects,
-            locked=locked,
-            switches=switches,
+            connection, view, device, item, now=now, online=online_seconds, effects=effects, locked=locked
         )
         answers.append(answer)
         audited = audited or bool(events) or bool(merged)
@@ -1224,7 +1188,7 @@ def _reread(
 
 
 def untold_pass(
-    connection: Connection, *, now: datetime, online_seconds: int, effects: Effects, switches: Switches | None = None
+    connection: Connection, *, now: datetime, online_seconds: int, effects: Effects
 ) -> tuple[int, list[UUID]]:
     """One pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an open task: the
     number audited and the tasks whose attention record to derive again, chosen from the stored state in every pass
@@ -1286,7 +1250,7 @@ def untold_pass(
             ),
         )
         link = (str(row[0]), row[1], row[2])
-        _send(effects, cast(UUID, row[15]), link, kept[link], shown, fixed=_fixed(connection, link, switches))
+        _send(effects, cast(UUID, row[15]), link, kept[link], shown)
         audited += 1
         tasks.append(task_id)
     return audited, list(dict.fromkeys(tasks))

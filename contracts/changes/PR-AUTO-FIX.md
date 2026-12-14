@@ -19,27 +19,28 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 ## Device: `POST /v1/device/fix-orders/{id}`
 - `device:wg`; takes `{outcome, session_id, code}` with `outcome` `handed`, `taken`, `lost` or `refused` and answers `{state}`.
 - `session_id` is the order's session with every outcome; `code` is the guest's refusal code (e.g. `guest_unsupported`) with `refused` and null with every other outcome; another body is `400`.
-- `taken` counts as told for ADR-608; `lost` orders it again for the next session; `refused` ends the order `lost` with reason `undelivered`.
+- `taken` makes the order's link told for ADR-608 through the device's own report (`told_session_id`, see below); `lost` orders it again for the next session; `refused` ends the order `lost` with reason `undelivered`.
 - An order of another device's session is `404 not_found`; an outcome of an order that is not open changes nothing and answers its state.
 
 ## Device: `GET /v1/device/pr-watch`
-- An item carries `auto_fix {open}` (`objects.json#/$defs/auto_fix_open`): an order of the link's pull request is open, or taken and its turn has not ended; the device then hands no conflict notice of its own.
-- `POST /v1/device/pr-watch` carries nothing of auto-fix.
+- An item carries `auto_fix {fixing}` (`objects.json#/$defs/auto_fix_open`): `fixing` lists (possibly empty) the pull requests, as `<owner>/<name>#<number>` in lower case, of the watching task's orders that are open, or taken while their turn runs.
+- The hub cannot read which pull request a link names; the device opens the link's body and hands no conflict notice of its own only for a link whose pull request is in `fixing`, and reports that link told (`told_session_id`) by the session that took the order.
+- `POST /v1/device/pr-watch` carries nothing new of auto-fix.
 
 ## Device hint
 - `fix_order_now` `{type}`: fetch the fix orders now; sent when the hub makes or re-opens an order of a task whose newest main session runs on the device.
 
-## Browser route (03-api.md section 4.6)
-- `PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix` `{setting: on|off}` (`wg:write` on the pull request's workgroup) answers the pull request's `auto_fix`.
-- A session's request is `403 forbidden`; a pull request the central state does not know in the organization is `404 not_found`, and every request while the switch is off.
+## Browser routes (03-api.md section 4.6)
+- `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<number>` (`org:member`; `pull` 1 to 50 times, `#` sent as `%23`) answers `{items: [{pull, auto_fix}]}` (`org-pulls-auto-fix.response.json`) in the order asked: `pull` in lower case, `auto_fix` null for a pull request the hub's central state does not hold in the organization.
+- A missing, malformed or over-long `pull` list is `400 request_invalid` at `/pull`; audit `read.org.pulls_auto_fix`.
+- `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` `{setting: on|off}` (`wg:write` on the workgroup of the pull request's newest task link, persons only) answers the pull request's `auto_fix`.
+- A session's request is `403 forbidden`; a pull request the central state does not hold in the organization, or one no task is linked to, is `404 not_found`, and every request while the switch is off.
 - `off` outdates an order not handed yet; a handed one runs to its end.
 - Audit `pr.auto_fix_setting {pull_id, setting}`.
 
 ## Link reads and the stream
-- `GET /v1/workgroups/{wg}/pr-links`, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` and of `GET /v1/me/pr-involvement`, and the stream frame `pr_watch` carry `auto_fix` (`pr_link_auto_fix`) of the pull request the link maps to.
-- Each such link row also carries `pull_id`: the UUIDv7 of the pull request of the hub's central state the link maps to, null while it maps to none or no central state is bound; `auto_fix` is null then too.
-- A client offers the auto-fix switch only for a link with a `pull_id`, and puts the answer of the `PUT` on every link of that `pull_id`.
-- `auto_fix` is `{setting, effective, state, reason, last_ordered_at, order, step}`.
+- The link rows (`GET /v1/workgroups/{wg}/pr-links`, one link, the `link` of the involvement reads) and the stream frame `pr_watch` carry nothing of auto-fix: a client names each link's pull request by repository and number from the link's opened body and uses the two browser routes.
+- `auto_fix` (`objects.json#/$defs/pr_link_auto_fix`) is `{setting, effective, state, reason, last_ordered_at, order, step}`.
 - `state` is `idle`, `ordered`, `handed`, `taken` or `blocked`; `order` is `{id, state, at}` or null.
 - `step` `{reason, url}` is the step that unblocks a blocked state, else null; `url` is the install link of the platform's App on the fork's owner for `fork_unwritable`, else null.
 
@@ -50,14 +51,10 @@ The hub decides on its central pull request state (ADR-1088, interface I-1 to I-
 ## Audit
 - `pr.auto_fix {pull_id, event, order_id, reason, code}` with `event` `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`, `started` or `notified`.
 - `pr.auto_fix_setting {pull_id, setting}`.
-- `read.device.fix_orders`: the device's read of its fix orders.
+- `read.device.fix_orders`: the device's read of its fix orders; `read.org.pulls_auto_fix`: a person's read of auto-fix by repository and number.
 
 ## Event kind
 - `pr.fix_instruction` (scope `wg`, author the device of the session, `device_assigned_wg_session`): `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}`, sealed like the session's other events.
 
 ## Enums
 - `enums/auto-fix-states.json` (order states) and `enums/auto-fix-reasons.json`.
-
-## Removed from the first version
-- The assignment's `auto_fix {in_effect, read_only, responsible, order}`, the report's `auto_fix {facts, outcome}` and its answer.
-- The hint `pr_watch_now`, the routes `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix` and `POST .../recheck`, and the audit action `pr.recheck`.

@@ -475,7 +475,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
-        "pr_fix": (Kept(ORG, ("id",)),),
+        "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;

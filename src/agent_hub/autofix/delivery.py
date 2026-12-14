@@ -11,7 +11,8 @@ feature `auto_fix_conflicts`).
   the longest it holds a person's prompt back behind it. The hub sends the content-free hint `fix_order_now` when it
   makes or re-opens an order.
 - `POST /v1/device/fix-orders/{id}` (`device:wg`): `{outcome, session_id, code}`, the outcome of an order of the
-  device's sessions with the order's session every time: `handed`, `taken` (counts as told for ADR-608), `lost`
+  device's sessions with the order's session every time: `handed`, `taken` (the device reports the one link of the
+  order's pull request told by that session in ADR-608's report, `told_session_id`; the hub marks no link), `lost`
   (ordered again for the next session, which the hub wakes, `wake.wake`), `refused` (only it with the guest's `code`,
   e.g. `guest_unsupported`: the order ends `lost/undelivered`, told once); answers `{state}`. An order of another
   device's session is `404 not_found`; an order that is not open, or a repeated outcome, changes nothing.
@@ -102,7 +103,7 @@ def outcome(
     """`POST /v1/device/fix-orders/{id}` (module docstring): the answer and the events audited."""
     order = store.order_of(connection, order_id)
     if order is not None:  # the pull request's decision row first, then the order (`store.hold`)
-        store.hold(connection, order.pull_id, order.org_id, now, wait=True)
+        store.hold(connection, order.pull_id, order.org_id, wait=True)
         order = store.order_of(connection, order_id, lock=True)
     newest = None if order is None else store.newest_session(connection, order.task_id)
     wg = None if order is None else connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (order.task_id,))
@@ -122,7 +123,6 @@ def outcome(
             connection, order, state=store.TAKEN, session_id=session, taken_at=now, handed_at=order.handed_at or now
         )
         decision.audit(order, store.TAKEN)
-        _told(connection, order, session, now)
     elif body.outcome == "lost":
         order = store.set_row(connection, order, state=store.ORDERED, session_id=None, handed_at=None)
         decision.audit(order, store.LOST)
@@ -135,23 +135,3 @@ def outcome(
         decision.audit(order, store.LOST, body.code)
         store.notify(decision, order)
     return {"state": order.state}, decision.events
-
-
-def _told(connection: store.Connection, order: store.Order, session: UUID, now: datetime) -> None:
-    """A taken order counts as told for ADR-608 (section 6): the conflicts kept for the links the order's task watches
-    (`store.task_links`; ADR-1137 maps no link tag to a pull request, I-3) are told to the session that took it, so
-    `untold` and `blocked/conflict_untold` see it."""
-    links = store.task_links(connection, order.task_id)
-    if not links:
-        return
-    connection.execute(
-        "UPDATE hub.pr_link_watch SET told_key = conflict_key, told_at = %s, told_session_id = %s"
-        " WHERE state = 'conflict'"
-        " AND (wg_id, epoch, tag) IN (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))",
-        (now, session, [link[0] for link in links], [link[1] for link in links], [link[2] for link in links]),
-    )
-    connection.execute(
-        "DELETE FROM hub.pr_link_notice WHERE (wg_id, epoch, tag) IN"
-        " (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))",
-        ([link[0] for link in links], [link[1] for link in links], [link[2] for link in links]),
-    )

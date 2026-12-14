@@ -1028,6 +1028,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_at", TS),
         ("cleared_at", TS),
         ("notified_at", TS),
+        ("checked_at", TS),
+        ("settled_at", TS),
     ],
     "pr_fix_state": [("pull_id", U), ("org_id", U), ("version", BI), ("decided_at", TS)],
     "log_query": [

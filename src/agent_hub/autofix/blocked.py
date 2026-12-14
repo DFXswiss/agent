@@ -47,29 +47,37 @@ def refusal(connection: store.Connection, order: store.Order, now: datetime) -> 
     row = connection.execute(
         "SELECT error_code FROM hub.operation WHERE session_id = %s AND type = ANY(%s) AND created_at >= %s"
         " AND created_at <= %s AND error_code = ANY(%s) ORDER BY created_at, id LIMIT 1",
-        (order.session_id, list(OPERATIONS), order.taken_at, until, list(store.OPERATION_CODES)),
+        (order.session_id, list(OPERATIONS), order.taken_at, until, [*store.OPERATION_CODES, *store.FORK_CODES]),
     ).fetchone()
     return None if row is None else cast(str, row[0])
 
 
 def refusals(decision: store.Decision, taken: Iterable[store.Order]) -> None:
-    """Block every taken order whose turn's own operation was refused (module docstring), told once."""
+    """Block every taken order whose turn's own operation was refused (module docstring), told once; a refusal of a
+    branch the platform cannot write (`store.FORK_CODES`) is `fork_unwritable`. An order read without a refusal is
+    marked read (`checked_at`), and once its turn has ended settled (`settled_at`): it is not read again."""
+    connection, now = decision.connection, decision.now
     for order in taken:
-        code = refusal(decision.connection, order, decision.now)
+        code = refusal(connection, order, now)
         if code is None:
+            ended = turn_end(connection, order) is not None
+            connection.execute(
+                "UPDATE hub.pr_fix SET checked_at = %s, settled_at = %s WHERE id = %s",
+                (now, now if ended else None, order.id),
+            )
             continue
-        blocked = store.set_row(
-            decision.connection, order, state=store.BLOCKED, reason=code, error_code=code, ended_at=decision.now
-        )
+        reason = store.FORK_UNWRITABLE if code in store.FORK_CODES else code
+        blocked = store.set_row(connection, order, state=store.BLOCKED, reason=reason, error_code=code, ended_at=now)
         decision.audit(blocked, store.BLOCKED, code)
         store.notify(decision, blocked)
 
 
 def taken_orders(connection: store.Connection, limit: int) -> list[store.Order]:
-    """The taken orders the sweep reads the refusal of, oldest first."""
+    """The taken orders whose turn is not settled that the sweep reads the refusal of, the one read longest ago (or
+    never) first."""
     rows: list[Any] = connection.execute(
-        f"SELECT {store.COLUMNS} FROM hub.pr_fix WHERE state = 'taken' ORDER BY taken_at, id LIMIT %s"
-        " FOR UPDATE SKIP LOCKED",
+        f"SELECT {store.COLUMNS} FROM hub.pr_fix WHERE state = 'taken' AND settled_at IS NULL"
+        " ORDER BY checked_at NULLS FIRST, taken_at, id LIMIT %s FOR UPDATE SKIP LOCKED",
         (limit,),
     ).fetchall()
     return [store.Order(*row) for row in rows]

@@ -263,8 +263,8 @@ def test_the_adapter_maps_the_central_state(checkpoints: Checkpoints) -> None:
 
 def test_the_adapter_reads_the_task_links_the_feed_and_the_conflicts(checkpoints: Checkpoints) -> None:
     """I-3, I-4, I-5: `tasks_of` the rows of `core_pull_task`, newest first; `changed` the pull requests of the feed's
-    kinds since a time; `conflicting` the open, current conflicts; no link tag maps to a pull request and no App
-    installation is known (inert, ADR-1088 I-3 and I-6)."""
+    kinds since a time; `conflicting` the open, current conflicts; `find` a pull request of the organization by
+    repository and number (of a repository listed twice the listed row); no App installation is known (inert, I-6)."""
     hub = checkpoints.outbox.hub
     task, _session = scene(checkpoints)
     core = Core(checkpoints)
@@ -285,8 +285,51 @@ def test_the_adapter_reads_the_task_links_the_feed_and_the_conflicts(checkpoints
         assert {pull.id for pull in state.conflicting(connection, limit=10)} == {first}
         assert state.pulls(connection, [stale])[stale].mergeable == "unknown"
         assert state.pulls(connection, []) == {}
-        assert state.pull_of_link(connection, [(UUID(str(checkpoints.outbox.desk.wg)), 1, "tag")]) == {}
         assert state.installed(connection, port.APP_SLUG, [7, 8]) == {7: None, 8: None}
+        org = UUID(str(checkpoints.scene.org))
+        found = state.find(connection, org, [("dfxswiss/agent", 1), ("dfxswiss/agent", 9), ("other/repo", 1)])
+        assert {ref: pull.id for ref, pull in found.items()} == {("dfxswiss/agent", 1): first}
+        assert state.find(connection, UUID(uuid7()), [("dfxswiss/agent", 1)]) == {}
+        assert state.find(connection, org, []) == {}
+    # the repository unlisted and listed again: the listed row answers
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", hub.clock(), core.repo)
+    again = Core(checkpoints)
+    renewed = again.pull(1)
+    with hub.pool.connection() as connection:
+        assert state.find(connection, org, [("dfxswiss/agent", 1)])[("dfxswiss/agent", 1)].id == renewed
+
+
+def test_no_conflict_and_no_change_starves(checkpoints: Checkpoints) -> None:
+    """Defect 4 of Review 1: with more current conflicts and more signalled pull requests than one pass takes
+    (`detect.SWEEP_LIMIT`), the next pass takes the ones decided longest ago (or never) first - in the database's
+    order, not after a cut."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    core = Core(checkpoints)
+    core.branch("develop", BASE)
+    count = detect.SWEEP_LIMIT + 50
+    for number in range(1, count + 1):
+        core.pull(number)
+    decided = "SELECT count(*) FROM hub.pr_fix_state"
+    jobs.sweep(job(checkpoints))
+    assert desk.rows(decided) == [(detect.SWEEP_LIMIT,)]
+    later(checkpoints, 1)
+    jobs.sweep(job(checkpoints))
+    assert desk.rows(decided) == [(count,)]
+    # the change feed: every pull request changed after its decision; the decided ones leave the answer
+    later(checkpoints, 1)
+    for number in range(1, count + 1):
+        core.write(number, "head", HEAD)
+    state = core_state.CoreState()
+    with hub.pool.connection() as connection:
+        first = state.changed(connection, since=hub.clock() - timedelta(minutes=5), limit=detect.SWEEP_LIMIT)
+    assert len(first) == detect.SWEEP_LIMIT
+    later(checkpoints, 1)
+    jobs.sweep(job(checkpoints))
+    with hub.pool.connection() as connection:
+        rest = state.changed(connection, since=hub.clock() - timedelta(minutes=5), limit=detect.SWEEP_LIMIT)
+    assert len(rest) == 50
+    assert not set(rest) & set(first)
 
 
 def test_unbound_by_default_nothing_but_the_tables_is_read(checkpoints: Checkpoints) -> None:

@@ -1126,8 +1126,27 @@
       "owner": "ADR-695"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/auto-fix",
+      "name": "org-pulls-auto-fix",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-pulls-auto-fix.request.json",
+      "response": "api/org-pulls-auto-fix.response.json",
+      "read_resource": "org.pulls_auto_fix",
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
       "method": "PUT",
-      "path": "/v1/orgs/{org}/pulls/{pull_id}/auto-fix",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
       "name": "org-pull-auto-fix-put",
       "section": "4.6",
       "auth": "browser",
@@ -1136,7 +1155,9 @@
       ],
       "path_params": {
         "org": "uuid",
-        "pull_id": "uuid"
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
       },
       "request_kind": "body",
       "request": "api/org-pull-auto-fix-put.request.json",

@@ -3,8 +3,8 @@
 The unit suites of auto-fix run against this double; the adapter of ADR-1137's tables (`agent_hub.autofix.core_state`)
 has its own suite, `test_core_state.py`, against real rows of `hub.core_*`. The double keeps its rows in memory: `put`
 writes a pull request (raising its `version` like every write of the central state), `task` links a task to it (I-3,
-ADR-1137's `core_pull_task`), `change` adds a row of the change feed (I-4), `link` maps a task's link tag to it for the
-link reads (which ADR-1137 itself cannot), `install` sets what the hub knows of the platform's App on an owner (I-6).
+ADR-1137's `core_pull_task`), `change` adds a row of the change feed (I-4), `install` sets what the hub knows of the
+platform's App on an owner (I-6); `find` answers a pull request by repository and number.
 Every read answers the shapes of I-5 and writes nothing.
 """
 
@@ -34,7 +34,6 @@ class PullsDouble:
         self.rows: dict[UUID, port.Pull] = {}
         self.tasks: dict[UUID, list[port.PullTask]] = {}
         self.changes: dict[UUID, datetime] = {}
-        self.links: dict[UUID, list[port.Link]] = {}
         self.installs: dict[int, bool | None] = {}
 
     def new(self, org: Any, wg: Any, **changes: Any) -> port.Pull:
@@ -84,10 +83,6 @@ class PullsDouble:
         """A row of the change feed for the pull request at `at` (I-4)."""
         self.changes[pull.id] = at
 
-    def link(self, pull: port.Pull, wg: Any, epoch: int, tag: str) -> None:
-        """Map the link `(wg, epoch, tag)` of a task to the pull request, for the link reads."""
-        self.links.setdefault(pull.id, []).append((UUID(str(wg)), epoch, tag))
-
     def install(self, owner_id: int, installed: bool | None) -> None:
         self.installs[owner_id] = installed
 
@@ -107,9 +102,13 @@ class PullsDouble:
     def tasks_of(self, connection: Any, ids: Iterable[UUID]) -> dict[UUID, list[port.PullTask]]:
         return {pull_id: list(self.tasks[pull_id]) for pull_id in ids if pull_id in self.tasks}
 
-    def pull_of_link(self, connection: Any, links: Iterable[port.Link]) -> dict[port.Link, UUID]:
-        wanted = set(links)
-        return {link: pull_id for pull_id, found in self.links.items() for link in found if link in wanted}
+    def find(self, connection: Any, org_id: UUID, refs: Iterable[tuple[str, int]]) -> dict[tuple[str, int], port.Pull]:
+        wanted = set(refs)
+        return {
+            (pull.repo, pull.number): pull
+            for pull in self.rows.values()
+            if pull.org_id == org_id and (pull.repo, pull.number) in wanted
+        }
 
     def installed(self, connection: Any, app_slug: str, owner_ids: Iterable[int]) -> dict[int, bool | None]:
         assert app_slug == port.APP_SLUG

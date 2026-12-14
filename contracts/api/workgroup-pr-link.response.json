@@ -45,27 +45,6 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
-        },
-        "pull_id": {
-          "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "auto_fix": {
-          "anyOf": [
-            {
-              "$ref": "objects.json#/$defs/pr_link_auto_fix"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
@@ -120,27 +99,6 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
-        },
-        "pull_id": {
-          "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "auto_fix": {
-          "anyOf": [
-            {
-              "$ref": "objects.json#/$defs/pr_link_auto_fix"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
@@ -188,27 +146,6 @@
         },
         "auto_merge": {
           "$ref": "objects.json#/$defs/pr_link_auto_merge"
-        },
-        "pull_id": {
-          "description": "contracts/changes/PR-AUTO-FIX.md: the pull request of the hub's central state the link maps to (ADR-1088 I-3), null while it maps to none; present only while the feature auto_fix_conflicts is on, together with auto_fix; a client offers the auto-fix switch only with a pull_id",
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "auto_fix": {
-          "anyOf": [
-            {
-              "$ref": "objects.json#/$defs/pr_link_auto_fix"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
