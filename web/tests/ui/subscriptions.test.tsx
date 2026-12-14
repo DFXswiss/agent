@@ -1757,9 +1757,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
   });
 
-  /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`): the
-   *  hub sends it not usable without a known release, the figure 0 % until a new login; the own subscription, read
-   *  and refused as well; Checked: its login ends soon and the provider asks for a check for humans while its reading
+  /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`): without
+   *  a used-up window the hub sends it not usable without a known release, the figure 0 % until a new login; the own
+   *  subscription, read and refused as well, without a used-up window too; Checked: its login ends soon and the provider asks for a check for humans while its reading
    *  is still usable; Fine: nothing needed. Every answer as the hub computes it from these rows (`rows_for`,
    *  `need_of`, `subscription`, `totals`, `preview`). */
   async function refusedWorld(): Promise<CredWorld> {
