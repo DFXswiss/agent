@@ -105,7 +105,7 @@ and the pull request through the API, check out no code of it and build or test 
    Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or fail it before its `run`), and their workflow- and job-level `env` is exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`,
    `BASH_FUNC_*` or `PATH` would change what its bash runs).
    No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, `pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it uses today, pinned by exact name and commit (`actions/checkout` in both,
-   `actions/setup-python` in `platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
+   `actions/setup-python` in both and `actions/setup-node` in `platform-pr-check`, which run its fast consistency tests; none has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused.
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
    GitHub compares expressions and concurrency group names without case.

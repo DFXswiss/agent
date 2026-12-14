@@ -970,7 +970,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
-`platform-pr-check`, one job of seconds.
+`platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json`.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
