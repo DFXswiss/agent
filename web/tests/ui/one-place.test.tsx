@@ -42,7 +42,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 /** Each view and the one module that renders it. */
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-  FreeChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, ADR-1189)
+  FreeChart: 'src/ui/subscriptions/NetFree.tsx',
   // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
   // renders as `TokenUseChart`
   HoursChart: 'src/ui/subscriptions/WorkspaceHoursChart.tsx',
@@ -173,6 +174,13 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
+  },
+  NetFreeChart: {
+    modules: ['src/ui/screens/home/NetFreeScreen.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+    reason:
+      'the course of net free over time on "My subscriptions" and, by the owner\'s order of 2026-12-14, on the start ' +
+      'page while the hub has `start_net_free` on (ADR-1189): one component with the same reads and figures, the ' +
+      'start page shows nothing else of the subscriptions and links to their one place',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -311,6 +319,8 @@ const VIEW_NAME =
 const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/subscriptions': [
     'src/ui/screens/home/HomeScreen.tsx',
+    // the start page of net free (ADR-1189): the figure and its course, then the way to their one place
+    'src/ui/screens/home/NetFreeScreen.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',

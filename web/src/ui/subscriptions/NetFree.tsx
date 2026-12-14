@@ -1,0 +1,112 @@
+// What "My subscriptions" (`/subscriptions`) and the start page of net free (`/o/:org` while the hub has
+// `start_net_free` on, 06-web.md section 4.0, ADR-1189) share, so that both show the hub's figures from the same reads
+// and nothing is computed a second time:
+// - `useSubscriptionsRead`: the user's subscriptions and the hub's figures in one variant (`useSubscriptions`,
+//   `useSummary`), the figures first (owner rule 2026-12-12: within 100 ms), the load state with "Reload", and where a
+//   locked session signs in again;
+// - `useFreeFigure`: the figure "Net free (DFX Workspace)", the headline of the hub's total of that category in the
+//   percentage of the locale, '–' without one;
+// - `NetFreeChart`: the course of net free over time (`FreeChart`, ADR-091 section 3c) below the one row with the range
+//   and the preview (`ChartControls`, section 3d), in a named section; the page may add a chart on the same time axis
+//   below it (the token use per hour of "My subscriptions").
+import { type ReactNode, useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { formatPercent } from '../../core/monitoring/units';
+import type { OverviewCounts } from '../../core/subscriptions/overview-view';
+import { entries, type HistoryRange, historyRange, type Variant } from '../../core/subscriptions/summary';
+import type { Figure } from '../calm/Overview';
+import { useNow } from '../countdown/useNow';
+import { useStore } from '../hooks/useStore';
+import { useAppEnv } from '../shell/context';
+import { loginTarget } from '../shell/guard';
+import { ChartControls, type Course, FreeChart, useCourse } from './FreeChart';
+import { TICK_MS, useTexts } from './texts';
+import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
+
+/** The user's subscriptions with the hub's figures in the variant `fable` (ADR-091 section 3a), read with the window of
+ *  the chart's range `rangeId` (null: no course). */
+export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
+  const { app } = useAppEnv();
+  const location = useLocation();
+  const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
+  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed -
+  // at once for the holder of the role `operator`, whose figures need the names of the opened records
+  const named = useNamedSummary();
+  const [figured, setFigured] = useState(false);
+  const { rows, error, reload } = useSubscriptions(!named && !figured);
+  const now = useNow(true, TICK_MS);
+  const read = useSummary(rows, rangeId);
+  if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
+  const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
+  // the list joined with the figures of the variant, once both are there
+  const page = useMemo(
+    () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant) }),
+    [rows, variant],
+  );
+  return {
+    /** Where a locked session signs in again (null while it is unlocked). */
+    locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash),
+    rows,
+    now,
+    page,
+    read,
+    // the list and its figures: loading until both are there, a failure of either with "Reload"
+    load: {
+      rows: page === null ? null : rows,
+      error: error ?? read.error,
+      reload: error !== null ? reload : read.reload,
+    },
+    reload,
+  };
+}
+
+/** The figure "Net free (DFX Workspace)" of the hub's total of that category (`workspace` of `overviewCounts`). */
+export function useFreeFigure(): (workspace: OverviewCounts['workspace']) => Figure {
+  const { t, locale } = useTexts();
+  return (workspace) => {
+    const headline = workspace?.headline ?? null;
+    return {
+      id: 'free',
+      label: t('subscriptions.figure.free'),
+      value: headline === null ? '–' : formatPercent(headline.freePercent / 100, locale),
+    };
+  };
+}
+
+/** The course of net free over time below the row with the range and the preview. The chart is a region named by its
+ *  own title ("Net free over time"); with a chart `below` the section of both is named `label` (not headed twice),
+ *  alone it needs no second name. `ready`: the summary holds the course of the range `rangeId`. */
+export function NetFreeChart({
+  variant,
+  ready,
+  rangeId,
+  onRange,
+  now,
+  fable,
+  label,
+  testId,
+  below,
+}: {
+  readonly variant: Variant;
+  readonly ready: boolean;
+  readonly rangeId: string;
+  readonly onRange: (id: string) => void;
+  readonly now: number;
+  readonly fable: boolean;
+  readonly label?: string;
+  readonly testId: string;
+  /** A chart below the course on its time axis. */
+  readonly below?: (course: Course, range: HistoryRange) => ReactNode;
+}) {
+  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
+  const [foresee, setForesee] = useState(true);
+  const range = historyRange(rangeId);
+  const course = useCourse(variant, ready, foresee);
+  return (
+    <section className="flex min-w-0 flex-col gap-4" aria-label={label} data-testid={testId}>
+      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={setForesee} />
+      <FreeChart variant={variant} course={course} range={range} foresee={foresee} fable={fable} now={now} />
+      {below?.(course, range)}
+    </section>
+  );
+}

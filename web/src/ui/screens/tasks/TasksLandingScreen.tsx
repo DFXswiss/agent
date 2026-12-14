@@ -15,6 +15,10 @@
 // - "Capture task" leads to the capture form of the full list (`?capture=1`).
 // An address that names a saved view or the grouping by responsible person (`?view=`, `?group=person`) names the
 // full list: it opens there, so links and bookmarks from before keep working (C6).
+// While the hub has the start page of net free on (ADR-1189), whose page shows no task, the page also keeps what only
+// the start page offered: its lists by situation and by person (links to their sub-pages, the situations behind one
+// closed control) and "Process analysis" of the organization (`StartViews`); its "Create the first task" leads to
+// "New task" of the default workgroup.
 import { useMemo } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -24,6 +28,12 @@ import {
   SITUATIONS,
   situationList,
 } from '../../../core/attention/situation';
+import { TILES } from '../../../core/attention/tiles';
+import { startNetFreeOn } from '../../../core/work/features';
+import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { Disclosure } from '../../calm/Disclosure';
+import { useStore } from '../../hooks/useStore';
+import { useAppEnv } from '../../shell/context';
 import { countsScope } from '../../../core/tasks/counts';
 import { formatNumber } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
@@ -42,10 +52,13 @@ import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
 import { useUserOrgs } from './tickets';
+import '../../../core/i18n/lazy/analysis';
+import '../../../core/i18n/lazy/mainagent';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
 const SITUATION = 'situation';
+const TEXT_LINK = 'flex min-h-11 items-center text-sm text-blue-800 underline';
 /** What the address of the full list carries: a saved view, the grouping by responsible person and "My tasks" (a
  *  link of before the full list had its own address). */
 const FULL_LIST_KEYS = ['view', 'group', 'mine'] as const;
@@ -63,6 +76,8 @@ export function TasksLandingScreen() {
   const [params] = useSearchParams();
   const [asked, setSituation] = useQueryParam(SITUATION);
   const situation = isSituation(asked) ? asked : null;
+  const { app } = useAppEnv();
+  const netFree = useStore(startNetFreeOn, app.store);
   // every readable workgroup of every organization with a verified log, as the full list lists them
   const verified = all.filter((id) => logs.has(id));
   const places =
@@ -93,6 +108,13 @@ export function TasksLandingScreen() {
   if (state === null) return loading;
   if (userId === null) return loading;
   const base = `/o/${encodeURIComponent(org)}/tasks`;
+  const writable = writableWorkgroups(state, userId);
+  const wgName = (id: string) => directory.workgroups.get(id) ?? t('tasks.wg.unnamed');
+  // the composer of a first task: on the start page, or – while the start page of net free is on, which has none
+  // (ADR-1189) – behind "New task" of the default workgroup's page (`?new=1` opens it)
+  const create = netFree
+    ? `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(state.defaultWg)}?new=1`
+    : `/o/${encodeURIComponent(org)}`;
   if (FULL_LIST_KEYS.some((key) => params.has(key)))
     return <Navigate replace to={`${base}/all?${params.toString()}`} />;
   const figure = (id: string, label: string, value: number | undefined, query: string): Figure => ({
@@ -120,7 +142,7 @@ export function TasksLandingScreen() {
           </h1>
           <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
         </div>
-        {writableWorkgroups(state, userId).length > 0 && (
+        {writable.length > 0 && (
           <Link
             className="flex min-h-11 shrink-0 items-center self-start rounded border border-blue-700 px-4 text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
             to={`${base}/all?capture=1`}
@@ -155,13 +177,15 @@ export function TasksLandingScreen() {
             empty={
               <div className="flex flex-col items-start gap-2 text-gray-700">
                 <p>{t('tasks.overview.empty')}</p>
-                <p>{t('tasks.overview.how')}</p>
+                <p>{t(netFree ? 'tasks.overview.how.workgroup' : 'tasks.overview.how')}</p>
                 <Link
                   className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
-                  to={`/o/${encodeURIComponent(org)}`}
+                  to={create}
                   data-testid="tasks.overview.create"
                 >
-                  {t('tasks.overview.create')}
+                  {netFree
+                    ? t('tasks.overview.create.workgroup', { wg: wgName(state.defaultWg) })
+                    : t('tasks.overview.create')}
                 </Link>
               </div>
             }
@@ -179,7 +203,55 @@ export function TasksLandingScreen() {
           />
         )}
       </Overview>
+      {netFree && <StartViews org={org} writable={writable} name={wgName} />}
     </main>
+  );
+}
+
+/**
+ * What the start page offered beyond the figure of net free, while the hub has the start page of net free on (ADR-1189:
+ * the start page shows that figure and its course only), so nothing becomes unreachable: the lists of the start page
+ * by situation and by person on their sub-pages (`/o/:org/situation?show=…`, `/o/:org/people`), each situation behind
+ * one closed control, and "Process analysis" of the whole organization for a user who writes in a workgroup.
+ */
+function StartViews(props: {
+  readonly org: string;
+  readonly writable: readonly string[];
+  readonly name: (id: string) => string;
+}) {
+  const { org, writable } = props;
+  const { t } = useI18n();
+  const base = `/o/${encodeURIComponent(org)}`;
+  return (
+    <div className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1" data-testid="tasks.start-views">
+      <Disclosure summary={t('mainagent.switch.situation')} inline testId="tasks.situations">
+        <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('mainagent.switch.situation')}>
+          {TILES.map((tile) => (
+            <li key={tile}>
+              <Link
+                className={TEXT_LINK}
+                to={`${base}/situation?show=${tile}`}
+                data-testid="tasks.situation.link"
+                data-tile={tile}
+              >
+                {t(`attention.overview.${tile}`)}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
+      <Link className={TEXT_LINK} to={`${base}/people`} data-testid="tasks.people">
+        {t('mainagent.switch.person')}
+      </Link>
+      {writable.length > 0 && (
+        <Disclosure summary={t('tasks.analysis')} inline testId="tasks.org-analysis">
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            <p className="text-sm text-gray-700">{t('analysis.intro')}</p>
+            <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={props.name} />
+          </div>
+        </Disclosure>
+      )}
+    </div>
   );
 }
 

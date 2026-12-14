@@ -31,6 +31,8 @@
 // - In the head the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
 //   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
+// While the hub has the start page of net free on (ADR-1189) the route shows `NetFreeScreen.tsx` instead (`routes.tsx`);
+// this page's sub-pages stay, linked from the landing page of the tasks then.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
@@ -52,6 +54,7 @@ import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
+import { useSituationBack } from './hooks';
 import { MilestoneLine } from './MilestoneLine';
 import { type GroupBy, Overview } from './Overview';
 import { PeopleView } from './people/PeopleView';
@@ -315,6 +318,8 @@ export function HomeSituationScreen() {
   const [search] = useSearchParams();
   const show = shownTile(search.get('show'));
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
+  // back to the start page with this situation shown, or to the tasks while the start page of net free is on
+  const back = useSituationBack(org, `?show=${show}`);
   const loading = (
     <p className="p-4" data-testid="home.loading">
       {t('home.loading')}
@@ -326,7 +331,7 @@ export function HomeSituationScreen() {
   return (
     <FullListPage
       title={t(`attention.overview.list.${show}`)}
-      back={{ to: `/o/${encodeURIComponent(org)}?show=${show}`, label: t('home.nav') }}
+      back={back}
       search
       searchLabel={t('attention.search')}
       sorts={sorts}

@@ -1,0 +1,70 @@
+// The start page of net free (06-web.md section 4.0, ADR-1189; route `/o/:org` while the hub has `start_net_free` on,
+// `routes.tsx`), a calm landing page (rule E-70, ADR-796) with exactly what "My subscriptions" opens with about the
+// workspace's net free share, and nothing else (owner, 2026-12-14: "Netto frei (DFX Workspace) 8,1 % diese zahl gehoert
+// auf die startseite. Netto frei im Verlauf als diagramm ebenfalls. das was heute auf der startseite ist kann weg"):
+//
+// - the heading "Home" and the link "Go to your AI subscriptions" to their one place (rule E-61);
+// - the figure "Net free (DFX Workspace)", the hub's headline in the percentage of the locale (`useFreeFigure`);
+// - "Net free over time", the course with the range, the preview and its sentences, the legend and the data table
+//   (`NetFreeChart`), in the general variant (no switch "Fable": that stays on "My subscriptions").
+//
+// Both come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`: the user's own and
+// the shared subscriptions the hub lists for them, `GET /v1/me/subscriptions` and `/v1/me/subscriptions/summary`); no
+// further read, no figure of its own. Like "My subscriptions" the page says "Loading the subscriptions…" until the list
+// and its figures are there, a failed read with its reason and "Reload", a user without a subscription the empty text
+// of that page, and a locked session signs in again.
+import { useState } from 'react';
+import { Link, Navigate } from 'react-router-dom';
+import { overviewCounts } from '../../../core/subscriptions/overview-view';
+import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
+import { Overview } from '../../calm/Overview';
+import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
+import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
+import { useTexts } from '../../subscriptions/texts';
+
+export function HomeNetFreeScreen() {
+  const { t } = useTexts();
+  // the range of the chart: the summary is read with its window (ADR-091 section 3c)
+  const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  const state = useSubscriptionsRead(rangeId, false);
+  const free = useFreeFigure();
+  if (state.locked !== null) return <Navigate to={state.locked} replace />;
+  const { page } = state;
+  return (
+    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="home.netfree">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold">{t('home.nav')}</h1>
+        <Link
+          className="inline-flex min-h-11 items-center self-start text-blue-800 underline"
+          to="/subscriptions"
+          data-testid="home.netfree.subscriptions"
+        >
+          {t('shell.link.subscriptions')}
+        </Link>
+      </header>
+      <SubscriptionsLoadState {...state.load} />
+      {page !== null && page.entries.size === 0 && (
+        <p className="text-gray-700" data-testid="home.netfree.empty">
+          {t('subscriptions.empty')}
+        </p>
+      )}
+      {page !== null && page.entries.size > 0 && (
+        <>
+          <Overview
+            figures={[free(overviewCounts(page.entries, page.variant).workspace)]}
+            testId="home.netfree.overview"
+          />
+          <NetFreeChart
+            variant={page.variant}
+            ready={state.read.range === rangeId}
+            rangeId={rangeId}
+            onRange={setRangeId}
+            now={state.now}
+            fable={false}
+            testId="home.netfree.chart"
+          />
+        </>
+      )}
+    </main>
+  );
+}

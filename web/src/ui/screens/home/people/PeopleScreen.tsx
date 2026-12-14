@@ -1,6 +1,7 @@
 // Every person with open main agents (the sub-page `/o/:org/people`, right `org:member`; 06-web.md section 4.0a,
 // calm pages ADR-796 C4): the full list the start page shows the first ten rows of ("By person"), in the sub-page
-// shell – the way back to the start page by person, a search over the names (sealed, so the browser searches the
+// shell – the way back to the start page by person (to the tasks while the start page of net free is on, ADR-1189,
+// `useSituationBack`), a search over the names (sealed, so the browser searches the
 // loaded rows; `#q=`), the order (the user first and the others by name, or the people with the most open agents
 // first; `?sort=`) and the shared windowed list (`home.people`), whose "Load more" reads the hub's next page on
 // request. A row is the row of the start page (`PersonRow`): it opens the person's agents.
@@ -16,6 +17,7 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
+import { useSituationBack } from '../hooks';
 import { PeopleError, PeopleWaiting, PersonRow, type PersonRowProps, usePeople } from './PeopleView';
 import '../../../../core/i18n/lazy/mainagent';
 
@@ -46,6 +48,7 @@ function People(props: {
   const { t } = useI18n();
   const now = useNow(true, 30_000);
   const { people, order, nameOf } = usePeople(org, userId, directory);
+  const back = useSituationBack(org, '?by=person');
   const items = useMemo(
     (): readonly Entry[] =>
       order.map((owner, place) => ({
@@ -70,7 +73,7 @@ function People(props: {
   return (
     <FullListPage<Entry>
       title={t('mainagent.people.title')}
-      back={{ to: `/o/${encodeURIComponent(org)}?by=person`, label: t('home.nav') }}
+      back={back}
       testId="home.people"
       searchLabel={t('mainagent.people.search')}
       // a failed read is said above the list: the loaded rows stay, "Try again" reads the page again
