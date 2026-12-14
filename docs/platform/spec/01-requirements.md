@@ -1755,6 +1755,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
+- ID: E-85
+  - Ref: [E-85](../KONZEPT.md#e-85)
+  - Rule (short): A whole Mac mini is booked by a workgroup for at least 24 hours (Apple's macOS licence, section 3A(ii)) and charged for at least 24 hours to its organization; inside the booking one session of the workgroup holds it and any other session of the workgroup takes it at any time, without a new minimum and without an erase; it never goes to another workgroup during the booking.
+  - Status: teilweise
+  - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_runner.mac.manager`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`); open: a web page of the booking and the placement of the workgroup's sessions on the box's controller
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
