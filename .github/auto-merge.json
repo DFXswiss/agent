@@ -1,0 +1,36 @@
+{
+  "schema": "auto-merge/v1",
+  "classes": {
+    "markdown": {
+      "paths": [
+        "docs/platform/acceptance/**/*.md",
+        "docs/platform/measurements/**/*.md",
+        "docs/platform/manual-checks/**/*.md",
+        "docs/platform/performance/**/*.md"
+      ],
+      "except": ["**/SKILL.md"]
+    },
+    "tests": {
+      "paths": [
+        "tests/**",
+        "web/tests/**",
+        "web/e2e/**/*.spec.ts",
+        "e2e/platform/tests/**",
+        "e2e/platform/specs/**"
+      ],
+      "except": [
+        "**/conftest.py",
+        "**/setup*.ts",
+        "**/global-setup*",
+        "**/global-teardown*",
+        "**/*.ini",
+        "**/*.config.*",
+        "**/tsconfig*.json",
+        "tests/platform/runner/crypto/copy_tool.py",
+        "tests/platform/runner_decisions/**",
+        "tests/platform/*.py",
+        "tests/platform/*.json"
+      ]
+    }
+  }
+}
