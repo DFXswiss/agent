@@ -41,7 +41,7 @@
 # manual run); (d) a person dispatches it on main (Actions -> platform-release-gate -> Run workflow, branch main). Every
 # other event gives a skipped job. (a) judges exactly the pull request and head of its event (EVENT_PR, EVENT_HEAD)
 # and fails without a status when the pull request moved to another head meanwhile (the newer head's run judges it) or
-# is no longer open into main. (b), (c) and (d) look up the open release pull requests staging -> main of this
+# is not open into main. (b), (c) and (d) look up the open release pull requests staging -> main of this
 # repository through the API and judge each, whatever pull request the event came from; with none they post nothing
 # and end green. (b) and (c) run the workflow file of the default branch, (a) the one of the pull request's merge
 # commit (with the ruleset: the one of main), (d) the one of main; a dispatch on any other branch is skipped, and its

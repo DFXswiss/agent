@@ -184,9 +184,18 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # (ADR-796): the full list of the people (ADR-103 section 7), the full list and one subscription of "Who used how
     # much", the full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device
     # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e); the repository
-    # overview (ADR-1035): its landing page, every repository, the watched list and one repository
-    assert len(SPA_ROUTES) == 58
+    # overview (ADR-1035): its landing page, every repository, the watched list and one repository; cost monitoring
+    # (ADR-1010, 06-web.md section 9.3): its six routes
+    assert len(SPA_ROUTES) == 64
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
+    assert {
+        "/o/{org}/costs",
+        "/o/{org}/costs/people",
+        "/o/{org}/costs/people/{user}",
+        "/o/{org}/costs/people/{user}/models",
+        "/o/{org}/costs/tasks",
+        "/o/{org}/costs/models",
+    } <= set(SPA_ROUTES)
     # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
     # start page by person, every task of every readable workgroup and of one workgroup
     assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
