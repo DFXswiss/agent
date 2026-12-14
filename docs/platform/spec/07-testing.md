@@ -971,11 +971,18 @@ starts only the jobs that decide something about it: `platform-static`, which th
 `platform-pr-check`, one job of seconds.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
-`scripts/affected_tests.py`, #621) selects all thirty-nine shards, the guest tests and the whole gate for an event that
-is no pull request; the shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured
-worker-seconds of `tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen,
-0.745 s per worker-second, within the 390 s a 9-minute job leaves after its setup), and `combine` checks that every
-module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces 100 %.
+`scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
+pull request.
+The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured worker-seconds of
+`tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen, 0.745 s per
+worker-second, within the 390 s a 9-minute job leaves after its setup).
+`plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
+shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
+the scripts.
+A test file that alone holds more than the limit runs in a shard of its own, and the log of `plan` names it to be split
+(ADR-552).
+`combine` checks that every module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces
+100 %.
 A manual run of `test`
 runs the four legacy shards, `timing` and `pytest` with `fail_under`.
 The selection of `plan` for a pull request (the

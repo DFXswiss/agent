@@ -229,10 +229,11 @@ def test_the_plan_of_a_pull_request(tmp_path: Path) -> None:
     assert SCRIPT.plan(["docs/platform/linux/data.json"], root)["guest_linux"] is True
     everything = SCRIPT.plan(["pyproject.toml"], root)
     assert (everything["targets"], everything["shards"], everything["guest_linux"]) == (
-        ["tests/platform"], SCRIPT.SHARDS, True,
+        ["tests/platform"], SCRIPT.whole_suite_shards(root), True,
     )  # fmt: skip
     unknown = SCRIPT.plan(None, root)
-    assert unknown == {"targets": ["tests/platform"], "shards": SCRIPT.SHARDS, "cover": [], "guest_linux": True}
+    whole = SCRIPT.whole_suite_shards(root)
+    assert unknown == {"targets": ["tests/platform"], "shards": whole, "cover": [], "guest_linux": True}
 
 
 def test_a_module_a_changed_test_gates_gets_the_tests_a_change_of_it_would_get(tmp_path: Path) -> None:
@@ -267,7 +268,7 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
         for paths in ([unknown], ["src/agent_guest/attach.py", unknown]):
             assert SCRIPT.plan(paths, root) == {
                 "targets": ["tests/platform"],
-                "shards": SCRIPT.SHARDS,
+                "shards": SCRIPT.whole_suite_shards(root),
                 "cover": [],  # the whole gate
                 "guest_linux": True,
             }, paths
@@ -280,18 +281,26 @@ def test_many_test_files_get_more_shards(tmp_path: Path) -> None:
         (root / "tests/platform/hub" / f"test_{index}.py").write_text("")
     SCRIPT.importers.cache_clear()
     assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 2
+    # the whole suite too: new files raise its count by themselves, no constant to bump
+    assert SCRIPT.plan(None, root)["shards"] == SCRIPT.whole_suite_shards(root) == 2
 
 
 def test_the_shards_of_a_pull_request_follow_the_measured_seconds(tmp_path: Path) -> None:
     root = tree(tmp_path)
     (root / "tests/platform/hub/test_long.py").write_text("")
-    # one measured file longer than every shard together: the most shards there are, never more
-    table = {"files": {"hub/test_long.py": SCRIPT.SHARD_SECONDS * SCRIPT.SHARDS}}
+    (root / "tests/platform/hub/test_short.py").write_text("")
+    # one measured file longer than every shard together: a shard of its own, the other file in a second one
+    table = {"files": {"hub/test_long.py": SCRIPT.SHARD_SECONDS * SCRIPT.MAX_SHARDS, "hub/test_short.py": 1.0}}
     (root / "tests/platform/shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
     SCRIPT.importers.cache_clear()
-    assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == SCRIPT.SHARDS
+    assert SCRIPT.plan(["src/agent_hub/x.py"], root)["shards"] == 2
     found = SCRIPT._test_files(root, ["tests/platform/hub/test_long.py", "tests/platform/absent"])
     assert found == ["hub/test_long.py"]
+    # the log of `plan` names the file to split, and only that one
+    [note] = SCRIPT.budget_notes(["tests/platform/hub"], root)
+    assert note.startswith("tests/platform/hub/test_long.py holds ")
+    assert "split it" in note
+    assert SCRIPT.budget_notes(["tests/platform/hub/test_short.py"], root) == []
 
 
 def test_the_fewest_shards_that_keep_each_within_the_limit() -> None:
@@ -300,26 +309,55 @@ def test_the_fewest_shards_that_keep_each_within_the_limit() -> None:
     assert SCRIPT.shard_count(["a.py"], {"a.py": limit}) == 1
     assert SCRIPT.shard_count(["a.py", "b.py"], {"a.py": limit, "b.py": 0.1}) == 2
     assert SCRIPT.shard_count(["a.py", "b.py", "c.py"], {"a.py": limit / 2, "b.py": limit / 2, "c.py": limit}) == 2
-    files = [f"t{index}.py" for index in range(SCRIPT.SHARDS + 1)]
-    assert SCRIPT.shard_count(files, dict.fromkeys(files, limit)) == SCRIPT.SHARDS  # capped
+    # a file above the limit: no count splits it, so it gets a shard of its own and nothing joins it
+    big = {"a.py": limit + 1, "b.py": limit + 1, "c.py": 0.1}
+    assert SCRIPT.oversized(list(big), big) == ["a.py", "b.py"]
+    assert SCRIPT.shard_count(["a.py"], big) == 1
+    assert SCRIPT.shard_count(list(big), big) == 3
+    assert not SCRIPT.fits(list(big), 2, big)
+    # beyond the most shards a run gets: capped, and the count does not fit (`budget_notes` names it)
+    files = [f"t{index}.py" for index in range(SCRIPT.MAX_SHARDS + 1)]
+    capped = dict.fromkeys(files, limit)
+    assert SCRIPT.shard_count(files, capped) == SCRIPT.MAX_SHARDS
+    assert not SCRIPT.fits(files, SCRIPT.MAX_SHARDS, capped)
+    assert SCRIPT.MAX_SHARDS <= 256  # GitHub's most jobs of one matrix
 
 
-def _largest_shard(files: list[str], seconds: dict[str, float], count: int) -> float:
-    loads = [0.0] * count
-    for name, shard in SCRIPT.SHARD_PLUGIN.assign(files, count, seconds).items():
-        loads[shard - 1] += seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS)
-    return max(loads)
+def test_a_suite_beyond_the_most_shards_is_named(tmp_path: Path) -> None:
+    root = tree(tmp_path)
+    names = [f"hub/test_{index}.py" for index in range(SCRIPT.MAX_SHARDS + 1)]
+    for name in names:
+        (root / "tests/platform" / name).write_text("")
+    table = {"files": dict.fromkeys(names, SCRIPT.SHARD_SECONDS)}
+    (root / "tests/platform/shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    assert SCRIPT.whole_suite_shards(root) == SCRIPT.MAX_SHARDS
+    assert [note for note in SCRIPT.budget_notes([SCRIPT.TESTS], root) if "MAX_SHARDS" in note]
 
 
 def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> None:
-    """`SHARDS` is the smallest count that keeps every shard of the whole suite within `SHARD_SECONDS`: every test file
-    of `tests/platform` as the shard plugin deals them out, a file the committed table lacks at the plugin's default
-    (renew the table, then this count). On 14 December 388 files the table lacked put 28 shards at up to 672
-    worker-seconds, and every shard of the manual run 49248094058 on develop ran out of its 9 minutes."""
+    """The whole suite runs in the fewest shards that keep each within `SHARD_SECONDS`: every test file of
+    `tests/platform` as the shard plugin deals them out, a file the committed table lacks at the plugin's default,
+    computed on every run (`whole_suite_shards`), so a new test file raises the count instead of crowding the shards.
+    A pinned count went stale: on 14 December 388 files the table lacked put 28 shards at up to 672 worker-seconds, and
+    every shard of the manual run 49248094058 on develop ran out of its 9 minutes."""
     files = SCRIPT._test_files(REPO_ROOT, [SCRIPT.TESTS])
     seconds = SCRIPT._seconds(REPO_ROOT)
-    largest = _largest_shard(files, seconds, SCRIPT.SHARDS)
-    assert largest <= SCRIPT.SHARD_SECONDS < _largest_shard(files, seconds, SCRIPT.SHARDS - 1)
+    count = SCRIPT.whole_suite_shards(REPO_ROOT)
+    assert count == SCRIPT.shard_count(files, seconds)
+    # every test file goes to exactly one of the shards, and every shard of the matrix exists
+    assigned = SCRIPT.SHARD_PLUGIN.assign(files, count, seconds)
+    assert sorted(assigned) == sorted(set(files))
+    assert set(assigned.values()) <= set(range(1, count + 1))
+    assert 1 <= count <= SCRIPT.MAX_SHARDS
+    if count < SCRIPT.MAX_SHARDS:  # the fewest that fit: one fewer does not
+        assert SCRIPT.fits(files, count, seconds)
+        assert count == 1 or not SCRIPT.fits(files, count - 1, seconds)
+        # files beyond the room the count leaves raise it (the room of the shards that are not a single long file)
+        alone = SCRIPT.oversized(files, seconds)
+        rest = sum(seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) for name in set(files) - set(alone))
+        room = (count - len(alone)) * SCRIPT.SHARD_SECONDS - rest
+        added = [f"new/test_{index}.py" for index in range(int(room // SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) + 1)]
+        assert SCRIPT.shard_count([*files, *added], seconds) > count
     # 10 % below the 360 s of tests estimated on 8 December, by the fit and by the plain ratio of that day
     assert max(112 + 0.313 * SCRIPT.SHARD_SECONDS, 0.442 * SCRIPT.SHARD_SECONDS) <= 0.9 * 360
     # within the 390 s of tests a 9-minute job leaves after 2.5 minutes of setup, also on the slowest runner of

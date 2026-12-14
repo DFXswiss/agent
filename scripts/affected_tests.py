@@ -43,9 +43,10 @@ unknown revision the selection is the whole of `tests/platform`.
 `plan(paths)` is what the platform suite of a pull request that changes code runs (`scripts/ci_plan.py` writes it as
 the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
 changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
-which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds.json`) keeps each within
-`SHARD_SECONDS`, at most `SHARDS`, the count of the whole suite. A manual run (`workflow_dispatch`, ADR-854) does
-not use it: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`)
+which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds.json`, a file it lacks at the
+plugin's default) keeps each within `SHARD_SECONDS`, at most `MAX_SHARDS`; also for the whole suite, whose count
+`whole_suite_shards` computes on every run instead of a constant. A manual run (`workflow_dispatch`, ADR-854) does
+not select: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`)
 choose by the file list and the path filter of their own workflows.
 """
 
@@ -54,6 +55,7 @@ from __future__ import annotations
 import ast
 import functools
 import importlib.util
+import math
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
@@ -105,13 +107,14 @@ platform shard may hold. GitHub's runners differ in speed by up to 1.6 times: in
 day) took 467 s of tests and ran out of its 9 minutes, one of 586 took 305 s, and one of 811 passed. 490 stay within the
 390 s of tests the 9-minute job leaves after about 2.5 minutes of setup also at the slowest rate seen, 0.745 s per
 worker-second (365 s, 6 % below); on the 8 December fit (112 s + 0.313 s per worker-second) they take about 265 s."""
-SHARDS = 39
-"""The shards of the whole platform suite (`.github/workflows/platform-runner.yml`: a push, and every run that tests
-everything): the fewest that keep each shard of the committed table within `SHARD_SECONDS` (490 worker-seconds each;
-thirty-eight would hold 495). On 14 December the table renewed from 10 December lacked 388 test files, which put each
-of twenty-eight shards at up to 672 worker-seconds, and every shard of the manual run 49248094058 on develop ran out of
-its 9 minutes. It is also the most a pull request gets. A full run then starts more jobs than the
-organization's 20 concurrent GitHub jobs; the rest wait for a runner, which no job's time limit counts (ADR-552)."""
+MAX_SHARDS = 128
+"""The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): half of
+the 256 jobs GitHub allows in one matrix, and about seven rounds of the organization's 20 concurrent GitHub jobs; the
+rest wait for a runner, which no job's time limit counts (ADR-552). No constant names the count of the whole suite:
+`plan` computes it from the committed table on every run (`shard_count`), so a new test file raises it by itself. A
+pinned count went stale: on 14 December the table renewed from 10 December lacked 388 test files, which put each of
+twenty-eight shards at up to 672 worker-seconds, and every shard of the manual run 49248094058 on develop ran out of its
+9 minutes; the thirty-nine that fixed it left room for about twenty more files, while develop gains dozens a day."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
 """Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (
@@ -489,22 +492,71 @@ def _test_files(root: Path, targets: list[str]) -> list[str]:
     return files
 
 
+def _measured(name: str, seconds: dict[str, float]) -> float:
+    """The worker-seconds of a test file: its entry of the table, else the shard plugin's default (a new file)."""
+    return seconds.get(name, cast(float, SHARD_PLUGIN.DEFAULT_SECONDS))
+
+
+def oversized(files: list[str], seconds: dict[str, float]) -> list[str]:
+    """The test files that alone hold more than `SHARD_SECONDS`: no shard count splits a file, so each runs in a shard
+    of its own (`fits`). `SHARD_SECONDS` keeps about 6 % to the 9 minutes on the slowest runner seen and about 30 % on
+    a typical one, so a file a little above it still passes alone; a file far above it runs out of time in its own
+    shard, whose job summary names its seconds. `ci_plan.py` names every such file in the log of `plan`: split it."""
+    return sorted(name for name in set(files) if _measured(name, seconds) > SHARD_SECONDS)
+
+
+def fits(files: list[str], count: int, seconds: dict[str, float]) -> bool:
+    """Whether `pytest_shard.assign` among `count` shards keeps every shard within `SHARD_SECONDS`, a shard that holds
+    one file above it alone excepted (`oversized`)."""
+    loads = [0.0] * count
+    held = [0] * count
+    for name, shard in SHARD_PLUGIN.assign(files, count, seconds).items():
+        loads[shard - 1] += _measured(name, seconds)
+        held[shard - 1] += 1
+    return all(load <= SHARD_SECONDS or files_held == 1 for load, files_held in zip(loads, held, strict=True))
+
+
 def shard_count(files: list[str], seconds: dict[str, float]) -> int:
-    """The fewest shards, at most `SHARDS`, among which `pytest_shard.assign` keeps every shard within `SHARD_SECONDS`
-    (a file the table lacks counts the plugin's default)."""
-    for count in range(1, SHARDS):
-        loads = [0.0] * count
-        for name, shard in SHARD_PLUGIN.assign(files, count, seconds).items():
-            loads[shard - 1] += seconds.get(name, SHARD_PLUGIN.DEFAULT_SECONDS)
-        if max(loads) <= SHARD_SECONDS:
+    """The fewest shards, at most `MAX_SHARDS`, that `fits` (a file the table lacks counts the plugin's default);
+    `MAX_SHARDS` when none up to it does, which `budget_notes` names. It starts at the bound no count below can meet:
+    one shard per oversized file and the seconds of the other files over `SHARD_SECONDS`."""
+    alone = oversized(files, seconds)
+    rest = sum(_measured(name, seconds) for name in set(files) - set(alone))
+    for count in range(max(1, min(MAX_SHARDS, len(alone) + math.ceil(rest / SHARD_SECONDS))), MAX_SHARDS + 1):
+        if fits(files, count, seconds):
             return count
-    return SHARDS
+    return MAX_SHARDS
+
+
+def budget_notes(targets: list[str], root: Path = REPO_ROOT) -> list[str]:
+    """What the log of `plan` says about the shards of `targets` (`ci_plan.py platform`, on stderr): every test file
+    that runs in a shard of its own because it alone holds more than `SHARD_SECONDS`, and a suite that needs more than
+    `MAX_SHARDS`; nothing while every shard keeps the limit."""
+    files, seconds = _test_files(root, targets), _seconds(root)
+    notes = [
+        f"{TESTS}/{name} holds {_measured(name, seconds):g} measured worker-seconds, more than the {SHARD_SECONDS:g} "
+        "one shard may hold: it runs in a shard of its own and may run out of its 9 minutes; split it"
+        for name in oversized(files, seconds)
+    ]
+    if not fits(files, shard_count(files, seconds), seconds):
+        notes.append(
+            f"the selected tests need more than {MAX_SHARDS} shards of at most {SHARD_SECONDS:g} worker-seconds: "
+            f"they run in {MAX_SHARDS}, some above the limit; raise MAX_SHARDS or make the tests faster"
+        )
+    return notes
 
 
 def _seconds(root: Path) -> dict[str, float]:
     """The committed table of `root`; none (the default for every file) in a tree without it."""
     table = root / TESTS / "shard_seconds.json"
     return cast(dict[str, float], SHARD_PLUGIN.load_seconds(table)) if table.is_file() else {}
+
+
+def whole_suite_shards(root: Path = REPO_ROOT) -> int:
+    """The shards of the whole platform suite (a manual run of `platform-runner.yml`, and a change the selection cannot
+    narrow): `shard_count` of every test file of `tests/platform` in the committed table of `root`, computed on every
+    run, so it grows with the suite (`MAX_SHARDS`)."""
+    return shard_count(_test_files(root, [TESTS]), _seconds(root))
 
 
 def _cover(paths: list[str], root: Path) -> list[str]:
@@ -521,9 +573,9 @@ def _cover(paths: list[str], root: Path) -> list[str]:
 def plan(paths: list[str] | None, root: Path = REPO_ROOT) -> dict[str, object]:
     """What a pull request's CI runs (module docstring); everything when the changed paths are unknown."""
     if paths is None:
-        return {"targets": [TESTS], "shards": SHARDS, "cover": [], "guest_linux": True}
+        return {"targets": [TESTS], "shards": whole_suite_shards(root), "cover": [], "guest_linux": True}
     targets = affected(paths, root)
-    shards = SHARDS if targets == [TESTS] else shard_count(_test_files(root, targets), _seconds(root))
+    shards = shard_count(_test_files(root, targets), _seconds(root))
     cover = [] if targets == [TESTS] else _cover(paths, root)
     used = dependents(paths, root)
     linux = "tests/platform/guest_linux"

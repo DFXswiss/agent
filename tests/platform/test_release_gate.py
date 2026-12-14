@@ -43,7 +43,7 @@ JOBS = {
     "platform-static.yml": ["static"],
     "platform-pr-check.yml": ["check"],
     "test.yml": ["pytest 1/4", "pytest 2/4", "pytest 3/4", "pytest 4/4", "timing", "pytest"],
-    "platform-runner.yml": ["plan", "platform tests 1/28", "guest-linux / guest-linux", "combine"],
+    "platform-runner.yml": ["plan", "platform tests 1/39", "guest-linux / guest-linux", "combine"],
     "platform-web.yml": ["web"],
     "platform-web-e2e.yml": ["e2e"],
 }
