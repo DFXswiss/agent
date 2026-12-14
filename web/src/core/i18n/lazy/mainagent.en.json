@@ -13,6 +13,7 @@
   "switch.label": "Show the situation",
   "switch.situation": "By situation",
   "switch.person": "By person",
+  "situation.here": "{count} in this organization",
   "people.title": "People and their agents",
   "people.loading": "Loading the people…",
   "people.empty": "Nobody has an open agent in the workgroups you can read.",

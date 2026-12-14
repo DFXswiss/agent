@@ -1,0 +1,600 @@
+// U-WEB-ui-start-net-free (06-web.md section 4.0, ADR-1189): what moves while the hub has the switch `start_net_free`
+// on, whose start page shows only the figure of net free and its course – and stays as before while it is off. The
+// badge of the decisions waiting for the user stands on "Tasks" instead of Home (sidebar, icon rail and bottom bar,
+// never on both); the sub-pages of the situation view lead back to the tasks, whose landing page links them (each
+// situation, every person) and keeps "Process analysis" of the organization; its empty state leads to "New task" of
+// the default workgroup, whose composer shows the suggestions. The tests set the switch themselves.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { TILES } from '../../src/core/attention/tiles';
+import { createI18n } from '../../src/core/i18n';
+import { putSummary } from '../../src/core/store/slices/attention';
+import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
+import { setLog } from '../../src/core/store/slices/orgs';
+import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
+import { START_NET_FREE, startNetFreeOn } from '../../src/core/work/features';
+import { I18nProvider } from '../../src/ui/i18n';
+import { BottomNav } from '../../src/ui/responsive/BottomNav';
+import { HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
+import { nav as homeNav } from '../../src/ui/screens/home/nav';
+import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
+import { StartScreen } from '../../src/ui/screens/home/routes';
+import { preloadScreens } from '../../src/ui/lazy/screen';
+import { workgroupLabel } from '../../src/ui/screens/tasks/FirstTask';
+import { nav as tasksNav } from '../../src/ui/screens/tasks/nav';
+import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
+import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
+import { TasksLandingScreen } from '../../src/ui/screens/tasks/TasksLandingScreen';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { Nav } from '../../src/ui/shell/Nav';
+import { type TaskWorld, taskWorld } from '../core/tasks/world';
+
+const SUMMARY = {
+  needs_decision: 2,
+  needs_decision_mine: 3,
+  blocked: 0,
+  working: 0,
+  done_since: 0,
+  open_working: 0,
+  open_waiting: 0,
+  open_no_agent: 0,
+  closed_since: 0,
+  open_answer: 0,
+  open_person: 0,
+  open_merge: 0,
+  open_decision: 0,
+  open_stuck: 0,
+  open_paused: 0,
+  open_result: 0,
+  open_todo: 0,
+  open_total: 0,
+};
+
+/** Another organization of the user. */
+const OTHER = '0190f000-0000-7000-8000-0000000000e1';
+
+/** The hub's switch, as `GET /v1/config` publishes it: set by the test itself. */
+function switchTo(t: TaskWorld, on: boolean): void {
+  t.store.update('config', (config) => ({
+    ...config,
+    config: { ...config.config, features: { [START_NET_FREE]: on } } as never,
+  }));
+}
+
+function wrap(t: TaskWorld, children: ReactNode, locale: 'en' | 'de' = 'en') {
+  const app = { store: t.store, tasks: t.context } as never;
+  return (
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n(locale)}>{children}</I18nProvider>
+    </AppEnvProvider>
+  );
+}
+
+function mount(t: TaskWorld, path: string, locale: 'en' | 'de' = 'en') {
+  const router = createMemoryRouter(
+    [
+      { path: '/o/:org', element: <StartScreen /> },
+      { path: '/o/:org/situation', element: <HomeSituationScreen /> },
+      { path: '/o/:org/people', element: <HomePeopleScreen /> },
+      { path: '/o/:org/tasks', element: <TasksLandingScreen /> },
+      { path: '/o/:org/tasks/all', element: <OverviewScreen /> },
+      { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
+      { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
+    ],
+    { initialEntries: [path] },
+  );
+  render(wrap(t, <RouterProvider router={router} />, locale));
+  return router;
+}
+
+/** A world whose default workgroup is named and holds no task; the hub counts none. */
+async function world(on: boolean, options: { member?: boolean; unnamed?: boolean } = {}): Promise<TaskWorld> {
+  const t = await taskWorld({ member: options.member ?? false });
+  switchTo(t, on);
+  const event = (seq: number, header: Record<string, unknown>, body: unknown): EventEntry => ({
+    org: t.org,
+    scopeId: t.org,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: {},
+    status: 'verified',
+    code: null,
+    header: { id: `${t.org}-${seq}`, ts: '2026-11-21T12:00:00.000Z', ...header },
+    body,
+  });
+  if (!options.unnamed)
+    putEvents(t.store, t.org, [event(1, { kind: 'wg.profile', wg: t.wg, author: t.me.id }, { name: 'Default' })]);
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+  t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
+    by_status: { todo: 0, inProgress: 0, completed: 0 },
+    by_urgency: { low: 0, normal: 0, high: 0, urgent: 0 },
+    by_situation: {},
+    total: 0,
+  }));
+  t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => SUMMARY);
+  // the counters over every org of the user, as the start page's tiles read them: this org and one other, whose tasks
+  // finished today (5) count in "Finished today"; two subscriptions need their owner
+  t.client.on('GET /v1/me/attention/summary', () => ({
+    total: { ...SUMMARY, open_answer: 1, open_decision: 4, closed_since: 7, open_total: 9 },
+    orgs: [
+      { org_id: t.org, summary: { ...SUMMARY, open_answer: 1, open_decision: 4, closed_since: 2, open_total: 9 } },
+      { org_id: OTHER, summary: { ...SUMMARY, closed_since: 5 } },
+    ],
+    subscription_requests: 2,
+  }));
+  for (const scope of [t.org, t.wg])
+    t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  return t;
+}
+
+describe('the switch', () => {
+  it('is on only where the hub says true', async () => {
+    const t = await taskWorld();
+    expect(startNetFreeOn(t.store.getState())).toBe(false);
+    switchTo(t, true);
+    expect(startNetFreeOn(t.store.getState())).toBe(true);
+    switchTo(t, false);
+    expect(startNetFreeOn(t.store.getState())).toBe(false);
+  });
+});
+
+describe('the badge of the decisions waiting for the user', () => {
+  it('stands on Home while the switch is off and on "Tasks" while it is on, in the sidebar and the bottom bar', async () => {
+    const t = await world(false);
+    setActiveOrg(t.store, t.org);
+    render(
+      wrap(
+        t,
+        <MemoryRouter>
+          <Nav entries={[...homeNav, ...tasksNav]} />
+          <BottomNav entries={[...homeNav, ...tasksNav]} />
+        </MemoryRouter>,
+      ),
+    );
+    act(() => putSummary(t.store, t.org, SUMMARY));
+    const badgeIn = (id: string) => within(screen.getByTestId(id)).queryByTestId('shell.badge.attention');
+    await waitFor(() => expect(badgeIn('shell.nav.home')).toHaveAttribute('data-count', '3'));
+    expect(badgeIn('shell.bottom.home')).toHaveTextContent('33 waiting for your decision');
+    expect(badgeIn('shell.nav.work')).toBeNull();
+    expect(badgeIn('shell.bottom.tasks')).toBeNull();
+    act(() => switchTo(t, true));
+    expect(badgeIn('shell.nav.home')).toBeNull();
+    expect(badgeIn('shell.bottom.home')).toBeNull();
+    expect(badgeIn('shell.nav.work')).toHaveAttribute('data-count', '3');
+    expect(badgeIn('shell.bottom.tasks')).toHaveTextContent('33 waiting for your decision');
+    expect(screen.getAllByTestId('shell.badge.attention')).toHaveLength(2);
+    // the description of the link names it, as on Home
+    expect(screen.getByTestId('shell.nav.work')).toHaveAccessibleDescription('3 waiting for your decision');
+  });
+});
+
+describe('the sub-pages of the situation view', () => {
+  it('lead back to the start page while the switch is off', async () => {
+    const t = await world(false);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const back = await screen.findByTestId('home.situation.back');
+    expect(back).toHaveAttribute('href', `/o/${t.org}?show=decision`);
+    expect(back).toHaveTextContent('Home');
+    cleanup();
+    mount(t, `/o/${t.org}/people`);
+    const people = await screen.findByTestId('home.people.back');
+    expect(people).toHaveAttribute('href', `/o/${t.org}?by=person`);
+    expect(people).toHaveTextContent('Home');
+  });
+
+  it('lead back to the tasks while the switch is on, which link them', async () => {
+    const t = await world(true);
+    const router = mount(t, `/o/${t.org}/situation?show=done`);
+    const back = await screen.findByTestId('home.situation.back');
+    expect(back).toHaveAttribute('href', `/o/${t.org}/tasks`);
+    expect(back).toHaveTextContent('All tasks');
+    fireEvent.click(back);
+    // the tasks link every situation and every person, the situations behind one closed control
+    const views = await screen.findByTestId('tasks.start-views');
+    const situations = within(views).getByTestId('tasks.situations');
+    expect(situations).toHaveAttribute('data-open', 'false');
+    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    const links = within(situations).getAllByTestId('tasks.situation.link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(
+      TILES.map((tile) => `/o/${t.org}/situation?show=${tile}`),
+    );
+    expect(links.map((link) => link.textContent)).toContain('Finished today: 7');
+    fireEvent.click(within(views).getByTestId('tasks.people'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
+    const people = await screen.findByTestId('home.people.back');
+    expect(people).toHaveAttribute('href', `/o/${t.org}/tasks`);
+  });
+});
+
+describe('the numbers and the other organizations of the start page', () => {
+  it('names the open total and each situation with the hub number of its tile, in German too', async () => {
+    const t = await world(true);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => {
+      await held;
+      return served(body, target);
+    });
+    mount(t, `/o/${t.org}/tasks`, 'de');
+    const situations = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    // unknown counters: the scope, no number
+    expect(within(situations).getByTestId('tasks.situations.total')).toHaveTextContent(
+      /^Über alle deine Organizations und Workgroups$/,
+    );
+    const link = (tile: string) =>
+      within(situations)
+        .getAllByTestId('tasks.situation.link')
+        .find((node) => node.dataset.tile === tile)!;
+    expect(link('answer')).toHaveTextContent(/–$/);
+    await act(async () => release());
+    await waitFor(() =>
+      expect(within(situations).getByTestId('tasks.situations.total')).toHaveTextContent(
+        /^9 offen – über alle deine Organizations und Workgroups$/,
+      ),
+    );
+    expect(link('answer')).toHaveTextContent(/: 1$/);
+    // "Needs a decision" with the two subscriptions that need their owner, as its tile counts them
+    expect(link('decision')).toHaveAttribute('data-count', '6');
+    expect(link('done')).toHaveAttribute('data-count', '7');
+    expect(link('working')).toHaveAttribute('data-count', '0');
+  });
+
+  it('names the other organizations with tasks of the situation on its sub-page while the switch is on', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=done`);
+    const elsewhere = await screen.findByTestId('overview.elsewhere');
+    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
+    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
+    const [other] = within(elsewhere).getAllByTestId('overview.elsewhere.org');
+    expect(other).toHaveAttribute('href', `/o/${OTHER}/situation?show=done`);
+    expect(other).toHaveAttribute('data-count', '5');
+    expect(other).toHaveTextContent(/^5 in another organization: /);
+  });
+
+  it('names no other organization where none has tasks of the situation, and none while the switch is off', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.back');
+    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    cleanup();
+    const off = await world(false);
+    mount(off, `/o/${off.org}/situation?show=done`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    expect(off.client.of('GET /v1/me/attention/summary')).toHaveLength(0);
+  });
+});
+
+describe('what each situation means', () => {
+  it('stands beside each situation link of the tasks while the switch is on, outside the link, in German too', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/tasks`);
+    const situations = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    const hints = within(situations).getAllByTestId('tasks.situation.hint');
+    // one per situation, the text of the start page's tiles (`attention.overview.hint.<tile>`)
+    expect(hints.map((hint) => hint.textContent)).toEqual(
+      TILES.map((tile) => createI18n('en').t(`attention.overview.hint.${tile}`)),
+    );
+    const links = within(situations).getAllByTestId('tasks.situation.link');
+    const decision = TILES.indexOf('decision');
+    expect(hints[decision]).toHaveTextContent(/^A connection, credit, a computer or model quota$/);
+    expect(links[decision]!.parentElement).toBe(hints[decision]!.parentElement);
+    expect(links[decision]).not.toContainElement(hints[decision]!);
+    await waitFor(() => expect(links[decision]).toHaveTextContent(/^Needs a decision: 6$/));
+    cleanup();
+    mount(t, `/o/${t.org}/tasks`, 'de');
+    const german = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(german).getByTestId('tasks.situations.toggle'));
+    expect(within(german).getAllByTestId('tasks.situation.hint')[decision]).toHaveTextContent(
+      /^Eine Verbindung, Guthaben, ein Rechner oder Modellkontingent$/,
+    );
+  });
+
+  it('stands below the heading of the sub-page of a situation while the switch is on, in German too', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const hint = await screen.findByTestId('home.situation.hint');
+    expect(hint).toHaveTextContent(/^A connection, credit, a computer or model quota$/);
+    expect(screen.getByTestId('home.situation.intro')).toContainElement(hint);
+    const title = screen.getByTestId('home.situation.title');
+    expect(title.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=done`, 'de');
+    expect(await screen.findByTestId('home.situation.hint')).toHaveTextContent(
+      /^Seit Mitternacht – nicht bei den offenen$/,
+    );
+  });
+
+  it('is not added to the sub-page of a situation while the switch is off', async () => {
+    const t = await world(false);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('home.situation.hint')).toBeNull();
+    expect(screen.queryByTestId('home.situation.intro')).toBeNull();
+    expect(screen.queryByText('A connection, credit, a computer or model quota')).toBeNull();
+  });
+});
+
+describe('the landing page of the tasks', () => {
+  it('keeps "Process analysis" of the organization and leads to "New task" of the default workgroup, in German', async () => {
+    const t = await world(true);
+    const router = mount(t, `/o/${t.org}/tasks`, 'de');
+    const views = await screen.findByTestId('tasks.start-views');
+    expect(within(views).getByTestId('tasks.situations.toggle')).toHaveTextContent('Nach Lage');
+    expect(within(views).getByTestId('tasks.people')).toHaveTextContent('Nach Person');
+    const analysis = within(views).getByTestId('tasks.org-analysis');
+    expect(analysis).toHaveAttribute('data-open', 'false');
+    expect(within(views).queryByTestId('home.read-only')).toBeNull();
+    fireEvent.click(within(analysis).getByTestId('tasks.org-analysis.toggle'));
+    expect(within(analysis).getByTestId('analysis.open')).toHaveAttribute('data-scope', 'org');
+    // its workgroups named as the start page's composer named them
+    fireEvent.click(within(analysis).getByTestId('analysis.open'));
+    expect(await screen.findByTestId('analysis.wg')).toHaveTextContent(/^Default$/);
+    fireEvent.click(screen.getByTestId('analysis.cancel'));
+    // no task yet: how to create one, and the way to the composer of the default workgroup
+    const empty = await screen.findByTestId('tasks.empty');
+    // one word for the workgroup in both texts of the empty state, as the button's fallback names it
+    expect(empty).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(empty).not.toHaveTextContent('Workgroup');
+    const create = screen.getByTestId('tasks.overview.create');
+    expect(create).toHaveTextContent('Task in Default anlegen');
+    fireEvent.click(create);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}`));
+    expect(router.state.location.search).toBe('?new=1');
+    // the composer stands open with the suggestions of the start page
+    expect(await screen.findByTestId('composer.chips')).toBeVisible();
+  });
+
+  it('names a workgroup without a name as the start page did, the default one as such, in German too', async () => {
+    const t = await world(true, { unnamed: true });
+    mount(t, `/o/${t.org}/tasks`);
+    expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(
+      /^Create a task in Default workgroup$/,
+    );
+    cleanup();
+    mount(t, `/o/${t.org}/tasks`, 'de');
+    expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(
+      /^Task in Standard-Arbeitsgruppe anlegen$/,
+    );
+    expect(screen.getByTestId('tasks.empty')).toHaveTextContent('auf der Seite einer Arbeitsgruppe');
+    // any other workgroup without a name: the word of the start page's composer
+    const state = t.store.getState().orgs.byId[t.org]!.log!.state;
+    expect(workgroupLabel(createI18n('de').t, EMPTY_DIRECTORY, state, 'another')).toBe('Arbeitsgruppe');
+    expect(workgroupLabel(createI18n('en').t, EMPTY_DIRECTORY, state, 'another')).toBe('Workgroup');
+    expect(workgroupLabel(createI18n('en').t, EMPTY_DIRECTORY, state, t.wg)).toBe('Default workgroup');
+  });
+
+  it('offers no analysis to a person who writes no workgroup', async () => {
+    const t = await world(true, { member: true });
+    await t.world.batch(t.ada, [{ type: 'remove', subject: t.me.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    mount(t, `/o/${t.org}/tasks`);
+    const views = await screen.findByTestId('tasks.start-views');
+    expect(within(views).queryByTestId('tasks.org-analysis')).toBeNull();
+    expect(within(views).getByTestId('tasks.people')).toBeInTheDocument();
+    // the start page's note instead of "New task", once; the empty state offers no way to "New task"
+    expect(within(views).getByTestId('home.read-only')).toHaveTextContent(
+      "You can read this organization's tasks but not create any here.",
+    );
+    expect(screen.getAllByTestId('home.read-only')).toHaveLength(1);
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent(/^There are no tasks yet\.$/);
+    expect(screen.queryByTestId('tasks.overview.create')).toBeNull();
+    // and "New task" of the start page's address leads nowhere for them: the start page stays
+    cleanup();
+    await preloadScreens();
+    setPhase(t.store, 'unlocked');
+    const router = mount(t, `/o/${t.org}?new=1`);
+    expect(await screen.findByTestId('home.netfree')).toBeInTheDocument();
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(`/o/${t.org}?new=1`);
+  });
+
+  it('is the page of before while the switch is off', async () => {
+    const t = await world(false);
+    const router = mount(t, `/o/${t.org}/tasks`);
+    const empty = await screen.findByTestId('tasks.empty');
+    expect(screen.queryByTestId('tasks.start-views')).toBeNull();
+    expect(empty).toHaveTextContent('To create a task, open Home');
+    expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task on Home$/);
+    fireEvent.click(screen.getByTestId('tasks.overview.create'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
+  });
+
+  it('keeps the composer of a workgroup without the suggestions while the switch is off', async () => {
+    const t = await world(false);
+    mount(t, `/o/${t.org}/w/${t.wg}?new=1`);
+    expect(await screen.findByTestId('composer.prompt')).toBeVisible();
+    expect(screen.queryByTestId('composer.chips')).toBeNull();
+  });
+});
+
+describe('the full list of the tasks without a task', () => {
+  it('leads to "New task" of the default workgroup while the switch is on, as the landing page, in German too', async () => {
+    const t = await world(true);
+    const router = mount(t, `/o/${t.org}/tasks/all`);
+    const empty = await screen.findByTestId('tasks.empty');
+    expect(empty).toHaveTextContent(
+      /^There are no tasks yet\.To create a task, open New task on the page of a workgroup, describe what the agent should do and press Send\. Every request becomes a task\.Create a task in Default$/,
+    );
+    expect(empty).not.toHaveTextContent('Home');
+    fireEvent.click(screen.getByTestId('tasks.overview.create'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}`));
+    expect(router.state.location.search).toBe('?new=1');
+    cleanup();
+    mount(t, `/o/${t.org}/tasks/all`, 'de');
+    const german = await screen.findByTestId('tasks.empty');
+    expect(german).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(german).not.toHaveTextContent('Start');
+    expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task in Default anlegen$/);
+  });
+
+  it('offers nothing to create to a person who writes no workgroup while the switch is on', async () => {
+    const t = await world(true, { member: true });
+    await t.world.batch(t.ada, [{ type: 'remove', subject: t.me.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    mount(t, `/o/${t.org}/tasks/all`);
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent(/^There are no tasks yet\.$/);
+    expect(screen.queryByTestId('tasks.overview.create')).toBeNull();
+  });
+
+  it('is the empty state of before while the switch is off, in German too', async () => {
+    const t = await world(false);
+    const router = mount(t, `/o/${t.org}/tasks/all`);
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('To create a task, open Home');
+    expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task on Home$/);
+    fireEvent.click(screen.getByTestId('tasks.overview.create'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
+    cleanup();
+    mount(t, `/o/${t.org}/tasks/all`, 'de');
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('Öffne „Start“');
+    expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task auf der Startseite anlegen$/);
+  });
+});
+
+describe('the numbers of a situation on its sub-page', () => {
+  it('split the number into here and the other organizations without naming a tile, which the page has not', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=done`);
+    const scope = await screen.findByTestId('home.situation.scope');
+    expect(scope).toHaveTextContent(/^2 here, 5 in other organizations – 7 together$/);
+    expect(scope).toHaveAttribute('data-count', '2');
+    expect(screen.getByTestId('home.situation.intro')).toContainElement(scope);
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=done`, 'de');
+    expect(await screen.findByTestId('home.situation.scope')).toHaveTextContent(
+      /^2 hier, 5 in anderen Organizations – zusammen 7$/,
+    );
+  });
+
+  it('account for the subscriptions that "Needs a decision" counts on the tasks with the link to them, in German too', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/tasks`);
+    const situations = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    const decision = within(situations)
+      .getAllByTestId('tasks.situation.link')
+      .find((node) => node.dataset.tile === 'decision')!;
+    await waitFor(() => expect(decision).toHaveAttribute('data-count', '6'));
+    fireEvent.click(decision);
+    // the four tasks here and the two subscriptions that need their owner: the six of the link
+    const scope = await screen.findByTestId('home.situation.scope');
+    expect(scope).toHaveAttribute('data-count', '4');
+    const link = await screen.findByTestId('home.situation.subscriptions');
+    expect(link).toHaveTextContent(/^Show all 2 subscriptions that need you$/);
+    expect(link).toHaveAttribute('href', '/subscriptions');
+    expect(link).toHaveAttribute('data-total', '2');
+    expect(screen.getByTestId('home.situation.intro')).toContainElement(link);
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=decision`, 'de');
+    expect(await screen.findByTestId('home.situation.subscriptions')).toHaveTextContent(
+      /^Alle 2 Abos anzeigen, die dich brauchen$/,
+    );
+    cleanup();
+    // another situation counts no subscription
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.scope');
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+  });
+
+  it('name no subscription where none needs its owner, and none while the switch is off', async () => {
+    const t = await world(true);
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+      ...((await served(body, target)) as object),
+      subscription_requests: 0,
+    }));
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    expect(await screen.findByTestId('home.situation.scope')).toHaveTextContent(/^4 in this organization$/);
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+    cleanup();
+    const off = await world(false);
+    mount(off, `/o/${off.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+    expect(screen.queryByText(/subscriptions that need you/)).toBeNull();
+  });
+
+  it("name the hub's number of this organization where no other has tasks of the situation", async () => {
+    const t = await world(true);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => {
+      await held;
+      return served(body, target);
+    });
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.hint');
+    // unknown counters: no number
+    expect(screen.queryByTestId('home.situation.scope')).toBeNull();
+    await act(async () => release());
+    const scope = await screen.findByTestId('home.situation.scope');
+    expect(scope).toHaveTextContent(/^1 in this organization$/);
+    expect(scope).toHaveAttribute('data-count', '1');
+    cleanup();
+    // "Needs a decision": the tasks alone, as "Show all {n}" of the start page named them (the two subscriptions that
+    // need their owner stand on both sides of its tile, no other organization has some)
+    mount(t, `/o/${t.org}/situation?show=decision`, 'de');
+    expect(await screen.findByTestId('home.situation.scope')).toHaveTextContent(/^4 in dieser Organization$/);
+  });
+
+  it('are not added while the switch is off', async () => {
+    const t = await world(false);
+    mount(t, `/o/${t.org}/situation?show=done`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('home.situation.scope')).toBeNull();
+    expect(screen.queryByText(/as in the tile/)).toBeNull();
+  });
+});
+
+describe('the other organizations on the sub-page of every person', () => {
+  it('names them with their open tasks while the switch is on, each a link to its people, in German too', async () => {
+    const t = await world(true);
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => {
+      const answer = (await served(body, target)) as { orgs: { org_id: string; summary: object }[] };
+      return {
+        ...answer,
+        orgs: answer.orgs.map((entry) =>
+          entry.org_id === OTHER ? { ...entry, summary: { ...entry.summary, open_total: 3 } } : entry,
+        ),
+      };
+    });
+    mount(t, `/o/${t.org}/people`);
+    const elsewhere = await screen.findByTestId('overview.elsewhere');
+    expect(screen.getByTestId('home.people.intro')).toContainElement(elsewhere);
+    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
+    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
+    const links = within(elsewhere).getAllByTestId('overview.elsewhere.org');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', `/o/${OTHER}/people`);
+    expect(links[0]).toHaveAttribute('data-count', '3');
+    expect(links[0]).toHaveTextContent(/^3 in another organization: /);
+    cleanup();
+    mount(t, `/o/${t.org}/people`, 'de');
+    expect(
+      within(await screen.findByTestId('overview.elsewhere')).getByTestId('overview.elsewhere.toggle'),
+    ).toHaveTextContent('In anderen Organisationen (1)');
+  });
+
+  it('names none where no other organization has open tasks, and none while the switch is off', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/people`);
+    await screen.findByTestId('home.people.back');
+    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    cleanup();
+    const off = await world(false);
+    mount(off, `/o/${off.org}/people`);
+    await screen.findByTestId('home.people.back');
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    expect(off.client.of('GET /v1/me/attention/summary')).toHaveLength(0);
+  });
+});
