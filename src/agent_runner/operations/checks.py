@@ -5,7 +5,8 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 (the first failing step gives the code):
 
 0. the size of a VM `workvm.request` and `test.run` start (`SIZED`, `_size_check`): a size name `size` or `cpus`
-   outside 1-12 is `vm_size_invalid` with the fixed sentence of `agent_runner.vm_size` and the reason;
+   that is no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5) is `vm_size_invalid` with the fixed
+   sentence of `agent_runner.vm_size` and the reason;
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
    tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
@@ -547,7 +548,8 @@ TYPES: Mapping[str, TypeRules] = {
     # docs/platform/spec/13-work-vm.md section 2 (ADR-059)
     "workvm.request": TypeRules(
         {
-            # the cores of the VM, 1 to 12 (RAM twice the cores in GiB; `_size_check`, `agent_runner.vm_size`)
+            # the cores of the VM, a size of the device class's table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5);
+            # RAM and disk from that row (`_size_check`, `agent_runner.vm_size`)
             "cpus": _cpus,
             "scope": _one_of("task", "session"),
             # the command the VM is for: its script's resource declaration may name the cores (ADR-390)
@@ -846,8 +848,9 @@ SIZED = frozenset({"workvm.request", "test.run"})
 
 
 def _size_check(params: Mapping[str, Any]) -> None:
-    """A size name (`size`) or cores (`cpus`) outside 1-12 are `vm_size_invalid` with the fixed sentence of
-    `vm_size` and the reason, before every other check. A request that names no `cpus` passes here: its command's
+    """A size name (`size`) or cores (`cpus`) that are no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16
+    on M5) are `vm_size_invalid` with the fixed sentence of `vm_size` and the reason, before every other check (the
+    device's class decides when the VM is sized). A request that names no `cpus` passes here: its command's
     resource declaration may name them, and the executor refuses it when none does (`vm_size_invalid`)."""
     try:
         vm_size.requested(params)

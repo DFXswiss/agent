@@ -17,7 +17,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from agent_runner import sealfile
+from agent_runner import sealfile, vm_size
 from agent_runner.crypto.encoding import format_time
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestUnreachable
@@ -934,8 +934,11 @@ def test_after_a_restart_a_running_run_ends_error(world: World) -> None:
 RUN_ID = "tr-00000000000a"
 
 
-async def left_running(vms: WorkVms, *, command: str = "forever", job: str | None = "j-00000000000a") -> WorkVm:
-    """A run of the daemon before its restart: its row `running`, its VM and (when `job`) its job still there."""
+async def left_running(
+    vms: WorkVms, *, command: str = "forever", job: str | None = "j-00000000000a", size: str = "standard"
+) -> WorkVm:
+    """A run of the daemon before its restart: its row `running`, its VM and (when `job`) its job still there; `size`
+    the name an older runner wrote instead of the cores."""
     vm = await vms.obtain(session(), scope="run", cpus=4)
     if job is not None:
         await vms.deps.shell_for(vm)(
@@ -948,10 +951,32 @@ async def left_running(vms: WorkVms, *, command: str = "forever", job: str | Non
         await conn.execute(
             "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, workvm_id, kind,"
             " command, cwd, size, timeout_seconds, digest, state, started_at) VALUES (%s, %s, %s, %s, %s, %s, %s,"
-            " 'unit', 'forever', '/workspace', 'standard', 3600, 'd', 'running', %s)",
-            (RUN_ID, OP, SESSION, TASK, ORG, WG, vm.id, vms.deps.now()),
+            " 'unit', 'forever', '/workspace', %s, 3600, 'd', 'running', %s)",
+            (RUN_ID, OP, SESSION, TASK, ORG, WG, vm.id, size, vms.deps.now()),
         )
     return vm
+
+
+@pytest.mark.parametrize(("size", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 16)])
+def test_a_run_of_an_older_runner_is_taken_up_with_the_cores_its_vm_really_had(
+    world: World, size: str, cpus: int
+) -> None:
+    """Review 1 pass 2 of f82abf6 (ADR-1085 "Running VMs"): a run an older runner started names only its size; after
+    the restart it is read by what its VM really had (`vm_size.history_cpus`: xlarge 16 cores, never the 12 of a size
+    of today), written back and sent to the hub so."""
+    world.scripts["forever"] = (b"x", "running", None)
+
+    async def body(vms: WorkVms) -> int | None:
+        await left_running(vms, size=size)
+        world.events.clear()
+        return await runs_for(vms).reconcile()
+
+    assert world.run(body) == 1
+    (final,) = events(world)
+    assert final["cpus"] == cpus
+    assert vm_size.history_cpus(size) == cpus
+    with pytest.raises(vm_size.VmSizeInvalid):
+        vm_size.history_cpus("huge")
 
 
 def test_after_a_restart_the_tail_of_a_run_whose_vm_still_runs_is_kept_before_the_vm_goes(world: World) -> None:

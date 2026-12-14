@@ -1,6 +1,7 @@
 """Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390).
 
-The size of a work VM is a number of CPU cores N, 1 to 12, with `2048 * N` MiB RAM (`agent_runner.vm_size`). The
+The size of a work VM is a number of CPU cores N, a size of the device class's table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8,
+16 on M5), with RAM and disk from that row (`agent_runner.vm_size`). The
 script a job runs may state its N itself - for the implicit start of `workvm_exec`, for `workvm.request` with a
 `command` and for `test.run`.
 
@@ -18,13 +19,14 @@ script a job runs may state its N itself - for the implicit start of `workvm_exe
   starts with a tab, is no part of it). A declaration in the first `HEADER_LINES` lines whose comment block is not
   directly above a rule applies to every target without its own.
 
-`cpus` (1-12) is required; `memory` (`<n>MiB` or `<n>GiB`) is optional and, when given, exactly twice the cores in
-GiB; `disk` (`<n>GiB`) is optional and, when given, exactly 15 GiB per core (`vm_size.disk_gib`); every key at
+`cpus` (a size of the device class's table) is required; `memory` (`<n>MiB` or `<n>GiB`) and `disk` (`<n>GiB`) are
+optional and, when given, exactly the RAM and disk of that row (`vm_size.memory_of`, `vm_size.disk_of`); every key at
 most once, nothing else on the line. **Strict**: a declaration line that does not follow this format (also
 `agent-resources` without its colon, `agent-resources=` or in another casing), two declarations in one header or
 comment block, or an `agent-resources` entry of a `package.json` that is not a text in this format is an error that
-names the file and the line (`DeclarationError`); it is never ignored. A `cpus` outside 1-12 or a `memory` that is not
-twice the cores is the error `vm_size_invalid` (`DeclarationError.code`, the message of `vm_size`), any other the error
+names the file and the line (`DeclarationError`); it is never ignored. A `cpus` that is no such size or a `memory` or
+`disk` that is not the row's is the error `vm_size_invalid` (`DeclarationError.code`, the message of `vm_size`), any
+other the error
 `params_invalid`.
 
 **Resolution** (`declared`): the command of the job is split like the shell splits it (`_tokens`: quotes, lines,
@@ -226,8 +228,8 @@ class Need:
 @dataclass(frozen=True)
 class Choice:
     """The cores a job's VM has and why (`declared`, `requested`, `enlarged`), with the sentence shown for it.
-    `memory_mib` is the VM's RAM: twice the cores in GiB for every new VM (`vm_size.memory_mib`), the stored value of
-    an older VM a job runs on (`on_vm`)."""
+    `memory_mib` is the VM's RAM: that of its row in the device class's table for every new VM (`vm_size.memory_mib`),
+    the stored value of an older VM a job runs on (`on_vm`)."""
 
     cpus: int
     reason: str

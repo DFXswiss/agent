@@ -121,7 +121,26 @@ CLASSES: Mapping[str, VmClass] = MappingProxyType(
     }
 )
 """The classes of `contracts/vm/packages.json`."""
-[SOLD] = [name for name, found in CLASSES.items() if found.sold]
+
+
+class CatalogueInvalid(ValueError):
+    """The catalogue breaks a rule the code relies on; the hub does not start with it."""
+
+
+def sold_class(classes: Mapping[str, VmClass]) -> str:
+    """The one class sold (ADR-1085 D16: exactly one class is sold today). A new class that is not sold needs no code
+    change; a second sold class does - here, in the refusal sentence and in the contract `vm_cpus_sold` - so a
+    catalogue that names none or several is `CatalogueInvalid` with a clear message, never a bare unpacking error."""
+    found = [name for name, entry in classes.items() if entry.sold]
+    if len(found) != 1:
+        raise CatalogueInvalid(
+            f"{CATALOGUE_FILE} must name exactly one class sold, it names {len(found)}: {', '.join(found) or 'none'};"
+            " a second sold class needs a code change (ADR-1085 D16)"
+        )
+    return found[0]
+
+
+SOLD = sold_class(CLASSES)
 """The class sold to every organization, charged by the price list (exactly one in the catalogue)."""
 SIZES: tuple[int, ...] = CLASSES[SOLD].cpus
 """The sizes of the class sold in cores (1, 2, 4, 8 and 12): what every organization can order."""

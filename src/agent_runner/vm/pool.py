@@ -579,7 +579,8 @@ class Provisioner:
         before_clone: Callable[[str], Awaitable[None]] | None = None,
         cpus: int | None = None,
     ) -> str:
-        """Provision a VM of `cpus` cores (RAM twice the cores in GiB; None: the pool's `VM_POOL_CPUS`); returns its
+        """Provision a VM of `cpus` cores (a size of the device class's table - 1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on
+        M5 -, with RAM and disk from that row; None: the pool's `VM_POOL_CPUS`); returns its
         Lima name. Retries once under a new name, then `vm_start_failed`.
 
         `before_clone(name)` runs before each clone (the hot path records the name in the row first, so the row

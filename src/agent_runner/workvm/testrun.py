@@ -2,8 +2,9 @@
 
 `TestRuns.execute` is the executor of `test.run`. One run:
 
-1. **Checks** (the operation fails, nothing ran): the requested cores (`cpus` 1-12; a size name `size` or other
-   cores are `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the cores
+1. **Checks** (the operation fails, nothing ran): the requested cores (`cpus`, a size of the device class's table: 1,
+   2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5, with RAM and disk from that row; a size name `size` or other cores are
+   `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the cores
    cap of the one VM (`WORKVM_MAX_CPUS`), a ready work image and boundary (`workvm_unavailable`); no number of VMs per
    organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
    Vault items of the run (`vault`, ADR-904 stage S1c) are asked from the hub before the run VM is obtained without
@@ -759,8 +760,9 @@ class TestRuns:
                 kind=kind,
                 command=command,
                 cwd=cwd,
-                # a run of an older runner names its size (D4 of the sizes in cores: standard 4, large 8, xlarge 12)
-                cpus=row[14] if row[14] is not None else vm_size.from_old_name(size),
+                # a run of an older runner names only its size: the cores its VM really had (standard 4, large 8,
+                # xlarge 16; `vm_size.history_cpus`), never a size of today
+                cpus=row[14] if row[14] is not None else vm_size.history_cpus(size),
                 timeout=timeout,
                 started_at=at,
                 ready_ms=0,
@@ -930,7 +932,8 @@ class Run:
     command: str
     cwd: str
     cpus: int
-    """The cores of the run's VM (`vm_size`); a row of an older runner names a size, read by `vm_size.from_old_name`."""
+    """The cores of the run's VM (`vm_size`); a row of an older runner names a size, read as the cores its VM really had
+    (`vm_size.history_cpus`: xlarge 16)."""
     timeout: int
     started_at: datetime
     ready_ms: int

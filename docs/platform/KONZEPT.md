@@ -3738,7 +3738,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Gemeint ist nicht aller RAM eines Mac Studio: Die Klasse M5 hat keine Grösse 12, ihre grösste Grösse (16 Kerne) bekommt 48 GiB (Punkt 11 d).
   13. **Eine Klasse ist ein eingestellter Eintrag.**
       Eine Geräteklasse ist ein Eintrag im Katalog `contracts/vm/packages.json`: ihre Grössentabelle mit RAM und Festplatte je Grösse, ob sie verkauft wird und ob sie mehrfach vergeben wird; ihr Preis steht in der Preisliste, nach Klasse geordnet.
-      Eine neue Klasse (später M3) braucht keine Änderung am Code; M3 ist jetzt nicht festgelegt.
+      Verkauft wird heute genau eine Klasse (M6).
+      Eine neue Klasse, die nicht verkauft wird (später etwa M3), braucht keine Änderung am Code; M3 ist jetzt nicht festgelegt.
+      Eine zweite verkaufte Klasse braucht eine Änderung am Code: in `agent_hub.vm_size`, im Satz der Ablehnung und im Vertrag `vm_cpus_sold`; bis dahin startet der Hub mit einem Katalog ohne oder mit mehr als einer verkauften Klasse nicht.
       Ein Gerät einer Klasse, die nicht festgelegt ist, bekommt keine VM, bis der Betreiber eine festgelegte Klasse setzt; es wird nie still einer anderen Klasse zugerechnet.
       Die Klasse M5 hängt nicht am Mac Studio mit 512 GB: Nimmt der Betreiber ihn aus dem Pool, besteht sie aus dem MacBook Pro M5 Max (18 Kerne) und dem Mac Studio mit 256 GB (36 Kerne), und ihre Grössen passen auf beide.
       Nichts in der Klasse M6 setzt ein einzelnes Gerät voraus.

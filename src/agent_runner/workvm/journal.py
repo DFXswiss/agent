@@ -131,7 +131,9 @@ def _machine(value: object) -> bool:
 
 
 def _cores(value: object) -> bool:
-    """`cpus` of a call that may obtain a VM (`common.json#/$defs/vm_cpus`, `agent_runner.vm_size`): 1 to 12."""
+    """`cpus` of a call that may obtain a VM (`common.json#/$defs/vm_cpus`, `agent_runner.vm_size`): an integer within
+    the outer bound of every class's sizes (1 to 16); whether it is a size of the device class's table (1, 2, 4, 8, 12
+    on M6; 1, 2, 4, 8, 16 on M5) the start decides."""
     return _integer(value, vm_size.MIN_CPUS, vm_size.MAX_CPUS)
 
 

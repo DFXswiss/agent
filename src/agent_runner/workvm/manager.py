@@ -12,10 +12,11 @@
   helper answers. A new VM keeps the person whose turn requested it (`triggered_by`, ADR-083 section 2): the operation's
   acting user, or for a VM obtained implicitly by a tool call the session's acting user at that moment
   (`credentials.acting.stamp`).
-- **size: cores** (`agent_runner.vm_size`, rule E-84, ADR-1085): a work VM has N packages of 1 CPU core, 2 GiB RAM
-  and 15 GiB disk, 1 <= N <= 12 (`SIZES`, keyed by cores); every request names N (`cpus` of `workvm.request` and of the
-  calls `workvm_exec` / `workvm_browse` that must obtain a VM) or a resource declaration names it. A size name, cores
-  outside 1-12 and a start without either are `vm_size_invalid` - there is no default size (a tool call answers
+- **size: cores** (`agent_runner.vm_size`, rule E-84, ADR-1085): a work VM has N cores, a size of the device class's
+  table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5), with RAM and disk from that row (`Settings.sizes`, keyed by
+  cores); every request names N (`cpus` of `workvm.request` and of the calls `workvm_exec` / `workvm_browse` that must
+  obtain a VM) or a resource declaration names it. A size name, cores that are no such size and a start without
+  either are `vm_size_invalid` - there is no default size (a tool call answers
   `params_invalid` with the same sentence, `TOOL_SIZE_ERROR`). Pool entries have
   `POOL_CPUS`, a login VM `LOGIN_CPUS`; a new row names no size name (stored rows keep theirs).
 - **size from the script** (ADR-390, `resources`): `workvm_exec` reads the resource declaration of the script its

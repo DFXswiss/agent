@@ -1776,7 +1776,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Sizes, RAM and disk belong to a device class the hub keeps per device, one size table per class: class M6 (above) is the only class sold, offered and priced;
     class M5, the operator's own devices, has the sizes 1, 2, 4, 8 and 16 cores (2 GiB per core up to 8, 48 GiB at 16; disk 25, 25, 50, 100, 200 GiB; decided on the owner's behalf, being verified),
     is handed out several times over as today without the disk-sum check, so its devices hold no fewer VMs than before, and is never charged and never offered to another organization; the hub stores the class per device, derived once from its chip and set by a platform operator, and no member or device names it.
-    A class is one configured entry of the catalogue (size table, sold, handed out several times over; its price in the price list by class), so a new class needs no code change; a device of an undefined class gets no VM until the operator sets a defined class.
+    A class is one configured entry of the catalogue (size table, sold, handed out several times over; its price in the price list by class); a device of an undefined class gets no VM until the operator sets a defined class.
+    Exactly one class is sold today: a new class that is not sold needs no code change; a second sold class needs a code change in `agent_hub.vm_size`, the refusal sentence and the contract `vm_cpus_sold`.
     Every consumption, in every class and also on own devices never charged, is computed and recorded with its USD equivalent at the hub's market prices; real costs (charged, class M6) and computed costs stay apart.
   - Status: teils
   - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md); the price list of 2026-12-14 is not in force and billing is not switched on (a separate order of the owner); the 12-core VM with all the device's VM memory on a device of its own is decided but not built ("What stays open")

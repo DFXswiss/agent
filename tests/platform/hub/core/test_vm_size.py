@@ -139,6 +139,17 @@ def test_the_hub_reads_the_catalogue_it_ships_a_byte_copy_of() -> None:
     assert all(vm_size.CLASS_FORMAT.match(name) for name in vm_size.CLASSES)
 
 
+def test_exactly_one_class_is_sold_or_the_hub_does_not_start() -> None:
+    """Review 1 pass 2 of f82abf6 (ADR-1085 D16): a new class that is not sold needs no code change, a second sold
+    class does; a catalogue with none or several sold classes is refused with a clear message."""
+    m6, m5 = vm_size.CLASSES["M6"], vm_size.CLASSES["M5"]
+    assert vm_size.sold_class({"M6": m6, "M5": m5, "M3": m5}) == "M6"  # another class not sold: no code change
+    with pytest.raises(vm_size.CatalogueInvalid, match=r"exactly one class sold, it names 2: M6, M7;"):
+        vm_size.sold_class({"M6": m6, "M7": m6})
+    with pytest.raises(vm_size.CatalogueInvalid, match=r"it names 0: none;"):
+        vm_size.sold_class({"M5": m5})
+
+
 def test_a_class_name_is_checked_against_the_catalogue() -> None:
     assert (vm_size.is_class("M6"), vm_size.is_class("M5")) == (True, True)
     assert not any(vm_size.is_class(value) for value in ("M4", "m6", "Mac mini M6", "", None, 6))

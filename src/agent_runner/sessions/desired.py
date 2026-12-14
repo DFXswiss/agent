@@ -7,7 +7,8 @@ are optional: absent, there is no previous session and no preferred VM. A prefer
 manager takes it only when it is a live VM of the session's workgroup. An older hub's `vm_new_allowed` is read past: no
 fixed number of VMs per workgroup exists (ADR-075 addendum 2). `vm_dedicated` (ADR-112, optional, default false) marks
 a session of a test workgroup: its task gets a fresh VM of its own (`VmManager.ensure_vm(dedicated=task)`,
-`vm_choice`). `vm_cpus` (required, 1-12, `agent_runner.vm_size`) is the size of a new workgroup VM for the session:
+`vm_choice`). `vm_cpus` (required; a size of the device class's table, 1, 2, 4, 8, 12 on M6 and 1, 2, 4, 8, 16 on M5,
+with RAM and disk from that row; `agent_runner.vm_size`) is the size of a new workgroup VM for the session:
 its workgroup's `session_vm_cpus`, which the hub owns; an entry without it, or with other cores, fails the list like
 any other malformed field (there is no default size). `access` (ADR-818 section 5, optional) is the access order of
 the session: the model access the hub decided for it, parsed by `model.orders.parse`; a malformed order fails the

@@ -66,8 +66,9 @@ METHODS = frozenset(
 TOOLS = READ_TOOLS | {"request_operation"}
 VM_SIZE_INVALID = "vm_size_invalid"
 SIZED_TOOLS = frozenset({"request_operation", "workvm_exec", "workvm_browse"})
-"""The tools whose size the guest refuses itself (`vm_size_invalid`: no number of packages 1-12, a size name, or a
-missing size of a call that must obtain a VM; rule E-84, ADR-1085 D2 and D8): no read, only the fact line."""
+"""The tools whose size the guest refuses itself (`vm_size_invalid`: cores that are no size of a class table - 1, 2, 4,
+8, 12 on M6; 1, 2, 4, 8, 16 on M5 -, a size name, or a missing size of a call that must obtain a VM; rule E-84,
+ADR-1085 D2 and D8): no read, only the fact line."""
 MAX_COUNT = 2**53 - 1
 
 

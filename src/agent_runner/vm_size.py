@@ -123,6 +123,10 @@ CORES_MISSING = "cores missing"
 OLD_NAMES: Mapping[str, int] = CLASSES[M6].legacy_names
 """The former size names and their cores in the class sold, for stored history and an older device configuration
 only; never accepted in a request (`from_old_name` takes the names of the device's class)."""
+HISTORY_CPUS: Mapping[str, int] = MappingProxyType({"standard": 4, "large": 8, "xlarge": 16})
+"""The cores a VM of each former size really had before the packages (13-work-vm.md section 2 then; the hub's
+`agent_hub.vm_size.HISTORY_CAPACITY`): what a record of an older runner that names only its size had - never the
+`legacy_names` of a class, which translate a name into a size of today (`from_old_name`)."""
 FORMER_DISK_GIB: Mapping[str, int] = MappingProxyType({"standard": 50, "large": 100, "xlarge": 200})
 """The disk of a work VM of each former size (ADR-390 section 3): what a device of a class that is handed out several
 times over counts in the work VMs' own disk quota, so it holds as many VMs as before the packages
@@ -283,6 +287,15 @@ def from_old_name(name: str, vm_class: str = DEFAULT_CLASS) -> int:
     """The cores of a former size name in the class (`legacy_names`: history, device configuration and the CI file
     of a repository during the transition); `VmSizeInvalid` for another text."""
     found = CLASSES[vm_class].legacy_names.get(name)
+    if found is None:
+        raise VmSizeInvalid(name_gone(name))
+    return found
+
+
+def history_cpus(name: str) -> int:
+    """The cores a VM of a former size name really had (`HISTORY_CPUS`: `xlarge` 16), for a record of an older runner;
+    `VmSizeInvalid` for another text."""
+    found = HISTORY_CPUS.get(name)
     if found is None:
         raise VmSizeInvalid(name_gone(name))
     return found

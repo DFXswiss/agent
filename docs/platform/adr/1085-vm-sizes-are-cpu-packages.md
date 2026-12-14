@@ -332,7 +332,9 @@ Zusätzlich wird es einige M3 geben.“ and „[…] werde ich herausnehmen und 
 From it follow these design requirements:
 
 - A class is one configured entry of the catalogue `contracts/vm/packages.json`: its size table with RAM and disk per size, whether it is sold, and whether it is handed out several times over; its price is in the price list, keyed by class.
-- A new class (M3 later) needs no code change, only its entry and, if it is sold, its price; M3 is not defined now.
+- Exactly one class is sold today (M6).
+  A new class that is not sold (M3 later, if it is not sold) needs no code change, only its entry; M3 is not defined now.
+  A second sold class needs a code change in `agent_hub.vm_size`, the refusal sentence of D2 and the contract `vm_cpus_sold`; until then the hub refuses to start with a catalogue that names no class sold or more than one (`vm_size.sold_class`, `CatalogueInvalid`).
 - A device of a class that is not defined gets no VM until the operator sets a defined class; it is never counted silently as another class.
 - Class M5 does not depend on the Mac Studio with 512 GB: without it, M5 consists of the MacBook Pro M5 Max (18 cores) and the Mac Studio with 256 GB (36 cores), and the M5 sizes fit both.
 - Nothing in class M6 assumes a single device; more M6 devices only add capacity.
