@@ -3314,7 +3314,11 @@ merge of this change with develop bb586b23). Later packages took it to 225.2 KiB
 #1034 and #1054, and of the agent combinations, #1027; measured with `npm run build:check` on the merge of this change
 with develop 9698eee3); the area `recover`, which only the lazily loaded recovery screen uses, is lazily added as
 well, and the link to it on the sign-in page stays in the first load as the area `recover-shell`, which brings it to
-224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
+224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3). The
+cost monitoring (#1010) took it to 228.0 KiB (measured with `npm run build:check` on the merge of this change with
+develop cfadc8c5); the area `costs`, which only the lazily loaded cost screens use, is lazily added as well, and the
+label of its navigation entry stays in the first load as the area `costs-shell`, which brings it to 224.9 KiB
+(measured on the same merge with this change).
 
 ### 12.3 Accessibility
 

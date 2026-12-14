@@ -16,6 +16,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { costsPath, PersonLink, TaskName, useMoney, usePersonName } from './parts';
 // the task states in the task list's words (`tasks.state.*`)
+import '../../../core/i18n/lazy/costs';
 import '../../../core/i18n/lazy/tasks';
 
 /** A person of a list with what the page shows of it besides the hub's figures. */

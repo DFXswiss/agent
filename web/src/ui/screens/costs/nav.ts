@@ -9,7 +9,7 @@ export const nav: NavEntry[] = [
     id: 'costs',
     order: 70.5,
     to: '/o/:org/costs',
-    labelKey: 'costs.nav',
+    labelKey: 'costs-shell.nav',
     category: 'watch',
     nested: true,
     hidden: costMonitoringOff,

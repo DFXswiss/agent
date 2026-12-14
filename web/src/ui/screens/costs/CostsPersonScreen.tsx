@@ -14,6 +14,7 @@ import { useI18n } from '../../i18n';
 import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, useHubSort, useTaskText } from './lists';
 import { ByType, costsPath, Course, Headline, PeriodBar, ReadState, StaleFailure, usePersonName } from './parts';
 import { useCostPerson, useCostPeriod } from './useCosts';
+import '../../../core/i18n/lazy/costs';
 
 export function CostsPersonScreen() {
   const { org, user } = useParams() as { org: string; user: string };

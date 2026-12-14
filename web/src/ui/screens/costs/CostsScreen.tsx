@@ -21,6 +21,7 @@ import {
 } from './lists';
 import { ByType, costsPath, Course, Headline, MAIN, PeriodBar, ReadState } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
+import '../../../core/i18n/lazy/costs';
 
 /** The rows of each list on the overview (at most 10, ADR-796; five keep the page within its height, C2). */
 export const OVERVIEW_ROWS = 5;

@@ -10,6 +10,7 @@ import { useI18n } from '../../i18n';
 import { type PersonItem, personAttributes, personKey, PersonRow, personText, useHubSort, usePeople } from './lists';
 import { costsPath, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
+import '../../../core/i18n/lazy/costs';
 
 export function CostsPeopleScreen() {
   const { org } = useParams() as { org: string };

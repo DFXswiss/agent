@@ -19,6 +19,7 @@ import {
 } from './lists';
 import { costsPath, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
+import '../../../core/i18n/lazy/costs';
 
 export function CostsTasksScreen() {
   const { org } = useParams() as { org: string };

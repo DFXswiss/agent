@@ -10,6 +10,7 @@ import { useI18n } from '../../i18n';
 import { modelAttributes, ModelLine, useHubSort } from './lists';
 import { costsPath, modelKey, PeriodBar, ReadState, StaleFailure, Truncated, usePersonName } from './parts';
 import { useCostPerson, useCostPeriod } from './useCosts';
+import '../../../core/i18n/lazy/costs';
 
 export function CostsPersonModelsScreen() {
   const { org, user } = useParams() as { org: string; user: string };
