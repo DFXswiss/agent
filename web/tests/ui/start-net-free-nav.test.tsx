@@ -268,6 +268,57 @@ describe('the numbers and the other organizations of the start page', () => {
   });
 });
 
+describe('what each situation means', () => {
+  it('stands beside each situation link of the tasks while the switch is on, outside the link, in German too', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/tasks`);
+    const situations = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(situations).getByTestId('tasks.situations.toggle'));
+    const hints = within(situations).getAllByTestId('tasks.situation.hint');
+    // one per situation, the text of the start page's tiles (`attention.overview.hint.<tile>`)
+    expect(hints.map((hint) => hint.textContent)).toEqual(
+      TILES.map((tile) => createI18n('en').t(`attention.overview.hint.${tile}`)),
+    );
+    const links = within(situations).getAllByTestId('tasks.situation.link');
+    const decision = TILES.indexOf('decision');
+    expect(hints[decision]).toHaveTextContent(/^A connection, credit, a computer or model quota$/);
+    expect(links[decision]!.parentElement).toBe(hints[decision]!.parentElement);
+    expect(links[decision]).not.toContainElement(hints[decision]!);
+    await waitFor(() => expect(links[decision]).toHaveTextContent(/^Needs a decision: 6$/));
+    cleanup();
+    mount(t, `/o/${t.org}/tasks`, 'de');
+    const german = await screen.findByTestId('tasks.situations');
+    fireEvent.click(within(german).getByTestId('tasks.situations.toggle'));
+    expect(within(german).getAllByTestId('tasks.situation.hint')[decision]).toHaveTextContent(
+      /^Eine Verbindung, Guthaben, ein Rechner oder Modellkontingent$/,
+    );
+  });
+
+  it('stands below the heading of the sub-page of a situation while the switch is on, in German too', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const hint = await screen.findByTestId('home.situation.hint');
+    expect(hint).toHaveTextContent(/^A connection, credit, a computer or model quota$/);
+    expect(screen.getByTestId('home.situation.intro')).toContainElement(hint);
+    const title = screen.getByTestId('home.situation.title');
+    expect(title.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=done`, 'de');
+    expect(await screen.findByTestId('home.situation.hint')).toHaveTextContent(
+      /^Seit Mitternacht – nicht bei den offenen$/,
+    );
+  });
+
+  it('is not added to the sub-page of a situation while the switch is off', async () => {
+    const t = await world(false);
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('home.situation.hint')).toBeNull();
+    expect(screen.queryByTestId('home.situation.intro')).toBeNull();
+    expect(screen.queryByText('A connection, credit, a computer or model quota')).toBeNull();
+  });
+});
+
 describe('the landing page of the tasks', () => {
   it('keeps "Process analysis" of the organization and leads to "New task" of the default workgroup, in German', async () => {
     const t = await world(true);

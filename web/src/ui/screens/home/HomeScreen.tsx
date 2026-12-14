@@ -57,7 +57,7 @@ import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
 import { useSituationBack } from './hooks';
 import { MilestoneLine } from './MilestoneLine';
-import { ElsewhereList, type GroupBy, Overview, useAcross } from './Overview';
+import { ElsewhereList, type GroupBy, Overview, TileHint, tileHint, useAcross } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
@@ -147,7 +147,7 @@ export function HomeScreen() {
   const asking = owned === null ? [] : ownerRequests(owned);
   // below the heading of the list: what the shown situation means (its hint), and the split where it differs
   const scope = [
-    t(`attention.overview.hint.${show}`),
+    tileHint(t, show),
     ...(split !== null && split.total > split.here
       ? [
           t('attention.overview.list.scope', {
@@ -349,9 +349,17 @@ export function HomeSituationScreen() {
     <FullListPage
       title={t(`attention.overview.list.${show}`)}
       back={back}
-      // the other organizations with tasks of this situation, which the start page named beside its tiles: here while
-      // the start page of net free is on (ADR-1189), whose page names none
-      {...(netFree && { intro: <SituationElsewhere org={org} show={show} /> })}
+      // what the situation means and the other organizations with tasks of it, which the start page named below the
+      // heading of its list and beside its tiles: here while the start page of net free is on (ADR-1189), whose page
+      // names neither
+      {...(netFree && {
+        intro: (
+          <>
+            <TileHint name={show} testId="home.situation.hint" />
+            <SituationElsewhere org={org} show={show} />
+          </>
+        ),
+      })}
       search
       searchLabel={t('attention.search')}
       sorts={sorts}

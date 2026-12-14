@@ -51,7 +51,7 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { useSummary } from '../home/hooks';
-import { useAcross } from '../home/Overview';
+import { TileHint, useAcross } from '../home/Overview';
 import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
@@ -219,7 +219,7 @@ export function TasksLandingScreen() {
  * What the start page offered beyond the figure of net free, while the hub has the start page of net free on (ADR-1189:
  * the start page shows that figure and its course only), so nothing becomes unreachable: the lists of the start page
  * by situation and by person on their sub-pages (`/o/:org/situation?show=…`, `/o/:org/people`), each situation with
- * the hub's number of its tile and the open total behind one closed control, and "Process analysis" of the whole
+ * the hub's number of its tile and what it means (`TileHint`), and the open total behind one closed control, and "Process analysis" of the whole
  * organization for a user who writes in a workgroup – the start page's note for one who writes none.
  */
 function StartViews(props: {
@@ -247,7 +247,8 @@ function StartViews(props: {
           {TILES.map((tile) => {
             const count = tileCount(tile, counts, requests);
             return (
-              <li key={tile}>
+              // beside the link what the situation means, as the start page said it (`TileHint`)
+              <li key={tile} className="flex min-w-0 flex-wrap items-center gap-x-3">
                 <Link
                   className={TEXT_LINK}
                   to={`/o/${encodeURIComponent(org)}/situation?show=${tile}`}
@@ -257,6 +258,7 @@ function StartViews(props: {
                 >
                   {t(`attention.overview.${tile}`)}: {count === null ? '–' : formatNumber(count, locale)}
                 </Link>
+                <TileHint name={tile} testId="tasks.situation.hint" />
               </li>
             );
           })}

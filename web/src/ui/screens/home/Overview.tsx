@@ -19,7 +19,7 @@ import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
 import { TILE_FIELD, TILES, type Tile, tileCount } from '../../../core/attention/tiles';
-import { formatNumber } from '../../../core/i18n';
+import { formatNumber, type I18n } from '../../../core/i18n';
 import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { PERSON } from '../../../core/tasks/people';
@@ -96,6 +96,21 @@ function TileCount({ name, count, pressed, onShow }: TileProps) {
   );
 }
 
+/** What a situation means (its hint): the one text of it wherever a situation is named – below the heading of the shown
+ *  list and beside a situation behind "More situations", and while the start page of net free is on (ADR-1189) on the
+ *  sub-page of a situation and beside its link on the landing page of the tasks. */
+export const tileHint = (t: I18n['t'], name: Tile): string => t(`attention.overview.hint.${name}`);
+
+/** The hint of a situation (`tileHint`) as a quiet line of text. */
+export function TileHint({ name, testId }: { readonly name: Tile; readonly testId?: string }) {
+  const { t } = useI18n();
+  return (
+    <span className="text-sm text-gray-700" data-testid={testId}>
+      {tileHint(t, name)}
+    </span>
+  );
+}
+
 /** A situation behind "More situations": its name, its hint and its number, one line each. */
 function TileLine(props: TileProps) {
   const { t } = useI18n();
@@ -105,7 +120,7 @@ function TileLine(props: TileProps) {
         <TileCount {...props} />
       </span>
       <span className="font-medium">{t(`attention.overview.${props.name}`)}</span>
-      <span className="text-sm text-gray-700">{t(`attention.overview.hint.${props.name}`)}</span>
+      <TileHint name={props.name} />
     </li>
   );
 }
