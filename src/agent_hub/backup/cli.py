@@ -10,8 +10,13 @@
   when none is named, from ONE snapshot of the running hub. The files (mode 0600) are written into a private partial
   directory next to `<dir>` (mode 0700), which is renamed to `<dir>` only when every file is complete and removed on
   any failure: a directory of that name is always a whole backup; an existing `<dir>` is refused (`failed
-  out_exists`). It prints `exported <file> <rows>` per file. `--split` and `--out-dir` go together and exclude
-  `--out` (`failed out_dir`); without `--split` exactly one `--org` is named (`failed org`).
+  out_exists`). A partial directory an earlier, killed run left for the same `<dir>` (`.<dir name>.<16 hex>.partial`)
+  is refused (`failed leftover <path>`) unless `--clean-leftovers` removes exactly those directories first. It prints
+  `exported <file> <rows>` per file. `--split` and `--out-dir` go together and exclude `--out`, and
+  `--clean-leftovers` needs `--split` (`failed out_dir`); an org named twice is `failed org`, and without `--split`
+  exactly one `--org` is named (`failed org`).
+- A database error during an export of either form (a lost connection, a statement the database refuses) is `failed
+  database` (exit code 1), never its message; the partial file or directory is removed.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
   `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
   as a whole (HOT-36).
@@ -28,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -123,12 +129,34 @@ def _write_file(config: HubConfig, writer: Writer, target: Path) -> int:
     return count
 
 
-def _write_dir(config: HubConfig, orgs: list[UUID], target: Path) -> dict[str, int]:
+def leftovers(target: Path) -> list[Path]:
+    """The partial directories an earlier split backup of `target` left next to it (a killed process): exactly the
+    names `.<target name>.<16 hex digits>.partial` that `_write_dir` uses, directories only, sorted."""
+    pattern = re.compile(rf"\.{re.escape(target.name)}\.[0-9a-f]{{16}}\.partial")
+    try:
+        found = list(target.parent.iterdir())
+    except FileNotFoundError:
+        return []
+    return sorted(path for path in found if pattern.fullmatch(path.name) and path.is_dir() and not path.is_symlink())
+
+
+def _clear_leftovers(target: Path, *, clean: bool) -> None:
+    """Refuse a leftover partial directory of `target` (`failed leftover <path>`: it can be a whole uncompressed
+    backup on a disk that is short already), or with `clean` remove exactly those directories."""
+    for path in leftovers(target):
+        if not clean:
+            raise _Refused(f"failed leftover {path}")
+        shutil.rmtree(path)
+
+
+def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool) -> dict[str, int]:
     """Write one split backup into a private partial directory next to `target` and rename it to `target` when every
-    file is complete, so a directory of that name is always a whole backup; an existing target is refused, and the
-    partial directory is always removed."""
+    file is complete, so a directory of that name is always a whole backup; an existing target is refused, a leftover
+    partial directory of an earlier run too unless `clean` removes it (`_clear_leftovers`), and the partial directory
+    of this run is always removed."""
     if target.exists():
         raise _Refused("failed out_exists")
+    _clear_leftovers(target, clean=clean)
     partial = target.with_name(f".{target.name}.{secrets.token_hex(8)}.partial")
     os.mkdir(partial, DIR_MODE)
     signer = config.signer()
@@ -149,10 +177,14 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path) -> dict[str, i
 
 
 def _orgs(values: list[str] | None) -> list[UUID]:
+    """The named orgs; `failed org` for a name that is no UUID or an org named twice."""
     try:
-        return [UUID(value) for value in values or []]
+        orgs = [UUID(value) for value in values or []]
     except ValueError:
         raise _Refused("failed org") from None
+    if len(set(orgs)) != len(orgs):
+        raise _Refused("failed org")
+    return orgs
 
 
 def _export_one(config: HubConfig, args: argparse.Namespace) -> None:
@@ -177,9 +209,12 @@ def _export_one(config: HubConfig, args: argparse.Namespace) -> None:
 def _export(config: HubConfig, args: argparse.Namespace) -> int:
     if args.split != (args.out_dir is not None) or (args.split and args.out is not None):
         raise _Refused("failed out_dir")  # `--split` writes a directory, and only it does
+    if args.clean_leftovers and not args.split:
+        raise _Refused("failed out_dir")
     try:
         if args.split:
-            for name, count in _write_dir(config, _orgs(args.org), Path(args.out_dir)).items():
+            written = _write_dir(config, _orgs(args.org), Path(args.out_dir), clean=args.clean_leftovers)
+            for name, count in written.items():
                 print(f"exported {name} {count}")
         else:
             _export_one(config, args)
@@ -189,6 +224,10 @@ def _export(config: HubConfig, args: argparse.Namespace) -> int:
         raise _Refused("failed value_unwritable") from None
     except OSError:
         raise _Refused("failed write") from None
+    except PoolTimeout:
+        raise  # not reachable at all: exit code 3 (`export_command`)
+    except psycopg.Error:  # a lost connection or another database error during the export: never its message
+        raise _Refused("failed database") from None
     return 0
 
 
@@ -276,6 +315,11 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
         "--split", action="store_true", help="write the hub-wide file and the org files of one backup from one snapshot"
     )
     export_parser.add_argument("--out-dir", help="with --split: the directory to write (new)")
+    export_parser.add_argument(
+        "--clean-leftovers",
+        action="store_true",
+        help="with --split: remove the partial directories an earlier, killed run left for the same --out-dir",
+    )
     export_parser.add_argument("--out", help="the file to write (new; default: stdout)")
     export_parser.set_defaults(handler=export_command)
     restore_parser = subparsers.add_parser(

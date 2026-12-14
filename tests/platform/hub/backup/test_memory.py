@@ -4,7 +4,8 @@ The commands run as their own process, as in operation, on a database with large
 ciphertext each (2 GiB, more than any fixed block of rows can hold within the limit), an audit chain of 100 000
 rows with large details, orgs with 20 000 and 200 000 events (the memory must not grow with the number of events), and
 an org with context checkpoints of 2 MiB chunks and signed events that is exported and restored (HOT-36: the export
-of a grown org ran out of a 4 GiB limit). The peak resident memory of the process (what the OOM killer of a container
+of a grown org ran out of a 4 GiB limit), and the split form of a backup on the large chain and the large events. The
+peak resident memory of the process (what the OOM killer of a container
 counts) must stay below `PEAK_LIMIT`, which is far below the data each command reads. The child reports `VmHWM` of
 `/proc/self/status`: the peak of its own program only. `ru_maxrss` is no measure here, because on Linux it keeps the
 peak of the parent across `exec` (a pytest worker after thousands of tests). The child gets only the hub's
@@ -29,7 +30,7 @@ from psycopg.types.json import Jsonb
 
 from agent_core.signing import b64url_decode
 from agent_hub.audit.chain import AuditRow, audit_hash
-from agent_hub.backup.export import signed_text
+from agent_hub.backup.export import HUB_WIDE_NAME, org_file_name, signed_text
 from agent_hub.config import load_config
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_decode, body_json, canonical, format_time, parse_time
@@ -302,6 +303,24 @@ def fill_audit(database: HubDatabase) -> str:
             prev = digest
     assert prev is not None
     return prev
+
+
+def test_split_backup_of_a_large_chain_and_large_rows_stays_within_a_fixed_memory_limit(
+    migrated_db: HubDatabase, tmp_path: Path
+) -> None:
+    """The split form (`agent-hub export --split`) writes the large audit chain into the hub-wide file and the 2 GiB of
+    large events into the org's file, in one snapshot and one process; it holds one block, never a file or a table."""
+    head = fill_audit(migrated_db)
+    org = fill_events(migrated_db)
+    out = tmp_path / "exports"
+    output, peak = run_peak(child(migrated_db, "export", "--split", "--out-dir", str(out)))
+    counts = {line.split()[1]: int(line.split()[2]) for line in output.splitlines()}
+    assert counts[HUB_WIDE_NAME] >= AUDIT_ROWS
+    assert counts[org_file_name(uuid.UUID(org))] >= EVENTS
+    with (out / HUB_WIDE_NAME).open("rb") as shared:
+        assert json.loads(shared.readline())["audit_head"] == {"seq": AUDIT_ROWS, "hash": head}
+    assert (out / org_file_name(uuid.UUID(org))).stat().st_size > EVENTS * EVENT_CT * 4 // 3  # every ciphertext, b64u
+    assert peak < PEAK_LIMIT, f"peak {peak // MIB} MiB"
 
 
 def test_audit_verify_of_a_large_chain_stays_within_a_fixed_memory_limit(migrated_db: HubDatabase) -> None:

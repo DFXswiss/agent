@@ -27,9 +27,13 @@ agree by construction while the hub keeps writing; the restore refuses an org fi
 its hub-wide file (`agent_hub.backup.restore`). `write_export` writes the self-contained form.
 
 The rows are read in one `REPEATABLE READ, READ ONLY` transaction of the writer role: the file (or every file of a
-split backup) is one consistent snapshot while the hub keeps running. The snapshot takes only the share locks of a
-read, so no insert, update or delete waits for it (a migration that changes a table does); it holds back the vacuum of
-rows deleted or updated after it began, for as long as it runs. The hub stores only ciphertext and the metadata of
+split backup) is one consistent snapshot while the hub keeps running. Before its first read the transaction takes an
+`ACCESS SHARE` lock on every exported table (`_snapshot`), so a table rewrite cannot empty a table the snapshot has not
+read yet. Those locks let every insert, update and delete of the hub pass; a statement that needs an `ACCESS EXCLUSIVE`
+lock (a migration's `ALTER TABLE`, `TRUNCATE`, `DROP`) waits for the end of the export - `agent-hub migrate` for at
+most its lock timeout of 60 s, then it fails with `failed lock` - and the hub's queries on that table queue behind the
+waiting statement meanwhile, so no release runs while an export runs. The snapshot holds back the vacuum of rows
+deleted or updated after it began, for as long as it runs. The hub stores only ciphertext and the metadata of
 04-crypto.md section 7 (02-data-model.md section 1.1), and the export copies stored values unchanged, so the file holds
 no plaintext.
 
@@ -60,7 +64,9 @@ from agent_hub.backup.tables import (
     FORMAT,
     HUB_WIDE,
     RULE_BY_TABLE,
+    RULES,
     Table,
+    ValueUnwritable,
     encode_row,
     export_tables,
     format_timestamp,
@@ -319,10 +325,27 @@ def _hub_wide_file(
     return HubWideRef(sha256=sha256, rows=body.rows)
 
 
+def _snapshot(connection: Connection) -> None:
+    """Open the snapshot of the caller's transaction: `REPEATABLE READ, READ ONLY`, and before its first read an
+    `ACCESS SHARE` lock on every table of the rules. A table rewrite (`ALTER ... TYPE`, a column with a volatile
+    default, `TRUNCATE`) is not MVCC-safe: committed after the snapshot began on a table it has not read yet, the
+    snapshot would see that table empty. With the locks such a statement waits for the end of the export (a migration
+    gives up after its lock timeout); one that holds its lock already makes the export wait. `LOCK` takes no snapshot,
+    so the snapshot begins after every lock is held. A table of the rules the schema lacks is ValueUnwritable, as in
+    `export_tables`."""
+    connection.execute(SNAPSHOT)
+    names = ", ".join(f"hub.{rule.table}" for rule in RULES)
+    try:
+        connection.execute(f"LOCK TABLE {names} IN ACCESS SHARE MODE")
+    except psycopg.errors.UndefinedTable:
+        raise ValueUnwritable("the hub schema and the export rules name different tables") from None
+
+
 def write_export(connection: Connection, org: UUID, signer: HubSigner, out: BinaryIO, now: datetime) -> int:
-    """Write the self-contained export of `org` to `out`; the number of rows. Runs its own snapshot transaction."""
+    """Write the self-contained export of `org` to `out`; the number of rows. Runs its own snapshot transaction, with
+    every exported table locked against rewrites (`_snapshot`)."""
     with connection.transaction():
-        connection.execute(SNAPSHOT)
+        _snapshot(connection)
         return _org_file(connection, org, None, signer, out=out, now=now, hub_wide=None)
 
 
@@ -345,7 +368,7 @@ def write_split(
     OrgUnknown for a named org the snapshot does not hold."""
     written: dict[str, int] = {}
     with connection.transaction():
-        connection.execute(SNAPSHOT)
+        _snapshot(connection)
         tables = export_tables(connection)
         with open_file(HUB_WIDE_NAME) as out:
             reference = _hub_wide_file(connection, tables, signer, out, now)

@@ -72,16 +72,22 @@ The output is one line `exported <file> <rows>` per file.
 **One snapshot, while the hub runs.**
 All files of one call are read in ONE `REPEATABLE READ, READ ONLY` transaction, the same isolation a self-contained export uses for its one file.
 Their schema, platform-log head and audit head therefore agree by construction, also while the hub keeps writing: rows written during the call belong to no file of this backup and to the next one.
-The snapshot takes only the share locks of a read: no insert, update or delete of the hub waits for it, but a migration that changes a table does, so a release does not start while the call runs.
-It holds back the vacuum of every row deleted or updated after it began, for as long as it runs; such rows are cleaned up once it ends.
+Before its first read the transaction takes an `ACCESS SHARE` lock on every exported table, the self-contained export as well: a table rewrite (`ALTER ... TYPE`, a column with a volatile default, `TRUNCATE`) is not MVCC-safe and would otherwise empty a table the snapshot has not read yet.
+No insert, update or delete of the hub waits for these locks.
+A statement that needs an `ACCESS EXCLUSIVE` lock waits for the end of the export: `agent-hub migrate` waits at most its lock timeout of 60 s (`LOCK_TIMEOUT_MS` in `src/agent_hub/db/migrate.py`) and then fails with `failed lock`, and the hub's queries on that table queue behind the waiting statement meanwhile.
+So no release runs while an export runs; schedule releases outside the backup.
+The snapshot holds back the vacuum of every row deleted or updated after it began, for as long as it runs; such rows are cleaned up once it ends.
 The call takes about as long as the per-organization exports it replaces, minus the repeated hub-wide part; a full nightly backup took 64 minutes on 2026-12-10, of which 144 s were the database dump.
 Its memory is bounded as for one export (section 2: blocks of at most 500 rows and about 16 MiB, every line written at once).
 
 **A directory of that name is always a whole backup.**
 The files (mode 0600) are written into a private partial directory next to `<dir>` (`.<dir>.<random>.partial`, mode 0700), which is renamed to `<dir>` only when every file is complete.
-Any failure (a full disk, an unknown organization, a lost database connection) removes the partial directory, and the call ends with `failed <step>` and exit code 1; a killed process leaves at most the hidden partial directory, never `<dir>`.
+Any failure removes the partial directory, and the call ends with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database` (also for the self-contained form).
+A killed process leaves at most the hidden partial directory, never `<dir>`.
+The next call for the same `<dir>` refuses such a leftover with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
+With `--clean-leftovers` the call first removes the leftovers of exactly this `<dir>`: directories named `.<dir name>.<16 hex digits>.partial` next to it, nothing else.
 An existing `<dir>` is refused (`failed out_exists`), also one that appears during the call and is not empty.
-`--split` and `--out-dir` go together and exclude `--out` (`failed out_dir`); without `--split` exactly one `--org` is named (`failed org`).
+`--split` and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an organization named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
 The files are not compressed: the caller compresses them after the call, and needs the room of the uncompressed set for that time.
 
 Nothing is deleted or left out: the split backup holds every row of the self-contained files, each hub-wide row once instead of once per organization.
@@ -111,7 +117,9 @@ Export every organization (one file each) and keep a database dump of the whole 
 (the dump is the primary backup; the export is the verified, per-org portable form).
 For a backup of every organization use the split form (section 1a): one call `agent-hub export --split --out-dir <dir>` writes every file from one snapshot, also while the hub runs.
 The files of one restore must
-come from one state of the hub: stop the hub, export every organization, then start the hub again.
+come from one state of the hub.
+The split form gives that by construction, while the hub runs.
+Self-contained files of several organizations each have a snapshot of their own: export them while the hub is stopped (stop the hub, export every organization, start the hub again).
 A restore of
 several files is refused (`failed conflict`) when the files name different platform-log or audit heads, or when a row
 that several files hold (hub-wide rows, rows of a user or device of several organizations) is missing from a newer
@@ -131,15 +139,15 @@ another order.
 Run `agent-hub export` and `agent-hub audit verify` in a **container of their own** (a one-off
 container of the hub image with the hub's environment and its own memory limit), **never inside the hub's container
 or the memory of the hub process**.
-The exports run while the hub is stopped (above); `audit verify` may run beside
-the running hub, and a long read inside it would compete with the live hub for one memory limit, so that the OOM
-killer ends the hub, not only the command.
+The split form and `audit verify` run beside the running hub, self-contained exports of several organizations while it
+is stopped (above); a long read inside the hub's container would compete with the live hub for one memory limit, so
+that the OOM killer ends the hub, not only the command.
 The commands stream: the export reads each table in blocks of at
 most 500 rows and about 16 MiB of stored data (a single larger row alone), writes and hashes each line at once, and
 `audit verify` reads the chain in the same bounded batches.
 Their memory therefore does not grow with the size of the
 organization or of single rows (the suite measures a peak below 256 MiB for 2 GiB of large events, for ten times the
-number of events, for context checkpoints of 2 MiB chunks and for a long audit chain;
+number of events, for context checkpoints of 2 MiB chunks, for a long audit chain and for the split form of both;
 `tests/platform/hub/backup/test_memory.py`).
 Give the container a limit of **at least 512 MiB** (headroom for
 the interpreter and the largest single row); more is not needed when an org grows.

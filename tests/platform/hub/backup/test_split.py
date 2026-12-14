@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import cli as main_cli
@@ -143,7 +144,8 @@ def test_the_hub_wide_tables_are_written_once(estate: Estate, backup: tuple[byte
     first, second, shared = backup
     full, other_full = estate.export(), estate.export(estate.other_org)
     assert tables_of(shared) == HUB_WIDE
-    assert tables_of(first) == {rule.table for rule in RULES} - HUB_WIDE  # the estate's org fills every table
+    assert tables_of(first) == tables_of(full) - HUB_WIDE
+    assert tables_of(full) & HUB_WIDE == HUB_WIDE
     assert not tables_of(second) & HUB_WIDE
     # the hub-wide file holds every hub-wide line of a self-contained file, the org file every other line
     assert lines(shared)[1:-1] == [item for item in lines(full)[1:-1] if item["table"] in HUB_WIDE]
@@ -196,6 +198,71 @@ def test_rows_written_during_the_backup_belong_to_no_file(
         restored_logs = {str(row[0]) for row in connection.execute("SELECT id FROM hub.work_log")}
     assert not restored_logs & set(logs)
     assert restored_logs  # the estate's own work log is there
+
+
+REWRITE = "ALTER TABLE hub.work_log ADD COLUMN x timestamptz DEFAULT clock_timestamp()"
+"""A table rewrite (a column with a volatile default): not MVCC-safe, it would empty the table for an older snapshot."""
+
+
+def _rewrite_refused(database: HubDatabase) -> bool:
+    """The rewrite of `work_log` from the owner, giving up after a second: True when it could not get its lock."""
+    with database.connect(database.owner_role, autocommit=True) as owner:
+        owner.execute("SET lock_timeout = '1s'")
+        try:
+            owner.execute(REWRITE)
+        except psycopg.errors.LockNotAvailable:
+            return True
+    return False
+
+
+def test_a_table_rewrite_during_the_backup_waits_and_the_backup_holds_every_row(
+    estate: Estate, migrated_db: HubDatabase
+) -> None:
+    """After the hub-wide file and before the org files (whose `work_log` is not read yet), a migration's rewrite of
+    `work_log` cannot get its lock: every table is locked before the first read, so the org file holds every row."""
+    stored = estate.rows("SELECT count(*) FROM hub.work_log WHERE org_id = %s", estate.org)[0][0]
+    assert stored > 0
+    refused: list[bool] = []
+
+    def rewrite_meanwhile(name: str) -> None:
+        if name == org_file_name(UUID(estate.org)):
+            refused.append(_rewrite_refused(migrated_db))
+
+    files, _written = split_backup(estate, before=rewrite_meanwhile)
+    assert refused == [True]
+    assert len(rows_of(files[org_file_name(UUID(estate.org))], "work_log")) == stored
+    assert not _rewrite_refused(migrated_db)  # after the backup the migration runs
+
+
+def test_a_table_rewrite_during_a_self_contained_export_waits(
+    estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The self-contained export has the same window (between its first read and the read of `work_log`)."""
+    stored = estate.rows("SELECT count(*) FROM hub.work_log WHERE org_id = %s", estate.org)[0][0]
+    real = export_module.select
+    refused: list[bool] = []
+
+    def rewrite_meanwhile(*args: Any, **named: Any) -> Any:
+        refused.append(_rewrite_refused(migrated_db))
+        return real(*args, **named)
+
+    monkeypatch.setattr(export_module, "select", rewrite_meanwhile)
+    data = estate.export()
+    assert refused == [True]
+    assert len(rows_of(data, "work_log")) == stored
+
+
+def test_a_split_org_file_with_another_org_or_log_head_is_refused(
+    estate: Estate, backup: tuple[bytes, bytes, bytes], target: HubDatabase
+) -> None:
+    """A split org file holds no platform log and no audit, but its org and the org's log head are still checked."""
+    first, second, shared = backup
+    log_head = lines(first)[0]["log_head"]
+    other_head = resign(first, estate.hub, _member("log_head", {**log_head, "seq": log_head["seq"] + 1}))
+    assert run(target, [other_head, second, shared]) == "failed file:heads"
+    other_org = resign(first, estate.hub, _member("org_id", estate.other_org))
+    assert run(target, [other_org, second, shared]) == "failed file:org"
+    assert empty(target)
 
 
 def test_a_split_backup_of_two_orgs_restores_every_table(
@@ -405,6 +472,8 @@ def test_the_command_refuses_wrong_arguments_and_an_existing_directory(
         ["export", "--split", "--out-dir", str(existing)],
         ["export"],
         ["export", "--org", estate.org, "--org", estate.other_org],
+        ["export", "--split", "--out-dir", str(tmp_path / "f"), "--org", estate.org, "--org", estate.org],
+        ["export", "--org", estate.org, "--clean-leftovers"],
     )
     for argv in calls:
         assert main_cli.main(argv) == 1, argv
@@ -417,6 +486,8 @@ def test_the_command_refuses_wrong_arguments_and_an_existing_directory(
         "failed out_exists",
         "failed org",
         "failed org",
+        "failed org",
+        "failed out_dir",
     ]
     assert [path.name for path in tmp_path.iterdir()] == ["existing"]
     assert list(existing.iterdir()) == []
@@ -461,3 +532,62 @@ def test_a_directory_created_during_the_backup_is_kept(
     assert capsys.readouterr().err == "failed out_exists\n"
     assert [path.name for path in tmp_path.iterdir()] == ["exports"]
     assert [path.name for path in out.iterdir()] == ["other"]
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_leftover_of_a_killed_backup_is_refused_or_cleaned_on_request(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A killed run leaves its hidden partial directory; the next run refuses it (it can be a whole uncompressed backup)
+    unless `--clean-leftovers` removes exactly the partial directories of the same `--out-dir`."""
+    out = tmp_path / "exports"
+    leftover = tmp_path / ".exports.0123456789abcdef.partial"
+    leftover.mkdir()
+    (leftover / HUB_WIDE_NAME).write_bytes(b"half")
+    kept = [
+        tmp_path / ".exports.0123456789abcdeX.partial",  # not the pattern
+        tmp_path / ".other.0123456789abcdef.partial",  # another backup's name
+        tmp_path / "exports.0123456789abcdef.partial",  # not hidden
+    ]
+    for path in kept:
+        path.mkdir()
+    (tmp_path / ".exports.fedcba9876543210.partial").write_bytes(b"a file, not a directory")
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+    assert capsys.readouterr().err == f"failed leftover {leftover}\n"
+    assert leftover.is_dir()
+    assert not out.exists()
+    assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 0
+    capsys.readouterr()
+    assert not leftover.exists()
+    assert all(path.is_dir() for path in kept)
+    assert (tmp_path / ".exports.fedcba9876543210.partial").is_file()
+    assert sorted(path.name for path in out.iterdir()) == sorted(split_backup(estate)[0])
+
+
+def _terminate_on_select(monkeypatch: pytest.MonkeyPatch, database: HubDatabase) -> None:
+    """The export's own database connection is ended (`pg_terminate_backend`) while it selects an org's rows."""
+    real = export_module.select
+
+    def terminated(connection: Any, *args: Any, **named: Any) -> Any:
+        with database.admin() as admin:
+            admin.execute("SELECT pg_terminate_backend(%s)", (connection.info.backend_pid,))
+        return real(connection, *args, **named)
+
+    monkeypatch.setattr(export_module, "select", terminated)
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_lost_database_connection_is_refused_without_a_traceback(
+    estate: Estate,
+    migrated_db: HubDatabase,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _terminate_on_select(monkeypatch, migrated_db)
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert main_cli.main(["export", "--org", estate.org, "--out", str(tmp_path / "org.jsonl")]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == ["failed database", "failed database"]
+    assert "Traceback" not in captured.out + captured.err
+    assert list(tmp_path.iterdir()) == []

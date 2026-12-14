@@ -9,9 +9,11 @@ several exports are restored together, `agent_hub.backup.restore`).
 The org's own rows are those of the org, its workgroups, tasks, sessions and operations. Rows of principals (users,
 devices) belong to every org the principal is a member of, so they appear in each of its exports. The platform log,
 the platform roles and invitations, the platform devices, the audit chain and its checkpoints are hub-wide: they are
-single hash chains (or derived from one) that can only be verified and continued as a whole, so every export carries
-them completely (decision DR-01 1). The community (ADR-069) belongs to all users of the hub and is carried completely
-by every export as well.
+single hash chains (or derived from one) that can only be verified and continued as a whole, so every self-contained
+export carries them completely (decision DR-01 1). The community (ADR-069) belongs to all users of the hub and is
+carried completely by every self-contained export as well. In the split form of a backup the hub-wide file carries the
+tables of `HUB_WIDE` once and its org files leave them out; the rules that select by a platform scope or kind (the
+platform invitations, the platform devices, the hub's nonces, `row_history` of kind `hub`) stay in every org file.
 
 Values are written by their column type (`encode`/`decode`): `uuid` and text as JSON strings, integers and booleans as
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
@@ -94,7 +96,8 @@ HISTORY_ROWS = (
 )
 """The kept rows of the org (rule E-66, `agent_hub.storage.history`): selected like the live rows they were - by the
 org, its workgroups, users, devices, tasks and sessions. `hub` rows belong to the hub-wide tables (the community, the
-platform's invitations), which every export carries completely, so every export carries their history as well. The
+platform's invitations), which every self-contained export carries completely, so every export carries their history
+as well - every org file of the split form too, since `row_history` is no table of `HUB_WIDE`. The
 history of a VM start queue follows its live rule (`OWNED_DEVICE_ROWS`, `QUEUE_ENTRIES`)."""
 
 
@@ -432,8 +435,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dfx_key_cost", ORG_ROWS),
     TableRule("usage_daily", ORG_ROWS),
     TableRule("price_list", ALL_ROWS, append_only=True),
-    # the market prices of the USD equivalent (ADR-477 section 7): the platform's list, in every export like the price
-    # list; the migration seeds the first entries, which the exported ones replace
+    # the market prices of the USD equivalent (ADR-477 section 7): the platform's list, in every self-contained export
+    # like the price list (in the split form, the hub-wide file); the migration seeds the first entries, which the
+    # exported ones replace
     TableRule("market_price", ALL_ROWS, append_only=True, seeded=True),
     TableRule("fx_rate", ALL_ROWS, append_only=True),
     TableRule("credit_account", ORG_ROWS),
@@ -450,7 +454,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("referral_earning", ORG_ROWS),
     # the consumption per person (KOR-46; the nil UUID is the unattributed consumption)
     TableRule("charge_person_daily", ORG_ROWS),
-    # The community is hub-wide (ADR-069): every export carries it completely; its user columns have no foreign key.
+    # The community is hub-wide (ADR-069): every self-contained export carries it completely (in the split form, the
+    # hub-wide file); its user columns have no foreign key.
     TableRule("community_epoch", ALL_ROWS),
     TableRule("community_wrap", ALL_ROWS),
     TableRule("community_request", ALL_ROWS),
