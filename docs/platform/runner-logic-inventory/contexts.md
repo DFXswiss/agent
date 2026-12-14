@@ -365,7 +365,7 @@
 - risk: medium
 
 ### CT-22  Who took part in a pull request (role and which pull request a push belongs to)
-- where: `src/agent_runner/contexts/involvement.py` `target` (92), `core_repos` (136), `register` (152), `_post` (167), `_retry` (219), `round` (229); `src/agent_runner/contexts/store.py` `involvement_work` (745), `pull_of_branch` (763), `read_before` (800)
+- where: `src/agent_runner/contexts/involvement.py` `target` (92), `core_repos` (136), `register` (152), `_post` (167), `_retry` (219), `round` (229); `src/agent_runner/contexts/store.py` `involvement_work` (786), `pull_of_branch` (804), `read_before` (841)
 - names: `agent_runner.contexts.involvement:NUMBERED`, `agent_runner.contexts.involvement:BRANCHED`, `agent_runner.contexts.involvement:UNMOVED`, `agent_runner.contexts.involvement:RESOLVE_WINDOW`, `agent_runner.contexts.involvement:target`, `agent_runner.contexts.involvement:register`, `agent_runner.contexts.store:pull_of_branch`, `agent_runner.contexts.store:read_before`,
   `agent_runner.contexts.store:own_creation`, `agent_runner.contexts.store:INVOLVEMENT_TYPES`
 - kind: policy-check, choose, schedule, retry-policy

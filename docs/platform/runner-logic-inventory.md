@@ -1649,7 +1649,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, schedule, retry-policy
-  - Where: `src/agent_runner/contexts/involvement.py` `target` (92), `core_repos` (136), `register` (152), `_post` (167), `_retry` (219), `round` (229); `src/agent_runner/contexts/store.py` `involvement_work` (745), `pull_of_branch` (763), `read_before` (800)
+  - Where: `src/agent_runner/contexts/involvement.py` `target` (92), `core_repos` (136), `register` (152), `_post` (167), `_retry` (219), `round` (229); `src/agent_runner/contexts/store.py` `involvement_work` (786), `pull_of_branch` (804), `read_before` (841)
   - Decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
     It also decides that a round sends nothing while the hub's list of core repositories (ADR-1137 §6) is not answered, also after a refusal or an older hub's `404`, never with a default list: one log line, and every due row takes the backoff of `_retry`.
     It adds `pull` only for a row whose operation's organization is the core organization the hub answers, never for another organization's row.
