@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-key.response.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/keys/{number} response",
+  "description": "The task the key names - by its current key or one it had before it left the topic, for good - for a caller who reads it; anything else is 404 not_found.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "current": {
+      "type": "boolean",
+      "description": "false: a key the task had before it left the topic"
+    }
+  },
+  "required": [
+    "task_id",
+    "current"
+  ],
+  "additionalProperties": false
+}

@@ -361,7 +361,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   than 10 s). With write through: `fsync` 2 392/s → 44/s, the append 0.42 ms on average, at most 187 ms; the VM's
   writes rose from 985/s to 1 290/s. **Given up:** after a crash of the host (power, kernel) the last writes of a work
   VM may be missing or its file system may need a repair; work VMs are throwaway machines (§7), whatever must survive
-  goes back into the workspace. A guest crash alone loses nothing (the data is on the host already).
+  goes into a repository (committed and pushed), the session's answer or the task - the session's workspace does not
+  survive its VM either (ADR-072 addendum 2026-12-12). A guest crash alone loses nothing (the data is on the host already).
   **Session VMs keep `write back`** and their flushes: together 37 per second in the same measurement, and their
   state (journals, checkpoints) must survive a power cut. Do not carry the rule over to the golden "for uniformity".
 - Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +

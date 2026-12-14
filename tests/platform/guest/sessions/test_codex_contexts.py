@@ -189,8 +189,9 @@ def test_the_export_holds_only_the_threads_rollout_and_the_workspace(
     reply = export(control_client)
     assert reply.status == 200, reply.body
     found = members(reply.body)
-    # never the root's configuration, the log, another thread's rollout or anything else of the state directory
-    assert list(found) == ["context.json", f"transcript/{ROLLOUT}", "work/a.txt"]
+    # never the root's configuration, the log, another thread's rollout or anything else of the state directory (and,
+    # since the ADR-072 addendum of 2026-12-12, no workspace)
+    assert list(found) == ["context.json", f"transcript/{ROLLOUT}"]
     described = json.loads(found["context.json"])
     assert schemas.errors("guest/session-context-export.response.json", described) == []
     assert {key: described[key] for key in ("agent_kind", "agent_version", "claude_session_id")} == {
@@ -304,7 +305,6 @@ def test_stage_and_restore_put_the_rollout_back_and_hand_over_only_its_directory
     # the stage rewrote the old session directory to the new one
     assert restored == conversation(base / "work")
     assert str(old) not in restored.decode()
-    assert (base / "work" / "a.txt").read_text() == "alpha\n"
     assert (base / transcript.BASELINE_FILE).exists()
     assert (state_dir / unit.CODEX_CONFIG_TARGET).read_text() == ""  # the root's placeholder stays as it was
     assert entry(state_dir / "sessions") in seen

@@ -61,6 +61,7 @@ live session `stopping` (the device gets `session.control {action:"stop"}`), a s
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -449,7 +450,13 @@ def create_task(
     actor = Actor("user", user)
     switches = context.config.features
     captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
-    with context.pool.connection() as connection, connection.transaction():
+    from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
+
+    with (
+        trees.concurrent() if fields_given.topic_id is not None else nullcontext(),
+        context.pool.connection() as connection,
+        connection.transaction(),
+    ):
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
             check_event(event, f"/events/{position}", kind, task_id, wg_id)
@@ -482,6 +489,9 @@ def create_task(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
+        # step 2 of `agent_hub.workitems.store.LOCK_ORDER` before `append_events` takes the audit lock: the insert's
+        # trigger `task_key_assign` takes `KEY_LOCK` for a task with a topic, which this transaction then holds
+        trees.lock_create(connection, org_id, fields_given.topic_id)
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
         pin, decision = _placed(
@@ -642,11 +652,18 @@ def _main(connection: Connection, task_id: UUID) -> SessionRow | None:
 
 def task_for_write(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
     """The task if the user may write it (`404 not_found` unknown, `403 forbidden` without `task:write`)."""
+    writable(connection, user, task_id)
+    return cast(TaskRow, lock_task(connection, task_id))
+
+
+def writable(connection: Connection, user: UUID, task_id: UUID) -> None:
+    """The check of `task_for_write` without the row lock (`404 not_found` unknown, `403 forbidden` without
+    `task:write`): a path that takes locks before the task's row checks the right first (the fields route,
+    `agent_hub.workitems.store.LOCK_ORDER`)."""
     found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if found is None:
         raise HubError("not_found")
     rights.require(connection, user, rights.TASK_WRITE, wg_id=found[0], write=True)
-    return cast(TaskRow, lock_task(connection, task_id))
 
 
 def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> datetime:

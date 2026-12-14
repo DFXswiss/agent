@@ -150,7 +150,12 @@ TASK_COLUMNS = (
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
     " (SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
     " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id),"
-    " t.status_id, t.resolution_id, t.status_at"
+    " t.status_id, t.resolution_id, t.status_at,"
+    " t.issue_type, t.type_id, t.parent_id, t.color,"
+    " (SELECT CASE WHEN hub.task_level(p.issue_type, p.type_id) = 'epic' THEN p.id ELSE p.parent_id END"
+    " FROM hub.task p WHERE p.id = t.parent_id),"
+    " (SELECT jsonb_build_object('topic_id', k.topic_id, 'number', k.number) FROM hub.task_key k"
+    " WHERE k.task_id = t.id AND k.ended_at IS NULL)"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
@@ -160,7 +165,9 @@ merged) and the numbers of the task's links and of those without an outcome (`pr
 combination the task is pinned to (ADR-1027, `agent_hub.agents.pinning`; `combination` only for a pinned task: a task
 without a pin runs as before and names none), and the task's own status, resolution and the time of its last status
 change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while the feature `work_management` is on,
-`bind`)."""
+`bind`), and its type, own type, parent, colour, epic and current key (ADR-906 section 2; `issue_type`, `type_id`,
+`parent_id`, `color`, `epic_id` - derived from the parents when the row is read, stored nowhere - and
+`key {topic_id, number}`, null without a key; likewise only while the feature is on)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -308,8 +315,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found.update(runtime(created, closed, state != CLOSED))
     found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
     device, vm, modes, completed_by, first_change, links, unended, combination, status, resolution, status_at = row[
-        len(TASK_FIELDS) :
+        len(TASK_FIELDS) : len(TASK_FIELDS) + 11
     ]
+    issue_type, type_id, parent, color, epic, key = row[len(TASK_FIELDS) + 11 :]
     if combination is not None:
         found["combination"] = combination
     if device is not None:
@@ -327,6 +335,8 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     if _state.get("work_management", False):
         found["status_id"], found["resolution_id"] = as_json(status), as_json(resolution)
         found["status_at"] = as_json(status_at)
+        found["issue_type"], found["type_id"], found["parent_id"] = issue_type, as_json(type_id), as_json(parent)
+        found["color"], found["epic_id"], found["key"] = color, as_json(epic), key
     return found
 
 
