@@ -1756,6 +1756,7 @@ class Controller:
             run.state, run.reason = "cancelled", "stopped"
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
             run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
+            run.unjudged = None  # a kept end of the stopped attempt is gone with it
             run.audited = False  # the next attempt is audited when it ends
             run.queued_at = self.clock()
             run.attempt += 1
