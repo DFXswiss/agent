@@ -61,7 +61,7 @@ field says USD.
   - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now()
   - Notes: balance may be negative
 - Table: `hub.credit_entry` [AO]
-  - Columns: `id` bigserial PK, `org_id`, `at`, `kind` (`start`,`grant`,`set`,`manual`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
+  - Columns: `id` bigserial PK, `org_id`, `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`; the last two: section 11), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
   - Notes: history of credits
 - Table: `hub.charge` [AO]
   - Columns: `id` bigserial PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + size + vm_id)
@@ -163,7 +163,7 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
 ## 6. Hub API
 - `GET /v1/orgs/{org}/billing` (browser, `org:member`; read log `read.org.billing`):
   `{currency, balance_micro_usd, exhausted, billing_active, price_list: {version, valid_from, body, customer} | null,
-  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor}] (newest 100), days: [{day,
+  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor, referral?: {invite_id}}] (newest 100; `referral` only on an entry of kind `referral`, section 11), days: [{day,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 UTC days), workgroups: [{wg_id,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 days), credits_truncated?:
   true}` (`credits_truncated` when older credit entries exist, ADR-086 section 2).
@@ -209,7 +209,7 @@ sessions on own access there are never touched.
 ## 8. Operator
 - `agent-hub billing price-list add --file F [--valid-from ISO] [--confirm]` (valid_from ≥ now; default now; names
   the orgs that would be exhausted and refuses without `--confirm` while there are any) and `price-list show`.
-- `agent-hub billing credit (--org ID | --all-orgs) (--add USD | --set USD) --reason TEXT` (audit `credit.changed`).
+- `agent-hub billing credit (--org ID | --all-orgs) (--add USD | --set USD | --purchase USD) --reason TEXT` (audit `credit.changed`); `--purchase` records credit one organization paid for (section 11).
 - `agent-hub billing show [--org ID]` (balances, exhausted, price version).
 - Setting `AGENT_HUB_BILLING_START_CREDIT_USD` (decimal ≥ 0, default 0): balance of a new account.
 - Direct database path: see ADR-062 §5 and the runbook `docs/platform/runbooks/credit.md`.
@@ -260,3 +260,32 @@ sessions on own access there are never touched.
   older than 4 days), `fx list [--from D] [--to D]`, `export --from D --to D [--org ID] [--format json|csv]` (fields
   `at, org_id, kind, amount_micro_usd, chf_per_usd, fx_day, amount_micro_chf, reference`).
 - Users see USD only: no CHF in the web, in the user APIs or in the device state.
+
+## 11. Referral credit (rule E-83, ADR-1104)
+Whoever brought a customer to the platform receives `RATE_PERCENT` (10) % of the part of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit (`agent_hub.billing.referral`).
+Behind the feature switch `referral` (on in `dev` and `local`).
+
+- **Relation:** the genesis of a private organization through a platform user invitation records `hub.referral` (`org_id` the new organization, `referrer_org_id` the private organization of the invitation's creator, `invite_id`, `since`); an invitation of the operator or of a user without a private organization records none.
+  The migration takes the relations of existing organizations from their invitations with `since` = its own time.
+- **Purchased and other credit:** `agent-hub billing credit --org ID --purchase USD --reason TEXT` records bought credit (kind `purchase`); every other kind is other credit.
+  The settle of an organization first takes its new credit entries in their order into `hub.credit_origin`: a positive amount pays the deficit first, then adds to purchased or other credit; a negative amount takes other, then purchased credit, the rest is deficit.
+  Then it takes its settled charges, oldest first: purchased credit first, then other credit, the rest is deficit; each split is recorded once in `hub.charge_cover`.
+  This runs whatever the switch.
+- **Booking:** while the switch is on and billing is active, a `runtime` charge of a referred organization at or after `since` books `round_half_even(purchased part × RATE_PERCENT / 100)` micro-USD (nothing when 0) to the referrer.
+  It is a credit entry of kind `referral` (actor `hub`, CHF equivalent as section 10), the audit row `credit.changed` with `charge_id`, and `hub.referral_credit` keyed by the source charge (exactly once per charge).
+  Token charges, operator credit and referral credit earn nothing.
+- **Shown:** the credit history of `GET /v1/orgs/{org}/billing` names the invitation of a referral entry as `referral.invite_id`; the web page "Credit and usage" shows the kind, `agent-platform billing --org` also `referral_invite_id`.
+  Nothing of the referred organization is shown.
+
+- Table: `hub.referral` [AO]
+  - Columns: `org_id` uuid PK, `referrer_org_id` uuid, `invite_id` text UNIQUE, `since` timestamptz, `created_at` timestamptz
+  - Notes: CHECK `referrer_org_id <> org_id`; index (`referrer_org_id`)
+- Table: `hub.credit_origin`
+  - Columns: `org_id` uuid PK, `purchased_micro_usd` ≥ 0, `other_micro_usd` ≥ 0, `deficit_micro_usd` ≥ 0, `entry_n` ≥ 0, `updated_at`
+  - Notes: updated by the settle only; purchased + other − deficit = the settled balance
+- Table: `hub.charge_cover` [AO]
+  - Columns: `charge_id` uuid PK, `org_id`, `at`, `amount_micro_usd`, `purchased_micro_usd`, `other_micro_usd`, `uncovered_micro_usd` (each ≥ 0)
+  - Notes: CHECK the three parts sum to the amount; index (`org_id`, `at`)
+- Table: `hub.referral_credit` [AO]
+  - Columns: `charge_id` uuid PK (the source charge), `org_id` (the referrer), `invite_id`, `purchased_micro_usd` > 0, `rate_percent`, `amount_micro_usd` > 0, `entry_n`, `at`
+  - Notes: UNIQUE (`org_id`, `entry_n`): one per credit entry

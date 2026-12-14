@@ -3555,6 +3555,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
   mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
+<a id="e-83"></a>
+
+### E-83 – Wer einen Kunden bringt, erhält 10 % von dessen Umsatz als Guthaben, unbefristet
+
+- **Datum:** 2026-12-14
+- **Regel:** Wer einen Kunden auf die Plattform gebracht hat, erhält 10 % jedes Umsatzes dieses Kunden, ohne zeitliche Grenze, als Guthaben der Plattform ([E-14](#e-14)), nie als Geld.
+  Umsatz ist, was der Kunde für Kapazität wirklich bezahlt: der Teil seiner Belastungen für VM-Laufzeit und den dedizierten Mac, den gekauftes Guthaben deckt.
+  Token-Belastungen zählen nicht, weil sie ohne Marge weitergegeben werden; Guthaben vom Betreiber und Empfehlungsguthaben zählen nicht, damit keine Schleife entsteht.
+  Den Kunden bringt, wer die Plattform-Einladung erstellt hat, mit der dessen private Organization entstand; das Guthaben erhält die private Organization des Einladenden.
+  Rückwirkend gibt es nichts: gezählt werden nur Belastungen ab der Einführung.
+- **Wortlaut:** „wir zahlen 10% Refferal“ und „10% auf jeden umsatz, unbefristet, als guthaben“
+- **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
+- **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11), an in `dev`; den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**

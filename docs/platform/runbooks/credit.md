@@ -68,8 +68,13 @@ history (`grant` or `set`, actor `operator`, audit row `credit.changed`):
 agent-hub billing credit --org <org-id> --add 50 --reason "credit for November"
 agent-hub billing credit --org <org-id> --set 10 --reason "correction"
 agent-hub billing credit --all-orgs --add 5 --reason "goodwill"
+agent-hub billing credit --org <org-id> --purchase 100 --reason "bank transfer of 2026-12-14"
 agent-hub billing show [--org <org-id>]          # balance, exhausted, account columns (JSON lines)
 ```
+
+Credit an organization paid for is recorded with `--purchase` (kind `purchase`, one organization, a positive amount).
+Only the use of purchased credit earns the referral credit of rule E-83 ([ADR-1104](../adr/1104-referral-credit.md)); credit added with `--add`, `--set` or by hand never does.
+Recording a payment with `--add` instead loses the referrer's credit for it.
 
 ## 3. What users see when the credit is used up
 
