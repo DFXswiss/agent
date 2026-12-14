@@ -495,7 +495,7 @@ main session failed and no retry is pending; `closed` only by user action.
   - Notes: `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set.
     Only complete objects are listed or downloaded.
     Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 1, `agent_hub.config.DEFAULT_CONTEXT_KEEP`; 3 before HOT-37 part 2;
-    each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08, a log `AGENT_HUB_LOG_MAX_OBJECT_BYTES`) they are deleted (moved to the archives, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
+    each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08, a log `AGENT_HUB_LOG_MAX_OBJECT_BYTES`) they are deleted (the object moves to its archive, its chunks are deleted, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
     a checkpoint holds the transcript and a git reference (`git.json` v2: repository, branch, pushed and unpushed commit per repository directory) and no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; until then it held what git did not hold);
     the checkpoints and logs of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago leave the table by the job `storage.context_retention`; no bundle of `github.bundle` enters a checkpoint (ADR-111 addendum 2026-12-08, point C); uploads without a chunk for 6 h leave it by the job `contexts.expire`;
     since E-66 every such delete moves the object into `context_object_removed` (§2.10); its chunks go by cascade without a copy since 2026-12-14 (`context_chunk_removed` dropped, §2.10 class `deleted`).
@@ -1066,6 +1066,7 @@ every session platform read reported by a runner).
 Rule [E-66](../KONZEPT.md#e-66): the hub does not delete data it received (principle 6).
 Migrations
 `20261210092540_row_history` and `20261210092541_removed_archives`; [ADR-111](../adr/111-bounded-hub-storage.md) §7.
+Amended on 2026-12-14 (owner's decision, migration `20261214104832_drop_unneeded_archives`): six archives are dropped and their tables are of class `deleted` (below).
 The live tables keep
 every column, index and grant.
 The keep tables are append-only like `event` (`hub.refuse_change()` BEFORE UPDATE OR
@@ -1194,11 +1195,12 @@ plus `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY (the order 
 timestamptz NOT NULL default `now()`.
 The AFTER DELETE trigger `<table>_removed` on the live table runs the function
 `hub.<table>_removed()` and copies every deleted row - by a retention job (`storage.context_retention`, the bounds of
-`AGENT_HUB_CONTEXT_KEEP` / `AGENT_HUB_LOG_KEEP` at a commit, `contexts.expire`, `attachments.expire`,
-`outbox.prune_receipts`, the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
+`AGENT_HUB_CONTEXT_KEEP` / `AGENT_HUB_LOG_KEEP` at a commit, `contexts.expire`, `attachments.expire`), by the previous
+hub code or by `ON DELETE CASCADE`.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects).
-The bounds of the live tables bound what readers load, not what is stored.
+The bounds of the two object tables bound what readers load, not what is stored; for the tables of class `deleted` they
+bound what is stored.
 
 `request_nonce_removed` (same migration, dropped by `20261214104832_drop_unneeded_archives`) held the nonces older
 than 600 s that the cleanup on every insert and the job `request_nonce.purge` removed; since 2026-12-14 they are
@@ -1280,8 +1282,8 @@ scope they name (org, its workgroups, users, devices, tasks and sessions); rows 
 the community, the platform's invitations) go into every export.
 The history of a VM start queue follows its live
 rule: only the queues of devices the organization owns, with only the entries that name the organization's own tasks.
-The archives follow their live tables (objects by `org_id`, chunks by their archived object, receipts, samples and
-rollups by device).
+The two archives follow their live tables (the checkpoint and attachment objects by `org_id`); the archives of the
+chunks, receipts, samples, rollups and nonces are dropped since 2026-12-14 (ADR-111 addendum 2026-12-14).
 The restore
 inserts tables with an identity column (`removed_seq`) with `OVERRIDING SYSTEM VALUE`, keeping the exported numbers,
 and moves the column's sequence past the highest (`setval`).

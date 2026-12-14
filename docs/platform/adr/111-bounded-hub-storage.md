@@ -102,8 +102,10 @@ deleted, E-66).
   `AGENT_HUB_CONTEXT_KEEP` is **1** per task since part 2 (the owner's rule of 1 December: only what a
   continuation needs is kept, and it needs the newest checkpoint; part 1 kept 3 as a fallback).
   Since E-66 (section 7)
-  this is the number a reader sees: the older checkpoints move into the archive `hub.context_object_removed` /
-  `hub.context_chunk_removed` instead of being deleted; "pruned" and "deleted" below mean this move.
+  this is the number a reader sees: the object of an older checkpoint moves into the archive
+  `hub.context_object_removed`; "pruned" and "deleted" below mean this move.
+  Its chunks are deleted without a copy since the addendum of 2026-12-14 (until then they moved to
+  `hub.context_chunk_removed`).
   A newest checkpoint
   that does not restore takes the documented emergency path (`context_missing`, ADR-072 §7), as before when all three
   failed; the runner's local cache keeps the previous one on the device that took it.
@@ -130,8 +132,9 @@ deleted, E-66).
   the running hub, as its writer role, one object per transaction with a pause between batches, and printed the size of
   the database and of every table before and after.
   Since E-66 (section 7) its phases for checkpoints, receipts and
-  samples, its option for the closed days and the keep and closed-days fields of its settings are gone: the jobs move
+  samples, its option for the closed days and the keep and closed-days fields of its settings are gone: the jobs moved
   such rows into the archives, which frees no disk, so a one-time run would gain nothing.
+  Since the addendum of 2026-12-14 the jobs delete the chunks, receipts and samples themselves, without a copy.
   Only the phases `terminal`
   and `browser` (section 2) remain; its settings are the batch and the pause.
 - **Giving the space back.**
@@ -306,6 +309,7 @@ The owner's general rule of 7 December ([E-66](../KONZEPT.md#e-66)), implemented
 - **No disk is freed.**
   `agent-hub storage-cleanup` keeps only the phases `terminal` and `browser`; `storage-reclaim`
   gives back only what those and `VACUUM` free.
+  Since the addendum of 2026-12-14 the retention of the six tables of class `deleted` frees their space again.
 
 **Growth.**
 Without deletion the database grows.
@@ -315,8 +319,11 @@ in 3 h 40 min on 30 November (about 0.8 GB/h at the checkpoint sizes of that day
 9.8 GB in 5200 chunks, `event` 6.4 GB, `outbox_receipt` 683 MB for 3.6 million rows of 7 days, `metric_sample` 484 MB
 for 1.15 million rows of 48 hours; quota readings every 15 minutes (`agent_hub/subscriptions/history.py`), device
 samples every 15 s ([08-monitoring.md](../spec/08-monitoring.md)).
-Expected growth per day of what is now kept
-(rows a day = cadence × count; bytes = rows × the row size):
+Expected growth per day of what was kept from 2026-12-08
+(rows a day = cadence × count; bytes = rows × the row size).
+Since the addendum of 2026-12-14 the entries for `outbox_receipt_removed`, `metric_sample_removed`,
+`metric_rollup_removed`, `request_nonce_removed` and the chunks of `context_chunk_removed` no longer apply: those
+archives are dropped and their rows deleted.
 
 - Table (what writes): `outbox_receipt_removed`
   - Rows per day: about 514 000

@@ -988,8 +988,9 @@ def unlink(
 
 
 def expire(connection: Connection, now: datetime) -> int:
-    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move with their
-    chunks to the archives (rule E-66). A workspace copy stays (KONZEPT E-66): `handover.expire` releases a stale
+    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move to
+    `hub.context_object_removed` (rule E-66); their chunks are deleted without a copy (owner's decision of
+    2026-12-14). A workspace copy stays (KONZEPT E-66): `handover.expire` releases a stale
     one (`agent_hub.handover.runs.release_orphans`)."""
     removed = connection.execute(
         "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s AND kind <> %s RETURNING id",

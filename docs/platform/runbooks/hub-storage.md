@@ -6,10 +6,10 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
 below bound the **live** tables, what readers load.
-What leaves a live table moves into its archive
-`hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
-`hub.row_history` (migration `20261210092540_row_history`).
-The database therefore grows; section 6 says how to size the disk.
+What leaves a live table of the checkpoint or attachment objects moves into its archive
+`hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite of a kept
+table is kept in `hub.row_history` (migration `20261210092540_row_history`).
+The database therefore grows with `row_history` and the two object archives; section 6 says how to size the disk.
 Since the owner's decision of 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14) the
 chunks, receipts, samples, rollups and nonces are deleted by their retention again, without an archive; only the
 checkpoint and attachment objects still move to `hub.<table>_removed` (section 8).
@@ -63,8 +63,8 @@ checkpoint is the size of its conversation.
 On 2026-12-12, before the release, `hub.context_chunk` held 28 GB live
 (39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB.
 The checkpoints
-sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1; nothing of
-this runbook deletes them.
+sealed before stay until a newer one of their task replaces them under section 1; then their metadata moves to
+`context_object_removed` and, since 2026-12-14, their chunks are deleted without a copy (section 8).
 
 ## 2. Rollout
 
@@ -91,8 +91,8 @@ agent-hub storage-cleanup --phase terminal         # one phase (repeatable): ter
 agent-hub storage-cleanup --phase browser          # never in a default run: the browser's record (done on production 2026-12-12)
 ```
 
-- Since E-66 the phases for checkpoints, receipts and samples and the option for the closed days are gone: the jobs move
-  such rows into their archives, and a move frees no disk.
+- Since E-66 the phases for checkpoints, receipts and samples and the option for the closed days are gone: the jobs
+  remove such rows themselves (since 2026-12-14 without a copy, but for the checkpoint metadata; section 8).
   Only `terminal` and `browser` remain, the recorded exception
   of rule E-46 (ADR-111 §2).
 
@@ -136,8 +136,9 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 ```
 
 - Tables, small first after the cleanup: `outbox_receipt`, `metric_sample`, `context_object`, `context_chunk`, `event`.
-  Since E-66 a live table gives back only the space of the rows the jobs moved to its archive; the database as a whole
-  does not shrink, the archive holds the same rows.
+  Since 2026-12-14 only `context_object` and `attachment_object` still move their removed rows to an archive; the
+  deleted rows of `context_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup`, `request_nonce` and
+  `attachment_chunk` are gone, so their space is free for reuse and a `VACUUM FULL` gives it back (section 8).
 - As the owner role only (like `migrate`), at a quiet time.
   `VACUUM FULL` writes the live rows of a table into a new
   file before it drops the old one: the disk needs free space of the size of the live rows of that table (measure with
@@ -175,7 +176,8 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 
 ## 6. Growth under E-66 and sizing the disk
 
-Nothing the hub received is deleted any more, so the database grows.
+Under E-66 nothing the hub received was deleted, so the database grew; since 2026-12-14 the chunks, receipts,
+samples, rollups and nonces are deleted again (section 8), and the figures below for them are the state before.
 The expected growth per table, each figure with
 its basis (cadence in the code with file and line, the measurement of 1 December, the row size from the column list),
 is the table of [ADR-111](../adr/111-bounded-hub-storage.md) §7.
@@ -185,12 +187,11 @@ smaller since, no figure since - the main risk); in `row_history` up to 2.9 MB a
 all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
 115 MB per device whose full VM start queue changes at every 15 s sample, about 0.06-0.1 MB per subscription for the
 quota readings and from day 90 about 0.09 MB per subscription for the samples; about 0.2 KB per signed request in
-`request_nonce_removed` (moved 600 s after the request, kept for ever, exported with the owner of its key).
+`request_nonce_removed` (until 2026-12-14: moved 600 s after the request, kept for ever).
 The repository names no
-count of signed requests, sessions, devices or subscriptions: measure them (the nonces of a day:
-`SELECT count(*) FROM hub.request_nonce_removed WHERE removed_at > now() - interval '1 day';` once the archive exists).
+count of signed requests, sessions, devices or subscriptions: measure them.
 Since 2026-12-14 the receipts, samples, rollups, nonces and the checkpoint chunks no longer grow the database: their
-archives are dropped (section 8), and the figures above for them are the state before.
+archives are dropped (section 8).
 
 Before deploying E-66:
 

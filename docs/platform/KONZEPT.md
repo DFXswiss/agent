@@ -2535,7 +2535,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `20261210092540_row_history`) für Lesungen, Warteschlangen, Verbindungen, Zugangsdaten, Agenten, Links, Einstellungen,
   Geräte, VMs und die übrigen Zeilen, die eine Person oder ein Gerät entfernt oder ersetzt; die Archive
   `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
-  Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
+  Rohmesswerte und Rollups, deren Fristjobs die Zeilen bis 2026-12-14 verschoben statt löschten (seither nur noch die Objekte von Checkpoints und Anhängen, Ergänzung unten): die Grenzen von
   [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7).
   Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
@@ -2543,8 +2543,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geheime Spalten werden nie kopiert.
   Die anonymen UI-Zähler (`ui_health_daily`) löscht kein Job mehr, und der Trigger `ui_health_daily_kept` macht ein Löschen der Vorversion wirkungslos; der Export
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
-  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
-  werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (bis 2026-12-14 auch `request_nonce_removed` und die übrigen fünf entfernten Archive: die Anfrage-Nonces
+  wurden bis dahin nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
