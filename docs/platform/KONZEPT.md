@@ -2576,8 +2576,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code).
   Ein Kontext-Checkpoint
   ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät.
-  Protokolle behalten
-  ihre eigene Grenze.
+  Protokolle behielten
+  ihre eigene Grenze; seit 2026-12-12 speichert der Hub keine vollständige Ausgabe mehr (Schärfung vom 2026-12-14
+  unten).
   Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden.
   Code, der
   Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
@@ -2636,6 +2637,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) §8) ist zurückgezogen; kein Gerät lädt mehr
     eine Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace` hoch.
     Früher gespeicherte Kopien bleiben (E-66), niemand liest sie.
+- **Geschärft am 2026-12-14 – der Hub speichert, was er bekommt, nicht was lokal passiert:** Was auf einem Gerät
+  oder in einer Arbeits-VM geschieht – die vollständige Ausgabe eines Testlaufs, eines CI-Checks oder eines Jobs –,
+  wird nicht in den Hub kopiert.
+  Was der Hub bekommt, speichert er.
+  Die Session bekommt das Ende der Ausgabe mit der Antwort der Operation; die Aufgabe nennt die Grösse und wo die
+  vollständige Ausgabe liegt (bei einem Job die Maschine, solange sie lebt; bei einem Testlauf und einem CI-Check
+  nirgends, ihre VM geht mit ihnen).
+  - **Wortlaut:** „nein, der hub speichert alles was der hub bekommt, nicht was local passiert“ (Entscheid des
+    Auftraggebers vom 2026-12-14, auf die Frage, ob vollständige Protokolle von Testläufen, CI-Checks und Jobs im Hub
+    gespeichert werden).
+  - **Umsetzung:** [ADR-080](adr/080-test-runs-as-operations.md), Nachtrag 2026-12-12 (mit dem Entscheid vom
+    2026-12-14): kein Protokoll-Objekt, die Referenz nennt Grösse und Ort.
 - **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
 
 <a id="e-68"></a>
@@ -4103,8 +4116,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     scheitert das Fortsetzen einer Session, die schon gearbeitet hat, gibt der Hub sie keinem anderen Gerät und zählt es nicht (nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, geht an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
     ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25));
     ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); der gehostete Orchestrator bleibt auf seinem Gerät;
-    ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts)
-  - Schließt: CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
+    ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts);
+    ein `test.run` läuft auf dem Gerät seiner Session und ein CI-Check auf dem Gerät seines Controllers, kein anderes Gerät übernimmt sie, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12)
+  - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben;
+    CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79) CPU-Kerne und RAM
   - Gebauter Stand heute: Arbeits- und CI-VMs gibt es nur in drei festen Grössen (4 Kerne/8 GiB, 8/16, 16/32); die grösste passt nicht auf einen Mac Mini mit 32 GB, und die CI dieses Repositorys bestellt sie (`.agent/ci.json`, `platform`).

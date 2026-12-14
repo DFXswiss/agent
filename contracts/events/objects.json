@@ -4672,7 +4672,7 @@
     },
     "body_ci_check": {
       "type": "object",
-      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts: never the command, its environment or a line of its output; the output is the encrypted log named by log (04-crypto.md section 4.12, its ref the job_id)",
+      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts: never the command, its environment or a line of its output; log names the size of the output, which goes with the check's VM (ADR-080 addendum of 2026-12-12); an event written before names the encrypted log (04-crypto.md section 4.12, its ref the job_id)",
       "properties": {
         "repo": {
           "type": "string",

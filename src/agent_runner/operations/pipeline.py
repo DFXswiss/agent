@@ -515,7 +515,7 @@ class Pipeline:
             op = await self._moving(op)
         if op.state == "received":
             op = await self._register(op)
-        if op.state == "accepted" and _handed(op):
+        if op.state in ("accepted", "executing") and _handed(op):
             op = await self._withdrawn(op)
         elif op.state == "accepted" and self._accepted_age(op) >= ACCEPTED_EXPIRY_S:
             op = await self._expire(op, "timeout")
@@ -1322,7 +1322,8 @@ class Pipeline:
 
     async def _withdrawn(self, op: Operation) -> Operation:
         """An accepted `test.run` an older runner of this device handed to another device (`handed_to`) or took from
-        one (`handed_in`): it is never run or waited for any more, it ends `failed` (`upstream_error`, retryable) with
+        one (`handed_in`), also one such run found `executing` after the update: it is never run or waited for any
+        more, it ends `failed` (`upstream_error`, retryable) with
         `WITHDRAWN`. One this device handed away is its own session's: the event and the transition tell the hub. One it
         took belongs to a session of another device: no event and no transition of this device, and no session here
         waits for its answer (`process`)."""

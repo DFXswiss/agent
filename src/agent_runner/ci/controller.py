@@ -197,9 +197,11 @@ writes only statuses on the commit of a head and the release pull requests of st
 change of a check's state as its page shows it (`shown`: `held` while waiting for Review 1, `queued`, `running`, the
 final state, `superseded`) is reported to the runner (`report`), which writes it as an encrypted event `ci.check` of
 the head's task with `ref` = the run; the web shows these on the task's tab "CI" and on the head's page
-`<task_url>?tab=ci&run=<run>` (`CiConfig.page`, `page_of`), with the encrypted log of each ended check. Reports carry
+`<task_url>?tab=ci&run=<run>` (`CiConfig.page`, `page_of`), with the log reference of each ended check (its size;
+the hub stores no full log). Reports carry
 names, states, closed reasons and times; never the command or a line of output. A final report waits while the runner
-still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to
+still ends the check (`not_ready`: its summary and log reference are not taken yet), and the last reports of a head
+that ended are asked again for up to
 `ENDING_KEEP_S`. A report that fails changes no check and no status. Every status of a check - `agent/<name>` and the
 aggregate `agent/ci`, in each setting of `statuses` - links to that page (`target`); once the runner answered that it
 takes no reports (`unknown_op`), to the task, since the page would stay empty. The status of an invalid definition
@@ -2153,7 +2155,7 @@ class Controller:
     async def _report(self, head: Head) -> bool:
         """Report every check of the head whose shown state the runner has not taken yet (`report`, an event
         `ci.check` of the owner's session, ADR-691); True when every check is reported. A runner that is away, and a
-        final report the runner answers `not_ready` (it still keeps the check's log), are asked again on the next tick -
+        final report the runner answers `not_ready` (it still ends the check), are asked again on the next tick -
         also for a head that ended meanwhile (`ending`, at most `ENDING_KEEP_S`); any other refusal is logged and not
         repeated; a runner without `report` (an older version, `unknown_op`) gets no report until the controller
         restarts. A running check is reported once more when its VM is ready (`Run.ready`), so the page gets its start.
