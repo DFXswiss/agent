@@ -88,6 +88,30 @@ def test_creates_of_another_organization_change_no_rank(desk: Desk) -> None:
     ]
 
 
+def test_a_head_is_the_clock_at_the_insert_not_at_the_transaction_start(desk: Desk) -> None:
+    """A create whose transaction began earlier - it waited, as a create waits for the commit of the one before it on
+    the counter row - takes the clock at its insert (`clock_timestamp()`), never the start of its transaction
+    (`now()`): a head is the moment of the insert."""
+    template = capture(desk)
+    task = new_id()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_sleep(0.3)")
+        ((start, before),) = connection.execute(
+            "SELECT floor(extract(epoch FROM now()) * 1000000)::bigint,"
+            " floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
+        ).fetchall()
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
+            " WHERE id = %s",
+            (task, template),
+        )
+    found = rank.number(rank_of(desk, task))
+    assert found is not None
+    assert before - start >= 300_000
+    assert found >= before > start
+
+
 def test_creates_of_another_workgroup_change_no_rank(desk: Desk) -> None:
     """The same at the level of the workgroup: a reader of the first workgroup learns nothing of the five tasks an
     admin created in a second one from the heads of their own two tasks."""

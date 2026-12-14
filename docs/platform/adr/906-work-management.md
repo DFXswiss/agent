@@ -728,6 +728,14 @@ the contract changes `contracts/changes/WM-05.md`).
   of several tasks fits whenever the gap holds as many ranks and `409 conflict` (`rank`) means no room; each neighbour whose rank changes gets an audit row `task.rank` (`cause`
   `spread`, no rank; invariant 5), kept in the chain, its verification and the export and listed to no client
   (`agent_hub.audit.query.HIDDEN`), and no frame.
+  Invariant 5 asks that the change be kept and be an audit row of the task it changes, which it is; no list answering
+  it is the rule of invariant 2 for a row whose existence depends on unreadable tasks, as a row without an
+  organization written by the hub or a device (`invite.release`, `relay_grant.put`) reaches no list either.
+  The chain is verified at the hub over every row (03-api.md §4.11), so a row no list answers breaks no verification.
+  What stays observable is the chain's numbering: `seq` counts every row of the hub, so the distance of two `seq` a
+  reader sees counts the rows written between them - a spread's neighbours as much as a `task.create` in a workgroup the
+  reader cannot read or any row of another organization; that is the base's audit numbering for every row a reader does
+  not see, not a property of the rank, and changing it belongs to the audit, not to this package.
   This
   changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the
   container rule of invariant 1, recorded here as such; the answer names none of them (invariant 2).

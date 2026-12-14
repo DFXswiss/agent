@@ -28,6 +28,7 @@ with its mark - the exception of a bound -, both asserted on their own: they are
 from __future__ import annotations
 
 import difflib
+import itertools
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -269,6 +270,16 @@ def test_unseen_tasks_in_a_spread_change_nothing_a_reader_fetches(world: World) 
         for task, value in placed.items():
             desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", value, task)
         answer = ok(move(desk, mover, after=low))
+        # the neighbours' rows (no list answers them) follow the mover's own row in the chain: 1 for k = 0 (H), k + 2
+        # for k >= 1 (H, the unseen ones, B) - what stays observable is the distance of `seq` alone, as for every
+        # row a reader does not see (`_seq_counts_every_row`)
+        ((own,),) = desk.rows(
+            "SELECT max(seq) FROM hub.audit WHERE action = 'task.fields' AND task_id = %s", mover
+        )
+        spread = [int(seq) for (seq,) in desk.rows(
+            "SELECT seq FROM hub.audit WHERE action = 'task.rank' AND org_id = %s ORDER BY seq", desk.org
+        )]
+        assert spread == list(range(int(own) + 1, int(own) + 1 + (1 if k == 0 else k + 2)))
         # inside the hub the run tells: H always moved by the shift, B exactly when unseen tasks stood packed before it
         assert rank.value(rank_of(desk, high)) - at == rank.SHIFT
         assert (rank_of(desk, top) != placed[top]) == (k >= 1)
@@ -281,10 +292,26 @@ def test_unseen_tasks_in_a_spread_change_nothing_a_reader_fetches(world: World) 
         found[k]["writer"]["moves"] = [answer]
     for name in ("writer", "reader"):
         _same({k: found[k][name] for k in COUNTS}, BOUND)
+        for k in COUNTS:
+            _seq_counts_every_row(world, found[k][name])
     for k in COUNTS:
         for name in ("writer", "reader"):
             load = 4 + k
             assert _wip(found[k][name]) == (load, load > WIP)
+
+
+def _seq_counts_every_row(world: World, seen: Json) -> None:
+    """The only thing the audit pages tell beyond the normalised comparison: two `seq` a reader sees lie as far apart
+    as the hub's chain holds rows between them - whichever organization, workgroup or cause wrote them. The pages carry
+    no total, and their cursors name a `seq`."""
+    rows = [row for page in seen["audit"] for row in page["rows"]]
+    for newer, older in itertools.pairwise(rows):
+        ((between,),) = world.rows("SELECT count(*) FROM hub.audit WHERE seq > %s AND seq < %s", older["seq"], newer["seq"])
+        assert newer["seq"] - older["seq"] == between + 1
+    for page in seen["audit"]:
+        assert set(page) <= {"rows", "next_before", "actors"}
+        if page["next_before"] is not None:
+            assert json.loads(b64u_decode(page["next_before"])) == {"seq": page["rows"][-1]["seq"]}
 
 
 def test_every_admin_reads_every_workgroup(world: World) -> None:

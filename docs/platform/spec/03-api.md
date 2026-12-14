@@ -2800,6 +2800,20 @@ Follow-up requests
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit
+
+**Rows no list answers.**
+Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank` with `cause` `spread`: the
+neighbours a spread of the hub-internal rank shifted (§4.6.12, `agent_hub.audit.query.HIDDEN`).
+Which neighbours a spread shifts depends on every task of its band, readable or not, so whether such a row exists
+would tell a reader of tasks they cannot read (ADR-906 §12, invariant 2).
+The row is kept like every other (invariant 5): in the chain, in `…/audit/verify`, which recomputes the whole chain at
+the hub (a client receives no hash field and verifies no chain of its own), and in the export.
+Rows that no list answers exist already: a row without an organization whose actor is the hub or a device
+(`invite.release`, `relay_grant.put`) reaches neither list.
+`seq` is the row's place in the hub's one chain, so the distance of two `seq` a reader sees counts every row the hub
+wrote between them - of other organizations, of workgroups the reader cannot read (a `task.create` there), and of a
+spread's neighbours alike; that is the chain's numbering for every row a reader does not see, not a property of the
+rank.
 - Endpoint: `GET /v1/orgs/{org}/audit/verify`
   - Right: org:admin
   - Request → Response: → `{ok,head:{seq,hash},checkpoint}`
