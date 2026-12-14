@@ -229,17 +229,21 @@ def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     """Whether the failed main session only rests (addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after
     its turn had ended - it was `idle`, or `suspended` because its VM stopped or vanished (`CUT_REASONS`), in either
     order of the guest's report and the runner's pause - and nothing of it is open: its newest turn was not cut off
-    (`cut_by_platform`), no person stopped it (`failover.held`), no prompt of it is undelivered and the runner owes it
-    no continuation of a turn a model error ended (`session.retry_wait_until`). The task then waits like an idle task
-    (`agent_hub.sessions.derive.task_state`) and its next prompt or wake-up starts a new main session restored from the
-    newest checkpoint; the session row keeps `failed` and its reason. Every other failure keeps the task `failed`."""
+    (`cut_by_platform`), no prompt of it is undelivered and the runner owes it no continuation of a turn a model error
+    ended (`session.retry_wait_until`, which the hub keeps as it was when the session ended,
+    `agent_hub.models.outbox.LIVE_ONLY`). The task then waits like an idle task
+    (`agent_hub.sessions.derive.task_state`), and its next prompt or a conflict notice of the pull request watch
+    (`agent_hub.contexts.watch`) starts a new main session restored from the newest checkpoint; the session row keeps
+    `failed` and its reason. Every other failure keeps the task `failed`."""
     failed, ended = cast(
         tuple[bool, bool | None],
         connection.execute(_BEFORE_FAILED, (RESTS, sorted(CUT_REASONS), session_id)).fetchone(),
     )
+    # A session a person stopped needs no check of its own here: a stop moves a session that has a device to
+    # `stopping` at once (`agent_hub.tasks.service.control`), so the transition before its failure is `stopping`,
+    # never `idle` or `suspended`, and one without a device ends `stopped`. A stop sent to a session that had
+    # already failed moves nothing and changes nothing here.
     if not (failed and ended) or cut_by_platform(connection, session_id) is not None:
-        return False
-    if failover.held(connection, session_id)[0]:
         return False
     return not prompts.routing(connection, [task_id])[str(session_id)].pending
 

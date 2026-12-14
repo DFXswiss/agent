@@ -31,6 +31,11 @@ def task_states(desk: Desk, task: str) -> list[str]:
     return [row[0] for row in found]
 
 
+def session_states(desk: Desk, session: str) -> list[str]:
+    found = desk.rows("SELECT state FROM hub.session_transition WHERE session_id = %s ORDER BY seq", session)
+    return [row[0] for row in found]
+
+
 def mains(desk: Desk, task: str) -> list[str]:
     found = desk.rows("SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at, id", task)
     return [str(row[0]) for row in found]
@@ -114,7 +119,9 @@ def test_the_idle_subagent_that_fails_with_it_keeps_the_task_waiting(desk: Desk)
 def test_what_still_fails_the_task(desk: Desk, task_signals: list[dict[str, Any]], case: str) -> None:
     """Unchanged: another failure reason (here `model_access_unavailable` without a model credential), a failure after
     a pause that was no stop of the VM, a session the runner owes the continuation of a turn a model error ended
-    (`retry_wait_until`), and a session a person stopped. The task is `failed` and says so."""
+    (`retry_wait_until`), and a session a person stopped: the stop moved it to `stopping` at once, so the transition
+    before its failure is `stopping` and no ended turn (`recovery.rests` needs no check of the stop itself). The task
+    is `failed` and says so."""
     task, first = idle(desk)
     reason = "agent_exited"
     if case == "other_reason":
@@ -131,10 +138,27 @@ def test_what_still_fails_the_task(desk: Desk, task_signals: list[dict[str, Any]
         response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "stop"})
         assert response.status_code == 200, response.text
     desk.transition(first, "failed", reason)
+    if case == "stopped_by_user":
+        assert session_states(desk, first)[-2:] == ["stopping", "failed"]
     assert desk.task(task)["state"] == "failed"
     assert attention(desk, task)[0] == "blocked"
     assert any(signal.get("state") == "failed" for signal in task_signals)
     assert rests(desk, task, first) is False
+
+
+def test_a_stop_sent_to_a_session_that_already_rests_changes_nothing(desk: Desk) -> None:
+    """A person's stop of a session that had already failed moves nothing (the session is final) and only leaves its
+    audit row `session.control`: the session still rests and the task still waits."""
+    task, first = idle(desk)
+    desk.transition(first, "suspended", "device_restart")
+    desk.transition(first, "failed", "agent_exited")
+    desk.hub.clock.advance(1)
+    response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "stop"})
+    assert response.status_code == 200, response.text
+    assert len(audit_rows(desk, "session.control")) == 1
+    assert session_states(desk, first)[-2:] == ["suspended", "failed"]
+    assert rests(desk, task, first) is True
+    assert desk.task(task)["state"] == "idle"
 
 
 @pytest.mark.parametrize("case", ["mid_turn", "cut", "pending"])
