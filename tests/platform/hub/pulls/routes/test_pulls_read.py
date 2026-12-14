@@ -57,7 +57,55 @@ def estate(desk: Desk, seed: Seed) -> dict[str, str]:
         "dfxswiss/invented", alias="api", private=True, open_issues=None, reader="throttled", reader_reset_at=now
     )
     seed.repo("dfxswiss/gone", unlisted_at=now)
-    seed.repo("dfxswiss/elsewhere", org=seed.id())
+    # another organization's repository with a pull request, its change, a check of its head and a review comment:
+    # no read of this organization may name them (the organization boundary of every route)
+    other = seed.id()
+    elsewhere = seed.repo("dfxswiss/elsewhere", org=other)
+    elsewhere_pull = seed.pull(elsewhere, 1, org_id=other, author="other")
+    elsewhere_change = seed.id()
+    seed.insert(
+        "core_pull_change",
+        {
+            "id": elsewhere_change,
+            "org_id": other,
+            "repo_id": elsewhere,
+            "number": 1,
+            "at": now,
+            "kind": "opened",
+            "to_value": "open",
+            "cause": "reconcile",
+        },
+    )
+    seed.insert(
+        "core_check",
+        {
+            "id": seed.id(),
+            "org_id": other,
+            "repo_id": elsewhere,
+            "head_sha": SHA_A,
+            "kind": "status",
+            "name": "elsewhere",
+            "status": "pending",
+            "github_id": 3,
+            "read_at": now,
+        },
+    )
+    seed.insert(
+        "core_review",
+        {
+            "id": seed.id(),
+            "org_id": other,
+            "repo_id": elsewhere,
+            "number": 1,
+            "comment_id": 4,
+            "run": 1,
+            "result": "no_defect",
+            "defects": 0,
+            "author": "other",
+            "at": now,
+            "read_at": now,
+        },
+    )
     seed.branch(agent, "develop", head_sha=SHA_A, ci="failure", ci_counts='{"failure": 1}', read_at=now)
     seed.branch(agent, "main", head_sha=SHA_B, ci="success")
     seed.branch(agent, "staging", unlisted_at=now)
@@ -106,7 +154,14 @@ def estate(desk: Desk, seed: Seed) -> dict[str, str]:
         ),
         "api_pull": seed.pull(api, 1, head_sha=SHA_C, author="other"),
     }
-    return {"agent": agent, "api": api, **ids}
+    return {
+        "agent": agent,
+        "api": api,
+        "elsewhere": elsewhere,
+        "elsewhere_pull": elsewhere_pull,
+        "elsewhere_change": elsewhere_change,
+        **ids,
+    }
 
 
 def test_the_summary_counts_per_repository_and_in_total(desk: Desk, seed: Seed) -> None:
@@ -253,6 +308,10 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
         ({"repo": "dfxswiss/agent", "merge_ready": "1"}, [5]),
         ({"repo": "dfxswiss/agent", "merge_ready": "0", "class": "draft"}, [2]),
         ({"repo": "dfxswiss/agent", "release": "1"}, [7]),
+        # `class=release` lists the release pull requests without `release=1`; `release=0` leaves them out
+        ({"repo": "dfxswiss/agent", "class": "release"}, [7]),
+        ({"repo": "dfxswiss/agent", "class": "release", "release": "0"}, []),
+        ({"repo": "dfxswiss/agent", "class": "release", "release": "1"}, [7]),
         ({"repo": "dfxswiss/agent", "release": "0", "author": "dfx-agent[bot]"}, [5]),
         ({"repo": "dfxswiss/agent", "state": "merged"}, [9]),
         ({"author": "other"}, [1]),
@@ -284,7 +343,7 @@ def test_the_list_without_a_task(desk: Desk, seed: Seed) -> None:
 
 
 def test_the_list_pages_after_its_last_pull_request(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
-    estate(desk, seed)
+    ids = estate(desk, seed)
     monkeypatch.setattr(read, "PULLS_MAX", 3)
     first = get(desk)
     assert (len(first["pulls"]), first["more"], first["next"]) == (3, True, first["pulls"][-1]["id"])
@@ -293,8 +352,35 @@ def test_the_list_pages_after_its_last_pull_request(desk: Desk, seed: Seed, monk
     assert (third["more"], third["next"]) == (False, None)
     seen = [item["number"] for page in (first, second, third) for item in page["pulls"]]
     assert seen == [1, 8, 6, 5, 4, 3, 2, 1]
-    # an `after` that names no pull request of the hub answers an empty page
-    assert get(desk, after=seed.id())["pulls"] == []
+
+    # an `after` that names no pull request of the organization is refused with its pointer, also one of another
+    for unknown in (seed.id(), ids["elsewhere_pull"]):
+        assert get(desk, "", 400, after=unknown)["detail"] == {"pointers": ["/after"]}
+
+
+def test_a_member_reads_no_row_of_another_organization(desk: Desk, seed: Seed) -> None:
+    """The list, the feed and one pull request each fail here when its read leaves out the organization's filter
+    (`agent_hub.pulls.read`), in this order."""
+    ids = estate(desk, seed)
+    listed = get(desk, release="0")["pulls"] + get(desk, release="1")["pulls"] + get(desk, state="merged")["pulls"]
+    assert ids["elsewhere_pull"] not in {item["id"] for item in listed}
+    assert "dfxswiss/elsewhere" not in {item["repo"] for item in listed}
+    assert [item["id"] for item in get(desk, author="other")["pulls"]] == [ids["api_pull"]]
+    assert ids["elsewhere_change"] not in {item["id"] for item in get(desk, "/changes")["changes"]}
+    get(desk, "/dfxswiss/elsewhere/1", status=404)
+
+
+def test_a_member_of_another_organization_reads_none_of_these(desk: Desk, seed: Seed) -> None:
+    """A member of another organization reads that organization's empty rows, never this organization's; each read
+    fails here when it leaves out the organization's filter."""
+    estate(desk, seed)
+    stranger = desk.scene.stranger
+    other = desk.world.public_org(stranger)
+    for path, key in (("", "pulls"), ("/changes", "changes")):
+        response = stranger.browser.get(f"/v1/orgs/{other.id}/pulls{path}")
+        assert response.status_code == 200, response.text
+        assert response.json()[key] == []
+    assert stranger.browser.get(f"/v1/orgs/{other.id}/pulls/dfxswiss/agent/5").status_code == 404
 
 
 def test_one_pull_request_with_its_checks_and_review_comments(desk: Desk, seed: Seed) -> None:
@@ -456,6 +542,29 @@ def test_the_change_feed_pages_by_time_and_change(desk: Desk, seed: Seed, monkey
     last = get(desk, "/changes", after=first["next"])
     assert ([item["id"] for item in last["changes"]], last["more"], last["next"]) == ([changes[2]], False, None)
     get(desk, "/changes", status=400, since="2026-11-21T12:00:00.500Z", after=changes[0])
+    # an `after` that names no change of the organization is refused with its pointer, also one of another
+    for unknown in (seed.id(), ids["elsewhere_change"]):
+        assert get(desk, "/changes", 400, after=unknown)["detail"] == {"pointers": ["/after"]}
+
+
+def test_the_change_feed_keeps_the_changes_of_an_unlisted_repository(desk: Desk, seed: Seed) -> None:
+    estate(desk, seed)
+    gone = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE full_name = 'dfxswiss/gone'")[0][0]
+    change = seed.id()
+    seed.insert(
+        "core_pull_change",
+        {
+            "id": change,
+            "org_id": seed.org,
+            "repo_id": gone,
+            "number": 2,
+            "at": seed.now,
+            "kind": "closed",
+            "to_value": "closed",
+            "cause": "reconcile",
+        },
+    )
+    assert [(item["id"], item["repo"]) for item in get(desk, "/changes")["changes"]] == [(change, "dfxswiss/gone")]
 
 
 @pytest.mark.parametrize(

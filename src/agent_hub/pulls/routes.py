@@ -135,7 +135,7 @@ async def get_pulls(
         pull_class=_choice("class", pull_class, read.CLASSES),
         mergeable=_choice("mergeable", mergeable, MERGEABLE),
         merge_ready=_flag("merge_ready", merge_ready),
-        release=bool(_flag("release", release)),
+        release=_flag("release", release),
         author=_match("author", author, AUTHOR_RE),
         no_task=_choice("task", task, ("none",)) is not None,
         after=_id("after", after),

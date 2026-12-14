@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-changes.response.json",
   "title": "GET /v1/orgs/{org}/pulls/changes response",
-  "description": "body of GET /v1/orgs/{org}/pulls/changes (03-api.md section 4.20, ADR-1137 section 7): the change feed of the core pull requests of the organization, oldest first by time and ID, at most 1000 per page, after the time `since` or after the change `after` (one of them)",
+  "description": "body of GET /v1/orgs/{org}/pulls/changes (03-api.md section 4.20, ADR-1137 section 7): the change feed of the core pull requests of the organization, also of repositories no longer listed (E-66), oldest first by time and ID, at most 1000 per page, after the time `since` or after the change `after` of the organization (one of them; another `after` is 400)",
   "type": "object",
   "properties": {
     "changes": {

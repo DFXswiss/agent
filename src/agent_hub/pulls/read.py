@@ -112,8 +112,9 @@ CHANGE_CURSORS: Mapping[str, LiteralString] = {
 
 @dataclass(frozen=True)
 class Filter:
-    """The filters of `pulls` (03-api.md section 4.20); every one optional but `state` (default `open`) and `release`
-    (default false: the release pull requests only with `release=1`, ADR-1035 section 6)."""
+    """The filters of `pulls` (03-api.md section 4.20); every one optional. `state` is `open` by default. The release
+    pull requests are listed only when asked for (ADR-1035 section 6): with `release=1`, or with `class=release`;
+    `release=0` leaves them out also then."""
 
     repo: str | None = None
     """`owner/name` in lower case, or an alias."""
@@ -121,7 +122,7 @@ class Filter:
     pull_class: str | None = None
     mergeable: str | None = None
     merge_ready: bool | None = None
-    release: bool = False
+    release: bool | None = None
     author: str | None = None
     no_task: bool = False
     after: UUID | None = None
@@ -233,15 +234,28 @@ def summary(connection: Any, org: UUID) -> dict[str, Any]:
     return {"repos": repos, "totals": totals, "blocked": sum(1 for repo in repos if repo["blocked"])}
 
 
+KNOWN_PULL: LiteralString = "SELECT 1 FROM hub.core_pull WHERE id = %s AND org_id = %s"
+KNOWN_CHANGE: LiteralString = "SELECT 1 FROM hub.core_pull_change WHERE id = %s AND org_id = %s"
+
+
+def _after(connection: Any, query: LiteralString, org: UUID, after: UUID | None) -> None:
+    """An `after` that names no row of the organization is `400 request_invalid` with its pointer: a page after
+    nothing is no page (a second statement, only for a request that pages on)."""
+    if after is not None and connection.execute(query, (after, org)).fetchone() is None:
+        raise HubError("request_invalid", detail={"pointers": ["/after"]})
+
+
 def pulls(connection: Any, org: UUID, found: Filter) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls` (module docstring)."""
+    _after(connection, KNOWN_PULL, org, found.after)
+    release = found.release if found.release is not None else found.pull_class == "release"
     clauses: list[LiteralString] = [
         "r.org_id = %(org)s",
         "r.unlisted_at IS NULL",
         "p.state = %(state)s",
         "p.release = %(release)s",
     ]
-    params: dict[str, Any] = {"org": org, "state": found.state, "release": found.release, "limit": PULLS_MAX + 1}
+    params: dict[str, Any] = {"org": org, "state": found.state, "release": release, "limit": PULLS_MAX + 1}
     optional: tuple[tuple[LiteralString, str, object], ...] = (
         ("(r.full_name = %(repo)s OR r.alias = %(repo)s)", "repo", found.repo),
         ("p.class = %(class)s", "class", found.pull_class),
@@ -295,7 +309,9 @@ def pull(connection: Any, org: UUID, full_name: str, number: int) -> dict[str, A
 
 
 def changes(connection: Any, org: UUID, *, since: datetime | None = None, after: UUID | None = None) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls/changes` (module docstring); `since` and `after` exclude each other (the route)."""
+    """`GET /v1/orgs/{org}/pulls/changes` (module docstring); `since` and `after` exclude each other (the route). The
+    changes of every repository of the organization, also of one no longer listed (its rows stay, E-66)."""
+    _after(connection, KNOWN_CHANGE, org, after)
     cursor = "after" if after is not None else "since" if since is not None else "none"
     query = CHANGES.format(cursor=CHANGE_CURSORS[cursor])
     rows = connection.execute(query, {"org": org, "since": since, "after": after, "limit": CHANGES_MAX + 1}).fetchall()

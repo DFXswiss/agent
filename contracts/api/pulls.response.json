@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls.response.json",
   "title": "GET /v1/orgs/{org}/pulls response",
-  "description": "body of GET /v1/orgs/{org}/pulls (03-api.md section 4.20, ADR-1137 section 7): the pull requests of the listed core repositories with every stored field and their task, at most 1000 per page, filtered by repository, state (default open), class, mergeable, merge_ready, release (the release pull requests only with 1), author and task=none; the next page after the pull request `after`",
+  "description": "body of GET /v1/orgs/{org}/pulls (03-api.md section 4.20, ADR-1137 section 7): the pull requests of the listed core repositories with every stored field and their task, at most 1000 per page, filtered by repository, state (default open), class, mergeable, merge_ready, release (the release pull requests only with release=1 or class=release; release=0 leaves them out), author and task=none; the next page after the pull request `after` of the organization (another value is 400)",
   "type": "object",
   "properties": {
     "pulls": {
