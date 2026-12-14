@@ -35,7 +35,8 @@ export function tasksOf(rows: readonly AuditRow[]): TaskRef[] {
 
 /**
  * Task ID → verified title of the given tasks, while work management is on with the task's key (or handle) before it
- * (ADR-906 section 2; WM-06; `keyedTitle`); recomputed only when the events, the task rows or the switch changed.
+ * (ADR-906 section 2; WM-06; `keyedTitle`); recomputed only when the events, the task rows, the switch or the
+ * organizations' logs (`state.orgs`: who can open the sealed names) changed.
  */
 export function titlesSelector(tasks: readonly TaskRef[]): Selector<ReadonlyMap<string, string>> {
   return cachedSelector(

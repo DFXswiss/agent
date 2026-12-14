@@ -237,6 +237,36 @@ describe('the sessions of every person', () => {
     await waitFor(() => expect(text()).toHaveTextContent(/^SEC-12 Quota study$/));
   });
 
+  it("reads the row of a session's task the store does not hold once and names it by its key (WM-06)", async () => {
+    const t = await world((w) => [person(w.me.id, [use(S1, TASK, w.wg, 6_000, w.org)])]);
+    setSwitch(t.store, true);
+    // no row of the task in the store (the world put one): the list has it read
+    t.store.update('tasks', (slice) => {
+      const { [TASK]: _gone, ...rest } = slice.tasks;
+      return { ...slice, tasks: rest };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+      task: taskRow(t, {
+        task_id: TASK,
+        title_event_id: 'title-1',
+        number: 7,
+        key: { topic_id: WORK_TOPIC, number: 12 },
+      }),
+      sessions: [],
+    }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, (_body, target) => {
+      if (decodeURIComponent(target).includes('topic.key')) putSealed(t.store, t.org, workNames(t.org));
+      return { events: [], next_after: null, head: 0 };
+    });
+    expect(t.store.getState().tasks.tasks[TASK]).toBeUndefined();
+    const [me] = await people();
+    sessionsOf(me!);
+    await waitFor(() =>
+      expect(within(row(S1)).getByTestId('subusage.session.task.text')).toHaveTextContent(/^SEC-12 Quota study$/),
+    );
+    expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
+  });
+
   it('reads no title when no session has a readable task', async () => {
     const t = await world((w) => [person(w.me.id, [use(S2, HIDDEN, null, 1)])]);
     const [me] = await people();

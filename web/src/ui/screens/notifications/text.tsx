@@ -13,7 +13,7 @@ import { cachedSelector } from '../../hooks/cachedSelector';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useWorkNamesOf } from '../../work/hooks';
+import { useWorkTasksOf } from '../../work/hooks';
 
 /** Pulls the names `rows` refer to (profiles, device labels, task titles, and the key prefixes of work management). */
 export function useNames(rows: readonly NotificationRow[]): void {
@@ -21,8 +21,13 @@ export function useNames(rows: readonly NotificationRow[]): void {
   useEffect(() => {
     if (rows.length > 0) void pullNames(app.tasks, rows);
   }, [app, rows]);
-  // a notification names its task by its key while work management is on (ADR-906 section 2; WM-06)
-  useWorkNamesOf(rows.flatMap((row) => (row.task_id !== null && row.org_id !== null ? [row.org_id] : [])));
+  // a notification names its task by its key while work management is on (ADR-906 section 2; WM-06): the names and
+  // the rows of its tasks, also of a task no list has loaded
+  useWorkTasksOf(
+    rows.flatMap((row) =>
+      row.task_id !== null && row.org_id !== null ? [{ org: row.org_id, task: row.task_id }] : [],
+    ),
+  );
 }
 
 /** Notification ID → the names of its text for every row; recomputed only when the `events`, `agents` or `support`

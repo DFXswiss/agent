@@ -549,6 +549,29 @@ describe('audit view with work management', () => {
     act(() => setSwitch(w.store, true));
     await waitFor(() => expect(within(row(9)).getByTestId('audit.row.task')).toHaveTextContent('SEC-12 Fix the build'));
   });
+
+  it('reads the row of a task the store does not hold once and names it by its key (a sign-in on this page)', async () => {
+    const { w, wg } = await world();
+    setSwitch(w.store, true);
+    // no row of the task in the store: the page has it read
+    w.client.on(`GET /v1/tasks/${TASK}`, () => ({
+      task: taskRow(
+        { org: w.org, wg, me: w.me },
+        { task_id: TASK, number: 7, key: { topic_id: WORK_TOPIC, number: 12 } },
+      ),
+      sessions: [],
+    }));
+    w.client.on(`GET /v1/scopes/${w.org}/events`, (_body, target) => {
+      if (decodeURIComponent(target).includes('topic.key')) putSealed(w.store, w.org, workNames(w.org));
+      return { events: [], next_before: null, head: 0 };
+    });
+    w.client.on(`GET /v1/scopes/${wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    expect(w.store.getState().tasks.tasks[TASK]).toBeUndefined();
+    mountScreen(w);
+    await waitFor(() => expect(within(row(9)).getByTestId('audit.row.task')).toHaveTextContent('SEC-12 Fix the build'));
+    expect(w.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
+  });
 });
 
 describe('time inputs', () => {

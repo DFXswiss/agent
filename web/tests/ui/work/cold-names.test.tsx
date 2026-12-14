@@ -148,8 +148,8 @@ function sources(dir: string): string[] {
   });
 }
 
-describe('every place that names a task through the store pulls the names', () => {
-  it('asks for them where it reads `keyedTitle` or `taskWords`, or renders a part that pulls them', () => {
+describe('every place that names a task through the store pulls the names and the rows', () => {
+  it('asks for them where it reads `keyedTitle` or `taskWords` (`useWorkTasksOf`), or renders a part that does', () => {
     const root = join(__dirname, '../../../src');
     // the place of a selector: the screen module that subscribes to it
     const screenOf: Readonly<Record<string, string>> = {
@@ -166,7 +166,7 @@ describe('every place that names a task through the store pulls the names', () =
     for (const path of users) {
       const screenFile = screenOf[path] ?? path;
       const text = readFileSync(join(root, screenFile), 'utf8');
-      expect(/useWorkNamesOf\(|<TaskKey\b|useWorkNames\(/.test(text), `${path} (${screenFile})`).toBe(true);
+      expect(/useWorkTasksOf\(|<TaskKey\b|useWorkNames\(/.test(text), `${path} (${screenFile})`).toBe(true);
     }
   });
 });

@@ -4777,12 +4777,14 @@ The parts live in `web/src/ui/work/`, their state in
   sessions of "Who used how much".
   Where the handle stands before the title, the agent's label beside it leaves its
   own `#<number>` out, so the number is shown once.
-  A place that holds only a task's ID shows the key when the store
-  holds the task's row, else the title as before.
-  A place that names a task in a text through the store (the
-  notifications, the audit, the monitoring, the sessions of "Who used how much") pulls the names itself
-  (`useWorkNamesOf`), also when the switch or the reader's log arrives later, and its cached texts are keyed by the
-  switch and the logs; it never depends on a page with a part having pulled them before.
+  A place that names a task in a text through the store by its ID alone (a notification in the center and in a toast,
+  the audit, the monitoring, the sessions of "Who used how much") pulls the names and the row of each such task the
+  store does not hold itself (`useWorkTasksOf`; the row through `core/work/rows.ts`: `GET /v1/tasks/{task}` once per
+  task and sign-in, through the client's one throttle, at most 50 a round), also when the switch or the reader's log
+  arrives later, and its cached texts are keyed by the switch and the logs; it never depends on a list having loaded
+  the task before.
+  Until the row is there, and for a task the reader cannot read, the place shows the title as the hub answers it -
+  no key, no error, no second read.
 - **The key link** (`ui/work/KeyText.tsx`): in a prompt (`LinkedText`), an agent's output and a whiteboard entry
   (`Markdown`, never inside a link or code) and a task's description, a key `PREFIX-123` that stands alone and whose
   prefix is a current or former prefix of a topic the reader opened is a button that resolves it when pressed

@@ -523,6 +523,45 @@ describe('monitoring screen', () => {
     await waitFor(() => expect(task()).toHaveTextContent(/^SEC-12 Build it$/));
   });
 
+  it('reads the row of a session task the store does not hold once and names it by its key (WM-06)', async () => {
+    const t = await setup({ path: devicesPath });
+    const wg = t.w.world.defaultWg;
+    setSwitch(t.w.store, true);
+    // no row of the task in the store: the page has it read
+    t.w.client.on(`GET /v1/tasks/${TASK}`, () => ({
+      task: taskRow(
+        { org: t.w.org, wg, me: t.w.me },
+        { task_id: TASK, number: 7, key: { topic_id: WORK_TOPIC, number: 12 } },
+      ),
+      sessions: [],
+    }));
+    t.w.client.on(`GET /v1/scopes/${t.w.org}/events`, (_body, target) => {
+      if (decodeURIComponent(target).includes('topic.key')) putSealed(t.w.store, t.w.org, workNames(t.w.org));
+      return { events: [], next_after: null, head: 0 };
+    });
+    putEvents(t.w.store, wg, [
+      {
+        org: t.w.org,
+        scopeId: wg,
+        scopeSeq: 1,
+        receivedAt: null,
+        event: {},
+        status: 'verified',
+        code: null,
+        header: { kind: 'task.meta', id: 'title-1', task: TASK },
+        body: { title: 'Build it' },
+      },
+    ]);
+    expect(t.w.store.getState().tasks.tasks[TASK]).toBeUndefined();
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
+    await waitFor(() =>
+      expect(within(session(S1)).getByTestId('monitoring.session.task')).toHaveTextContent(/^SEC-12 Build it$/),
+    );
+    expect(t.w.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);
+  });
+
   it('reads the overview again for unknown entities and on the poll', async () => {
     const intervals = vi.spyOn(globalThis, 'setInterval');
     const t = await setup();

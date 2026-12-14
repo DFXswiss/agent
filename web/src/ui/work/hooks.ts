@@ -3,8 +3,9 @@
 // - `useWorkOn`: whether the hub has work management on (WM-01's read of the switch); off, every part renders what
 //   the base rendered and reads nothing;
 // - `useWorkNames`: the sealed names of the organization for a reader who can open them (pulled once per sign-in),
-//   null for a reader who cannot (invariant 16) and while the switch is off; `useWorkNamesOf` pulls them for a place
-//   that names tasks through the store (`keyedTitle` of `core/work/label.ts`);
+//   null for a reader who cannot (invariant 16) and while the switch is off; `useWorkTasksOf` pulls them - and the
+//   rows of the named tasks the store does not hold - for a place that names tasks through the store (`keyedTitle` of
+//   `core/work/label.ts`);
 // - `useOwnType`: the hub's own type of a task of the type `custom` (read once per organization and sign-in);
 // - `useReader`: the per-reader object of a task, read again while it is stale.
 // The existing parts that show a task (the row and the card) are also rendered on their own, outside the app (their
@@ -14,6 +15,7 @@ import { workManagementOn } from '../../core/work/features';
 import { loadWorkNames, orgSealed, selectWorkNames, type WorkNames } from '../../core/work/names';
 import { type ReaderState, selectReader } from '../../core/work/reader';
 import { refreshReaders } from '../../core/work/refresh';
+import { pullTaskRows } from '../../core/work/rows';
 import { loadTypes, selectOwnType } from '../../core/work/types';
 import type { OwnType } from '../../core/store/slices/work';
 import type { StoreState } from '../../core/store/store';
@@ -74,6 +76,38 @@ export function useWorkNamesOf(orgs: readonly string[]): void {
     if (env === null || wanted === '') return;
     for (const org of wanted.split(' ')) void loadWorkNames(env.app.tasks, org).catch(() => undefined);
   }, [env, wanted]);
+}
+
+/** A task a place names by its ID, with its organization. */
+export interface NamedTask {
+  readonly org: string;
+  readonly task: string;
+}
+
+/**
+ * Everything the key of each of `tasks` needs, for a place that names tasks by `keyedTitle` of the store (a
+ * notification, a toast, an audit row, a monitoring row, a session of "Who used how much"): the names of their
+ * organizations (`useWorkNamesOf`) and the row of each task the store does not hold (`pullTaskRows`: once per task
+ * and sign-in, throttled, bounded per round). Nothing while work management is off or outside the app.
+ */
+export function useWorkTasksOf(tasks: readonly NamedTask[]): void {
+  const env = useAppEnvOrNull();
+  useWorkNamesOf(tasks.map((item) => item.org));
+  const missing = useStore(
+    env === null
+      ? noOrgs
+      : (state: StoreState) =>
+          workManagementOn(state)
+            ? [...new Set(tasks.map((item) => item.task))]
+                .filter((task) => task !== '' && !Object.hasOwn(state.tasks.tasks, task))
+                .sort()
+                .join(' ')
+            : '',
+    env?.app.store,
+  );
+  useEffect(() => {
+    if (env !== null && missing !== '') pullTaskRows(env.app.tasks, missing.split(' '));
+  }, [env, missing]);
 }
 
 /** The own type `type` of `org` (null: no own type, not read yet, off, or a reader who is no member). */

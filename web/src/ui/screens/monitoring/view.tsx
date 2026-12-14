@@ -28,7 +28,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { useWorkNamesOf } from '../../work/hooks';
+import { useWorkTasksOf } from '../../work/hooks';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from './rows';
 import { nextStaleAt, rowKey, sameRow, type TreeInput, type TreeRow, unassignedRows } from './tree';
@@ -146,8 +146,9 @@ export function useMonitoringData(): MonitoringData {
   const sessions = overview?.sessions ?? NO_SESSIONS;
   const selectSessionTitles = useMemo(() => selectTitles(sessions), [sessions]);
   const titles = useStore(selectSessionTitles, app.store);
-  // the sessions' tasks are named by their keys while work management is on (ADR-906 section 2; WM-06)
-  useWorkNamesOf([org]);
+  // the sessions' tasks are named by their keys while work management is on (ADR-906 section 2; WM-06): the names of
+  // the org and the rows of the tasks, also of a task no list has loaded
+  useWorkTasksOf(useMemo(() => sessions.map((item) => ({ org, task: item.task_id })), [org, sessions]));
   const now = useStaleNow(overview);
   useEffect(() => {
     if (overview === null || !ready) return;
