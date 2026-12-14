@@ -190,6 +190,9 @@ The review does not change files.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without blocking defects.
   A heavy suite that did not run is no missing check: it runs only by hand.
   The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
+  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
+  The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
+  the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
   only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).
