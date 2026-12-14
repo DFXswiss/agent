@@ -304,6 +304,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/subscriptions/all`
   - Screen: its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
   - Right: user
+- Route: `/subscriptions/limits/:subscription`
+  - Screen: the refusals and limits of one own subscription, reached from its third level on the full list: every limit the hub made of it, newest first, with what ended it, 50 at a time with "Load more", search and the filters kind and state (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS, ADR-796)
+  - Right: user
 - Route: `/subscriptions/usage`
   - Screen: who used how much of the user's subscriptions: the figures of the people and the ten people who consumed most, the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103)
   - Right: user
@@ -907,6 +910,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
      levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
      (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
      set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
+     The third level of an own subscription also leads to its page "Refusals and limits" (`/subscriptions/limits/:subscription`, SUB-LIMITS).
      The table
      is gone.
      Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
