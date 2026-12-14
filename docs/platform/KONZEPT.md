@@ -2550,6 +2550,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Speicher: ohne Löschen wächst
   die Datenbank, am stärksten mit den Kontext-Archiven (Zahlen und Quellen in ADR-111 §7 und unter
   [Offene Abweichungen](#d-offen)).
+- **Ergänzt am 2026-12-14 – was nichts liest und nichts braucht, wird gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14): „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
+  - **Anlass:** Die Backup-Platte der Produktion (200 GiB) fasste kein Backup mehr; der Auftraggeber entschied, sie nicht zu vergrössern, sondern zu löschen, was nicht gespeichert gehört.
+    Gemessen am 2026-12-14 um 10:05 UTC (nur lesend): Datenbank `agent_hub` 110 GB, davon `hub.context_chunk_removed` 45 GB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB und `hub.outbox_receipt_removed` 781 MB.
+  - **Geltungsbereich:** Zeilen, die nichts liest und nichts braucht.
+    Das sind die Archive `hub.<tabelle>_removed` der Chunks von Checkpoints, Protokollen und Anhängen, der Outbox-Quittungen, der Rohmesswerte, der Rollups und der Anfrage-Nonces.
+    Keine Schnittstelle und kein Leser liest sie (die Replay-Prüfung, die Prüfung auf erneutes Senden, die Diagramme und die Wiederherstellung eines Checkpoints lesen nur die Live-Tabellen); nur der Export einer Organisation kopierte sie.
+    Die Fristjobs dieser Tabellen löschen wieder, ohne Kopie, jeder mit seiner unveränderten Frist: ein Checkpoint je Aufgabe beim Commit seines Nachfolgers, abgeschlossene Aufgaben nach `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30 Tage), Uploads ohne Chunk nach 6 Stunden, Quittungen 1 Stunde unter der Position des Geräts, Rohmesswerte nach 7 Stunden, Rollups nach 90 Tagen, Nonces nach 600 Sekunden.
+    Diese Fristen sind die Regel, die die Tabellen nicht wieder wachsen lässt.
+  - **Bleibt unter E-66:** das Audit, das Plattform-Log, die Ereignisse (`hub.event`), `hub.row_history` und die Metadaten entfernter Checkpoints, Protokolle und Anhänge (`hub.context_object_removed`, `hub.attachment_object_removed`: was es gab, ohne Inhalt, klein).
+    Für alles andere gilt E-66 unverändert; eine weitere Löschung braucht einen eigenen Entscheid des Auftraggebers.
+  - **Umsetzung:** Migration `20261214104832_drop_unneeded_archives` entfernt die sechs Archive mit ihren Triggern und Triggerfunktionen; `src/agent_hub/storage/history.py` führt die sechs Live-Tabellen als ausgenommen mit der Klasse `deleted` und dem Grund je Tabelle ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
+    Vorarbeit: der Entwurf DFXswiss/agent#1016 (Aufgabe 01a2699c), der auf diesen Entscheid wartete.
+    Erwartet: die Datenbank von etwa 110 GB auf etwa 61 GB direkt nach dem Release (etwa 49 GB Archive entfernt), der `pg_dump` entsprechend kleiner.
 
 <a id="e-67"></a>
 
@@ -3984,6 +3998,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
+    Seit dem Entscheid vom 2026-12-14 ([E-66](#e-66), Ergänzung) gibt es `outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed`, `request_nonce_removed` und die Archive der Chunks (`context_chunk_removed`, `attachment_chunk_removed`) nicht mehr; die Zahlen oben sind der Stand davor
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
