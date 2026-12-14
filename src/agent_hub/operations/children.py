@@ -131,9 +131,7 @@ def child_device(
     if setting and placement.outdated_for_setting(connection, parent.device_id):
         return None
     if capacity_move:
-        return placement.device_for(
-            connection, task, parent.device_id, now, binding.online_window(), setting=setting
-        )
+        return placement.device_for(connection, task, parent.device_id, now, binding.online_window(), setting=setting)
     return parent.device_id
 
 

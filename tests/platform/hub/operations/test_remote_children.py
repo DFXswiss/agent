@@ -223,9 +223,9 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_on
     _operation, moved = ops.decide(parent, SUBAGENT)
     assert moved.get("child_elsewhere") is True
     assert _device_of(ops, moved["child_session_id"]) == other
-    assert ops.desk.rows(
-        "SELECT subagent_setting_model FROM hub.session WHERE id = %s", moved["child_session_id"]
-    ) == [("claude-sonnet-5-5",)]
+    assert ops.desk.rows("SELECT subagent_setting_model FROM hub.session WHERE id = %s", moved["child_session_id"]) == [
+        ("claude-sonnet-5-5",)
+    ]
 
 
 def test_a_failed_remote_child_on_the_subagent_settings_model_is_listed_with_that_failure(
