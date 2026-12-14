@@ -28,8 +28,10 @@ from agent_runner.crypto import aead, kdf
 from agent_runner.crypto.encoding import P, is_printable_ascii
 
 LABEL_STORAGE = kdf.RUNNER_STORAGE + b"\0"
-PURPOSES = frozenset({"outbox", "scope_key", "credential", "task"})
-"""`task`: a task's operation results, sealed with the task's own key (`agent_runner.taskkeys`, ADR-776)."""
+PURPOSES = frozenset({"outbox", "scope_key", "credential", "task", "telegram_question"})
+"""`task`: a task's operation results, sealed with the task's own key (`agent_runner.taskkeys`, ADR-776);
+`telegram_question`: the question and options of a question the Telegram bridge sent (`runner.telegram_question`,
+ADR-993), so a later vote becomes the answer's text."""
 SCOPES = frozenset({"org", "wg", "cred", "platform"})
 """`platform`: the platform key of a platform device (ADR-470)."""
 MAX_CONTEXT = 1024
@@ -92,6 +94,11 @@ def operation_context(operation_id: str, column: str) -> str:
     if column not in OPERATION_COLUMNS:
         raise ValueError(f"unknown operation column: {column!r}")
     return f"operation:{_part(operation_id, 'operation_id')}:{column}"
+
+
+def question_context(owner_id: str, chat_id: int, message_id: int) -> str:
+    """Context of `telegram_question.texts_ct`: `question:<owner_id>:<chat_id>:<message_id>` (the row's key)."""
+    return f"question:{_part(owner_id, 'owner_id')}:{_count(chat_id, 'chat_id')}:{_count(message_id, 'message_id')}"
 
 
 def credential_context(owner_id: str, kind: str, version: int) -> str:

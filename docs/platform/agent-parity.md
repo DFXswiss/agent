@@ -204,6 +204,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
 | task-model | screens/home, screens/tasks, screens/task (the model picker of the form "New task" and of the tab "Details": the task's model at creation and changed later by the task's owner only, "Default (settings)" clears it; the task then runs only on a device that announced `task.model`, else it waits `device_outdated`; ADR-641) | `task create --model`, `task start --model`, `window new --model`, `task model --task --model` | done |
 | models-list | screens/home, screens/tasks, screens/task (the list of the model picker: per model and access whether it is offered now and why not, the models the provider does not offer, the default; ADR-641 section 4) | `models --org` | done |
+| task-handling | screens/home, screens/tasks, screens/task (how a task is handled - to-do only, one session or an orchestrator session: chosen in the dialog "New task" / "Task erfassen", shown and changed on the tab "Details" while no main session runs, without a choice the organization's preselection applied by the hub, a column and a filter of the task overview; behind the switch `task_handling`; ADR-1012 section 5) | `task create --handling`, `task capture --handling`, `task start --handling`, `task handling --task --handling`, `task show --task`, `task list --wg\|--org` | done |
+| org-task-handling | screens/task-handling (the page "Task handling": the organization's orchestrator, executor and single-session models and the preselected handling, with DFX's defaults and where each applies; an admin edits, a member reads; behind the switch `task_handling`; ADR-1012 section 4) | `org task-handling --org`, `org task-handling --org --set` | done |
 | task-view | screens/task (chat) | `task show` | done |
 | task-prompt | screens/task (composer) | `task prompt` | done |
 | prompt-attachments | screens/task (files and images of a prompt: attach in the composer, open or save in the chat; ADR-109) | `task prompt --task --text --file`, `task attachment --task --object --output` | done |
@@ -288,6 +290,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-links | screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks; ADR-455 §4) | `task link --task --to --kind`, `task unlink --task --link`, `task links --task` | done |
 | workflows | – (agent only until the configuration pages of work package WM-19: the workflows of an organization with their statuses, transitions and conditions, its resolutions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1) | `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`, `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map` | done |
 | task-status | – (agent only until the status control of work package WM-08: the moves a task may take now and a move to a status of the workflow of its topic, judged by the hub; behind the feature `work_management`; ADR-906 §1) | `task transitions --task`, `task move --task --to --resolution` | done |
+| issue-types | – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2) | `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply` | done |
+| task-hierarchy | – (agent only until the task page of work package WM-08: a task's type, parent and an epic's colour, its children with their progress, and the resolution of a key; a key is taken wherever a command names a task; behind the feature `work_management`; ADR-906 §2) | `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org` | done |
 | tasks-table | screens/tasks (the view switch "List \| Table \| Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5) | `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit) | done |
 | task-views | screens/tasks ("Views" beside the view switch: save, save as, rename, share, delete, apply; private or shared; sealed `view.profile`; ADR-455 §6) | `task view save --org --name --view --shared --mode --columns --sort --width --filter-org --wg --state --overview --status --urgency --assignee --topic --github-org --repo --label --field-filter --mine --search --not-unique --number-range --created --activity --column-title --clear-widths --no-group-by --clear-collapsed --clear-titles`, `task view list --org`, `task view apply --org --view`, `task view rename --org --view --name`, `task view share --org --view --private`, `task view delete --org --view` | done |
 | tasks-grouping | screens/tasks (group the list and the table by topic in one click, or by label, status, urgency, person or a single choice field; collapsible groups kept in a saved view; ADR-455 §5a) | `task list --wg\|--org --group-by`, `task overview --group-by`, `task view save --org --name --group-by --collapsed`, `task view apply --org --view` | done |
@@ -411,6 +415,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/orgs/{org}/costs/people/{user}` | costs-person |
 | `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
 | `GET /v1/orgs/{org}/models` | models-list |
+| `GET /v1/orgs/{org}/task-handling` | org-task-handling |
+| `PUT /v1/orgs/{org}/task-handling` | org-task-handling |
 | `GET /v1/orgs/{org}` | key-rotation |
 | `GET /v1/orgs/{org}/catch-up` | key-catch-up |
 | `GET /v1/orgs/{org}/devices` | devices-list, task-runtime |
@@ -441,7 +447,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
-| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model |
+| `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling |
 | `PUT /v1/tasks/{task}/fields` | task-fields, tasks-table |
 | `POST /v1/tasks/{task}/links` | task-links |
 | `GET /v1/tasks/{task}/links` | task-links |
@@ -458,6 +464,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/tasks/{task}/prompts` | task-prompt, pr-fix-conflicts, task-start |
 | `PUT /v1/tasks/{task}/github-identity` | task-github-identity |
 | `PUT /v1/tasks/{task}/model` | task-model |
+| `PUT /v1/tasks/{task}/handling` | task-handling |
 | `POST /v1/tasks/{task}/prompts/{event}/withdraw` | task-prompt-withdraw |
 | `GET /v1/tasks/{task}/queue` | task-queue, task-prompt-withdraw |
 | `POST /v1/telemetry/ui` | ui-health-report |

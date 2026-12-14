@@ -358,8 +358,10 @@ Prompts and answers are encrypted on this computer; the hub never sees them. A t
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
 
-**The task's model** (ADR-641): every task runs on the model of your user's settings unless one is chosen for it.
-Choose one only when your user asks for a model; the platform's list is the only source, so look it up first:
+**The task's model** (ADR-641): a task runs on the model chosen for it (by your user, or the model its workgroup's
+default agent combination names); without one, while task handling is on, it
+prefers the organization's role model of its handling (a preference, see "How a task is handled") where the task's
+agent combination runs that model, else the model of your user's settings. Choose one only when your user asks for a model; the platform's list is the only source, so look it up first:
 
 ```sh
 agent-platform models [--org <org_id>]          # every model you can choose: label, model_id, retires, per access
@@ -382,6 +384,41 @@ with `task_owner_only`. A task with a chosen model runs only on an execution dev
 while no device of its workgroup does, the task waits with the reason `device_outdated`: tell your user that a device
 needs a newer runner, or clear the model (`task model --task <task_id> --model default`). A subagent of a session that
 runs on a device without it is refused with `model_not_allowed` until the device is updated or the model cleared.
+
+**How a task is handled** (ADR-1012): to-do only (`todo`: the task, nothing starts), one session (`session`: one
+session works on it) or an orchestrator session (`orchestrator`: a main session that writes no code itself; it starts
+executing subagents, has their results reviewed and merges under the repository's rules). Choose one only when your
+user asks for it; without `--handling` the organization's preselected handling applies:
+
+```sh
+agent-platform task create --wg <wg_id> --text - --handling orchestrator  < prompt.txt   # or session
+agent-platform task capture --wg <wg_id> --title "…" --handling todo    # a captured task is always a to-do
+agent-platform task start --task <task_id> --handling orchestrator      # changed before the first prompt
+agent-platform task handling --task <task_id> --handling orchestrator   # change it while no main session runs
+agent-platform org task-handling [--org <org_id>]   # the role models and the preselected handling, one line each
+agent-platform org task-handling --set orchestrator_model=<model_id> --set default_handling=session   # admins
+```
+
+`task show`, `task list` and `task overview` name each task's `handling`. A running main session never changes its
+rights: `task handling` is refused with `handling_running` until it ended, and the next main session takes the new
+handling; a task whose agent has started never becomes a to-do again (`handling_started`), and a closed task
+(`handling_closed`), the hosted orchestrator's task and an analysis (`handling_fixed`) keep theirs. Without
+`--handling` the tool sends no handling: the hub gives a task with its prompt the organization's preselection
+(`default_handling`, `session` when that is `todo`) with its role model, stores a captured task as `todo` and starts a
+to-do as `session` with its role model; a handling chosen with `task handling` before a start stays. `org task-handling` prints `values`: per setting its
+value, DFX's default and where it applies (`orchestrator_model` and `session_model`: the model a new task handled
+that way prefers when none is chosen and its workgroup's default agent names none - a preference, so any device runs
+it and your user's access fallback applies, unlike a model chosen with `--model`; `executor_model`: the model a
+subagent of a task handled by an orchestrator session prefers when its request names no model, at any depth; a
+subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
+runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection). An
+orchestrator session always runs the first agent program, Claude Code: `task create --handling orchestrator` with
+another agent program is refused (`/agent_program`), and `task handling --handling orchestrator` for a task pinned to
+another program ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
+program. `--set NAME=VALUE` is repeatable and changes only the named values; a model the
+platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an
+admin changes it (`not_admin`). While the hub has task handling switched off, every one of these options and commands
+ends with `task_handling_off` and nothing is changed; run the command without `--handling` then.
 
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
@@ -484,6 +521,26 @@ agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <work
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
 # names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
 # moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
+```
+
+Issue types, the hierarchy and keys (ADR-906 §2, behind the same switch). A task is an epic, a story, a task, a bug, a
+sub-task or an own type of the organization; an epic holds standard tasks, a standard task holds sub-tasks, a tree
+lives in one workgroup. A topic whose keys were started gives each task a key `<prefix>-<number>`; every command that
+names a task (`--task`, `--parent`) takes the key as well as the ID, and every task object carries `key` beside its
+handle.
+
+```sh
+agent-platform type list --org <org_id>                               # built-in and own types, icon codes, colours
+agent-platform type save --org <org_id> --level standard --icon feature --name Feature   # admins; --type <id> changes one
+agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
+agent-platform type unarchive --org <org_id> --type <type_id>
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
+agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
+agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
+agent-platform task children --task SEC-3                            # the children with the hub's progress
+agent-platform task key --key SEC-12                                  # the task a key names, also a former key
+# refused with hub_refused/conflict reason hierarchy: a parent not one level above, a sub-task without a parent
 ```
 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
@@ -1789,6 +1846,21 @@ hosted orchestrator itself runs none of the commands above:
 agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text, prompt_id}
 # a picture or a file (ADR-908): stdin {session_id, task_id, text: "", prompt_id, file: {data, name, type, caption,
 # album}} - the tool makes the text and attaches the file
+```
+
+**Questions as a Telegram poll or answer buttons (ADR-993).** When you, the hosted orchestrator, ask your user a
+question with fixed options - and always when your user asks for a poll ("Umfrage") - build it with `telegram ask` and
+write its `answer` verbatim as your answer, or as the end of your answer (nothing after the closing fence). The command
+sends nothing and calls nobody; you may run it in your session. The web chat shows the text as written; in the linked
+Telegram chats the block becomes a native poll (2 to 10 options) or answer buttons (more options, or `--buttons`).
+Longer texts go above the poll, with short numbered labels. Your user's choice reaches you as a prompt that starts with
+`[Answer to the orchestrator's question: ...]` and names the chosen option verbatim; only the first answer counts, the
+poll closes after it, and a typed reply is an ordinary prompt. Ask one question per answer: a text with two blocks goes
+as written.
+
+```sh
+agent-platform telegram ask --question 'Which database?' --option PostgreSQL --option SQLite
+printf '%s' "$QUESTION" | agent-platform telegram ask --question - --option 'Yes' --option 'No' --buttons
 ```
 
 **Pictures and files over Telegram (ADR-908).** A photo, a document or an audio file your user sends the bot (at most

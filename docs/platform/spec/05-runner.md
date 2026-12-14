@@ -180,7 +180,7 @@ CPU and disk.
 | `MAC_MDM_COMMAND` / `MAC_OPERATORS` | empty / empty | ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`) |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
-| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each open task is always kept, a closed task's go with its wipe, §6.8, ADR-776), workspace above the limit is left out, transcript above the limit cannot be checkpointed |
+| `CONTEXT_INTERVAL_SECONDS` / `CONTEXT_CACHE_MIB` / `CONTEXT_WORKSPACE_MIB` / `CONTEXT_TRANSCRIPT_MIB` | 600 / 20480 / 4096 / 4096 | context checkpoints (§6.6, KOR-33): interval while working (30–86400), local encrypted cache cap (every object; the newest of each open task is always kept, a closed task's go with its wipe, §6.8, ADR-776), no workspace is saved at any size since the ADR-072 addendum of 2026-12-12 - the workspace limit only bounds an older guest's export, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`); transcript above the limit cannot be checkpointed |
 | `CONTEXT_WAIT_SECONDS` | 180 | how long a restore waits for the final checkpoint of the session it continues and retries transient hub failures (0–3600, §6.6) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` / `OPERATOR_GITHUB_ORG` | empty / empty / empty | the operator's GitHub token (absolute path), the approved user IDs (comma-separated UUIDs) and the organization that owns the operator's account (an org UUID, KOR-47, ADR-078 §7); the file needs the users or the organization, each of them needs the file; platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
 | `GITHUB_CLIENT_ID` | required for the device flow | public client ID of the GitHub App; users approved for the operator's GitHub account (§11.4) connect without it |
@@ -920,7 +920,8 @@ orchestrator's main session the hub marks `orchestrator_kept` whose state is kep
 terminal is attached to, ADR-544) and judges again; one
 that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
-checkpoint is complete: not due, taken with workspace state `full` or `empty` (`runner.context_session.
+checkpoint is complete: not due, taken with workspace state `git` (git holds the whole workspace, ADR-072 addendum
+2026-12-12) - or `full` or `empty` of a checkpoint sealed before - (`runner.context_session.
 checkpoint_state`, written with every taken or identical checkpoint, `dropped` when a request ended without one), its
 newest object in the local cache and no failed restore from that object (retire hook `checkpoints`, §6.6) – or that
 has nothing to save (HOT-24): it never worked (no prompt accepted for it on this device, `runner.prompt_delivery`) or
@@ -936,7 +937,14 @@ child on the VM that has not ended: it has its own workspace and no checkpoint; 
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
 VM drains. A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
 until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
-`workspace_incomplete` (above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
+`workspace_incomplete` (`git_unsaved`: work git does not hold - changed, deleted, outside or unread entries -, which
+ends when a later checkpoint is complete (the session commits and pushes) or the session ends; or a workspace that
+could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
+and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
+(`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, or an export the guest refused as too
+large with them (`size_exceeded`, taken again without them) - and a walk the kernel broke off; for a checkpoint
+sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
@@ -988,8 +996,11 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    it. A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
 
 The paused sessions keep their `vm_id`; their next prompt resumes them (§6.3) on a VM of the workgroup – normally the
-new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM … your files
-were carried over" and the audit `session.context_restored` carries `moved: golden`. The status goes to the hub with
+new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM (it was updated
+while the session was paused); your workspace starts empty, because the platform stores no copies of code - git holds
+it …", followed by the repositories to check out and what git did not hold (ADR-072 addendum 2026-12-12; before it, of
+a checkpoint that still carried the workspace: "… your files were carried over"), and the audit
+`session.context_restored` carries `moved: golden`. The status goes to the hub with
 `vm_state` (`upgrade`, `null` once current) whenever it changes, only to a hub whose desired state names `vm_switch`
 (an older hub refuses unknown fields). The desired state's `vm_switch` lists the VMs a member with administration
 rights asked to switch now (`POST /v1/workgroups/{wg}/vms/{vm}/switch`); reconcile step `vm_switch` (order 85) hands
@@ -1375,11 +1386,21 @@ exactly one session and serves only that session's data.
 Context checkpoints (ADR-072 §§2, 7; `agent_guest/contexts.py`; review KOR-33): the export reads only the
 conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, its companion directory,
 `todos/<id>*`; every `.jsonl` cut after its last line feed; never Claude Code's `file-history/<id>/`, ADR-072 addendum
-2026-12-08, which the runner also leaves out of an older guest's archive) and the workspace, as root with
-`O_NOFOLLOW` and only files of the session user; it never exports settings, `.claude.json`, commands, agents, skills
-or credentials. The workspace keeps execute bits (`0755`/`0644`), empty directories and links whose target stays
-inside it; protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), links leaving it, devices, foreign
-and unreadable files are left out and counted (`context.json` `workspace_omitted`). A staged context lives in
+2026-12-08, which the runner also leaves out of an older guest's archive), as root with `O_NOFOLLOW` and only files
+of the session user; it never exports settings, `.claude.json`, commands, agents, skills or credentials, and never the
+workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12). With the request's `trees` (the
+blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
+file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
+`context.json` (`workspace: "none"`, `unsaved {changed, deleted, outside, unread, paths}`, at most 50 paths); a link
+counts like a file whose content is its target (git keeps it that way), and an entry the walk cannot read (a special
+file, a file of another owner, an unreadable file or directory) is `unread` with its path; only protected names (`.git`,
+`.claude`, `CLAUDE.md`, `AGENTS.md`, ...), which no session writes, are not counted. A runner that
+sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
+`CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, and when it asks again
+without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
+causes is `workspace_incomplete` in §3.6. The guest answers it with zero counts and no `unsaved`: not counted, never the complete `empty`. The stage and the restore still take the `work/` of a checkpoint sealed
+before (execute bits, empty directories, links inside it). A staged context lives in
 `/srv/sessions/.contexts/<id>` (root 0700, hidden from sessions by `TemporaryFileSystem=/srv/sessions`, removed
 after 6 h unused); the stage accepts only the files of the conversation named in `context.json`, does not parse
 transcript lines (integrity comes from the runner's AEAD, digest and signed manifest), and already replaces the old
@@ -1810,8 +1831,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
   minute) once the host holds its final state - for a main session a context export that began after its end and was
   handed out to its last byte, or that found nothing to save (§6.6: the runner takes that final checkpoint on
   `stopped`/`failed`); for a subagent at its end, as a child has no checkpoint (ADR-072) and nothing reads its sandbox
-  after its end. A complete export that left the workspace out (above `CONTEXT_WORKSPACE_MIB`, or entries left out)
-  releases the session too: the host holds the conversation and can never hold that workspace (ADR-539 §3). They go 1 h after that (`SAVED_GRACE_SECONDS`), and while less than 30 % of the size of the guest's
+  after its end. Since the ADR-072 addendum of 2026-12-12 every complete export leaves the workspace out, so it
+  releases the session: the host holds the conversation and never the workspace, which git holds (ADR-539 §3; before,
+  only an export above `CONTEXT_WORKSPACE_MIB` or with entries left out did). They go 1 h after that (`SAVED_GRACE_SECONDS`), and while less than 30 % of the size of the guest's
   file system is free for the sessions (`DISK_PRESSURE_FREE_FRACTION`, `f_bavail`) already 15 min after it
   (`PRESSURE_SETTLE_SECONDS`: the runner seals and caches an export within seconds, and a checkpoint that failed after
   its export is taken again within its retry window - 8 attempts, 5 s doubling, the last about 635 s after the first),
@@ -1902,20 +1924,26 @@ null only for such a session resolved before the label was stored. Deltas of dif
   golden). A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Export: guest `POST /v1/sessions/{id}/context/export` (workspace limit `CONTEXT_WORKSPACE_MIB`, transcript limit
-  `CONTEXT_TRANSCRIPT_MIB`, 4096 each) into the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links
-  only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
-  unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
+  `CONTEXT_TRANSCRIPT_MIB`, 4096 each; for a guest with `CONTEXT-NO-WORKSPACE` the `trees` of `gittree.tips`) into
+  the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links only inside `work/`; transcript lines are not
+  refused); `gitpart.strip` writes the archive again without any `work/` member (an older guest still exports one;
+  its unsaved files are counted from it first) and without the file history, with `git.json` v2 - repository, branch,
+  pushed commit and an unpushed one per repository directory, no file content (ADR-072 addendum 2026-12-12); the
+  checkpoint's state is `git` or `git_unsaved` (`runner.context_session.checkpoint_state`; `git_unsaved` holds a golden
+  switch); a restore names in its note the `github.checkout` of each branch and what git did not hold, and the session
+  checks the code out itself; an archive whose transcript and `unsaved` are unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
   since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
   the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, 2 MiB pieces
   sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
   `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
-  the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
+  the daemon's event loop (HOT-49): the archive walks (check, strip, and the expansion of a checkpoint sealed before
+  2026-12-12) run in worker processes
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
   scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
   waits for a place - and ends a thread after 30 s without a step; separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
-  its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
-  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` (with the object's sealed
+  nothing of its workspace changed (its transcript does); only an archive whose transcript and `unsaved` are both
+  unchanged (and, of an older guest, its workspace members) ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` (with the object's sealed
   `size` when the desired state carries the section `contexts`, so the hub refuses an object above its limit before
   it stores a chunk; ADR-111, addendum "a refused checkpoint stores nothing") then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
@@ -1943,7 +1971,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   work VM), which the guest delivers with the current session facts as the session notice of §8 - not in the
   harness file, which a resumed model never reads. An archive whose conversation holds no complete turn is refused
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
-  `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
+  `session.context_restored {object_id, workspace, stale, moved?, unsaved?}` (`workspace` `git`/`git_unsaved` with
+  `unsaved` for a hub with `contexts.api` 2, ADR-072 addendum 2026-12-12) once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
   `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
   reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other
@@ -2144,8 +2173,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
   never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
   blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
-  `runner.context_blob_use`; the blobs under the store's exclusive lock, a checkpoint or restore holding it holds the
-  wipe: `blobs`); in one transaction every row of every table of the schema `runner` but
+  `runner.context_blob_use`; the blobs under the store's exclusive lock, a restore of a checkpoint sealed before
+  2026-12-12 holding it holds the wipe: `blobs` - since the ADR-072 addendum of 2026-12-12 no checkpoint records, writes
+  or locks a blob); in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
   `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
   such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
@@ -2427,7 +2457,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
   order; a list holding a row the runner cannot read is no complete projection and neither ends nor revokes an entry
   it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
   `doctor` and `operator_quota` show the token files only.
-- **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (the task's model, else for a
+- **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
+  its own `model_id` or the executor model the hub chose for a subagent of an orchestrator task at any depth whose
+  request named no model, ADR-1012 §4 -, else the
+  task's model, else for a
   child whose parent runs on another device its parent's model (§13, ADR-631 §7), else the owner's `model_id`) if the
   catalog allows it for the ordered access kind, else the catalog default (`platform`:
   `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default, no `--model`). A required model
@@ -2715,10 +2748,14 @@ what the runner does: it carries the order out and reports facts.
   does not list yet - a subagent starts right after its `subagent.request` - starts on the order the registration
   answer named for it (`child_access`) and on nothing else: no entry of its parent or of its task stands in for a
   decision (the former stand-ins of HOT-31 ended). `sessions[].model_required` (optional, default false; anything
-  but a boolean fails the step) marks `model_id_pref` as the model chosen for the task: the runner never replaces
-  it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A subagent's own
-  `model_id` is required the same way; the registration names it to the hub (`child_model`). A subagent that names
-  none runs the task's model as a required model as well: the hub decides its access for that model and names it
+  but a boolean fails the step) marks `model_id_pref` as a model a person chose - the session's requested model that
+  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`): the runner never
+  replaces it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A role
+  model or an executor model the hub chose (ADR-1012 §4) is a preference: named as `model_id_pref` without
+  `model_required`, like the owner's default. A subagent's own `model_id` is required the same way; the registration
+  names it to the hub (`child_model`). A subagent that names none runs the task's model - required only when a person
+  chose it; in an orchestrator task the executor model, a preference - and the hub decides its access for that model
+  and names it
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
@@ -4250,7 +4287,11 @@ list yet has its parent's profile. It enforces the effective profile three times
 - **Operations:** right after the formal checks of every request (`profiles.check.operation`): a type outside the
   profile is rejected locally with `rights_denied` and a sentence that names the profile and who can change it (a
   person for a main session, the parent for a child). `subagent.request` with `profile` needs a name known in the
-  workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
+  workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`. A
+  session whose effective profile is the built-in `task_orchestrator` (the main session of a task handled by an
+  orchestrator session, [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a
+  known name: the hub checks the child's profile against the ceiling without the computed profile and answers the
+  child's own effective profile as `child_profile`, which the runner keeps for the child instead of its parent's.
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -4261,7 +4302,9 @@ list yet has its parent's profile. It enforces the effective profile three times
 
 Every session start carries the profile in `POST /v1/sessions` (`profile`, guests 0.4.0 and later: the guest does
 not offer the excluded tools and records an excluded operation as locally rejected) and one harness line naming the
-profile. Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
+profile. The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
+`orchestrator` or `task_orchestrator`, and gives the main session of `task_orchestrator` the brief "Orchestrator
+session" of the rules (ADR-1012 §2). Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
 duties are §12.1 and 03-api.md §9.
 
 **Process analysis** (KOR-53, [ADR-097](../adr/097-process-analysis.md)): the read tools `get_usage`, `list_audit`,
@@ -4577,7 +4620,10 @@ every call raises `rate_limited` with the remaining wait before any request. Her
 with every answer form.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
-`runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
+`runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, and since ADR-993
+`runner.telegram_question` of runner migration `20261211193735_telegram_question`: the orchestrator's questions the
+mirror sent as a poll or as answer buttons, whose first vote or press of a linked account becomes its prompt and which
+are closed after it, `telegram.questions`; 02-data-model.md §4), aligned by the
 reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 
