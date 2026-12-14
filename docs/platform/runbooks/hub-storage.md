@@ -185,7 +185,7 @@ is the table of [ADR-111](../adr/111-bounded-hub-storage.md) §7.
 In short: about 352 MB a day for receipts, raw
 samples and (from day 90) rollups; the checkpoint archives at most about 19 GB a day (0.8 GB/h on 30 November,
 smaller since, no figure since - the main risk; a runner takes one checkpoint per main session at each end of a turn
-and one per 600 s of work within a turn, counted from the turn's start (the guest's `prompt_accepted`), so
+and one per 600 s of work within a turn, counted from the prompt that opens the turn, so
 `session.context_saved` rows of one session seconds apart at every turn's end mean a runner of a release before 2026-12-14); in `row_history` up to 2.9 MB a day per session that makes requests
 all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
 115 MB per device whose full VM start queue changes at every 15 s sample, about 0.06-0.1 MB per subscription for the
