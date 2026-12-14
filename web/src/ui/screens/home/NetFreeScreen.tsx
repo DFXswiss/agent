@@ -19,6 +19,7 @@ import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
+import { useChartCode } from '../../charts/Chart';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { useTexts } from '../../subscriptions/texts';
@@ -29,8 +30,12 @@ export function HomeNetFreeScreen() {
   const [search] = useSearchParams();
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  // the preview (ADR-091 section 3d): on by default, kept beside the range as on "My subscriptions"
+  const [foresee, setForesee] = useState(true);
   const state = useSubscriptionsRead(rangeId, false);
   const free = useFreeFigure();
+  // the chart's code is read beside its data, not after it (06-web.md section 12.2a), as on "My subscriptions"
+  useChartCode();
   // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
   // sub-page, the view "By person" to every person (C6: a deep link keeps opening its target)
   const base = `/o/${encodeURIComponent(org)}`;
@@ -68,6 +73,8 @@ export function HomeNetFreeScreen() {
             ready={state.read.range === rangeId}
             rangeId={rangeId}
             onRange={setRangeId}
+            foresee={foresee}
+            onForesee={setForesee}
             now={state.now}
             fable={false}
             testId="home.netfree.chart"

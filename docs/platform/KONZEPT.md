@@ -3642,6 +3642,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
 - **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`); den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
 
+<a id="e-86"></a>
+
+### E-86 – Ein ganzer Mac mini wird vom Workspace für mindestens 24 Stunden gebucht und ist jederzeit zwischen seinen Agenten wechselbar
+
+- **Datum:** 2026-12-14
+- **Regel:**
+  1. **Mindestens 24 Stunden.**
+     Ein ganzer Mac mini ([E-08](#e-08), [ADR-325](adr/325-dedicated-mac.md)) wird für mindestens 24 Stunden am Stück gebucht und für mindestens 24 Stunden berechnet.
+     Grund ist die Lizenz von macOS: Apple erlaubt die Vermietung eines Mac nur für mindestens 24 aufeinanderfolgende Stunden (Lizenzvertrag von macOS, Abschnitt 3A(ii)).
+  2. **Die Buchung gehört dem Workspace.**
+     Workspace heisst hier die Arbeitsgruppe: Buchung, Belastung und Mitglieder der Plattform hängen an ihr und an ihrer Organisation.
+     Die Buchung gehört weder einem Agenten noch einer Session noch einer Aufgabe; belastet wird die Organisation der Arbeitsgruppe, gleich welcher Agent den Mac benutzt.
+  3. **Zuweisen und Wechseln jederzeit.**
+     Innerhalb der Buchung ist der Mac genau einem Agenten (einer Session) der Arbeitsgruppe zugewiesen.
+     Er wechselt jederzeit zu einem anderen Agenten derselben Arbeitsgruppe, ohne dass die Buchung endet und ohne neue Mindestdauer.
+     Ein Mitglied mit Schreibrecht bucht den Mac im Web oder im Werkzeug für einen Agenten und gibt ihn einem anderen; ein Agent nimmt ihn mit seiner eigenen Anforderung.
+     Die Sitzungen der Arbeitsgruppe starten bevorzugt auf dem Gerät, das den gebuchten Mac steuert, damit jeder ihrer Agenten ihn nehmen kann.
+     Beim Wechsel wird der Mac nicht gelöscht: Dateien und Konto gehören der Arbeitsgruppe; laufende Jobs des bisherigen Agenten werden beendet.
+  4. **Nie ein anderer Kunde.**
+     Während einer laufenden Buchung geht der Mac nie an eine andere Arbeitsgruppe oder Organisation.
+     Gelöscht und neu aufgesetzt wird er erst, wenn die Buchung endet.
+- **Wortlaut:** „das mit den 24h ist korrekt, der mac soll für mindestens 24h gebucht werden müssen, er kann dann aber innerhalb vom workspace einem agenten zugewiesen werden, und der wechsel innerhalb des workflows ist jederzeit möglich. de buchung läuft auf workspace ebene“
+  (Entscheid des Auftraggebers vom 2026-12-14.)
+- **Bezug:** [ADR-1106](adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md); ändert [ADR-325](adr/325-dedicated-mac.md) (bisher je Aufgabe oder Session, ohne Mindestdauer); Preis nach [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) und dem Paketpreis des Mac.
+- **Umsetzung:** hinter dem Feature-Schalter `mac_booking` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
+  Der Hub entscheidet die Buchung, der Runner des Geräts, in dessen Bestand der Mac steht, führt sie aus ([E-76](#e-76)).
+  Ein Agent übernimmt den Mac der Arbeitsgruppe mit `mac.request` und gibt ihn mit `mac.release` frei; ein Mitglied beendet die Buchung frühestens nach der Mindestdauer.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**

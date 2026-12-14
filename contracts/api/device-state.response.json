@@ -1853,6 +1853,66 @@
             "routed"
           ],
           "additionalProperties": false
+        },
+        "mac_bookings": {
+          "type": "array",
+          "description": "ADR-1106, only while the switch mac_booking is on: the live bookings of a dedicated Mac whose box is in this device's stock, oldest first; the runner ends a booked Mac at its booking's ends_at, never before minimum_until, and ends one the list no longer names once its minimum period passed. The presence of the field tells the runner that the hub decides bookings (it names the duration of a mac.request in its registration); the runner books a box for a member's booking that has none, and gives the Mac to the holder a member assigned (holder_seq above the one it carried out)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "booking_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minimum_hours": {
+                "type": "integer",
+                "minimum": 24,
+                "maximum": 10080
+              },
+              "minimum_until": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "ends_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "holder_session_id": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "holder_seq": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "booking_id",
+              "wg_id",
+              "minimum_hours",
+              "minimum_until",
+              "ends_at",
+              "holder_session_id",
+              "holder_seq"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1000
         }
       },
       "required": [

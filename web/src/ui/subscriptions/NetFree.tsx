@@ -35,7 +35,8 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const [figured, setFigured] = useState(false);
   const { rows, error, reload } = useSubscriptions(!named && !figured);
   const now = useNow(true, TICK_MS);
-  const read = useSummary(rows, rangeId);
+  // only the variant shown is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
+  const read = useSummary(rows, rangeId, fable ? 'fable' : 'general');
   if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
   // the list joined with the figures of the variant, once both are there
@@ -43,10 +44,16 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
     () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant) }),
     [rows, variant],
   );
+  // the page lists subscriptions: also while the variant just switched to is read (its figures follow), so the switch,
+  // the search and the order stay where they are
+  // (judged from the variant the newest read holds: an operator's token files are in the figures, not in the rows)
+  const held = read.summary === null ? null : fable ? read.summary.general : read.summary.fable;
+  const listed = page !== null ? page.entries.size > 0 : held !== null && rows !== null && entries(rows, held).size > 0;
   return {
     /** Where a locked session signs in again (null while it is unlocked). */
     locked: unlocked ? null : loginTarget(location.pathname, location.search, location.hash),
     rows,
+    listed,
     now,
     page,
     read,
@@ -81,6 +88,8 @@ export function NetFreeChart({
   ready,
   rangeId,
   onRange,
+  foresee,
+  onForesee,
   now,
   fable,
   label,
@@ -91,6 +100,10 @@ export function NetFreeChart({
   readonly ready: boolean;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
+  /** The switch "Preview" (ADR-091 section 3d), kept by the page beside the range: it stays while a switched variant
+   *  is read. */
+  readonly foresee: boolean;
+  readonly onForesee: (on: boolean) => void;
   readonly now: number;
   readonly fable: boolean;
   readonly label?: string;
@@ -98,13 +111,11 @@ export function NetFreeChart({
   /** A chart below the course on its time axis. */
   readonly below?: (course: Course, range: HistoryRange) => ReactNode;
 }) {
-  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
-  const [foresee, setForesee] = useState(true);
   const range = historyRange(rangeId);
   const course = useCourse(variant, ready, foresee);
   return (
     <section className="flex min-w-0 flex-col gap-4" aria-label={label} data-testid={testId}>
-      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={setForesee} />
+      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={onForesee} />
       <FreeChart variant={variant} course={course} range={range} foresee={foresee} fable={fable} now={now} />
       {below?.(course, range)}
     </section>

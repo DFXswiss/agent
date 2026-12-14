@@ -58,6 +58,7 @@ import {
   type Variant,
 } from '../../../core/subscriptions/summary';
 import { Disclosure } from '../../calm/Disclosure';
+import { useChartCode } from '../../charts/Chart';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -86,8 +87,9 @@ function useSubscriptionsPage(rangeId: string | null) {
   const [fableValue, setFableValue] = useQueryParam(FABLE_KEY);
   const fable = fableValue === '1';
   const setFable = useCallback((on: boolean) => setFableValue(on ? '1' : null), [setFableValue]);
-  // the reads the start page of net free shares (`NetFree.tsx`), in the variant of the switch "Fable"
-  const { locked, rows, now, page, read, load, reload } = useSubscriptionsRead(rangeId, fable);
+  // the reads the start page of net free shares (`NetFree.tsx`), in the variant of the switch "Fable": only that
+  // variant is read (SUB-VARIANT), and `listed` holds while a variant just switched to is read
+  const { locked, rows, listed, now, page, read, load, reload } = useSubscriptionsRead(rangeId, fable);
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   // the subscription whose login runs on this page (one at a time), by its key
@@ -132,6 +134,7 @@ function useSubscriptionsPage(rangeId: string | null) {
   return {
     locked,
     rows,
+    listed,
     now,
     fable,
     setFable,
@@ -354,12 +357,17 @@ function Charts({
   rangeId,
   onRange,
   use,
+  foresee,
+  onForesee,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
   readonly use: TokenUse;
+  /** The switch "Preview" (ADR-091 section 3d), kept by the page: it stays while a switched variant is read. */
+  readonly foresee: boolean;
+  readonly onForesee: (on: boolean) => void;
 }) {
   const { t } = useTexts();
   return (
@@ -369,6 +377,8 @@ function Charts({
       ready={state.read.range === rangeId}
       rangeId={rangeId}
       onRange={onRange}
+      foresee={foresee}
+      onForesee={onForesee}
       now={state.now}
       fable={state.fable}
       label={t('subscriptions.charts')}
@@ -391,10 +401,15 @@ export function SubscriptionsScreen() {
   const { t } = useTexts();
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone; kept here, beside the range, so
+  // it stays while a variant just switched to is read
+  const [foresee, setForesee] = useState(true);
   const state = useSubscriptionsPage(rangeId);
   // the token use per hour is read with the list and the figures, not once the charts stand (owner rule 2026-12-12)
   // (the whole workspace's with `workspace_usage`, else the listed subscriptions' - `useTokenUse`)
   const use = useTokenUse(historyRange(rangeId));
+  // the charts' code is read beside their data, not after it (06-web.md section 12.2a)
+  useChartCode();
   const { page, rows } = state;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
@@ -407,7 +422,7 @@ export function SubscriptionsScreen() {
           <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
             {t('subscriptions.usage.link')}
           </Link>
-          {page !== null && page.entries.size > 0 && <FableSwitch state={state} />}
+          {state.listed && <FableSwitch state={state} />}
         </div>
       </header>
       <SubscriptionsLoadState {...state.load} />
@@ -432,13 +447,22 @@ export function SubscriptionsScreen() {
           </section>
         </>
       )}
+      {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}
+      {state.listed && <LoginSection state={state} />}
       {page !== null && page.entries.size > 0 && (
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
-          <LoginSection state={state} />
           <Figures state={state} variant={page.variant} found={page.entries} />
-          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} use={use} />
+          <Charts
+            state={state}
+            variant={page.variant}
+            rangeId={rangeId}
+            onRange={setRangeId}
+            use={use}
+            foresee={foresee}
+            onForesee={setForesee}
+          />
           <Rows state={state} variant={page.variant} found={page.entries} />
         </>
       )}
@@ -469,11 +493,9 @@ function AllBody({ state, view }: { readonly state: PageState; readonly view: Li
           {t('subscriptions.empty')}
         </p>
       )}
+      {state.listed && <LoginSection state={state} />}
       {page !== null && shown !== null && page.entries.size > 0 && (
-        <>
-          <LoginSection state={state} />
-          <SectionList sections={page.variant.sections} shown={shown} now={now} fable={fable} onLogin={state.onLogin} />
-        </>
+        <SectionList sections={page.variant.sections} shown={shown} now={now} fable={fable} onLogin={state.onLogin} />
       )}
       {rows !== null && <AddLink />}
     </>
@@ -484,14 +506,14 @@ export function SubscriptionsAllScreen() {
   const { t } = useTexts();
   // the full list shows no chart: its figures are read without a course
   const state = useSubscriptionsPage(null);
-  const { page, fable } = state;
+  const { fable } = state;
   const sorts = useMemo<readonly SortChoice[]>(
     () => SORT_ORDERS.map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
     [t],
   );
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   // the search, the order and the switch "Fable" only once there is something to search, order and switch
-  const listed = page !== null && page.entries.size > 0;
+  const { listed } = state;
   return (
     // the shell of every full list (ADR-796: way back, heading, marker, search and order in the address) around a
     // body of its own – the three levels are no flat list of rows

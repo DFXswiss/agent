@@ -42,6 +42,7 @@ ALL = frozenset(
         "task_handling",
         "direct_messages",
         "milestones",
+        "mac_booking",
         "referral",
         "start_net_free",
     }
@@ -103,6 +104,7 @@ def test_the_features_the_hub_knows() -> None:
         "task_handling",
         "direct_messages",
         "milestones",
+        "mac_booking",
         "referral",
         "start_net_free",
     )
@@ -160,8 +162,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: cost_monitoring, device_retirement, direct_messages, milestones, multi_agent,"
-            " referral, repo_overview, start_net_free, task_handling, work_management, workspace_usage",
+            "features misses keys: cost_monitoring, device_retirement, direct_messages, mac_booking, milestones,"
+            " multi_agent, referral, repo_overview, start_net_free, task_handling, work_management, workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
         (changed(("features", "start_net_free"), drop=True), "features misses keys: start_net_free"),
@@ -169,6 +171,7 @@ def test_switches_of_an_environment() -> None:
             changed(("features", "start_net_free", "environments", "stg"), "on"),
             "features.start_net_free.environments.stg must be true or false",
         ),
+        (changed(("features", "mac_booking"), drop=True), "features misses keys: mac_booking"),
         (changed(("features", "referral"), drop=True), "features misses keys: referral"),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
@@ -272,6 +275,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_handling",
                 "direct_messages",
                 "milestones",
+                "mac_booking",
                 "referral",
                 "start_net_free",
             }
