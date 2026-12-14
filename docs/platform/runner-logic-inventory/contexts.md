@@ -11,7 +11,6 @@
 `src/agent_runner/contexts/gitpart.py` | CT-08, CT-09
 `src/agent_runner/contexts/offload.py` | CT-02
 `src/agent_runner/contexts/prlinks.py` | CT-21
-`src/agent_runner/contexts/logs.py` | CT-10, CT-11
 `src/agent_runner/contexts/involvement.py` | CT-22
 `src/agent_runner/contexts/outcomes.py` | CT-23
 `src/agent_runner/contexts/session_request.py` | none - registers the amender

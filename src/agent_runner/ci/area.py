@@ -997,7 +997,7 @@ class Area:
             raise LinkRefused("request_invalid")  # a check of another task or name is never reported under this one
         final = state in REPORT_FINAL
         if final and found is not None and found.ended_at is None:
-            # the area still keeps the check's log and deletes its VM: the controller asks again on its next tick
+            # the area still takes the check's summary and deletes its VM: the controller asks again on its next tick
             raise LinkRefused(NOT_READY)
         ended = None
         if final:  # the area's own end when it has one, else now (a check that never ran, or ended at the controller)
