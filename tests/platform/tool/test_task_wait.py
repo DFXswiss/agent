@@ -12,7 +12,8 @@ from agent_platform import tasks
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.sessions import add_session, device_event
+from .fakes import sessions as fake_sessions
+from .fakes.sessions import add_session, device_event, state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task
 
@@ -47,14 +48,17 @@ def clocked(monkeypatch: pytest.MonkeyPatch, steps: list[Callable[[], None]]) ->
 def working_task(
     tool: Tool, hub: HubFake, account: User, text: str = "Fix the login bug"
 ) -> tuple[str, Callable[..., int]]:
-    """A working task with a session and a writer of the session's events."""
+    """A working task with its main session (among the sessions of `GET /v1/tasks/{task}`) and a writer of the
+    session's events (`session=` writes another session's)."""
     _org, wg, device = assign_device(tool, hub, account)
     task = new_task(tool, wg, text)
     session = add_session(hub, task, device=device)
-    hub.tasks[task]["task"]["state"] = "working"
+    hub.tasks[task]["task"] |= {"state": "working", "main_session_id": session}
+    hub.tasks[task]["sessions"].append({"session": state_of(hub).rows[session], "transitions": []})
 
     def write(kind: str, body: object, **extra: str) -> int:
-        stored = device_event(hub, account, device, kind, body, wg=wg, task=task, session=session, **extra)
+        place = {"wg": wg, "task": task, "session": session, **extra}
+        stored = device_event(hub, account, device, kind, body, **place)
         return int(stored["scope_seq"])
 
     return task, write
@@ -256,6 +260,154 @@ def test_a_failed_task_is_not_held_by_its_prompts(
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
     assert (waited["state"], waited["prompt_pending"], clock.sleeps, reads) == ("failed", False, 0, [])
+
+
+QUESTION = "Shall I merge pull request 7?"
+REVIEW = "Review of pull request 7: no defect."
+
+
+def stamped(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The time of the next device event (`fakes.sessions.now_ms_text`), set by the test."""
+    stamp = ["2026-12-14T15:00:00.000Z"]
+    monkeypatch.setattr(fake_sessions, "now_ms_text", lambda: stamp[0])
+    return stamp
+
+
+def subagent(hub: HubFake, task: str) -> str:
+    """A subagent of the task's main session, among the sessions of `GET /v1/tasks/{task}`."""
+    child = add_session(hub, task)
+    state_of(hub).rows[child] |= {"parent_session_id": hub.tasks[task]["task"]["main_session_id"], "depth": 1}
+    hub.tasks[task]["sessions"].append({"session": state_of(hub).rows[child], "transitions": []})
+    return child
+
+
+def last_turn(hub: HubFake, task: str, started: str, ended: str) -> None:
+    """The main session's transitions: its last turn from `started` (`working`) to `ended` (`idle`)."""
+    steps = [("ready", "2026-12-14T14:59:00.000Z"), ("working", started), ("idle", ended)]
+    hub.tasks[task]["sessions"][0]["transitions"] = [
+        {"seq": seq, "state": state, "reason": None, "at": at, "received_at": at}
+        for seq, (state, at) in enumerate(steps, start=1)
+    ]
+
+
+def output(text: str, turn: int) -> dict[str, object]:
+    return {"message_id": f"m{turn}", "role": "assistant", "text": text, "turn": turn}
+
+
+def test_the_answer_is_the_main_sessions_output_never_a_subagents(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-14 (task 01a27503): the main session's question to its owner was the task's latest output, but `task
+    wait` answered with the text of a review subagent stored after it."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    child = subagent(hub, task)
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:16:00.000Z"
+    write("session.output", output(QUESTION, 2))
+    stamp[0] = "2026-12-14T15:16:01.000Z"
+    write("session.output", output(REVIEW, 1), session=child)
+    hub.tasks[task]["task"]["state"] = "idle"
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (QUESTION, False, False, 0)
+
+
+def test_an_ended_turn_is_waited_for_until_its_main_output_reached_the_hub(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-14: the main session went idle at 15:16:02 and its text of 15:16:00 reached the hub at 15:18:39; until
+    then the newest outputs were a subagent's and the main session's answer to the turn before."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    child = subagent(hub, task)
+    write("session.output", output("Earlier answer", 1))
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:15:00.000Z"
+    write("session.output", output(REVIEW, 1), session=child)
+    hub.tasks[task]["task"]["state"] = "idle"
+
+    def arrives() -> None:
+        stamp[0] = "2026-12-14T15:16:00.000Z"
+        write("session.output", output(QUESTION, 2))
+
+    clock = clocked(monkeypatch, [lambda: None, arrives])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (QUESTION, False, False, 2)
+
+
+def test_the_wait_for_the_output_of_an_ended_turn_is_bounded(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the main session's output of its last turn the wait ends after `ANSWER_GRACE_S` (never past its time)
+    with `timed_out`; a subagent's output is no answer meanwhile."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    child = subagent(hub, task)
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:15:00.000Z"
+    write("session.output", output(REVIEW, 1), session=child)
+    hub.tasks[task]["task"]["state"] = "idle"
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["state"], waited["answer"], waited["timed_out"], waited["prompt_pending"]) == (
+        "idle",
+        None,
+        True,
+        False,
+    )
+    assert clock.now == tasks.ANSWER_GRACE_S
+    clock = clocked(monkeypatch, [])
+    assert tool.run("task", "wait", "--task", task, "--timeout", "7")[1]["timed_out"] is True
+    assert clock.now == 7
+
+
+def test_a_new_turn_starts_the_grace_anew(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task held for the output of its ended turn that starts working again is waited for as long as it works; the
+    grace of the earlier hold does not end the wait."""
+    monkeypatch.setattr(tasks, "ANSWER_GRACE_S", 4)
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    hub.tasks[task]["task"]["state"] = "idle"
+
+    def works() -> None:
+        last_turn(hub, task, "2026-12-14T15:20:00.000Z", "2026-12-14T15:21:01.000Z")
+        hub.tasks[task]["task"]["state"] = "working"
+
+    def answered() -> None:
+        stamp[0] = "2026-12-14T15:21:00.000Z"
+        write("session.output", output(QUESTION, 2))
+        hub.tasks[task]["task"]["state"] = "idle"
+
+    clock = clocked(monkeypatch, [works, lambda: None, answered])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == (QUESTION, False, 3)
+
+
+@pytest.mark.parametrize("state", ["closed", "failed"])
+def test_a_task_that_ended_is_not_waited_for_the_output_of_its_turn(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """Only a task that waits after a turn is held for its output; one that ended answers at once with what there is.
+    Session facts the tool cannot use (no session object, a working transition without a time) hold nothing."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    hub.tasks[task]["task"]["state"] = state
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
+    hub.tasks[task]["task"]["state"] = "idle"
+    hub.tasks[task]["sessions"][0]["transitions"].append({"seq": 4, "state": "working", "at": "yesterday"})
+    hub.tasks[task]["sessions"].append({"session": None})
+    stamp[0] = "2026-12-14T15:20:00.000Z"
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
 
 
 def test_pull_request_addresses() -> None:

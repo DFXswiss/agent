@@ -927,7 +927,8 @@ Without the options the output is unchanged.
 
 No command holds the whole chat of a long task (HOT-29): `task show` reads only the newest chat events from the end
 of the chat (`--limit`, default 200) and names `next_before`, which `--before` takes for the older ones; `task wait`
-reads the chat page by page for the pull requests and its answer, the newest output, from the end.
+reads the chat page by page for the pull requests and its answer, the newest output of a main session, from the end.
+A subagent's output is never the answer of `task wait`, and a task that waits after a turn is waited for until its main session's output of that turn reached the hub, at most 300 seconds (`timed_out` true when it did not).
 The hub bounds a
 page of events in bytes as well as in count (03-api.md section 4.4); against an older hub, which bounds it by count
 only, the tool asks for a page that is too large for its signed client again with half the count.
