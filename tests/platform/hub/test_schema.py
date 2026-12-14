@@ -1260,6 +1260,79 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("delivered_at", TS),
         ("delivered_by", U),
     ],
+    # milestones (ADR-1049 section 1, migration 20261212151830_milestones): IDs, times, codes and counts; title, goal
+    # and item texts are sealed events
+    "milestone": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("responsible_id", U),
+        ("target_day", "date"),
+        ("target_time", "time without time zone"),
+        ("target_zone", T),
+        ("due_at", TS),
+        ("reached_at", TS),
+        ("cancelled_at", TS),
+        ("cancelled_by", U),
+        ("created_at", TS),
+        ("created_by", U),
+        ("updated_at", TS),
+        ("updated_by", U),
+    ],
+    "milestone_pr": [
+        ("id", U),
+        ("milestone_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("task_id", U),
+        ("added_at", TS),
+        ("added_by", U),
+        ("session_id", U),
+        ("ended_at", TS),
+        ("ended_by", U),
+    ],
+    "milestone_task": [
+        ("id", U),
+        ("milestone_id", U),
+        ("task_id", U),
+        ("added_at", TS),
+        ("added_by", U),
+        ("session_id", U),
+        ("ended_at", TS),
+        ("ended_by", U),
+    ],
+    "milestone_item": [
+        ("id", U),
+        ("milestone_id", U),
+        ("org_id", U),
+        ("position", INT),
+        ("created_at", TS),
+        ("created_by", U),
+        ("done_at", TS),
+        ("done_by", U),
+        ("ended_at", TS),
+        ("ended_by", U),
+    ],
+    "milestone_transition": [
+        ("milestone_id", U),
+        ("seq", INT),
+        ("state", T),
+        ("reasons", A),
+        ("at", TS),
+        ("cause", T),
+        ("notified", U),
+    ],
+    "milestone_operation": [
+        ("operation_id", U),
+        ("milestone_id", U),
+        ("link_id", U),
+        ("created", BOOL),
+        ("state", T),
+        ("error", T),
+        ("reason", T),
+        ("at", TS),
+    ],
     "device_request": [
         ("id", U),
         ("user_id", U),
@@ -1910,6 +1983,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
+    # the relayed picture of a check for humans of a login, the newest only (ADR-100 amendment of 2026-12-12, migration
+    # 20261212144627_request_pictures)
+    "request_picture": [("request_id", U), ("frame", INT), ("after_seq", INT), ("envelope", T), ("received_at", TS)],
     # what the hub deletes or overwrites (rule E-66, migration 20261210092540_row_history)
     "row_history": [
         ("id", U),
@@ -1940,7 +2016,9 @@ for _table in ARCHIVED:
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
-UNLOGGED = ("browser_watch", "browser_live")
+UNLOGGED = ("browser_watch", "browser_live", "request_picture")
+"""Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
+(ADR-100 amendment of 2026-12-12) - in no write-ahead log and no backup."""
 
 APPEND_ONLY = (
     "membership_entry",
@@ -1961,6 +2039,10 @@ APPEND_ONLY = (
     # 20261211141501_monitor)
     "monitor_check",
     "monitor_tell",
+    # every state a milestone took (ADR-1049 section 4, migration 20261212151830_milestones)
+    "milestone_transition",
+    # the kept answer of a session's link to a milestone (ADR-1049 section 8, migration 20261212151830_milestones)
+    "milestone_operation",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2007,6 +2089,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_mode": ("task_id", "mode"),
     "monitor_check": ("task_id", "version"),  # ADR-940, migration 20261211141501_monitor
     "monitor_tell": ("wake_id", "hit_id"),  # ADR-940, migration 20261211141501_monitor
+    "milestone_transition": ("milestone_id", "seq"),  # ADR-1049, migration 20261212151830_milestones
+    "milestone_operation": ("operation_id",),  # ADR-1049, migration 20261212151830_milestones
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
@@ -2097,8 +2181,9 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
     ).fetchall()
     for (name,) in names:
         assert "project" not in name
-        if name.startswith(("pr_link", "pr_involvement")):
-            # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650)
+        if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
+            # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
+            # rows a milestone holds, ADR-1049)
             continue
         assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
 
@@ -2375,6 +2460,17 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("monitor_hit", "(task_id, opened_at DESC, id DESC)"),
         ("monitor_wake", "(task_id, ordered_at DESC, id DESC)"),
         ("monitor_wake", "(task_id, ordered_at) WHERE ((delivered_at IS NULL) AND (cancelled_at IS NULL))"),
+        # ADR-1049 section 1, migration 20261212151830_milestones
+        ("milestone", "(org_id, due_at, id) WHERE ((reached_at IS NULL) AND (cancelled_at IS NULL))"),
+        (
+            "milestone",
+            "(org_id, updated_at DESC, id DESC) WHERE ((reached_at IS NOT NULL) OR (cancelled_at IS NOT NULL))",
+        ),
+        ("milestone_pr", "(milestone_id, wg_id, epoch, tag) WHERE (ended_at IS NULL)"),
+        ("milestone_pr", "(wg_id, epoch, tag) WHERE (ended_at IS NULL)"),
+        ("milestone_task", "(milestone_id, task_id) WHERE (ended_at IS NULL)"),
+        ("milestone_task", "(task_id) WHERE (ended_at IS NULL)"),
+        ("milestone_item", '(milestone_id, "position") WHERE (ended_at IS NULL)'),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -2497,6 +2593,9 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "task.agent_offer",
                 "automation.notice",
                 "message.direct",  # ADR-1050, migration 20261212154500_direct_messages
+                "milestone.at_risk",  # ADR-1049, migration 20261212151830_milestones
+                "milestone.overdue",
+                "milestone.reached",
             ],
         ),
         ("task_watcher", "source", ["manual", "creator", "assignee", "mention", "rule"]),
@@ -2720,6 +2819,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "topic_type",
             "topic_key_counter",
             "task_key",
+            "milestone",
+            "milestone_pr",
+            "milestone_task",
+            "milestone_item",
         ):
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);

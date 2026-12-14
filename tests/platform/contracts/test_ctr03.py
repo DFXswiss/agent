@@ -145,6 +145,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-538",
         "ADR-1027",  # a central executor reads and writes the model-access records sealed only to it
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
+        "BROWSER-NO-PICTURES",  # ADR-100 amendment of 2026-12-12: the relayed picture of a check for humans
         "ADR-1035",  # the reader of the repository overview: its entries and its reports
         "ADR-940",  # the report of a monitor's run and of a delivered wake
         "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
@@ -250,6 +251,9 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
             "type.profile",
             "topic.key",
+            # ADR-1049 section 2: no device reads a milestone
+            "milestone.profile",
+            "milestone.item",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
@@ -427,7 +431,11 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
     assert schema_names("credentials") == {f"credentials/{k}.json" for k in SPEC_CREDENTIAL_KINDS.split()}
     assert schema_names("requests") == {
         f"requests/{k}.{part}.json" for k in SPEC_REQUEST_KINDS.split() for part in ("request", "response")
-    } | {"requests/objects.json"}
+    } | {
+        "requests/objects.json",
+        # the relayed picture of a check for humans, no response (ADR-100 amendment of 2026-12-12)
+        "requests/claude.login.picture.json",
+    }
     client_only = [row["code"] for row in enum_file("error-codes.json")["codes"] if row["origin"] != "hub"]
     assert not set(defs(contracts, "requests/objects.json")["failure_code"]["enum"]) & set(client_only)
 

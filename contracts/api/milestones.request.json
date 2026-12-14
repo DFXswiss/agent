@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestones.request.json",
+  "title": "GET /v1/orgs/{org}/milestones request",
+  "description": "One page of the milestones the caller reads (ADR-1049 section 7): open ones by due time then ID, ended ones by the time of their last change descending then ID descending; counts are the readable open milestones within the filters by state; profiles the newest milestone.profile of each listed one. A workgroup or task filter the caller cannot read is 404 not_found.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "ended"
+      ]
+    },
+    "wg": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "task": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    },
+    "cursor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,256}$"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

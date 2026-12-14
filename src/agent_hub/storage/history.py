@@ -418,6 +418,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
+        # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
+        # person, the hub sets reached and cancelled; unlinking and removing end a row, a tick taken back clears it
+        # (milestones/service.py); `milestone_transition` is append-only
+        "milestone": (
+            Kept(
+                ORG,
+                ("id",),
+                watched=(
+                    "responsible_id",
+                    "target_day",
+                    "target_time",
+                    "target_zone",
+                    "due_at",
+                    "reached_at",
+                    "cancelled_at",
+                    "cancelled_by",
+                ),
+            ),
+        ),
+        "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
+        "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
+        "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
         "prompt_withdrawal": (Kept(TASK, ("event_id",)),),
@@ -478,6 +500,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " who deleted it stays in place (owner's decision pending)",
         ),
         "browser_live": ("E-46", "the newest live frame of a watched browser (REVIEW.md, Text only)"),
+        "request_picture": (
+            "E-46",
+            "the newest picture of a check for humans, relayed only: the hub stores no pictures (owner's decision of"
+            " 2026-12-12, ADR-100 amendment)",
+        ),
         "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),

@@ -42,8 +42,9 @@ about the VM boundary holds for a browser VM, which is a work VM of scope `brows
   - Control: None placed in the browser VM (as the work VM, whose one exception - vault items the owner released for a task's job, ADR-904 decision 3 - never reaches a browser VM); the browser profile starts empty and is deleted with the VM
   - Verified by: WVM-06
 - #: B6
-  - Threat: A2 reads pictures, URLs, typed text or page text of the record
+  - Threat: A2 reads URLs, typed text or page text of the record
   - Control: `browser.action` and `browser.state` are events: AES-256-GCM under `k_event` of the workgroup key, signed by the device; the hub stores ciphertext.
+    The record holds no picture since the ADR-085 amendment of 2026-12-12 (the hub stores no pictures; the entries written before keep theirs sealed).
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest builds the `browser.action` and `browser.state` records, and the party open decision D-538-3 names for the session's events seals and signs them
   - Verified by: zero-knowledge scan of E2E-66, crypto vectors
 - #: B7
@@ -78,7 +79,7 @@ about the VM boundary holds for a browser VM, which is a work VM of scope `brows
   - Verified by: —
 - #: B14
   - Threat: The record shows a password typed into a sign-in form to every reader of the browser view
-  - Control: The runner replaces the typed text of a password field by `••••` in `browser.action`; the picture shows the field masked as the page does.
+  - Control: The runner replaces the typed text of a password field by `••••` in `browser.action`; the live picture shows the field masked as the page does (the record holds no picture).
     The session's `session.tool` record of `browser_type` keeps only `target`, `clear` and `submit`, never the typed text (since 2026-12-12, ADR-025 addendum, `agent_guest.contentfree`); the session's own transcript in its VM still holds the input (its own content, ADR-016).
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest, which builds the record then, replaces the typed text
   - Verified by: runner tests, E2E-66

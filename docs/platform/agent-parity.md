@@ -771,8 +771,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `test list --session|--task`, `test show --session|--task`, `test log --session|--task --offset --limit --output`
   - State: done
 - Action: platform-browser
-  - Screen: screens/session (tab Browser: action record with pictures, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44)
-  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output`, `browser frames --session --output --follow --kbps --seconds`
+  - Screen: screens/session (tab Browser: action record as text, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
+  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -1008,6 +1008,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/task (the chips of the active modes with who chose them and how, ADR-098 §3)
   - Command: `task show --task`
   - State: done
+- Action: monitor-create
+  - Screen: – (the task form's "Arbeitsweisen" with the mode `monitor`; the interval of the web's monitor block follows with package P4 of ADR-940: the shorthand of the mode plus its interval, ADR-940 §1)
+  - Command: `task create --monitor`
+  - State: done
+- Action: monitors-list
+  - Screen: – (the page "Monitors" and the chip in the task list follow with package P4 of ADR-940: every monitor the user reads with its state, ADR-940 §8)
+  - Command: `monitor list`
+  - State: done
+- Action: monitor-view
+  - Screen: – (the monitor block of the task page follows with package P4 of ADR-940: state, reason, interval, last run, open hits, ADR-940 §8)
+  - Command: `monitor show --task`
+  - State: done
+- Action: monitor-pause
+  - Screen: – (pause and resume in the monitor block of the task page follow with package P4 of ADR-940, ADR-940 §6)
+  - Command: `task pause --task`, `task resume --task`
+  - State: done
 - Action: task-capture
   - Screen: screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107)
   - Command: `task capture --wg --title --description --assignee --topic|--new-topic --github-org --repo --urgency`
@@ -1114,6 +1130,50 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: task-query
   - Screen: – (agent only until the web client's query field of work package WM-11: find tasks with a query of the query language - the hub part as the filter `query` of the task list and the counters with `tz`, the rest evaluated over the rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6)
   - Command: `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter`
+  - State: done
+- Action: milestones-overview
+  - Screen: screens/milestones (`/o/:org/milestones`, the one place of the milestone list: the hub's counts of the open ones - open, at risk, overdue -, then at most ten open milestones by target, each with its sealed title, state, target, the figures of merged pull requests and done checklist items and the responsible member; behind the feature `milestones`, ADR-1049 §9)
+  - Command: `milestone list --org` (the hub's counts and the open milestones by target with title, state, reasons and figures)
+  - State: done
+- Action: milestones-all
+  - Screen: screens/milestones (`/o/:org/milestones/all`: every milestone, filtered by `open|ended` and workgroup, searched over the opened titles)
+  - Command: `milestone list --org --wg --state`
+  - State: done
+- Action: milestones-home
+  - Screen: screens/home (the line "Milestones: overdue, at risk, open" from the hub's counts, ADR-1049 §9)
+  - Command: `milestone list --org` (its counts)
+  - State: done
+- Action: task-milestones
+  - Screen: screens/task (tab "Details": the milestones the task or one of its pull requests belongs to, ADR-1049 §9)
+  - Command: `milestone list --org --task`
+  - State: done
+- Action: milestone-detail
+  - Screen: screens/milestones (`/o/:org/milestones/:milestone` and its full lists `/prs`, `/tasks`, `/items`: state with reasons, target, responsible member, figures, what is missing, the pull requests opened from their link rows, the tasks and the checklist with its opened texts; `hidden` counts what the reader cannot read)
+  - Command: `milestone show --org --milestone`
+  - State: done
+- Action: milestone-create
+  - Screen: screens/milestones (`/o/:org/milestones/new`: title and goal sealed as `milestone.profile`, workgroup or none, target day, optional time, zone, responsible member)
+  - Command: `milestone create --org --wg --title --goal --target --time --tz --responsible`
+  - State: done
+- Action: milestone-edit
+  - Screen: screens/milestones (`/o/:org/milestones/:milestone/edit`: a new sealed title or goal, target or responsible member)
+  - Command: `milestone edit --org --milestone --title --goal --target --time|--no-time --tz --responsible`
+  - State: done
+- Action: milestone-cancel
+  - Screen: screens/milestones ("Cancel milestone" of the detail page, confirmed)
+  - Command: `milestone close --org --milestone`
+  - State: done
+- Action: milestone-prs
+  - Screen: screens/milestones (add a pull request linked to a task by its address, found in the milestone's workgroup or a chosen one; take one out)
+  - Command: `milestone link-pr --org --milestone --wg`, `milestone unlink-pr --org --milestone`
+  - State: done
+- Action: milestone-tasks
+  - Screen: screens/milestones (add a task, take one out)
+  - Command: `milestone link-task --org --milestone --task`, `milestone unlink-task --org --milestone --task`
+  - State: done
+- Action: milestone-items
+  - Screen: screens/milestones (the checklist: add an item with its sealed text, tick it or take the tick back, remove it)
+  - Command: `milestone item add --org --milestone --text`, `milestone item done --org --milestone --item --undo`, `milestone item remove --org --milestone --item`
   - State: done
 
 ## Routes
@@ -1296,6 +1356,30 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: attention-view, home-overview
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
+- Route: `POST /v1/orgs/{org}/milestones`
+  - Actions: milestone-create
+- Route: `GET /v1/orgs/{org}/milestones`
+  - Actions: milestones-overview, milestones-all, milestones-home, task-milestones
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}`
+  - Actions: milestone-detail, milestone-edit
+- Route: `PUT /v1/orgs/{org}/milestones/{milestone}`
+  - Actions: milestone-edit
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/cancel`
+  - Actions: milestone-cancel
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/prs`
+  - Actions: milestone-prs
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end`
+  - Actions: milestone-prs
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/tasks`
+  - Actions: milestone-tasks
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end`
+  - Actions: milestone-tasks
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/items`
+  - Actions: milestone-items
+- Route: `PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done`
+  - Actions: milestone-items
+- Route: `POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end`
+  - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
 - Route: `GET /v1/me/tasks/counts`
@@ -1522,6 +1606,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-mode-on
 - Route: `DELETE /v1/tasks/{task}/modes/{mode}`
   - Actions: task-mode-off
+- Route: `GET /v1/monitors`
+  - Actions: monitors-list
+- Route: `GET /v1/tasks/{task}/monitor`
+  - Actions: monitor-view
+- Route: `PUT /v1/tasks/{task}/monitor`
+  - Actions: monitor-create, monitor-pause
 
 ## The hosted orchestrator
 
@@ -1550,6 +1640,15 @@ capturing a task and managing other sessions it does as its person does in the w
 - Actions: task-mode-on
   - Hosted orchestrator: allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction`
   - Reason: ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49)
+- Actions: monitors-list, monitor-view
+  - Hosted orchestrator: allowed (`monitor list`, `monitor show`)
+  - Reason: reads; ADR-940 §7: a status question needs no wake
+- Actions: monitor-pause
+  - Hosted orchestrator: allowed (`task pause`, `task resume`); only `paused`, the interval and the bounds `403 forbidden` `paused_only`
+  - Reason: ADR-940 §7: an orchestration write like stopping a session (`PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`); §6: the interval and the bounds are a setting of persons
+- Actions: monitor-create
+  - Hosted orchestrator: allowed (`task create --monitor`) as task-modes-choose: the mode `monitor` only where its own task passes it on, any other `403 mode_needs_instruction`; an INTERVAL is refused (`403 forbidden` `paused_only`)
+  - Reason: as task-mode-on above
 - Actions: org-list, workgroups-list
   - Hosted orchestrator: allowed (`org list`, `wg list --org`)
   - Reason: reads (`GET`): where a task belongs; the ADR-320 §3 amendment of 2026-12-12 (the owner's requirement: it acts across the organizations its user may act in)

@@ -132,6 +132,8 @@ class Export:
     manifest: dict[str, FileEntry]
     skipped: list[dict[str, str]]
     omitted: frozenset[str] = frozenset()
+    excluded: int = 0
+    """How many entries the hub's rule left out of an export with `exclude` (ADR-072 addendum 2026-12-12)."""
 
 
 @dataclass(frozen=True)
@@ -302,8 +304,11 @@ def _export_file(item: Any) -> tuple[str, FileEntry]:
     return path, FileEntry(size, sha, mode)
 
 
-def _export_manifest(data: Any) -> tuple[dict[str, FileEntry], list[dict[str, str]], frozenset[str]]:
-    if not isinstance(data, dict) or set(data) - {"omitted"} != {"files", "skipped"}:
+def _export_manifest(data: Any) -> tuple[dict[str, FileEntry], list[dict[str, str]], frozenset[str], int]:
+    if not isinstance(data, dict) or set(data) - {"omitted", "excluded"} != {"files", "skipped"}:
+        raise _invalid("manifest_invalid")
+    excluded = data.get("excluded", 0)
+    if not isinstance(excluded, int) or isinstance(excluded, bool) or excluded < 0:
         raise _invalid("manifest_invalid")
     files, skipped = data["files"], data["skipped"]
     if not isinstance(files, list) or not isinstance(skipped, list) or len(files) > MAX_ENTRIES:
@@ -324,7 +329,7 @@ def _export_manifest(data: Any) -> tuple[dict[str, FileEntry], list[dict[str, st
         if not isinstance(item["path"], str):
             raise _invalid("manifest_invalid")
     kept = [{"path": item["path"], "reason": item["reason"]} for item in skipped]
-    return manifest, kept, _omitted(data, manifest)
+    return manifest, kept, _omitted(data, manifest), excluded
 
 
 def _scan_export(path: Path | str) -> tuple[Export, dict[str, int]]:
@@ -332,13 +337,14 @@ def _scan_export(path: Path | str) -> tuple[Export, dict[str, int]]:
     manifest: dict[str, FileEntry] | None = None
     skipped: list[dict[str, str]] = []
     omitted: frozenset[str] = frozenset()
+    excluded = 0
     offsets: dict[str, int] = {}
     with sealfile.open_read(path) as source:
         for member in _members(source, MAX_ENTRIES + 1):
             if member.kind != "file" or member.reader is None:
                 raise _invalid("archive_invalid")
             if manifest is None:
-                manifest, skipped, omitted = _export_manifest(_json_member(member, EXPORT_MANIFEST))
+                manifest, skipped, omitted, excluded = _export_manifest(_json_member(member, EXPORT_MANIFEST))
                 continue
             entry = manifest.get(str(member.path))
             if entry is None or member.path in omitted or member.size != entry.size:
@@ -348,7 +354,7 @@ def _scan_export(path: Path | str) -> tuple[Export, dict[str, int]]:
             offsets[str(member.path)] = member.offset
     if manifest is None or set(offsets) != set(manifest) - omitted:
         raise _invalid("content_mismatch")
-    return Export(manifest, skipped, omitted), offsets
+    return Export(manifest, skipped, omitted, excluded), offsets
 
 
 def read_export(tar_path: Path | str) -> Export:

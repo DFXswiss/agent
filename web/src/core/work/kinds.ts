@@ -13,7 +13,12 @@
 // feature, which runs only while the feature is on (`core/work/features.ts`); a test keeps every other module of the
 // client from naming such a kind (`tests/core/work/kinds.test.ts`).
 import type { PlatformConfig } from '../config/check';
-import { featureOn, WORK_MANAGEMENT } from './features';
+import { featureOn, MILESTONES, WORK_MANAGEMENT } from './features';
+
+/** The title and goal of a milestone (ADR-1049 section 2): the code of milestones names the kind through this. */
+export const MILESTONE_PROFILE = 'milestone.profile';
+/** The text of one checklist item of a milestone (ADR-1049 section 2). */
+export const MILESTONE_ITEM = 'milestone.item';
 
 /** The sealed event kinds that belong to a feature: the kind and its feature. */
 export const KIND_FEATURES: Readonly<Record<string, string>> = {
@@ -25,6 +30,9 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
   'type.profile': WORK_MANAGEMENT,
   'topic.key': WORK_MANAGEMENT,
+  // the title and goal of a milestone and its checklist texts (ADR-1049 section 2)
+  [MILESTONE_PROFILE]: MILESTONES,
+  [MILESTONE_ITEM]: MILESTONES,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

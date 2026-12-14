@@ -373,6 +373,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/messages/ConversationScreen.tsx',
     'src/ui/screens/messages/paths.ts',
   ],
+  // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
+  // (`milestonePath`, which the task's tab "Details" uses for its links)
+  '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -453,6 +456,23 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/w/:wg',
     // every task of one workgroup with its filters
     module: 'src/ui/screens/tasks/TaskListScreen.tsx',
+  },
+  // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
+  '/o/:org/milestones/all': {
+    landing: '/o/:org/milestones',
+    module: 'src/ui/screens/milestones/MilestonesScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/prs': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/tasks': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/items': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
   // ADR-1035: every watched repository, the watched list of the manage page and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },

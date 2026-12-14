@@ -7,6 +7,7 @@ numbers in the items refer to c8fe593, except CT-08, CT-09 and GU-35, which refe
 refers to fc9d22e (#778 replaced the method it named), and the items of
 `additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request; the line numbers of every item in a module the pull request of the ADR-072 addendum of 2026-12-12 (a checkpoint holds no workspace) changed - `contexts/` of the runner and the guest, `taskwipe/wipe.py`, `github/checkout.py`, `guestlink/client.py`, `subagents/guest_features.py`,
 `control_routes/context.py` - refer to that pull request's head, here and in the additions files.
+For the modules this pull request (#1075) changes - `contexts/checkpoint.py`, `contexts/gitpart.py`, `contexts/gittree.py` and `github/commit.py` of the runner and `contexts.py` of the guest - the line numbers of every item refer to this pull request's head, here and in the detail files.
 The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
@@ -75,10 +76,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 79 | 193 |
-| total | 433 | 54 | 96 | 583 |
+| low | 92 | 22 | 80 | 194 |
+| total | 433 | 54 | 97 | 584 |
 
-583 items in 829 modules; 356 modules decide nothing (their line in the module table names why).
+584 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -406,7 +407,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: threshold, local-state, admit
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (488), `_checkpoint` (296); `src/agent_runner/contexts/restore.py` `Restorer._limits` (906); `src/agent_runner/contexts/archive.py` `limits_for` (183)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (496), `_checkpoint` (298); `src/agent_runner/contexts/restore.py` `Restorer._limits` (906); `src/agent_runner/contexts/archive.py` `limits_for` (183)
   - Decides: up to which transcript size a session can be saved at all (else `impossible`) and which archive a restore accepts.
     No workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds the export of an older guest, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`, `git_unsaved` uncounted); until then it decided up to which size a workspace was saved.
   - Package: WP-11
@@ -414,7 +415,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/contexts/checkpoint.py` `_ended` (208), `Checkpointer._drop` (576), `flush_vm` (621), `vm_pending` (632); `src/agent_runner/contexts/store.py` `drop_due` (243), `checkpoint_holds` (282), `_hold` (308), `fallback_times` (324); `src/agent_runner/contexts/vm_retire.py` `RETIRE_HOOKS` (50)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `_ended` (208), `Checkpointer._drop` (584), `flush_vm` (629), `vm_pending` (640); `src/agent_runner/contexts/store.py` `drop_due` (243), `checkpoint_holds` (282), `_hold` (308), `fallback_times` (324); `src/agent_runner/contexts/vm_retire.py` `RETIRE_HOOKS` (50)
   - Decides: whether a failed checkpoint means "nothing to save", "impossible on this VM" or "dropped", and from that whether a VM is held back from a golden switch or `vm replace` (`checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`).
   - Package: WP-11
 - ID: CT-14
@@ -554,14 +555,14 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, choose
-  - Where: `src/agent_runner/github/commit.py` `commit_identity` (559), `_person` (391), `_company` (454), `_is_company` (446), `_co_authors` (530)
+  - Where: `src/agent_runner/github/commit.py` `commit_identity` (580), `_person` (400), `_company` (463), `_is_company` (455), `_co_authors` (554)
   - Decides: whether the named identities may be used, the company-account rules (same record, always signed, acting person as first co-author), who may be a co-author (a human who instructed the task, from prompts stored on this device), and that `signing: none` needs the workgroup setting.
   - Package: WP-27
 - ID: GA-18
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, threshold
-  - Where: `src/agent_runner/github/commit.py` `new_tree` (237), `file_mode` (227), `finish` (267), `scan` (312), `_check` (735-742), constants (162-164)
+  - Where: `src/agent_runner/github/commit.py` `new_tree` (246), `file_mode` (236), `finish` (276), `scan` (321), `_check` (718-793), constants (171-173)
   - Decides: which workspace files become additions, modifications or deletions (protected names and skipped paths stay), the 500 files / 10 MiB / 50 MiB limits, the secret patterns, `no_changes` versus `allow_empty`, and which mode a file gets.
   - Package: WP-27
 - ID: GA-30
@@ -1569,21 +1570,21 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (786); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
+  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600), and that an orchestrator session or an "impossible" session is never due.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (591), `_take_safely` (600); `src/agent_runner/contexts/store.py` `postpone` (342)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (599), `_take_safely` (608); `src/agent_runner/contexts/store.py` `postpone` (342)
   - Decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
   - Package: WP-11
 - ID: CT-07
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._watch_turn` (429), `_missed_end` (443); `src/agent_runner/contexts/archive.py` `_line_facts` (271)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._watch_turn` (437), `_missed_end` (451); `src/agent_runner/contexts/archive.py` `_line_facts` (271)
   - Decides: that a `working` session whose conversation ended with a final answer and did not change between two exports is probably idle, and sends the guest the control action `end_turn`.
   - Package: WP-11
 - ID: CT-08
@@ -1599,14 +1600,14 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, fallback
-  - Where: `src/agent_runner/contexts/checkpoint.py` `_expired` (252), `Checkpointer.upload` (640), `Checkpointer._expired` (690), `_retry` (723), `upload_round` (730); `src/agent_runner/contexts/store.py` `uploads` (538)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `_expired` (254), `Checkpointer.upload` (648), `Checkpointer._expired` (698), `_retry` (731), `upload_round` (738); `src/agent_runner/contexts/store.py` `uploads` (538)
   - Decides: from error codes and JSON pointers whether an upload is retried, whether the hub "expired" it (then a new checkpoint is taken), or whether the object is `refused` for good and stays only on this device; 8 uploads per pass, oldest first.
   - Package: WP-11
 - ID: CT-13
   - Risk: medium
   - Verdict: moves
   - Kind: threshold, local-state, schedule
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (743)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (751)
   - Decides: that the newest object per task is always kept, older ones go once they are no longer uploading, and above `CONTEXT_CACHE_MIB` (default 20 480) the oldest non-newest objects go whatever their state, also ones not uploaded yet.
   - Package: WP-11
 - ID: CT-17
@@ -1812,7 +1813,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/github/client.py` `GitHubClient.request` (578-583), `TextRefused` (173); `src/agent_runner/github/commit.py` `trailers` (663), `check` (687)
+  - Where: `src/agent_runner/github/client.py` `GitHubClient.request` (578-583), `TextRefused` (173); `src/agent_runner/github/commit.py` `trailers` (685), `check` (705)
   - Decides: that a write request, commit message or co-author trailer is refused before it is sent (`vendor_names.outgoing`, ADR-657).
   - Package: WP-30
 - ID: GA-15
@@ -1826,28 +1827,28 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, rank, fallback
-  - Where: `src/agent_runner/github/commit.py` `account_signer` (483), `_keyed` (467), `_next_step` (606), `signing_seed` (903)
+  - Where: `src/agent_runner/github/commit.py` `account_signer` (492), `_keyed` (476), `_next_step` (627), `signing_seed` (1003)
   - Decides: picks another record of the same GitHub account whose key signs (primary first, then cached records of user, task organization, operator organization; the hub's lists only when the cache yields none), and which identity the refusal message recommends.
   - Package: WP-27
 - ID: GA-19
   - Risk: medium
   - Verdict: moves
   - Kind: fallback, local-state
-  - Where: `src/agent_runner/github/commit.py` `_parent` (323), `_check` (703-713)
+  - Where: `src/agent_runner/github/commit.py` `_parent` (332), `_check` (718-793)
   - Decides: takes the branch head at GitHub now (in the fork when routed), else the commit of the session's latest checkout on this device.
   - Package: WP-27
 - ID: GA-20
   - Risk: medium
   - Verdict: moves
   - Kind: admit, local-state, policy-check
-  - Where: `src/agent_runner/github/commit.py` `_prepared` (621), `_check` (711-712), `_marked` (636)
+  - Where: `src/agent_runner/github/commit.py` `_prepared` (643), `_check` (718-793), `_marked` (658)
   - Decides: `merge_pending` for a normal commit while a merge preparation exists, `merge_outdated` when the preparation does not match the head, and the conflict-marker check of a merge commit.
   - Package: WP-27
 - ID: GA-22
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide
-  - Where: `src/agent_runner/github/commit.py` `_attributed` (927); `src/agent_runner/github/keeper.py` `merge_commit` (619), `act` (757); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
+  - Where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/keeper.py` `merge_commit` (619), `act` (757); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
   - Decides: commit author and committer time, the key title's date, a record's `created_at`, the JWT validity window, the guard's `posted_at`, and the first migration ID of a restamp (GA-45): all from the device's wall clock.
   - Package: WP-27
 - ID: GA-23
@@ -2824,8 +2825,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, threshold
-  - Where: `src/agent_runner/workvm/browser.py` `redact_url` (109), `picture` (202), `Browsers._action_event` (538)
-  - Decides: which URL parameters are redacted (`code`, `state`), that typed text of a password field is masked, and when the picture is left out.
+  - Where: `src/agent_runner/workvm/browser.py` `redact_url` (106), `Browsers._action_event` (527)
+  - Decides: which URL parameters are redacted (`code`, `state`) and that typed text of a password field is masked (no picture since the ADR-085 amendment of 2026-12-12).
   - Package: WP-04
 - ID: WV-42
   - Risk: medium
@@ -2873,7 +2874,7 @@ covers that.
   - Risk: medium
   - Verdict: removed
   - Kind: fallback, local-state, threshold
-  - Where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (230), `expand` (791), `_expand` (813), `_moved` (852); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (71)
+  - Where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (230), `expand` (792), `_expand` (814), `_moved` (853); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (71)
   - Decides: that committed files left out of a checkpoint are restored only from this device's own encrypted copies, and that a repository with a missing copy is restored as "pending" (changes under `restore-pending/`, the agent must check out itself).
   - Package: WP-11
 - ID: CT-11
@@ -2923,8 +2924,8 @@ covers that.
   - Risk: medium
   - Verdict: removed
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (40), `ORCHESTRATION_WRITES` (22), `AGENT_ROUTES` (37); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
-  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, nine named writes); anything else is answered `refused` on the device.
+  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (43), `ORCHESTRATION_WRITES` (24), `AGENT_ROUTES` (40); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
+  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, ten named writes); anything else is answered `refused` on the device.
   - Package: WP-13
 - ID: MI-39
   - Risk: medium
@@ -3288,7 +3289,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: admit, local-state, fallback
-  - Where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (265), `Checkpointer.upload` (640-648), `Checkpointer._send` (650-688); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (267), `Checkpointer.upload` (648-656), `Checkpointer._send` (658-696); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
   - Decides: that after a `quota_exceeded` of scope `object` naming `detail.quota.limit`, every later checkpoint of the same session with a larger sealed size is not sent and ends `refused` (`upload_skipped`), staying only on this device; the first oversized checkpoint of every other session is still sent.
   - Package: WP-11
 - ID: DX-01
@@ -3373,7 +3374,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: choose, fallback, threshold
-  - Where: `src/agent_runner/github/commit.py` `_upload` (809), `inline_text` (775), `INLINE_BYTES` (201)
+  - Where: `src/agent_runner/github/commit.py` `_upload` (888), `inline_text` (807), `INLINE_BYTES` (210)
   - Decides: which files go inline into the tree request (up to 2 MiB) and the fallback to blobs when GitHub refuses or builds another tree.
   - Package: WP-27
 - ID: GA-27
@@ -3775,9 +3776,11 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: local-state, schedule
-  - Where: `src/agent_runner/contexts/gittree.py` `record_checkout` (79), `record_commit` (85), `record_push` (115), `bases` (125), `tips` (161), `adopt_references` (188), `touch` (202), `prune` (217); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (374), `Checkpointer._readopt` (410);
+  - Where: `src/agent_runner/contexts/gittree.py` `record_checkout` (98), `record_commit` (104), `record_unknown` (140), `checked_out` (92), `record_push` (148), `bases` (158), `tips` (202), `adopt_references` (229), `touch` (243), `prune` (258);
+    `src/agent_runner/github/commit.py` `_record` (953); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (376), `Checkpointer._readopt` (418);
     `src/agent_runner/contexts/store.py` `checkpoint_references` (232) (since the ADR-072 addendum of 2026-12-12)
-  - Decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace),
+  - Decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace);
+    the tree of a commit whose parent this device recorded none of is the parent's listing at GitHub with the commit's changes (`_record`, `checked_out`), else unknown (`record_unknown`), and a checkpoint naming an unknown tree counts nothing (`Checkpointer._trees`);
     and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended;
     every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
   - Package: WP-11
@@ -3954,14 +3957,14 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule, threshold
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (609); `src/agent_runner/contexts/offload.py` `pool` (127); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (160)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (617); `src/agent_runner/contexts/offload.py` `pool` (127); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (160)
   - Decides: at most 4 exports and 2 archive walks at once, 16 due checkpoints per pass oldest first, a pass every 15 s.
   - Package: -
 - ID: CT-06
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, local-state
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (296)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (298)
   - Decides: that an archive whose content hash (transcript members, and since the ADR-072 addendum of 2026-12-12 also `unsaved` of `context.json` and an older guest's `git.json`) equals the last one is not sealed and uploaded again - only when the state of that checkpoint is known (`DueSession.archive_state`, else it is taken anew); it then writes that state again.
   - Package: -
 - ID: CT-19
@@ -4816,6 +4819,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/schema.py`
   - Items: none - schema validator only
+- Module: `src/agent_guest/screenshots.py`
+  - Items: none - records the path a screenshot tool's answer names as written (observation); which tools' files an export into the hub's storage leaves out is the hub's `contexts.exclude` (ADR-072 addendum 2026-12-12)
 - Module: `src/agent_guest/server.py`
   - Items: GU-14
 - Module: `src/agent_guest/sessions.py`
@@ -5195,7 +5200,7 @@ covers that.
 - Module: `src/agent_runner/github/comments.py`
   - Items: GA-01
 - Module: `src/agent_runner/github/commit.py`
-  - Items: GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22
+  - Items: CT-24, GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22
 - Module: `src/agent_runner/github/connect_store.py`
   - Items: GA-23
 - Module: `src/agent_runner/github/connection.py`
@@ -5890,6 +5895,8 @@ covers that.
   - Items: none - step wiring only
 - Module: `src/agent_runner/requests/service.py`
   - Items: SE-42, SE-62, SE-64
+- Module: `src/agent_runner/requests/shape.py`
+  - Items: none - the form of a `claude.login` response as its contract states it (format)
 - Module: `src/agent_runner/requests/tasks.py`
   - Items: none - task wiring only
 - Module: `src/agent_runner/retention/__init__.py`
