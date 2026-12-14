@@ -11,8 +11,9 @@
 # there. A push to develop, staging or main gives their job a group of its own (`<name>-none-<run id>`), so it cancels
 # nothing: the push runs of these three branches are the light checks themselves, and the release pull requests take
 # their results (ADR-957). The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml,
-# started by hand): a push to any branch, develop, staging and main included, cancels their run there, so a suite a
-# person started on develop, staging or main ends with the next commit there as well.
+# started by hand): a push of a feature branch, or the close of a pull request from such a branch, cancels their run
+# there in the same way. A push to develop, staging or main gives their job a group of its own as well, so a suite a
+# person started there runs to its end and reports on the commit it started on, which the push made stale.
 #
 # A closed release pull request, fork pull request or other pull request whose head is develop, staging or main
 # cancels only its own runs (the group of its pull_request runs, refs/pull/<n>/merge, keyed by its number also when it
@@ -20,8 +21,8 @@
 # keep their serialization.
 #
 # The groups stay one per target and never shared between targets: a heavy suite a person started is cancelled only by
-# a newer commit or the close of its branch's pull request, or by a newer manual run of the same suite on that branch,
-# never by the start of another suite or of a light check.
+# a newer commit of its feature branch or the close of that branch's pull request, or by a newer manual run of the same
+# suite on that branch (develop, staging and main included), never by the start of another suite or of a light check.
 name: ci cancel
 
 on:
@@ -48,24 +49,24 @@ jobs:
   test:
     name: cancel older runs (test)
     concurrency:
-      group: test-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref }}
+      group: test-${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) && format('none-{0}', github.run_id) || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref) }}
       cancel-in-progress: true
     uses: ./.github/workflows/ci-cancel-nothing.yml
   platform-runner:
     name: cancel older runs (platform-runner)
     concurrency:
-      group: platform-runner-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref }}
+      group: platform-runner-${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) && format('none-{0}', github.run_id) || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref) }}
       cancel-in-progress: true
     uses: ./.github/workflows/ci-cancel-nothing.yml
   platform-web:
     name: cancel older runs (platform-web)
     concurrency:
-      group: platform-web-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref }}
+      group: platform-web-${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) && format('none-{0}', github.run_id) || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref) }}
       cancel-in-progress: true
     uses: ./.github/workflows/ci-cancel-nothing.yml
   platform-web-e2e:
     name: cancel older runs (platform-web-e2e)
     concurrency:
-      group: platform-web-e2e-${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref }}
+      group: platform-web-e2e-${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) && format('none-{0}', github.run_id) || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) || github.ref) }}
       cancel-in-progress: true
     uses: ./.github/workflows/ci-cancel-nothing.yml

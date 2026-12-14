@@ -160,7 +160,8 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
     # the pinned SSH ports of the slot accounts: the base and the 250 above it (`firewall.MAX_SLOTS`)
     "WORKVM_SSH_PORT_BASE": (47200, 1024, 65_285),
-    # KOR-43 logs of test runs and long work VM jobs (ADR-080 section 3): the kept bytes of one log (its last part).
+    # KOR-43: the bound of the host mirror of one test run's output (its last part); nothing of it is uploaded since
+    # the ADR-080 addendum of 2026-12-12.
     "LOG_MAX_MIB": (256, 1, 1_000_000),
     # KOR-33 context checkpoints (ADR-072 sections 4 and 6): generous defaults, never a precondition.
     "CONTEXT_INTERVAL_SECONDS": (600, 30, 86_400),

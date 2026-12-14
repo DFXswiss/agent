@@ -480,10 +480,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "credit.changed": {
         "properties": {
-            "kind": [{"type": "string", "enum": ["start", "grant", "set", "manual"]}],
+            "kind": [{"type": "string", "enum": ["start", "grant", "set", "manual", "purchase", "referral"]}],
             "amount_micro_usd": [{"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}],
             "balance_micro_usd": [{"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}],
             "actor": [{"type": "string", "enum": ["operator", "database", "hub"]}],
+            "sources": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
         },
         "required": ["kind", "amount_micro_usd", "balance_micro_usd", "actor"],
     },
@@ -2387,6 +2388,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "protected": [{"type": "boolean"}],
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
+            "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
         },
         "required": ["epoch", "event", "attempt", "reason", "code"],
     },

@@ -22,6 +22,12 @@ the condition's reason.
 - `named_checks`: only when the link names checks; then only `success` passes.
 - `quiet_time`: only when the link sets a quiet time; it passes once at least that many minutes have passed since the
   head's commit.
+
+`classed` is the class of a link that only the repository's classes make a candidate (ADR-695 addendum of 2026-12-14,
+`agent_hub.automerge.store` "Classes"): it holds only for a `change_class` of `CLASSES` - `markdown` or `tests` - and
+fails closed for `none`, a class the device did not report (None) and any other value. It is no condition of
+`first_missing`: such a link waits for no reason it would show until its head falls in a class, and then on exactly the
+conditions above.
 """
 
 from __future__ import annotations
@@ -55,6 +61,8 @@ REASONS = (
 """The conditions in the order they are checked (contracts/changes/ADR-695.md, "Reasons")."""
 OUTCOMES = ("refused", "outdated", "stopped")
 """The reasons after an attempt (`refused`, `outdated`) and after three refusals of one head (`stopped`)."""
+CLASSES = ("markdown", "tests")
+"""The classes of a head that make a link a candidate without its setting or its task's mode (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +91,14 @@ class Facts:
     approvals: int
     named_checks: str
     head_at: datetime
+    change_class: str | None = None
+    """The class of every changed path (`markdown`, `tests`, `none`), reported only for a link the hub assigned
+    `by_class`; None when the report carried none."""
+
+
+def classed(facts: Facts) -> bool:
+    """The head falls in one of `CLASSES` (module docstring); anything else fails closed."""
+    return facts.change_class in CLASSES
 
 
 @dataclass(frozen=True)

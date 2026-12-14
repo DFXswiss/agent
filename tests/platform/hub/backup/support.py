@@ -1134,6 +1134,33 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'runtime', 3000, 30000)",
                 (org, date(2026, 11, 21), wg, device.id),
             ),
+            # referral credit (ADR-1104): the org's relation, its purchased and other credit, a purchase that paid
+            # earning deficit, the cover of a charge and a booked day row of what it earned as referrer
+            (
+                "INSERT INTO hub.referral (org_id, referrer_org_id, invite_id, since, created_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, new_id(), "A" * 21 + "Q", now, now),
+            ),
+            (
+                "INSERT INTO hub.credit_origin (org_id, purchased_micro_usd, other_micro_usd, deficit_micro_usd,"
+                " deficit_runtime_micro_usd, entry_n, referral_earned_micro_usd, referral_credited_micro_usd,"
+                " referral_day, updated_at) VALUES (%s, 0, 5000000, 0, 0, 1, 1000, 100, %s, %s)",
+                (org, date(2026, 11, 21), now),
+            ),
+            (
+                "INSERT INTO hub.referral_paid (org_id, entry_n, earning_micro_usd, at) VALUES (%s, 1, 500, %s)",
+                (org, now),
+            ),
+            (
+                "INSERT INTO hub.charge_cover (charge_id, org_id, at, amount_micro_usd, purchased_micro_usd,"
+                " other_micro_usd, uncovered_micro_usd) VALUES (%s, %s, %s, 3000, 1000, 2000, 0)",
+                (new_id(), org, now),
+            ),
+            (
+                "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, booked_entry_n,"
+                " booked_at, updated_at) VALUES (%s, %s, %s, 1000, 3, 1, %s, %s)",
+                (org, "B" * 21 + "Q", date(2026, 11, 20), now, now),
+            ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (
                 "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"

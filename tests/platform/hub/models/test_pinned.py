@@ -27,7 +27,6 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
-from agent_hub.handover import target as handover_target
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models.access import SHARED, Order, relay_online
 from agent_hub.operations import placement as child_placement
@@ -719,7 +718,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
         )
         assert moved.candidates == []
         assert moved.runtime == "agent.codex-app-server"  # the feature that left none (failover reports it)
-        _failover_and_handover(
+        _failover_and_no_session(
             keys, connection, task, source=source(keys.device), monkeypatch=monkeypatch, caplog=caplog
         )
         # off the other device, the program's device is the one it moves to
@@ -755,7 +754,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
         settings.bind(hub.config)
 
 
-def _failover_and_handover(
+def _failover_and_no_session(
     keys: Keys,
     connection: Any,
     task: str,
@@ -764,9 +763,9 @@ def _failover_and_handover(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Off the program's device (`source`, the only one that runs it): a test run or CI check handed off it runs no
-    agent program, so its candidates are asked without the runtime filter (`session=False`); the failover sweep waits
-    and says why in the placement log (ADR-1027 section 6)."""
+    """Off the program's device (`source`, the only one that runs it): a placement that runs no agent program asks its
+    candidates without the runtime filter (`session=False`; no test run or CI check is handed off a device since the
+    ADR-631 addendum of 2026-12-12); the failover sweep waits and says why in the placement log (ADR-1027 section 6)."""
     desk, now = _desk(keys), _desk(keys).hub.clock()
     owner = keys.bill.scene.writer.id
     handed = load.elsewhere(
@@ -787,18 +786,6 @@ def _failover_and_handover(
         patched.setattr(load, "elsewhere", lambda *_args, **_kwargs: load.Inputs([]))
         assert sweep_module.target(connection, row, failed, now, 60) is None
     assert "scheduler.waiting" not in caplog.text  # no candidate for another reason: nothing of the program
-    asked: list[dict[str, Any]] = []
-
-    def spy(*_args: Any, **kwargs: Any) -> load.Inputs:
-        asked.append(kwargs)
-        return handed
-
-    with monkeypatch.context() as patched:
-        patched.setattr(handover_target, "short", lambda *_args, **_kwargs: True)
-        patched.setattr(load, "elsewhere", spy)
-        plan = handover_target.plan(connection, row, UUID(source.device_id), need_mib=1, now=now, online_seconds=60)
-    assert plan is not None
-    assert [item["session"] for item in asked] == [False]
 
 
 def access_inputs(connection: Any, desk: Desk, task: str) -> list[Any]:
