@@ -186,9 +186,9 @@ The hub is operated as exactly one process
     The web client and the agent tool read it here (the tool with its signed request, inside a session through the relay; 11-agent-access.md).
     While a feature is off the hub's app is built without the routes of it (a route declares its feature, `HubRouter` `feature=`; `agent_hub.http.routing.served_routes`), so such a route does not exist: its path is `404 not_found` like any unknown one – for every method and whatever its query parameters (§1) –, or is answered by a later route that also matches it.
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
-    `work_management` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of the file in a pull request.
-    `cost_monitoring` (the two routes of §4.11b) is on in `dev` and `local` and off in `stg` and `prd` as well (ADR-1010 §6).
-    Because `local` is on, production is off only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
+    Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
+    `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
+    A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `POST /v1/invites/lookup`
   - Right: anon
@@ -1802,13 +1802,14 @@ size limit (§12).
 
 #### 4.6.8 Agent combination of a task **(new, ADR-1027; amended by ADR-1027, owner decision 12.12.2026)**
 
-Behind the feature switch `multi_agent` (`src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off).
+Behind the feature switch `multi_agent` (`src/agent_hub/features.json`).
 Off: no task is pinned and nothing changes - a request that names a combination of another program is `409
 combination_unavailable` with `detail.reason` `feature_off`, one that names another combination field `400
 request_invalid` at it; a task answer carries `combination` only for a task pinned while the switch was on, and
 `GET /v1/workgroups/{wg}` carries neither `agent_default` nor `agent_combinations`.
 The detail of `409
-combination_unavailable` of every route has the one key `reason` (`feature_off`, `owner_decision_open`); a session
+combination_unavailable` of every route has the one key `reason` (`feature_off`, `owner_decision_open`,
+`terminal_window`); a session
 names its own in `combination_detail` (below).
 
 - **Values.**
@@ -1832,9 +1833,12 @@ names its own in `combination_detail` (below).
   A combination whose use waits for the owner (`subscription` of
   `openai` or `google`, ADR-1027 §12 b and c): `409 combination_unavailable` with `detail.reason`
   `owner_decision_open`.
-  A captured task, an analysis and a window (`start`, E-56) run only `claude-code` for now
-  (ADR-1027 §13): another program is `400 request_invalid` at `/agent_program`, a default of another program does not
-  apply to them.
+  A captured task and an analysis run `claude-code` and `codex-app-server` (the owner's
+  decision of 2026-12-14, ADR-1027): `antigravity-cli` is `400 request_invalid` at `/agent_program`, and its default
+  does not apply to them.
+  A window (`start`, E-56) runs only `claude-code`, the one program with a terminal: another
+  known program is `409 combination_unavailable` with `detail.reason` `terminal_window`, and a default of another
+  program does not apply to it.
 - **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
   `combination {agent_program, provider_family, access_kind, model_id}`.
 - **Fixed.**
@@ -2794,7 +2798,14 @@ The one exception
 (ADR-1012 §2): the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
 as its innermost snapshot, computed from the task's handling and never stored, so its children do not inherit it.
 Task and session rows carry `agent_profile` (null without).
-The device state carries the section `agent_profiles` (§6.1).
+The device state carries the section `agent_profiles` (§6.1): the effective profile of every session of the device and
+what every name resolves to in each assigned workgroup.
+To a device that announced `profile.tools` a profile there and in the registration's `child_profile` also carries what the hub decided a device applies beyond the types
+(`contracts/common.json#/$defs/device_agent_profile`, rule E-76, ADR-1012 §2), each field only when set:
+`withheld_tools` (the agent's own tools the guest withholds), `brief` (the brief of the rules the guest gives a main
+session) and `children_at_hub` (the runner leaves the check of a child profile to the hub) - for the computed
+`task_orchestrator` `["Edit","NotebookEdit","Write"]`, `"orchestrator_session"` and `true`, so only the main session of
+a task handled by an orchestrator session gets them; an older device gets the profile without them.
 
 ### 4.14 Support **(new, ADR-096)**
 
@@ -3337,7 +3348,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `?since&until&by=task|session&before&limit` → `{workgroup_id,since,until,by,total,rows,next_before}`: the sessions of the workgroup started in the period (or their tasks) with their whole usage counters, charged amount, runtime and operation counts; `total` on the first page only (ADR-097 §4)
 - Endpoint: `GET /v1/device/workgroups/{wg}/audit` **(KOR-53)**
   - Right: device:wg
-  - Request → Response: `?since&until&action&task&session&group_by=action&before&limit` → `{rows,next_before}` (the workgroup's audit rows newest first, as `GET /v1/orgs/{org}/audit`; without `since` the last 92 days, also for `operations`) or `{groups:[{action,result,count}],truncated}`
+  - Request → Response: `?since&until&action&task&session&group_by=action&before&limit` → `{rows,next_before}` (the workgroup's audit rows newest first, as `GET /v1/orgs/{org}/audit` but with at most 16 `detail` entries the hub chooses, §8.1; without `since` the last 92 days, also for `operations`) or `{groups:[{action,result,count}],truncated}`
 - Endpoint: `GET /v1/device/workgroups/{wg}/operations` **(KOR-53)**
   - Right: device:wg
   - Request → Response: `?since&until&type&state&group_by=type&before&limit` → `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` or `{groups:[{type,state,error_code,count}],truncated}`
@@ -3651,7 +3662,8 @@ receive → browser frame: p95 < 300 ms on LAN.
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;
     it answers its shown reason, with `state` `waiting` where the shown state is null because that field of the answer is never null (`reason` `workgroup_off` or `no_merge_account` when the switch holds it, null when nothing wants it or its pull request ended without the hub's merge) and orders nothing.
-    Audited `pr.auto_merge {epoch, event (ordered, merged, refused, outdated, stopped), attempt, reason, code, …facts}` (actor the device, target the link; the facts as flat flags and states, never a key or a time) and counted after the commit as `agent_auto_merge_total{result}` (the log line `metric agent_auto_merge_total result=<event>`).
+    Audited `pr.auto_merge {epoch, event (ordered, merged, refused, outdated, stopped, waiting), attempt, reason, code, …facts}` (actor the device, target the link; the facts as flat flags and states, never a key or a time) and counted after the commit as `agent_auto_merge_total{result}` (the log line `metric agent_auto_merge_total result=<event>`).
+    The event `waiting` is audited when a candidate's head or first missing condition is new, or its facts became unread; its `attempt` is null.
     **ADR-608 amendment of 2026-12-12:** an item with `checking` or `conflict` may carry `reason` - why the device did not read the link (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`) or did not tell its conflict (`handed`, `waiting`, `in_turn`, `keeper`);
     with another state it is `400 request_invalid` at `/items/<i>/reason`.
     The hub keeps it with the state (`pr_link_watch.reason`; `checking` renews it with `polled_at`, a settled state clears it) and keeps `conflict_at`, the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it.
@@ -4224,8 +4236,10 @@ read one workgroup each (`workgroup_id`, default the own) under this read scope,
 the organization level (audit rows without a workgroup, the organization's billing) is not read by sessions.
 The
 runner checks every row of the hub's answer (organization and workgroup, the contract's form) and drops the rest; an
-audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,64}`, values integers, booleans, null or
-strings of `[A-Za-z0-9_.:/@+=-]` up to 128 characters), a `target_id` outside that alphabet as null.
+audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,32}`, values integers, booleans, null or
+strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters), a `target_id` outside that alphabet as null.
+The hub chooses at most 16 detail entries of a row (§6.1): `event`, `reason`, `code`, `attempt` and `state` first,
+then the key the value of `reason` names when the detail has it, then the others by key order (ADR-097 §3).
 
 ### 8.2 Hooks contract (guest side; behaviour in `05-runner.md` §5)
 
@@ -4247,10 +4261,10 @@ all others → `{}`.
 → `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,handed_to?,executor_id?}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
-`github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `label_forbidden` when its registration names no
+`github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `params_invalid` when its registration names no
 `label_ci` (the facts the device read at GitHub, in plaintext, sent only to a hub with `limits.api` 2: the hub never
-sees the parameters, so it fails closed) or when `requested` is not `false`, `present` is not `true` and `review1` is not
-`true`; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
+sees the parameters, so it fails closed, with a code an older runner knows) and with `label_forbidden` when
+`requested` is not `false`, `present` is not `true` and `review1` is not `true`; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
 `local_check:"rejected"` is

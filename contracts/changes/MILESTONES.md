@@ -1,7 +1,6 @@
 # MILESTONES – a dated goal that pull requests decide (ADR-1049)
 
-Contract changes of milestones, behind the feature switch `milestones` (on in `dev` and `local`, off in `stg` and
-`prd`).
+Contract changes of milestones, behind the feature switch `milestones` (`src/agent_hub/features.json`).
 
 ## Hub API (03-api.md section 4.18)
 
@@ -77,11 +76,10 @@ Contract changes of milestones, behind the feature switch `milestones` (on in `d
 
 - `enums/milestone-reasons.json`: the reason codes in their order.
 - `vectors/milestones/state.json`: the shared vectors of the state function.
-- `enums/ui-views.json`: the eight milestone routes (`/o/:org/milestones`, `/all`, `/new`, `/:milestone`, `/edit`,
-  `/prs`, `/tasks`, `/items`) in the patterns of `other`, so the UI health report counts them as `other` until the hub
-  knows a view type of their own; no new view type, the hub's copy is unchanged.
+- `enums/ui-views.json`: the routes `/o/:org/milestones*` of the web are reported as the view type `other`, like the
+  repository overview, until the hub knows a view type of their own.
 
-Rollout: the hub migration `20261212151830_milestones`, then the hub (feature on in `dev`, `local`), then the runner
+Rollout: the hub migration `20261212151830_milestones`, then the hub (behind its switch), then the runner
 (the clear fields and the executors), the agent tool (`agent-platform milestone`) and the web.
 An older hub answers the
 routes `404` and rejects the operation types with `unknown_type`; an older runner never sends the clear fields, which

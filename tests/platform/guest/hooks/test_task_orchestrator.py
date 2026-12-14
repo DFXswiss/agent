@@ -1,7 +1,8 @@
-"""U-GST-policy (ADR-1012 section 2): the PreToolUse hook denies the file tools that write to a session with the
-built-in profile ``task_orchestrator`` by rule 2 like every withheld tool, and keeps the file reads and every platform
-tool its profile allows; the hosted orchestrator keeps its own sentence for ``Write`` and ``Edit`` (ADR-320), and every
-other profile still writes inside its workspace."""
+"""U-GST-policy (ADR-1012 section 2, rule E-76): the PreToolUse hook denies the file tools that write to a session whose
+profile names them in ``withheld_tools`` (the hub sends them for the orchestrator session) by rule 2 like every withheld
+tool, and keeps the file reads and every platform tool its profile allows; the hosted orchestrator keeps its own
+sentence for ``Write`` and ``Edit`` (ADR-320), and every other profile - also ``task_orchestrator`` without the list -
+still writes inside its workspace."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from agent_guest.control_routes import hooks as control_hooks
 from agent_guest.policy import REASONS, TOOL_FORBIDDEN
 from agent_guest.state import Session
 from tests.platform.guest.hooks.conftest import HookClient, bodies, tool_body
-from tests.platform.guest.test_profiles import LOOKUPS, TASK_ORCHESTRATOR
+from tests.platform.guest.test_profiles import LOOKUPS, NAMED_ONLY, TASK_ORCHESTRATOR
 
 
 @pytest.mark.parametrize(
@@ -81,7 +82,15 @@ def test_the_hosted_orchestrator_keeps_its_own_sentence(
     assert (record["rule"], record["reason"]) == (5, REASONS["write_orchestrator"])
 
 
-@pytest.mark.parametrize("profile", [None, {**TASK_ORCHESTRATOR, "name": "development"}])
+@pytest.mark.parametrize(
+    "profile",
+    [
+        None,
+        {**NAMED_ONLY, "name": "development"},
+        NAMED_ONLY,
+        {key: value for key, value in TASK_ORCHESTRATOR.items() if key != "withheld_tools"},
+    ],
+)
 def test_every_other_profile_still_writes_in_its_workspace(
     *,
     hook_client: HookClient,
@@ -90,10 +99,28 @@ def test_every_other_profile_still_writes_in_its_workspace(
     monkeypatch: pytest.MonkeyPatch,
     profile: dict[str, object] | None,
 ) -> None:
-    """The name decides, not the types: a profile with the same types under another name writes (rule 7)."""
+    """The hub's list decides, not the types and not the name (rule E-76): a profile with the same types, also named
+    ``task_orchestrator`` or with the brief, writes when it names no withheld tool (rule 7)."""
     monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: profile)
     body = tool_body("PreToolUse", "Write", {"file_path": f"{ws_session.workspace}/new.txt"})
     answer = hook_client.post("PreToolUse", body).json()
     assert answer["hookSpecificOutput"]["permissionDecision"] == "allow"
     (record,) = bodies(context, "session.hook")
     assert (record["decision"], record["rule"]) == ("allow", 7)
+
+
+def test_a_profile_of_another_name_with_the_list_is_denied_the_file_writes(
+    *,
+    hook_client: HookClient,
+    context: ControlContext,
+    ws_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule E-76: the list withholds whatever the profile is named."""
+    renamed = {**TASK_ORCHESTRATOR, "name": "development"}
+    monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: renamed)
+    body = tool_body("PreToolUse", "Write", {"file_path": f"{ws_session.workspace}/new.txt"})
+    answer = hook_client.post("PreToolUse", body).json()
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "deny"
+    (record,) = bodies(context, "session.hook")
+    assert (record["decision"], record["rule"]) == ("deny", 2)

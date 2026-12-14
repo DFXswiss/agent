@@ -93,7 +93,7 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
 ### 2. Identifiers (the specification the code follows)
 
 - Name: Feature switch
-  - Values: `multi_agent` in `src/agent_hub/features.json`: `dev` true, `local` true, `stg` false, `prd` false
+  - Values: `multi_agent` in `src/agent_hub/features.json`, one line per environment
 - Name: `agent_program`
   - Values: `claude-code`, `codex-app-server`, `antigravity-cli`
 - Name: Device runtime feature
@@ -232,6 +232,11 @@ Every other triple is refused (`400 request_invalid`).
   The guest refuses the same starts with the same cause should one come.
   *Amended 2026-12-14 for
   `openai` (amendment, point 1): this holds for the third program only.*
+  Amended 2026-12-14 (owner decision 14.12.2026, pull request #1072): these three refusals hold only for the third
+  program (`antigravity-cli`).
+  A task pinned to the second program (`codex-app-server`) runs subagents (a new session
+  of the same program at depth + 1, `combinations.FULL_PROGRAMS`), sessions with a rights profile and the successor
+  that restores a checkpoint like a task of the first program (section 13).
 - **No fallback.**
   When the combination cannot run, the session fails with `combination_unavailable` and its `detail`:
   `feature_off` (the switch `multi_agent` is off), `credential` (the owner has no record of the pinned kind for the
@@ -304,7 +309,7 @@ Every other triple is refused (`400 request_invalid`).
 
 ### 8. The feature switch
 
-`multi_agent` in `src/agent_hub/features.json` (`dev` true, `local` true, `stg` false, `prd` false).
+`multi_agent` in `src/agent_hub/features.json` (one line per environment).
 Off: everything
 behaves as before this decision: a request that names a combination other than `claude-code` with `claude` or
 `openrouter` is refused with `409 combination_unavailable` `feature_off` (never silently changed), a task of such a
@@ -401,7 +406,7 @@ A request that names another program for such a task is `400
 request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all.
 A workgroup
 default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
-the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.first_program`).
+the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.within`).
 A session of a task pinned to another program never becomes the main
 orchestrator (`409 orchestrator_unavailable`, reason `program`).
 
@@ -413,6 +418,30 @@ from its checkpoint - the successor after a device failure or after a move off a
 `restore`).
 The hub refuses them before any device is asked (section 6); a follow-up session on the same device that
 resumes nothing is not affected.
+
+Amended 2026-12-14 (owner decision 14.12.2026, pull request #1072): the second agent program runs exactly like the
+first.
+What this section limits holds now as follows:
+
+- **Captured tasks and analyses** run the first and the second program (`combinations.FULL_PROGRAMS`); the third
+  program they name is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives
+  them the first program with the creator's current access (`agent_hub.agents.defaults.within`).
+- **The main orchestrator**: a session of a task pinned to the first or the second program may become it; the second
+  program's configuration carries the orchestrator's second MCP server while its session is the claimed orchestrator.
+  Only a task pinned to the third program keeps the reason `program`.
+- **Subagents, rights profiles, restore and the failover successor** run in tasks of the first and the second
+  program: a subagent is a new session of the task's program at depth + 1, a rights profile narrows the second
+  program's platform tools exactly as the first program's `--disallowedTools`, and the checkpoint of a session of the
+  second program is the rollout of its thread, sealed, restored and continued (`thread/resume`) through the same path
+  as the first program's checkpoint (`agent_kind` `codex-app-server`; it is restored only into a session of the same
+  program).
+  The details `subagents`, `profile` and `restore` remain only for the third program.
+- **A window of the agent tool** (`start: true`) runs only the first program, the one with a terminal frontend:
+  another known program it names is `409 combination_unavailable` with the reason `terminal_window` (follow-up #1074),
+  and a workgroup default of another program gives it the first program.
+- **The hosted orchestrator** keeps the first program: it is never pinned and runs on its owner's subscriptions.
+- A task handled by an orchestrator session runs only the first program (the owner's decision of 2026-12-13,
+  ADR-1012 section 1); another program it names is `400 request_invalid` at `/agent_program`.
 
 ## Sources
 
