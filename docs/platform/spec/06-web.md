@@ -787,9 +787,12 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
   for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
   subscription that holds no token yet, with its "Log in now".
-  While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), one line below the figures names the urgency rule per organization of the user that has a figure or a held task ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary).
-  For example: "Urgency rule – DFX: 3 tasks paused, 5.2 % free (pauses Low below 10 %, Normal below 6 %, High below 3 %)" / "Dringlichkeitsregel – DFX: 3 Aufgaben pausiert, 5,2 % frei (pausiert Niedrig unter 10 %, Normal unter 6 %, Hoch unter 3 %)".
-  The figure is the hub's for the organization in the variant the switch "Fable" shows, the count and the thresholds are the hub's, and every number is formatted by locale; the count links to the task overview of the paused tasks (§5.1a, `situation=paused`), the one place of that list (E-61, `one-place.test.tsx`).
+  While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), one line below the figures names how many tasks the urgency rule holds now, per organization of the user as the hub counts them, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
+  For example: "Tasks paused by their urgency now: DFX: 3 · Labs: 0 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
+  "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben: DFX: 3 · Labs: 0 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
+  Without an organization the count reads "none" / "keine".
+  Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
+  The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
   While the switch is off the line is not shown.
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
@@ -2066,9 +2069,14 @@ a session that waits because no subscription covers its model (cause `model_unav
 It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
 
-Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments) in one line:
-"Paused: the organization's free subscription quota is 4.2 % (below 6 % for the urgency Normal) – continues by itself or when the urgency is raised" / "Pausiert: das freie Abo-Kontingent der Organisation liegt bei 4,2 % (unter 6 % für die Dringlichkeit Normal) – geht von selbst weiter oder wenn die Dringlichkeit erhöht wird".
-The figure is the hub's `figure.free_percent` in the variant of the hold, formatted by locale; without a figure the line names the threshold only.
+Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments) in one line (`ui/screens/task/UrgencyHoldLine.tsx`, catalog `model`, keys `urgency.hold*`):
+"Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05), below the threshold of 6%." /
+"Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05), unter der Schwelle von 6 %."
+A second sentence follows on the same line: "It continues by itself once the figure is back at 6% or above; raising the urgency lifts the pause." /
+"Die Aufgabe geht von selbst weiter, sobald der Wert wieder bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause auf."
+The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
+The words of the quota follow the variant of the hold: "free subscription quota" / "freie Abo-Kontingent" for `general`, the catalog's word of the other variant (`urgency.quota.fable`) for it.
+Without a figure the first sentence reads "Paused by its urgency “Normal”: the organization's free subscription quota is not measured right now; the threshold is 6%." / "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle ist 6 %."
 Without a hold, and while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is off and the field is absent, nothing is shown.
 
 ### 5.1d Monitors (`/monitors`, `/monitors/all`, [ADR-940](../adr/940-monitor-mode.md) §8)

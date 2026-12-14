@@ -100,8 +100,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    By the owner's decision that existing notification of the attention record stays, and the rule has no notification of its own.
 2. **Task page**: `GET /v1/tasks/{task}` names the open hold (`urgency_hold`: the session, the urgency, the threshold, the variant, since when, and the figure now with its time, null without one).
    The page shows one line beside the line of a model switch: paused because its organization's free subscription quota is below its threshold, the figure now, and that it continues by itself or when the urgency is raised.
-3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization of the caller, the figure of each variant and how many tasks the rule holds now (`urgency_holds`), with the thresholds.
-   The page shows one line with that count and a link to the task overview of the paused tasks (rule E-61: the list stays in its one place).
+3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization of the caller, how many tasks the rule holds now and the figure of each variant as a plain number from 0 to 100, null without one (`urgency_holds`), with the thresholds.
+   The page shows one line with the count per organization, each a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`, rule E-61: the list stays in its one place), and the thresholds; it shows no total over the organizations.
    By the owner's decision every member of the organization sees its figure, also one without the platform role `operator` whose figure includes the operator's token files: it is one percentage per variant, with no subscription, name or count of files in it.
 4. **Agent tool**: `agent-platform task show` prints the hold, `agent-platform subscriptions summary` the line of "My subscriptions", and the attention texts name the reason.
 5. A person lifts the hold of one task by raising its urgency (§3 point 3).
