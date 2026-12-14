@@ -26,6 +26,7 @@ from tests.platform.guest.sessions.conftest import SESSION, TASK
 from tests.platform.guest.sessions.test_contexts import (
     CID,
     OLD,
+    PLACEHOLDER,
     Entry,
     context_json,
     entry,
@@ -272,6 +273,88 @@ def test_the_export_route_names_the_first_program_for_its_sessions(
     build_codex_session(manager, context)
     manager._write_meta(OLD, {"identity": {"task_id": TASK, "parent_session_id": None, "depth": 0}})
     assert export(control_client).json()["error"] == "state_conflict"
+
+
+# -- pictures -------------------------------------------------------------------------------------------------------
+
+PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+
+
+def screenshot_output() -> dict[str, Any]:
+    """A tool's screenshot as the pinned version writes it: a ``function_call_output`` whose output holds an
+    ``input_image`` content item with a data URL."""
+    items = [{"type": "input_text", "text": "the page"}, {"type": "input_image", "image_url": PNG, "detail": "auto"}]
+    return {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": items}}
+
+
+def pictured(work: Path) -> bytes:
+    """A rollout with pictures: a screenshot of a tool, a picture of the user's message and a data URL in a text."""
+    user = message("user", "look")
+    user["payload"]["content"].append({"type": "input_image", "image_url": PNG})
+    return (
+        line(meta(str(work)))
+        + line(user)
+        + line(call("mcp__platform__browser_screenshot"))
+        + line(screenshot_output())
+        + line(message("assistant", f"I saw {PNG} in {work}"))
+    )
+
+
+def test_a_rollout_line_loses_its_pictures_in_the_programs_own_shape() -> None:
+    """Review 1 of #1072: the pinned version stores a picture as an ``input_image`` item; the checkpoint keeps the
+    item's place as an ``input_text`` item with the placeholder, and every data URL left in a text becomes it too."""
+    cleaned = contexts.rollout_without_pictures(line(screenshot_output()), PLACEHOLDER)
+    assert cleaned.endswith(b"\n")
+    assert json.loads(cleaned)["payload"]["output"] == [
+        {"type": "input_text", "text": "the page"},
+        {"type": "input_text", "text": PLACEHOLDER},
+    ]
+    text = json.loads(contexts.rollout_without_pictures(line(message("assistant", f"a {PNG} b")), PLACEHOLDER))
+    assert text["payload"]["content"][0]["text"] == f"a {PLACEHOLDER} b"
+    plain = line(message("assistant", "no picture"))
+    assert contexts.rollout_without_pictures(plain, PLACEHOLDER) is plain  # untouched, not rewritten
+    named = line(message("assistant", "the word input_image only"))
+    assert contexts.rollout_without_pictures(named, PLACEHOLDER) is named  # a mark, but no picture
+    assert contexts.rollout_without_pictures(b'{"input_image": broken\n', PLACEHOLDER) == b""  # not checkable
+    assert contexts.rollout_without_pictures(b"[" * 100_000 + b"data:image/\n", PLACEHOLDER) == b""
+    # the first program's rule does not see these pictures: the reason of this one
+    assert b"base64," in transcript.without_pictures(line(screenshot_output()), PLACEHOLDER)
+
+
+def test_a_checkpoint_of_the_second_program_holds_no_picture_and_restores_its_thread(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """ADR-072 addendum 2026-12-12 (a checkpoint holds no picture) for the second program: the screenshot of a tool,
+    the picture of a message and a data URL in a text leave the export; every line stays JSON of the program's own
+    shape, the turn stays complete, and the staged and restored rollout is the thread a resume continues."""
+    base = build_codex_session(manager, context, lines=pictured(Path(manager.paths.sessions_root, OLD, "work")))
+    reply = export(control_client)
+    assert reply.status == 200, reply.body
+    rollout = members(reply.body)[f"transcript/{ROLLOUT}"]
+    assert b"base64," not in rollout
+    assert b"input_image" not in rollout
+    records = [json.loads(item) for item in rollout.splitlines()]
+    assert len(records) == 5  # no line left out
+    assert records[3]["payload"]["output"][1] == {"type": "input_text", "text": PLACEHOLDER}
+    assert records[1]["payload"]["content"][1] == {"type": "input_text", "text": PLACEHOLDER}
+    assert PLACEHOLDER in records[4]["payload"]["content"][0]["text"]
+    assert contexts.codex_has_turn(rollout.splitlines())
+    inspected = archive.inspect(io.BytesIO(reply.body), archive.limits_for(1 << 30, 1 << 30))
+    assert inspected.turn_ended
+    # stage and restore: the rollout without pictures is the thread of the new sandbox
+    assert stage_raw(control_client, reply.body).status == 200
+    staged = contexts.staged(manager.paths.sessions_root, SESSION)
+    assert staged is not None
+    new = sandbox_of(manager)
+    contexts.restore(staged, str(new), recorder([]))
+    restored = (new / unit.CODEX_STATE_DIR / ROLLOUT).read_bytes()
+    assert b"base64," not in restored
+    assert str(base) not in restored.decode()
+    fd = os.open(new, os.O_RDONLY)
+    try:
+        assert contexts.rollout(fd, CID, os.getuid()) == ROLLOUT  # what `thread/resume` names as its `path`
+    finally:
+        os.close(fd)
 
 
 # -- stage and restore ----------------------------------------------------------------------------------------------

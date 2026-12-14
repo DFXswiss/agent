@@ -112,8 +112,11 @@ and the file name of the program's own layout, a regular file of the session use
 else of the state directory - neither its configuration and model catalog (root's) nor its logs or databases, so a
 session plants no configuration into its successor either. The settle rule is the same with the program's records: a
 ``response_item`` message of the ``user`` and of the ``assistant`` make a turn, and a final answer is an assistant
-message with no tool call after it (``codex_facts``). ``context.json`` names ``agent_kind`` ``codex-app-server`` and
-lists the rollout relative to the state directory; the staging admits only that one rollout of ``claude_session_id``
+message with no tool call after it (``codex_facts``). The rollout holds its pictures in its own items - an
+``input_image`` of a message or of a tool's ``function_call_output`` -, so its lines are written without them by
+``rollout_without_pictures``: each such item becomes an ``input_text`` item with the order's ``image_placeholder``, and
+each data URL of a picture left in a text the placeholder. ``context.json`` names ``agent_kind``
+``codex-app-server`` and lists the rollout relative to the state directory; the staging admits only that one rollout of ``claude_session_id``
 below ``transcript/sessions/`` (``_check_rollout``), and the restore moves it into the same place of the new state
 directory, hands only ``sessions/`` to the session user (the root-owned configuration stays root's) and the program
 continues the thread with ``thread/resume`` (``codex_stdio.ThreadConfig.resume_thread_id``)."""
@@ -275,6 +278,9 @@ class _ContextExport(files._Export):
 
     exclude: Exclude | None = None
     """The order's rule of what stays out (``export_context`` always gives it)."""
+    rollout: bool = False
+    """The conversation is the second program's rollout, with pictures in its own items
+    (``rollout_without_pictures``)."""
     omitted: int = 0
 
     @property
@@ -355,13 +361,14 @@ class _ContextExport(files._Export):
         return length
 
     def add_conversation(self, reader: _Reader, path: str, mode: int) -> int:
-        """The complete lines of a conversation file without pictures (``transcript.without_pictures``) as the member
-        ``path``; returns its length."""
+        """The complete lines of a conversation file without pictures (``transcript.without_pictures``; for the second
+        program's rollout ``rollout_without_pictures``) as the member ``path``; returns its length."""
         placeholder = self.rule.image_placeholder
+        clean = rollout_without_pictures if self.rollout else transcript.without_pictures
         with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
             length = 0
             for line in complete_lines(reader):
-                data = transcript.without_pictures(line, placeholder)
+                data = clean(line, placeholder)
                 length += len(data)
                 if self.bytes + length > self.limit:
                     raise FilesError("size_exceeded")
@@ -483,6 +490,53 @@ def codex_facts(line: bytes) -> tuple[str | None, bool | None]:
     if kind != "message" or not isinstance(role, str) or role not in TURN_KINDS:
         return None, None
     return role, role == "assistant"
+
+
+ROLLOUT_IMAGE = "input_image"
+"""The content item of a picture in the second program's rollout (a user message's picture, a tool's screenshot in a
+``function_call_output``): ``{"type": "input_image", "image_url": "data:image/...;base64,..."}``."""
+_ROLLOUT_PICTURE_MARKS = (ROLLOUT_IMAGE.encode(), transcript.DATA_URL_MARK)
+_DATA_URL_TEXT_RE = re.compile(r"data:image/[A-Za-z0-9.+-]{1,64};base64,[A-Za-z0-9+/=]*")
+
+
+def _rollout_clean(value: Any, placeholder: str) -> tuple[Any, bool]:
+    """``value`` of a rollout record without pictures and whether it changed: every ``input_image`` item becomes an
+    ``input_text`` item with ``placeholder`` (the program's own shape, so ``thread/resume`` reads it), and in every
+    other text each picture written as a data URL becomes ``placeholder``."""
+    if isinstance(value, dict):
+        if value.get("type") == ROLLOUT_IMAGE:
+            return {"type": "input_text", "text": placeholder}, True
+        changed = False
+        for key, item in list(value.items()):
+            value[key], found = _rollout_clean(item, placeholder)
+            changed = changed or found
+        return value, changed
+    if isinstance(value, list):
+        changed = False
+        for index, item in enumerate(value):
+            value[index], found = _rollout_clean(item, placeholder)
+            changed = changed or found
+        return value, changed
+    if isinstance(value, str) and "data:image/" in value:
+        return _DATA_URL_TEXT_RE.sub(placeholder, value), True
+    return value, False
+
+
+def rollout_without_pictures(line: bytes, placeholder: str) -> bytes:
+    """A rollout ``line`` of the second program (with its line feed) without pictures, for a context checkpoint
+    (ADR-072 addendum 2026-12-12: a checkpoint holds no picture; ``placeholder`` is the order's ``image_placeholder``):
+    ``_rollout_clean``, the line written again as compact JSON; a line without a picture is returned as it is. A line
+    that names a picture but is no JSON is left out (``b""``): its bytes cannot be checked, and the program could not
+    read it anyway."""
+    if not any(mark in line for mark in _ROLLOUT_PICTURE_MARKS):
+        return line
+    try:
+        cleaned, changed = _rollout_clean(json.loads(line), placeholder)
+    except (ValueError, RecursionError):
+        return b""
+    if not changed:
+        return line
+    return json.dumps(cleaned, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
 
 
 def codex_has_turn(lines: Iterable[bytes]) -> bool:
@@ -1020,6 +1074,7 @@ def export_context(
                     limit=transcript_max,
                     mode=MEMBER_MODE,
                     exclude=exclude,
+                    rollout=codex,
                 )
                 if codex:
                     _rollout_transcript(part, base, relative)
