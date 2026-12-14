@@ -15,6 +15,11 @@ const AppEnvContext = createContext<AppEnv | null>(null);
 
 export const AppEnvProvider = AppEnvContext.Provider;
 
+/** The app environment, null outside `App` (a part that is also rendered on its own, like the text renderers). */
+export function useAppEnvOrNull(): AppEnv | null {
+  return useContext(AppEnvContext);
+}
+
 /** The app environment; screens are only rendered inside `App`. */
 export function useAppEnv(): AppEnv {
   const env = useContext(AppEnvContext);

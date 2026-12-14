@@ -94,6 +94,11 @@ describe('the devices of a workgroup', () => {
     expect(found.vmPerTask).toBe(false); // an older hub names no test workgroup
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], vm_per_task: true }));
     expect((await loadWorkgroupDevices(t.context, t.wg)).vmPerTask).toBe(true);
+    // ADR-1085 D5: the size of the workgroup's session VM as the hub sends it (null from an older hub)
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], session_vm_cpus: 8 }));
+    expect((await loadWorkgroupDevices(t.context, t.wg)).sessionVmCpus).toBe(8);
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [], session_vm_cpus: 'x' }));
+    expect((await loadWorkgroupDevices(t.context, t.wg)).sessionVmCpus).toBeNull();
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [] }));
     // without `default_stale`: nothing stored that is not applied
     expect((await loadWorkgroupDevices(t.context, t.wg)).stale).toBe(false);
@@ -125,6 +130,17 @@ describe('the placement routes', () => {
     // ADR-112: the test workgroup's "a VM of its own per task" goes along only when given
     expect(await setWorkgroupPlacement(t.context, t.wg, true)).toBeNull();
     expect(t.client.of(route)[1]!.body).toEqual({ device_id: null, vm_id: null, vm_per_task: true });
+    // ADR-1085 D5: the size of the session VM goes along only when given, and only a size on offer
+    expect(await setWorkgroupPlacement(t.context, t.wg, false, 12)).toBeNull();
+    expect(t.client.of(route)[2]!.body).toEqual({
+      device_id: null,
+      vm_id: null,
+      vm_per_task: false,
+      session_vm_cpus: 12,
+    });
+    for (const cpus of [0, 3, 13])
+      expect(await refusal(setWorkgroupPlacement(t.context, t.wg, false, cpus))).toBe('vm_size_invalid');
+    expect(t.client.of(route)).toHaveLength(3);
     t.client.on(route, () => ({ placement: { device_id: 'd1', vm_id: 'vm-a' } }));
     expect(await setWorkgroupPlacement(t.context, t.wg)).toEqual({ device_id: 'd1', vm_id: 'vm-a' });
     t.client.on(route, () => ({}));

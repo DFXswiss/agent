@@ -1,13 +1,15 @@
 """CLI of the storage area (ADR-027 section 4; HOT-37, ADR-111 section 1).
 
-- `agent-hub storage-cleanup [--phase P ...] [--batch N] [--pause-ms N] [--kinds]`: the one-time cleanup of the
-  stored screen content (`agent_hub.storage.cleanup`), with the hub configuration from the environment like the hub
-  process, beside the running hub.
+- `agent-hub storage-cleanup [--class C ...] [--apply] [--measure] [--batch N] [--pause-ms N] [--lock-timeout-ms N]
+  [--kinds]`: the cleanup of what is no real data (`agent_hub.storage.cleanup`): a dry run by default, with the hub
+  configuration from the environment like the hub process, beside the running hub; `--apply` removes exactly the
+  classes named with `--class`, as the owner (`AGENT_HUB_OWNER_DATABASE`); `--measure` prints the read-only figures.
 - `agent-hub storage-reclaim [--table T ...] [--plain] [--lock-timeout-ms N]`: give the freed space back to the file
   system (`agent_hub.storage.reclaim`), as the owner (`AGENT_HUB_OWNER_DATABASE` only, like `agent-hub migrate`).
 
-Exit codes: 0 done, 1 `storage-reclaim` skipped a table (its lock timed out; run it again), 2 configuration error (the
-message names the variable, never its value), 3 the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
+Exit codes: 0 done, 1 `storage-reclaim` skipped a table or `storage-cleanup --apply` a class (its lock timed out; run
+it again), 2 configuration error (the message names the variable, never its value; also `--apply` without `--class`),
+3 the database cannot be reached within `CONNECT_TIMEOUT_SECONDS`.
 """
 
 from __future__ import annotations
@@ -20,12 +22,12 @@ from typing import Any
 import psycopg
 from psycopg_pool import PoolTimeout
 
-from agent_core.record.connection import ConnectionStringError, read_connection_string
+from agent_core.record.connection import ConnectionString, ConnectionStringError, read_connection_string
 from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
 from agent_hub.db.pool import open_pool
-from agent_hub.storage import cleanup, reclaim
+from agent_hub.storage import classes, cleanup, measure, reclaim
 
 EXIT_SKIPPED = 1
 EXIT_CONFIG = 2
@@ -47,27 +49,56 @@ def _count(highest: int, lowest: int = 1) -> Any:
     return parse
 
 
-def cleanup_command(args: argparse.Namespace) -> int:
-    """Run the cleanup (module docstring)."""
+def _names(args: argparse.Namespace) -> tuple[str, ...] | None:
+    """The classes of `--class` and of the former `--phase`, None for none (every class in a dry run)."""
+    names = [*(args.cls or ()), *(cleanup.PHASES[phase] for phase in args.phase or ())]
+    return tuple(dict.fromkeys(names)) or None
+
+
+def _connection_string(args: argparse.Namespace, names: tuple[str, ...] | None) -> ConnectionString | str:
+    """The connection string of the run - the owner's for `--apply`, else the writer's - or the refusal's message."""
+    if args.apply and names is None:
+        return "--apply needs at least one --class (no default set)"
+    if args.apply and args.measure:
+        return "--measure reads only, it does not go with --apply"
     try:
-        config = load_config(os.environ)
+        # the hub's configuration refuses the owner's variable (it belongs to `migrate`): an apply reads only that one
+        return read_connection_string(os.environ, OWNER_VARIABLE) if args.apply else load_config(os.environ).database
     except ConfigError as error:
-        print(f"agent-hub: {error}", file=sys.stderr)
+        return str(error)
+    except ConnectionStringError:
+        return f"{OWNER_VARIABLE} must be the owner's connection string"
+
+
+def _run(run: cleanup.Run, args: argparse.Namespace, names: tuple[str, ...] | None) -> int:
+    if args.measure:
+        with run.pool.connection() as connection:
+            measure.measure(connection, run.now, run.emit)
+        return 0
+    if names is None or not args.apply:
+        cleanup.dry_run(run, names, kinds=args.kinds)
+        return 0
+    _done, skipped = cleanup.apply(run, names, kinds=args.kinds)
+    return EXIT_SKIPPED if skipped else 0
+
+
+def cleanup_command(args: argparse.Namespace) -> int:
+    """Measure, dry-run or apply the cleanup (module docstring): the writer reads, the owner removes."""
+    names = _names(args)
+    dsn = _connection_string(args, names)
+    if isinstance(dsn, str):
+        print(f"agent-hub: {dsn}", file=sys.stderr)
         return EXIT_CONFIG
     try:
-        pool = open_pool(
-            config.database, min_size=1, max_size=2, timeout=CONNECT_TIMEOUT_SECONDS, name="agent-hub-storage-cleanup"
-        )
+        pool = open_pool(dsn, min_size=1, max_size=2, timeout=CONNECT_TIMEOUT_SECONDS, name="agent-hub-storage-cleanup")
     except PoolTimeout:
         print("agent-hub: the hub database is not reachable", file=sys.stderr)
         return EXIT_UNAVAILABLE
-    settings = cleanup.Settings(batch=args.batch, pause_ms=args.pause_ms)
+    settings = cleanup.Settings(batch=args.batch, pause_ms=args.pause_ms, lock_timeout_ms=args.lock_timeout_ms)
     try:
-        run = cleanup.Run(pool=pool, now=CLOCK[0](), settings=settings, out=sys.stdout)
-        cleanup.cleanup(run, tuple(args.phase or cleanup.DEFAULT_PHASES), kinds=args.kinds)
+        return _run(cleanup.Run(pool=pool, now=CLOCK[0](), settings=settings, out=sys.stdout), args, names)
     finally:
         pool.close()
-    return 0
 
 
 def reclaim_command(args: argparse.Namespace) -> int:
@@ -95,12 +126,28 @@ def reclaim_command(args: argparse.Namespace) -> int:
 
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     """Add `storage-cleanup` and `storage-reclaim`."""
-    parser = subparsers.add_parser("storage-cleanup", help="remove the stored screen content once (rule E-46)")
+    parser = subparsers.add_parser(
+        "storage-cleanup", help="measure the classes of rows that are no real data; remove a class only with --apply"
+    )
     parser.add_argument(
-        "--phase",
+        "--class",
+        dest="cls",
         action="append",
-        choices=cleanup.PHASES,
-        help="run only this phase (repeatable; browser only when named)",
+        choices=classes.NAMES,
+        help="only this class (repeatable); --apply removes exactly the classes named",
+    )
+    parser.add_argument(
+        "--phase", action="append", choices=tuple(cleanup.PHASES), help="former name: terminal or browser-pictures"
+    )
+    parser.add_argument(
+        "--apply", action="store_true", help="remove the named classes (owner role, AGENT_HUB_OWNER_DATABASE)"
+    )
+    parser.add_argument("--measure", action="store_true", help="print the read-only figures for the decision")
+    parser.add_argument(
+        "--lock-timeout-ms",
+        type=_count(HIGHEST_LOCK_TIMEOUT_MS),
+        default=classes.DEFAULT_LOCK_TIMEOUT_MS,
+        help="skip a class whose batch does not get its table's lock within this time",
     )
     parser.add_argument("--batch", type=_count(HIGHEST_BATCH), default=cleanup.DEFAULT_BATCH, help="rows per batch")
     parser.add_argument(
@@ -111,7 +158,7 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     vacuum = subparsers.add_parser(
         "storage-reclaim", help="give freed space back to the file system (owner role, AGENT_HUB_OWNER_DATABASE)"
     )
-    vacuum.add_argument("--table", action="append", choices=reclaim.TABLES, help="only this table (repeatable)")
+    vacuum.add_argument("--table", action="append", choices=reclaim.CHOICES, help="only this table (repeatable)")
     vacuum.add_argument("--plain", action="store_true", help="VACUUM without FULL (no exclusive lock)")
     vacuum.add_argument(
         "--lock-timeout-ms",

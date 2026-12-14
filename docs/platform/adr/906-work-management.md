@@ -1894,7 +1894,8 @@ are not used.
   A status is a lozenge in the colour of its category, built on the existing state
   label.
   Type and priority icons continue the client's own pattern of icon path data, with path data from an open
-  icon set under a free licence that is named in the client's third-party notices; no icon package is added.
+  icon set under a free licence whose licence text stands beside the drawings (`web/src/ui/work/LICENSE-Lucide.txt`);
+  no icon package is added.
   The
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
   test, so a new code is added in both places in one pull request.
@@ -2052,6 +2053,67 @@ bounds, pages and their routes, commands and options, tests.
 - *Design acceptance.*
   The pictures – light and dark, desktop and phone – are
   [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-06: the shared parts** (pull request #1078; the specification is 06-web.md §12.3a, "The shared parts
+of work management").
+
+- *What it is.*
+  `web/src/core/work/` (the shared read of the per-reader object `reader.ts` with `refresh.ts`, the
+  sealed names `names.ts`, what each reader sees `naming.ts` and `label.ts`, keys in text `keys.ts`, the closed
+  codes `codes.ts`, the own types `types.ts`, the state of a move `dnd.ts`) and `web/src/ui/work/` (lozenge, type
+  and priority icons, avatar, progress, epic badge, the part that names a task, the key link, the ticket parts of the
+  existing row and card, drag and drop with "Move to …").
+  No page, route, navigation entry, hub route, table or event
+  kind is added; the client newly calls `GET /v1/orgs/{org}/issue-types` (the icons of own types) and
+  `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (the key link) of WM-03 (agent-parity.md, row `work-parts`).
+- *Where it is used now.*
+  The rows and board cards of every task list, the key before the title at every kind of
+  place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
+  and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
+  WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
+- *Settled here because the design left it open.* (1) A place that names a task by its ID only - a notification in
+  the center and in a toast, an audit row, a monitoring row, a session of "Who used how much" - has the row of a task
+  the store does not hold read (`GET /v1/tasks/{task}` once per task and sign-in, through the client's one throttle,
+  at most 50 a round), as the epic badge reads its epic, and shows the key once the row is there; until then, and for
+  a task the reader cannot read, the title as the hub answers it, no key and no error.
+  A place that holds the row (a list, a pull request's task) reads nothing. (2) The epic badge reads an epic the store does not hold once per
+  sign-in. (3) A reader without the
+  organization key sees an own type by the icon of its level: the own type's icon is a hub code (invariant 16), but
+  the route that answers it is org:member, which such a reader is not. (4) No drag-and-drop library was added
+  (the working draft named one): pointer events, the keyboard and a menu cover pointer, touch and keyboard in about
+  400 lines, so `CONTRIBUTING.md`'s rule against a dependency where something fits holds. (5) Where the handle
+  `#<number>` stands before a title, the agent's label beside it leaves its own handle out (E-70). (6) The keyboard
+  focus stays with a moved item - the control the move came from, at the item's new place, after every step of the
+  move; while a move waits the controls stay focusable and ignore activation; where the new place hides its items (a
+  collapsed group) its own control (the header, which names the waiting item) takes the focus and keeps it after the
+  hub accepted; the dismissal of a refusal the place kept while the person was away gives the focus to the item's
+  handle where it is mounted, else to the place's named element (the task's row link, else the list itself with
+  `tabindex=-1`), never to the page's body; a refusal brings itself into view, above a phone's bottom navigation -
+  and this rule is the shared behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
+  the fields it reads and keeps every other field as it came: the object is an extension point, and a closed check
+  would drop every reader (and read it again in each round) as soon as the hub answers a later package's field.
+  The
+  contract's `task_reader` stays closed (`additionalProperties: false`); each package that adds a field adds it there.
+  (8) A place that names a task in a text through the store pulls the names and the rows of (1) itself
+  (`useWorkTasksOf`) and keys its cached texts by the switch and the logs. (9) The progress bar fills only with the completed share; a begun share drawn into it made
+  "0 of 1 children completed" look done.
+  (10) A key link keeps the focus while it resolves and after every answer but the opened task (marked unavailable,
+  not disabled), says a miss in parentheses inside the reader's sentence, and is one component in Markdown, so a
+  re-read of the names keeps it; a key inside an address (path, query, fragment) is no link.
+  (11) A move that waits or that the hub refused is kept in the store under its place (`useDragDrop`, `place`): a
+  refusal that arrives after the person left the list is shown when the list is shown again, in whatever grouping it
+  opens, and said once it is shown; a sign-out lets it go.
+  A collapsed group names a row that waits there below its header.
+  (12) The history names a move into an own status by that status's name through `statusLabel` (the category for a
+  reader without the names).
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no part renders, nothing is read and every
+  existing place renders as before.
+- *Calm pages* (invariant 13).
+  No new page; no entry of the calm guard's allow-list; the one-place check needs no
+  entry, because no new view or page exists.
+- *Design acceptance.* [design-acceptance/WM-06](../design-acceptance/WM-06/README.md).
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment

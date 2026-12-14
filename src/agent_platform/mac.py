@@ -34,6 +34,7 @@ from agent_platform.eventio import open_all, pull
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import session_row
+from agent_platform.weblinks import task_url
 from agent_platform.workvm import (
     _COUNT,
     Check,
@@ -124,7 +125,8 @@ def session_macs(account: Account, session: str) -> dict[str, Any]:
     if not isinstance(task, str):
         raise unverified("response_invalid")
     items, _last = pull(account, wg, {"kinds": STATE_KIND, "task": task})
-    events, skipped = open_all(account, find_org(account, wg), (WG, wg), items)
+    org = find_org(account, wg)
+    events, skipped = open_all(account, org, (WG, wg), items)
     invalid = 0
     of_task: list[Mapping[str, Any]] = []
     of_session: list[Mapping[str, Any]] = []
@@ -146,6 +148,7 @@ def session_macs(account: Account, session: str) -> dict[str, Any]:
     return {
         "session_id": session,
         "task_id": task,
+        "url": task_url(account, org, task),  # the task's page (`agent_platform.weblinks`)
         "macs": macs,
         "runtime": {"session_ms": mac_runtime(of_session, now), "task_ms": mac_runtime(of_task, now)},
         "locked": sum(1 for event in events if event.get("locked")),

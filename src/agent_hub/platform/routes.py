@@ -15,6 +15,8 @@
 - `PUT /v1/platform/devices/{device}/pause` (browser, `platform:operator`): close a device for new sessions or open it
   again (`agent_hub.platform.pause`); after an opening that changed the device the signal `device.pause`, which
   re-runs the scheduler for its workgroups' waiting sessions (`agent_hub.scheduler.signals`);
+- `PUT /v1/platform/devices/{device}/vm-class` (browser, `platform:operator`): the class of a device, M6 or M5
+  (`agent_hub.platform.vm_class`); after a change the same signal `device.pause`, so waiting sessions follow the class;
 - `POST /v1/platform/devices/{device}/retire` (browser, `platform:operator`, feature `device_retirement`): retire a
   device that will not return (`agent_hub.platform.retire`, ADR-1006); after a retirement that changed the device the
   hint `decertified` to it and the signal `device.retired` (the device-failure sweep at once, then the scheduler);
@@ -33,9 +35,9 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
-from agent_hub import signals
+from agent_hub import signals, vm_size
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
@@ -48,7 +50,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import lookup as invite_lookup
 from agent_hub.notifications.rules import Notification, publish_rows_async
-from agent_hub.platform import enrollments, fleet, invites, pause, retire
+from agent_hub.platform import enrollments, fleet, invites, pause, retire, vm_class
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.stream.publish import Audience, close_keys, publish
@@ -99,6 +101,20 @@ class PauseRequest(Closed):
 
     paused: bool
     reason: StrictStr | None = Field(default=None, min_length=1, max_length=pause.REASON_MAX, pattern=REASON_PATTERN)
+
+
+class VmClassRequest(Closed):
+    """The class of a device (`agent_hub.platform.vm_class`): a name of the form `agent_hub.vm_size.CLASS_FORMAT` that
+    the catalogue holds (`agent_hub.vm_size.CLASSES`, ADR-1085 D16: a new class needs no code change)."""
+
+    vm_class: StrictStr = Field(pattern=vm_size.CLASS_FORMAT.pattern)
+
+    @field_validator("vm_class")
+    @classmethod
+    def _of_the_catalogue(cls, value: str) -> str:
+        if not vm_size.is_class(value):
+            raise ValueError("vm_class is no class of the catalogue")
+        return value
 
 
 class RetireRequest(Closed):
@@ -273,6 +289,22 @@ async def put_device_pause(
     )
     if answer["changed"] and not body.paused:
         # after commit: the waiting sessions of the device's workgroups may go there now
+        signals.emit("device.pause", device_id=device_id)
+    return answer
+
+
+@router.put("/v1/platform/devices/{device}/vm-class", auth="browser", right="platform:operator")
+async def put_device_vm_class(
+    device: str, body: VmClassRequest, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    now = context.clock()
+    user = user_of(principal)
+    device_id = path_id(device)
+    answer = await in_transaction(
+        context, lambda c: vm_class.set_class(c, user, device_id, vm_class=body.vm_class, now=now)
+    )
+    if answer["changed"]:
+        # after commit: the waiting sessions of the device's workgroups are placed by the new class
         signals.emit("device.pause", device_id=device_id)
     return answer
 

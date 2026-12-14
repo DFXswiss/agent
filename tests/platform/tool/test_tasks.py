@@ -45,6 +45,8 @@ def test_create_list_prompt_show(tool: Tool, hub: HubFake, account: User) -> Non
     assert listed["tasks"] == [
         {
             "task_id": task,
+            # the task's page in the web client (`agent_platform.weblinks`)
+            "url": f"{hub.origin}/o/{listed['org_id']}/t/{task}",
             # the place of the row, as in the dashboard of `task overview` (ADR-108)
             "org_id": listed["org_id"],
             "wg_id": wg,

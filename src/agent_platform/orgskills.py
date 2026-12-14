@@ -27,6 +27,7 @@ from agent_platform.eventio import open_all, post_event, pull, rows_of, seal, uu
 from agent_platform.hub import segment
 from agent_platform.inbox import audit_row
 from agent_platform.orgs import find_org
+from agent_platform.weblinks import task_url
 from agent_runner.crypto.log.state import ORG
 
 KIND = "settings.skills"
@@ -112,6 +113,7 @@ def recent(account: Account, org: str, wg: str | None) -> list[dict[str, Any]]:
         {
             "at": row["at"],
             "task_id": row.get("task_id"),
+            "url": task_url(account, org, row.get("task_id")),  # the task's page (`agent_platform.weblinks`)
             "session_id": row.get("session_id"),
             "result": row["result"],
             **{name: row["detail"].get(name) for name in ("outcome", "origin", "sha", "skills", "error")},

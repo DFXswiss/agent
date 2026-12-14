@@ -73,12 +73,12 @@ def entries(vms: WorkVms) -> list[dict[str, Any]]:
 
 def test_a_request_behind_another_waits_for_its_turn_and_one_without_a_slot_names_no_reason(world: World) -> None:
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
-        await vms.request(of(TASK), {})
-        await vms.request(of(TASK_B), {})  # both slots are held
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.request(of(TASK_B), {"cpus": 4})  # both slots are held
         hold_polls(vms)
-        first = asyncio.ensure_future(vms.request(of(TASK_C), {"size": "standard"}))
+        first = asyncio.ensure_future(vms.request(of(TASK_C), {"cpus": 4}))
         await until(lambda: len(vms.queue) == 1, "C waits")
-        second = asyncio.ensure_future(vms.request(of(TASK_D), {}))
+        second = asyncio.ensure_future(vms.request(of(TASK_D), {"cpus": 4}))
         await until(lambda: len(vms.queue) == 2 and len(entries(vms)) == 2, "D waits")
         await until(lambda: entries(vms)[1]["reason"] == "turn", "D looked")
         found = entries(vms)
@@ -90,7 +90,7 @@ def test_a_request_behind_another_waits_for_its_turn_and_one_without_a_slot_name
         return found
 
     waiting = world.run(body)
-    cpus, memory_mib, _disk = SIZES["standard"]
+    cpus, memory_mib, _disk = SIZES[4]
     assert [(entry["kind"], entry["task_id"], entry["memory_mib"], entry["cpus"]) for entry in waiting] == [
         ("work", TASK_C, memory_mib, cpus),
         ("work", TASK_D, memory_mib, cpus),
@@ -100,13 +100,13 @@ def test_a_request_behind_another_waits_for_its_turn_and_one_without_a_slot_name
 
 
 def test_a_request_the_disk_quota_holds_back_names_disk(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, slots=3, disk_quota_gib=100)
+    world.settings = dataclasses.replace(world.settings, slots=3, disk_quota_gib=120)
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
-        await vms.request(of(TASK), {})
-        await vms.request(of(TASK_B), {})  # 2 x 50 GiB: the quota is used up, no stopped VM to delete
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.request(of(TASK_B), {"cpus": 4})  # 2 x 60 GiB: the quota is used up, no stopped VM to delete
         hold_polls(vms)
-        waiting = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        waiting = asyncio.ensure_future(vms.request(of(TASK_C), {"cpus": 4}))
         await until(lambda: bool(entries(vms)) and entries(vms)[0]["reason"] == "disk", "C waits for disk")
         found = entries(vms)
         await vms.close_task(TASK)
@@ -119,14 +119,14 @@ def test_a_request_the_disk_quota_holds_back_names_disk(world: World) -> None:
 
 def test_a_stopped_vm_that_waits_names_its_task_and_size(world: World) -> None:
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         found = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
         assert found is not None
         await vms.stop(found, reason="idle")
-        await vms.request(of(TASK_B), {})
-        await vms.request(of(TASK_C), {})  # takes the stopped VM's slot 0
+        await vms.request(of(TASK_B), {"cpus": 4})
+        await vms.request(of(TASK_C), {"cpus": 4})  # takes the stopped VM's slot 0
         hold_polls(vms)
-        resumed = asyncio.ensure_future(vms.request(of(TASK), {}))
+        resumed = asyncio.ensure_future(vms.request(of(TASK), {"cpus": 4}))
         await until(lambda: len(entries(vms)) == 1, "the stopped VM waits")
         queued = entries(vms)
         await vms.close_task(TASK_C)
@@ -134,7 +134,7 @@ def test_a_stopped_vm_that_waits_names_its_task_and_size(world: World) -> None:
         return queued
 
     [entry] = world.run(body)
-    cpus, memory_mib, _disk = SIZES["standard"]
+    cpus, memory_mib, _disk = SIZES[4]
     assert (entry["task_id"], entry["memory_mib"], entry["cpus"], entry["reason"]) == (TASK, memory_mib, cpus, None)
 
 

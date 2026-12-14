@@ -5,6 +5,7 @@ import { parseTime } from '../encoding/time';
 import { isUuid7 } from '../encoding/ids';
 import { isRecord } from '../registry';
 import type { ScopeEvents } from '../store/slices/events';
+import { MAX_CPUS, MIN_CPUS, OLD_SIZE_NAMES, type OldSize } from '../vmsize';
 
 export type Check = (value: unknown) => boolean;
 
@@ -109,18 +110,28 @@ export interface WorkvmNeed {
   readonly sources: readonly string[];
 }
 
-export const WORKVM_SIZES = ['standard', 'large', 'xlarge'] as const;
-export type WorkvmSize = (typeof WORKVM_SIZES)[number];
-export const RESOURCE_REASONS = ['declared', 'not_declared', 'enlarged'] as const;
+/** The size names of records written before the VM packages (history only, `core/vmsize.ts`). */
+export const WORKVM_SIZES = OLD_SIZE_NAMES;
+export type WorkvmSize = OldSize;
+export const RESOURCE_REASONS = ['declared', 'not_declared', 'enlarged', 'requested'] as const;
 export type ResourceReason = (typeof RESOURCE_REASONS)[number];
 
-/** `workvm_resources`: the size a job got and why (ADR-390). */
+/** `workvm_resources`: the size a job got and why (ADR-390): the cores (with memory and disk) of a record of the VM
+ *  packages, the old size name of one written before (history); one of the two. */
 export interface WorkvmResources {
   readonly declared: WorkvmNeed | null;
-  readonly size: WorkvmSize;
+  readonly size?: WorkvmSize;
+  readonly cpus?: number;
+  readonly memory_mib?: number;
+  readonly disk_gib?: number;
   readonly reason: ResourceReason;
   readonly message: string;
 }
+
+/** The cores of a VM of the packages: 1 to 12. */
+export const packageCpus: Check = integer(MIN_CPUS, MAX_CPUS);
+/** A size name of a record written before the packages (history). */
+export const oldSize: Check = oneOf(...OLD_SIZE_NAMES);
 
 /** `path:line` without control characters, at most 4200 code points. */
 const source: Check = (value) =>
@@ -134,15 +145,21 @@ const NEED_SHAPE: Readonly<Record<keyof WorkvmNeed, Check>> = {
   disk_gib: nullable(integer(1, 65536)),
   sources: (value) => Array.isArray(value) && value.length >= 1 && value.length <= 16 && value.every(source),
 };
-const RESOURCES_SHAPE: Readonly<Record<keyof WorkvmResources, Check>> = {
+const RESOURCES_SHAPE: Readonly<Record<'declared' | 'reason' | 'message', Check>> = {
   declared: (value) => value === null || matches(value, NEED_SHAPE),
-  size: oneOf(...WORKVM_SIZES),
   reason: oneOf(...RESOURCE_REASONS),
   message: (value) => typeof value === 'string' && /^[ -~]{1,1024}$/.test(value),
 };
+const RESOURCES_OPTIONAL: Readonly<Record<'size' | 'cpus' | 'memory_mib' | 'disk_gib', Check>> = {
+  size: oldSize,
+  cpus: packageCpus,
+  memory_mib: integer(1, 4194304),
+  disk_gib: integer(1, 65536),
+};
 
 /** A `workvm_resources` value (the optional `resources` of a `workvm.run` or `test.run` body). */
-export const resources: Check = (value) => matches(value, RESOURCES_SHAPE);
+export const resources: Check = (value) =>
+  matches(value, RESOURCES_SHAPE, RESOURCES_OPTIONAL) && (Object.hasOwn(value, 'size') || Object.hasOwn(value, 'cpus'));
 
 /** The whole command's size, SHA-256 and line count beside its program name in a `workvm.run` or `test.run` body
  * (`stored_command`, owner decision of 2026-12-12; absent in events written before). */

@@ -19,9 +19,11 @@ and delete it. Further records are created without the mark and never get it.
   limit); `null` without a reading. `fable_state` is the same state for using Fable only (the 5 hours, the week and
   the week of Fable count, `agent_hub.models.quotas`). `duplicate` marks the primary record whose account is already a
   subscription of one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other
-  record. `need` is what the record needs before it can be measured again (`{cause, blocker, since}`,
-  `agent_hub.subscriptions.need`; for an unreadable reading an older device reported without a need, a login by its
-  owner, `need_of`), null when it needs nothing. `reading_of(...)`: that reading of one record (also
+  record. `need` is what the record needs before it can be measured or used again (`{cause, blocker, since}`,
+  `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its owner while the provider
+  refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the primary record's by
+  `limits.own_key`) or for an unreadable reading an older device reported without a need; null when it needs nothing.
+  `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
   one read (the subscriptions of other owners of the list and the summary, ADR-703).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
@@ -164,16 +166,39 @@ def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, d
     return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
 
 
-def need_of(stored: dict[str, Any] | None, reading: dict[str, Any] | None) -> dict[str, Any] | None:
-    """What a record needs (module docstring): the stored need, else - for a reading that could not be read, reported
-    without a need by an older device - a login by its owner since that reading (cause `unreadable`, blocker `manual`).
-    The hub derives it once for every client (owner rule 2026-12-10: no client infers a state); None when nothing.
-    The hub cannot see whether the sealed record still holds a token, so this need also stands for a record whose token
-    its owner removed after such a reading (the browser's former rule asked only when the opened record held one): it
-    asks for a login until a device reads the subscription again."""
-    if stored is not None or reading is None or not reading["unreadable"]:
+PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", "unreadable", "manual"
+"""The causes the hub derives itself (`need_of`) and their blocker: a login by the owner."""
+
+
+def need_of(
+    stored: dict[str, Any] | None, reading: dict[str, Any] | None, blocked: datetime | None = None
+) -> dict[str, Any] | None:
+    """What a record needs (module docstring), derived by the hub once for every client (owner rule 2026-12-10: no
+    client infers a state); None when nothing:
+
+    - the stored need of the measuring device (`agent_hub.subscriptions.need`), the more specific word;
+    - else, while the provider refuses the record (`blocked`: the time of the first `blocked` limit that holds for it,
+      `agent_hub.models.limits`, a `401`/`403`), a login by its owner since that block (cause `provider_refused`,
+      blocker `manual`): only a new version of the record ends such a block, never a reset. It is never stored, so it
+      ends with the block;
+    - else, for a reading that could not be read, reported without a need by an older device, a login by its owner
+      since that reading (cause `unreadable`, blocker `manual`). The hub cannot see whether the sealed record still
+      holds a token, so this need also stands for a record whose token its owner removed after such a reading (the
+      browser's former rule asked only when the opened record held one): it asks for a login until a device reads the
+      subscription again."""
+    if stored is not None:
         return stored
-    return {"cause": "unreadable", "blocker": "manual", "since": reading["fetched_at"]}
+    if blocked is not None:
+        return {"cause": PROVIDER_REFUSED, "blocker": MANUAL, "since": format_time(blocked)}
+    if reading is None or not reading["unreadable"]:
+        return None
+    return {"cause": UNREADABLE, "blocker": MANUAL, "since": reading["fetched_at"]}
+
+
+def blocked_since(found: Sequence[limits.Limit]) -> datetime | None:
+    """Since when the provider refuses an access: the time of the first of its `blocked` limits that hold (`found`:
+    those of one access key, `limits.active`), None while none holds."""
+    return min((limit.at for limit in found if limit.kind == limits.BLOCKED), default=None)
 
 
 def rows_for(
@@ -185,9 +210,14 @@ def rows_for(
     duplicate = bool(duplicate_owners(connection, [user]))
     needs = need.of_owner(connection, user)
     records = owner_records(connection, user) if identities is None else identities
-    held = limits.states(connection, [str(identity.id) for identity in records], now)
+    # the limits the hub keeps centrally (ADR-818 section 6): a further record's by its ID, the primary record's by the
+    # owner's key (`limits.own_key`, ended by `limits.renewed`)
+    own = limits.own_key(user)
+    active = limits.active(connection, [own, *(str(identity.id) for identity in records)], now)
     found = []
     for identity in records:
+        key = own if identity.primary else str(identity.id)
+        blocked = blocked_since(active.get(key, []))
         if identity.primary:
             reading = _primary_reading(connection, user)
             state = None if reading is None else own_usage(connection, user, reading["windows"], now)
@@ -195,13 +225,12 @@ def rows_for(
         else:
             reading = readings.get(identity.id)
             # the state everybody reads, with the limit the hub keeps centrally (ADR-818 section 6)
-            windows, limit = None if reading is None else reading["windows"], held.get(str(identity.id))
+            windows, limit = None if reading is None else reading["windows"], limits.state(active.get(key, []))
             state = further_state(windows, now, limit)
             fable = further_state(windows, now, limit, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
-        found.append(
-            {**row, "duplicate": duplicate and identity.primary, "need": need_of(needs.get(identity.id), reading)}
-        )
+        wanted = need_of(needs.get(identity.id), reading, blocked)
+        found.append({**row, "duplicate": duplicate and identity.primary, "need": wanted})
     return found
 
 

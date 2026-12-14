@@ -25,6 +25,7 @@ import {
 import { barLevel, TOKEN_PARTS, tokenPart } from '../../core/subscriptions/usage-view';
 import { selectTitle, type Title } from '../../core/tasks/directory';
 import { titles as titlesOfTasks, type TitleTarget } from '../../core/tasks/list';
+import { keyedTitle } from '../../core/work/label';
 import { Disclosure } from '../calm/Disclosure';
 import { NameWithId } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -33,6 +34,7 @@ import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { useAppEnv } from '../shell/context';
+import { useWorkTasksOf } from '../work/hooks';
 import { useTexts } from './texts';
 import { BAR_TONE } from './UsageParts';
 import '../../core/i18n/lazy/subusage';
@@ -202,12 +204,25 @@ export function titlesOf(sessions: readonly SessionUse[]): TitleTarget[] {
  * section 1). */
 function titlesSelector(targets: readonly TitleTarget[]): Selector<Titles> {
   return cachedSelector(
-    (state) => [state.tasks.tasks, ...targets.map((target) => state.events[target.wg_id])],
+    (state) => [
+      state.tasks.tasks,
+      ...targets.map((target) => state.events[target.wg_id]),
+      // work management: the switch and the key prefixes of the organizations (ADR-906 section 2; WM-06)
+      state.config,
+      state.orgs,
+      ...targets.map((target) => state.events[target.org_id]),
+    ],
     (state) =>
       new Map(
         targets.map((target) => {
           const named = state.tasks.tasks[target.task_id]?.title_event_id ?? null;
-          return [target.task_id, selectTitle(target.wg_id, target.task_id, named)(state)];
+          const title = selectTitle(target.wg_id, target.task_id, named)(state);
+          // while work management is on, the task's key (or handle) stands before its title
+          const keyed: Title =
+            title.status === 'verified'
+              ? { status: 'verified', text: keyedTitle(state, target.task_id, title.text) }
+              : title;
+          return [target.task_id, keyed];
         }),
       ),
   );
@@ -279,6 +294,9 @@ function PersonSessions({ person }: { readonly person: PersonUsage }) {
   useEffect(() => {
     if (targets.length > 0) void titlesOfTasks(app.tasks, targets);
   }, [app, targets]);
+  // a session's task is named by its key while work management is on (ADR-906 section 2; WM-06): the names and the
+  // rows of its tasks, also of a task no list has loaded
+  useWorkTasksOf(useMemo(() => targets.map((target) => ({ org: target.org_id, task: target.task_id })), [targets]));
   const items = useMemo(
     () => person.bySession.map((use): SessionItem => ({ use, task: taskText(t, use, titles), user: person.userId })),
     [person, titles, t],
