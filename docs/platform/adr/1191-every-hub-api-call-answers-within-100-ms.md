@@ -128,9 +128,9 @@ The calls of these kinds:
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
-This section lists the calls of these kinds that exist on `develop` when this rule is anchored.
-A call of one of these kinds that existed then and is found later is added to the same place, as open, by the pull request that finds it.
-A pull request that adds a call of one of these kinds does not list it here: the new call has the full duty of section 6, and only the owner decides an exemption for it, asked before the call is built.
+This section lists the calls of these kinds that exist on `develop` when this rule is anchored; after that, only a decision of the owner adds a call to it (section 6).
+A call of one of these kinds that existed then and is found later is reported for the owner's decision: the pull request that finds it adds a row of its own under rule E-87 to [part D of the concept file](../KONZEPT.md#d-offen), in the form of that list and closed by the owner's decision, and does not list the call here.
+A pull request that adds a call of one of these kinds does not list it here either; only the owner decides an exemption for it, asked before the call is built.
 
 ### 6. A violation is a bug
 
@@ -140,7 +140,7 @@ It is never repaired behind a feature switch, and the repair never waits for ano
 This section alone states which calls are open and what a pull request that touches a call must show; every other document refers to it.
 
 Open calls are exactly the calls section 5 lists by name.
-A call that did not exist on `develop` when this rule was anchored is never an open call, also when a pull request lists it in section 5; it has the full duty below unless the owner decided an exemption for it.
+After this rule is anchored, only a decision of the owner adds a call to section 5 or a place to section 9, never a pull request by its own listing, whether the call or place is new or existed then and is found later; until the owner has listed it, such a call has the full duty below and such a wait, bound, lock, timeout or test is no place.
 Nothing else is an open call, also not a call that a place of section 9 names or that passes through such a place.
 
 A pull request that touches an open call shows the call's figures before and after, must not make it slower, and repairs it, so that it holds the bound, where the pull request's topic is that call.
@@ -152,7 +152,6 @@ That includes a call that a place of section 9 names or that passes through one 
 
 A place of section 9 (a bound, a lock, a timeout, a test) is open as a place: it contradicts the rule until its repair is merged or the owner decides on it.
 It gives no call any room.
-A wait, bound, lock, timeout or test that a pull request adds is no place of section 9, also when a text names it, and the pull request does not list it there.
 
 ### 7. What the rule requires of its enforcement
 

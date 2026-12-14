@@ -355,7 +355,7 @@ Each of these is a defect of a change:
 - The change adds or changes a hub route or a database statement without the figures ADR-1191 section 6 asks for, measured that way at a volume like production's.
 - The change adds or changes a route or a database statement so that the call or the statement takes longer than 100 ms, measured that way at a volume like production's; in an open call this counts for what the change adds or changes, not for the property for which ADR-1191 section 5 lists the call.
 - The change makes an open call slower, or its topic is an open call and it does not repair that call so that it holds the bound.
-- The change adds a call of a kind ADR-1191 section 5 names (a live channel, a held request or long poll, a large transfer, a call to another system inside the request) that the owner did not decide on, or lists in ADR-1191 section 5 or 9 a call or a place that did not exist on `develop` when the rule was anchored.
+- The change adds a call of a kind ADR-1191 section 5 names (a live channel, a held request or long poll, a large transfer, a call to another system inside the request) that the owner did not decide on, or adds an entry to ADR-1191 section 5 or 9 without a decision of the owner.
 - The change adds or changes a statement that reads a large table without an index that fits its filter and order, or that computes per request a figure that grows with the data.
 - The change makes a call wait for another system (GitHub, the log store, a mail server, any outside service) inside the request.
 - The change makes a call repeat per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
