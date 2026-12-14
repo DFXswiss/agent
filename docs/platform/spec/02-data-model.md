@@ -881,7 +881,11 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6); append-only (`hub.refuse_change()`, E-66).
     A row of `source` `operation` is written with a new device involvement row that names the pull request in the clear (`POST /v1/device/pr-involvement` with `pull`), under that row's ID (the operation's), for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a listed repository; a row of `source` `title` by `agent_hub.pulls.tasks.link_title` when a title's prefix of 8 hex digits names exactly one task of the organization.
-    The responsible task (`agent_hub.pulls.tasks.responsible`): the task of the newest `created` row, else of the newest other `operation` row, else of the newest `title` row (or the match of the stored title), else none; a row whose task no longer exists is skipped.
+    The responsible task (`agent_hub.pulls.tasks.responsible`, the owner's rule of 2026-12-14), the first that applies (`via`): the task of the newest `created` row while it is not closed (`created`);
+    else the newest open task with a row in a working role, the conflict watch's rule (`watch.WORKING_ROLES`; never a `read` row alone) (`working`);
+    else the closed task of the newest `created` row (`created_closed`);
+    else the newest `title` row or the match of the stored title (`title`); else none.
+    A row whose task no longer exists is skipped.
 - Table: `telegram_bot_use`
   - Columns: `id` PK (the row's own ID), `credential_id` (the record's ID, no foreign key; UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_credential_id_key`), `owner_id` (UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_owner_id_key`), `bot_id` bigint (UNIQUE among the claimed rows without `removed_at`:
     partial index `telegram_bot_use_bot_id_key`), `state` CHECK in (`unchecked`,`ok`,`token_revoked`,`conflict`,`unreachable`,`mismatch`), `refused`, `blocked` (counters), `state_at`, `device_id` NULL, `claimed`, `removed_at` NULL (CHECK `telegram_bot_use_removed_unclaimed`: a removed row is never claimed); the writer holds no DELETE right

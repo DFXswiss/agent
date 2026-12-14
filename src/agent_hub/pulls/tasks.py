@@ -19,13 +19,21 @@ core repository to its task from three sources, the first that applies:
    to the stored title of a pull request without any row, so the answer is the same before the reader wrote the row.
 3. **None**: `responsible` answers None.
 
-**The responsible task** (`responsible`): the task of the newest row of role `created`, else of the newest row of any
-other role of `source` `operation`, else of the newest `title` row (or the title match), else none - the order of the
-sources above; within one source the newest row by `at`, then by ID. A row whose task no longer exists is skipped. The
-answer carries the task's ID, number, state, `last_activity_at` and `living` (ADR-1035 section 6: the task is not closed
-and its newest main session has not ended), and how it was found (`source`, `role`, `at`). One statement for any number
-of pull requests (the index `core_pull_task_pull`, the primary key of `hub.task`), so the read routes of ADR-1137
-section 7 stay one indexed query.
+**The responsible task** (`responsible`; the owner's rule of 2026-12-14: the task that created it, else the newest open
+task that pushed to it), the first that applies - `via` names it:
+
+- `created`: the task of the newest row of role `created`, while that task is not closed;
+- `working`: the newest open task with a row in a working role - the conflict watch's rule for the links of a closed
+  task (`agent_hub.contexts.watch.WORKING_ROLES`, the task not closed, the newest row by `at`, then by ID); a `read`,
+  `commented`, `reviewed`, `updated` or `merged` row alone never makes a task responsible;
+- `created_closed`: the closed task of the newest `created` row (`living` false);
+- `title`: the task of the newest `title` row, else the one task the stored title's prefix matches;
+- none: None.
+
+A row whose task no longer exists is skipped. The answer carries the task's ID, number, state, `last_activity_at` and
+`living` (ADR-1035 section 6: the task is not closed and its newest main session has not ended), and how it was found
+(`via`, `source`, `role`, `at`). One statement for any number of pull requests (the index `core_pull_task_pull`, the
+primary key of `hub.task`), so the read routes of ADR-1137 section 7 stay one indexed query.
 
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other
 repository the link stays sealed as before (ADR-1137 section 8).
@@ -41,6 +49,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.contexts.watch import WORKING_ROLES
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
@@ -140,17 +149,34 @@ def link_title(connection: Connection, *, org_id: UUID, pull: Pull, title: str, 
     return task_id
 
 
+_WORKING = ", ".join(f"'{role}'" for role in WORKING_ROLES)
+_NEWEST = (
+    "LEFT JOIN LATERAL (SELECT x.task_id, x.role, x.at, xt.state <> 'closed' AS open FROM hub.core_pull_task x"
+    " JOIN hub.task xt ON xt.id = x.task_id"
+    " WHERE x.repo_id = w.repo_id AND x.number = w.number AND x.org_id = %(org)s AND {where}"
+    " ORDER BY x.at DESC, x.id DESC LIMIT 1) {name} ON true"
+)
+"""The newest row of a pull request that `where` holds for (over `x` and its task `xt`), as `name`."""
 RESPONSIBLE = (
     "WITH wanted(repo_id, number) AS (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]))"
-    " SELECT w.repo_id, w.number, t.id, t.number, t.state, t.last_activity_at, k.source, k.role, k.at,"
+    " SELECT w.repo_id, w.number, t.id, t.number, t.state, t.last_activity_at,"
+    " COALESCE(k.via, CASE WHEN m.n = 1 THEN 'title' END), k.role, k.at,"
     " (SELECT s.state FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
-    " FROM wanted w"
-    " LEFT JOIN LATERAL (SELECT x.task_id, x.source, x.role, x.at FROM hub.core_pull_task x"
-    " JOIN hub.task xt ON xt.id = x.task_id"
-    " WHERE x.repo_id = w.repo_id AND x.number = w.number AND x.org_id = %(org)s"
-    " ORDER BY x.role IS NOT DISTINCT FROM 'created' DESC, x.source = 'operation' DESC, x.at DESC, x.id DESC"
-    " LIMIT 1) k ON true"
+    " FROM wanted w "
+    + _NEWEST.format(name="c", where="x.source = 'operation' AND x.role = 'created'")
+    + " "
+    # the conflict watch's rule for the links of a closed task (`watch.WORKING_ROLES`, `watch._WATCHER`): the newest
+    # row in a working role of a task that is not closed
+    + _NEWEST.format(name="o", where=f"x.source = 'operation' AND x.role IN ({_WORKING}) AND xt.state <> 'closed'")
+    + " "
+    + _NEWEST.format(name="r", where="x.source = 'title'")
+    + " LEFT JOIN LATERAL (SELECT z.task_id, z.via, z.role, z.at FROM (VALUES"
+    " (1, CASE WHEN c.open THEN c.task_id END, 'created', c.role, c.at),"
+    " (2, o.task_id, 'working', o.role, o.at),"
+    " (3, c.task_id, 'created_closed', c.role, c.at),"
+    " (4, r.task_id, 'title', NULL, r.at)) z(rank, task_id, via, role, at)"
+    " WHERE z.task_id IS NOT NULL ORDER BY z.rank LIMIT 1) k ON true"
     " LEFT JOIN hub.core_pull p ON k.task_id IS NULL AND p.repo_id = w.repo_id AND p.number = w.number"
     f" AND p.org_id = %(org)s AND p.title ~ {_PREFIX_SQL}"
     " LEFT JOIN LATERAL (SELECT (array_agg(m.id))[1] AS id, count(*) AS n FROM (SELECT mt.id FROM hub.task mt"
@@ -159,14 +185,16 @@ RESPONSIBLE = (
     " ON p.id IS NOT NULL"
     " LEFT JOIN hub.task t ON t.id = COALESCE(k.task_id, CASE WHEN m.n = 1 THEN m.id END)"
 )
-"""The responsible task of each wanted pull request (module docstring): `k` the newest row in the order of the
-sources, else `m` the title match of the stored pull request."""
+"""The responsible task of each wanted pull request (module docstring): `k` the first rule that applies - `c` the
+newest `created` row (open, then closed), `o` the newest working row of an open task, `r` the newest title row -,
+else `m` the title match of the stored pull request."""
 
 
 def responsible(connection: Connection, org_id: UUID | str, pulls: Iterable[Pull]) -> dict[Pull, dict[str, Any] | None]:
     """The responsible task of each pull request of the organization (module docstring), None where no source names
-    one: `{task_id, number, state, last_activity_at, living, source, role, at}` (`role` and `at` null for a title match
-    without its row). For the read routes of ADR-1137 section 7."""
+    one: `{task_id, number, state, last_activity_at, living, via, source, role, at}` - `via` the rule that applied
+    (`created`, `working`, `created_closed`, `title`), `source` `title` for `title` and `operation` otherwise; `role`
+    null for `title`, `at` also for a title match without its row. For the read routes of ADR-1137 section 7."""
     wanted = sorted(set(pulls))
     if not wanted:
         return {}
@@ -175,7 +203,7 @@ def responsible(connection: Connection, org_id: UUID | str, pulls: Iterable[Pull
         {"repos": [repo for repo, _ in wanted], "numbers": [number for _, number in wanted], "org": org_id},
     ).fetchall()
     found: dict[Pull, dict[str, Any] | None] = {}
-    for repo_id, number, task_id, task_number, state, activity, source, role, at, session_state in rows:
+    for repo_id, number, task_id, task_number, state, activity, via, role, at, session_state in rows:
         found[(repo_id, number)] = (
             None
             if task_id is None
@@ -185,7 +213,8 @@ def responsible(connection: Connection, org_id: UUID | str, pulls: Iterable[Pull
                 "state": str(state),
                 "last_activity_at": format_time(activity),
                 "living": state != "closed" and session_state is not None and session_state not in ENDING,
-                "source": source or "title",
+                "via": via,
+                "source": "title" if via == "title" else "operation",
                 "role": role,
                 "at": None if at is None else format_time(at),
             }

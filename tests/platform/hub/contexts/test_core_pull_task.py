@@ -204,30 +204,61 @@ def test_a_malformed_pull_is_refused(ops: Ops, pull: dict[str, Any]) -> None:
 
 
 def test_the_responsible_task(ops: Ops) -> None:
-    """The task of the newest `created` row, else of the newest other operation row, else of the title (its row or
-    the match of the stored title), else none; a row whose task no longer exists is skipped."""
+    """The owner's rule (via): the open task of the newest `created` row (`created`), else the newest open task with
+    a row in a working role of the conflict watch (`working`), else the closed creator (`created_closed`), else the
+    title - its row or the match of the stored title (`title`) -, else none; a row whose task no longer exists is
+    skipped."""
     first, _ = ops.session()
     second, third = clone(ops, first, "0bbbbbbb"), clone(ops, first, "0ccccccc")
+    closed = closed_clone(ops, first)
     repo_id = repo(ops, REPO.lower())
     link(ops, repo_id, 1, second, role="pushed", at=1)
     link(ops, repo_id, 1, first, role="created", at=0)
     link(ops, repo_id, 1, third, role=None, at=2)
     link(ops, repo_id, 2, second, role="pushed", at=0)
-    link(ops, repo_id, 2, third, role="commented", at=1)
+    link(ops, repo_id, 2, third, role="commented", at=1)  # no working role
     link(ops, repo_id, 2, first, role=None, at=2)
+    # a closed creator without an open worker stays responsible, not living
+    link(ops, repo_id, 13, closed, role="created", at=0)
+    link(ops, repo_id, 13, first, role="reviewed", at=1)
+    link(ops, repo_id, 13, second, role=None, at=2)
     link(ops, repo_id, 3, first, role=None, at=0)
     link(ops, repo_id, 3, second, role=None, at=1)
     pull_row(ops, repo_id, 4, f"{second[:8]} - Hub pulls: something")
     pull_row(ops, repo_id, 5, "Release: develop -> staging")
     link(ops, repo_id, 7, new_id(), role="created", at=0)  # a task that no longer exists
     pull_row(ops, repo_id, 8, f"{new_id()[:8]}-x - not the convention")
-    wanted = [(UUID(repo_id), number) for number in range(1, 9)]
+    wanted = [(UUID(repo_id), number) for number in range(1, 14)]
     with connection(ops) as conn:
         found = tasks.responsible(conn, ops.scene.org, wanted + wanted[:1])
         assert tasks.responsible(conn, ops.scene.org, []) == {}
         assert tasks.responsible(conn, new_id(), wanted[:1]) == {wanted[0]: None}
-    by_number = {number: None if answer is None else answer["task_id"] for (_, number), answer in found.items()}
-    assert by_number == {1: first, 2: third, 3: second, 4: second, 5: None, 6: None, 7: None, 8: None}
+    by_number = {
+        number: None if answer is None else (answer["task_id"], answer["via"]) for (_, number), answer in found.items()
+    }
+    assert by_number == {
+        1: (first, "created"),
+        2: (second, "working"),
+        3: (second, "title"),
+        4: (second, "title"),
+        5: None,
+        6: None,
+        7: None,
+        8: None,
+        9: None,
+        10: None,
+        11: None,
+        12: None,
+        13: (closed, "created_closed"),
+    }
+    creator = found[wanted[12]]
+    assert creator is not None
+    assert (creator["state"], creator["living"], creator["source"], creator["role"]) == (
+        "closed",
+        False,
+        "operation",
+        "created",
+    )
     answer = found[wanted[0]]
     assert answer is not None
     [(number, state, activity)] = ops.desk.rows(
@@ -239,6 +270,7 @@ def test_the_responsible_task(ops: Ops) -> None:
         "state": state,
         "last_activity_at": format_time(activity),
         "living": True,
+        "via": "created",
         "source": "operation",
         "role": "created",
         "at": format_time(ops.hub.clock()),
@@ -260,6 +292,53 @@ def test_the_responsible_task(ops: Ops) -> None:
         again = tasks.responsible(conn, ops.scene.org, wanted[:1])[wanted[0]]
     assert again is not None
     assert again["living"] is False
+
+
+def closed_clone(ops: Ops, task: str) -> str:
+    closed = clone(ops, task, "0eeeeeee")
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", closed)
+    return closed
+
+
+def answer_of(ops: Ops, repo_id: str, number: int = 1) -> dict[str, Any]:
+    pull = (UUID(repo_id), number)
+    with connection(ops) as conn:
+        found = tasks.responsible(conn, ops.scene.org, [pull])[pull]
+    assert found is not None
+    return found
+
+
+def test_a_newer_read_only_row_does_not_win_over_the_pusher(ops: Ops) -> None:
+    first, _ = ops.session()
+    second = clone(ops, first, "0bbbbbbb")
+    repo_id = repo(ops, REPO.lower())
+    link(ops, repo_id, 1, first, role="pushed", at=0)
+    for at, role in enumerate(("read", "commented", "reviewed", "updated", "merged"), start=1):
+        link(ops, repo_id, 1, second, role=role, at=at)
+    found = answer_of(ops, repo_id)
+    assert (found["task_id"], found["via"], found["role"]) == (first, "working", "pushed")
+
+
+def test_a_closed_pusher_does_not_win_over_an_older_open_one(ops: Ops) -> None:
+    first, _ = ops.session()
+    second, closed = clone(ops, first, "0bbbbbbb"), closed_clone(ops, first)
+    repo_id = repo(ops, REPO.lower())
+    link(ops, repo_id, 1, second, role="pushed", at=0)
+    link(ops, repo_id, 1, closed, role="pushed", at=1)
+    found = answer_of(ops, repo_id)
+    assert (found["task_id"], found["via"], found["source"]) == (second, "working", "operation")
+
+
+def test_a_closed_creator_falls_back_to_the_newest_open_worker(ops: Ops) -> None:
+    first, _ = ops.session()
+    second, third, closed = clone(ops, first, "0bbbbbbb"), clone(ops, first, "0ccccccc"), closed_clone(ops, first)
+    repo_id = repo(ops, REPO.lower())
+    link(ops, repo_id, 1, closed, role="created", at=0)
+    link(ops, repo_id, 1, second, role="pushed", at=1)
+    link(ops, repo_id, 1, third, role="resolved_conflicts", at=2)
+    link(ops, repo_id, 1, first, role="read", at=3)
+    found = answer_of(ops, repo_id)
+    assert (found["task_id"], found["via"], found["role"]) == (third, "working", "resolved_conflicts")
 
 
 def test_a_title_names_a_task_only_when_exactly_one_matches(ops: Ops) -> None:
