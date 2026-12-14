@@ -696,7 +696,7 @@ async def idle_for(env: Any, sid: str, seconds: int) -> None:
     """The session's last checkpoint (or turn's start) lies `seconds` back: it sat idle that long."""
     async with env.pool.connection() as conn:
         await conn.execute(
-            "UPDATE runner.context_session SET last_at = last_at - make_interval(secs => %s) WHERE session_id = %s",
+            "UPDATE runner.context_session SET last_at = last_at - %s * interval '1 second' WHERE session_id = %s",
             (seconds, sid),
         )
 
@@ -753,7 +753,8 @@ def test_a_turn_after_an_unsaved_one_is_checkpointed_at_once(rig: Rig, dropped: 
         await observe(ck, sid, state="idle", at=AT)
         assert await worker.round() == 1
         ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
-        await observe(ck, sid, state="idle", at=AT)  # a request the next round has not taken yet
+        await observe(ck, sid, state="working", at=AT)
+        await observe(ck, sid, state="idle", at=AT)  # its end: a request the next round has not taken yet
         async with env.pool.connection() as conn:
             if dropped:
                 [due] = await store.due(conn, ck.contexts.now())
