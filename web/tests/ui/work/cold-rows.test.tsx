@@ -3,13 +3,14 @@
 // loaded, or the task is not on a loaded page). The place has the row read once (`useWorkTasksOf`, `pullTaskRows`);
 // a task the reader cannot read stays as the hub answers it: no key, no error, no second read. The audit, the
 // monitoring and the sessions of "Who used how much" have the same case in their own tests.
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { type NotificationRow, receive } from '../../../src/core/store/slices/notifications';
 import { NotificationsScreen } from '../../../src/ui/screens/notifications/NotificationsScreen';
 import { Bell } from '../../../src/ui/shell/header/bell';
+import { type NamedTask, useWorkTasksOf } from '../../../src/ui/work/hooks';
 import { notification } from '../../core/notifications/rows';
 import { taskRow } from '../../core/tasks/world';
 import { names, putSealed, setSwitch, TOPIC } from '../../core/work/fixtures';
@@ -113,4 +114,16 @@ describe('a notification names its task by its key when the store holds no row o
     await act(async () => undefined);
     expect(rowReads(t, TASK)).toBe(0);
   });
+
+  it('reads no row outside the app (a part rendered on its own)', async () => {
+    const t = await coldWorld();
+    render(<Rows tasks={[{ org: t.org, task: TASK }]} />);
+    await act(async () => undefined);
+    expect(rowReads(t, TASK)).toBe(0);
+  });
 });
+
+function Rows({ tasks }: { readonly tasks: readonly NamedTask[] }) {
+  useWorkTasksOf(tasks);
+  return null;
+}
