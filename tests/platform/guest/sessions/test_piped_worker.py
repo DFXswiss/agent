@@ -184,13 +184,14 @@ def test_after_a_turn_the_loop_follows_the_session_and_the_process(
     manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     created(manager)
-    turns: list[tuple[str, str]] = []
-    monkeypatch.setattr(manager, "_codex_turn", lambda session_id, protocol, prompt: turns.append(prompt))
+    turns: list[tuple[tuple[str, str], object]] = []
+    # the loop hands each turn its run (#1072: the notice of a continued thread goes with the run's first prompt)
+    monkeypatch.setattr(manager, "_codex_turn", lambda session_id, protocol, prompt, run: turns.append((prompt, run)))
     found = running(manager)
     found.queued.add("p1")
     found.prompts.put(("p1", "x"))
     assert manager._codex_prompt_loop(SESSION, found, Process(0), Protocol()) is True  # type: ignore[arg-type]  # exited after the turn
-    assert turns == [("p1", "x")]
+    assert turns == [(("p1", "x"), found)]
     assert found.queued == set()
     session = context.state.session(SESSION)
     assert session is not None
@@ -395,7 +396,7 @@ def test_a_turn_that_ends_with_the_stop_leaves_the_loop(
 ) -> None:
     created(manager)
     found = running(manager)
-    monkeypatch.setattr(manager, "_codex_turn", lambda session_id, protocol, prompt: found.stop.set())
+    monkeypatch.setattr(manager, "_codex_turn", lambda session_id, protocol, prompt, run: found.stop.set())
     found.prompts.put(("p1", "x"))
     assert manager._codex_prompt_loop(SESSION, found, Process(None), Protocol()) is False  # type: ignore[arg-type]
 

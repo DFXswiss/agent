@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import http.client
 import http.server
+import inspect
 import ipaddress
 import itertools
 import json
@@ -39,10 +40,14 @@ from websockets.sync.server import Server, ServerConnection, serve
 from agent_platform import eventio, hostbridge, hostchrome, hostgate
 from agent_platform.hostchrome import Unavailable
 from agent_platform.state import Home
+from agent_platform.wsclient import open_blocking
 from tests.platform.tool.test_hostbridge import TASK, FakeAccount, fresh, view
 
 Json = dict[str, Any]
 BROWSER_PATH = "/devtools/browser/0b7c6f3e-test"
+NO_PROXY: dict[str, Any] = {"proxy": None} if "proxy" in inspect.signature(connect).parameters else {}
+"""The tests' own protocol connections (as the owner) never go through a proxy of the environment (websockets 15 and
+later read one); the bridge's own client uses none (`agent_platform.wsclient.open_blocking`)."""
 
 
 @pytest.fixture
@@ -2035,7 +2040,7 @@ def _pages(user_home: Path) -> set[str]:
 def _activate(user_home: Path, target: str) -> None:
     """What the owner's switch to a tab does: `Target.activateTarget` through the browser's developer endpoint."""
     port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
-    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **NO_PROXY) as owner:
         owner.send(json.dumps({"id": 1, "method": "Target.activateTarget", "params": {"targetId": target}}))
         owner.recv(timeout=5.0)
 
@@ -3435,7 +3440,7 @@ def test_a_connection_lost_while_a_document_is_paused_leaves_nothing_running_in_
     dropped: list[str] = []
 
     def dropping(url: str, **options: Any) -> Any:
-        connection = connect(url, **options)
+        connection = open_blocking(url, **options)
         if dropped:  # the bridge's next connection works
             return connection
         receive = connection.recv
@@ -3447,7 +3452,7 @@ def test_a_connection_lost_while_a_document_is_paused_leaves_nothing_running_in_
                 connection.close()
             return raw
 
-        connection.recv = recv
+        connection.recv = recv  # type: ignore[method-assign]
         return connection
 
     _Pages.ticks.clear()
@@ -4107,7 +4112,7 @@ def test_a_frame_that_moves_to_a_site_the_tab_shows_loads_its_page_in_the_real_c
 def _window_state(user_home: Path, target: str) -> str:
     """The state of the window of a tab of the real Chromium (`normal`, `fullscreen`, ...), from its own endpoint."""
     port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
-    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **NO_PROXY) as owner:
         owner.send(json.dumps({"id": 1, "method": "Browser.getWindowForTarget", "params": {"targetId": target}}))
         return str(json.loads(owner.recv(timeout=5.0))["result"]["bounds"]["windowState"])
 
@@ -4154,7 +4159,7 @@ def _open_owner_tab(user_home: Path, url: str) -> float:
     another program of the owner's would: when it was asked for."""
     port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
     asked = time.monotonic()
-    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **NO_PROXY) as owner:
         made = {"id": 1, "method": "Target.createTarget", "params": {"url": url, "newWindow": True}}
         owner.send(json.dumps(made))
         assert "targetId" in json.loads(owner.recv(timeout=5.0))["result"]
