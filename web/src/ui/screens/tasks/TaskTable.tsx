@@ -174,6 +174,10 @@ function GroupedRows({
     .flatMap((item) => item.rows.map((row) => `${item.key}|${row.row.task_id}`));
   const at = useRowWindow(entries.length, MAX_ROWS);
   const rendered = new Set(entries.slice(at.first, at.end));
+  // the collapsed group a row waits in: the row is named below its header, and the header - the control of that
+  // target - holds the focus of the move meanwhile and names the row (the focus rule of `useDragDrop`)
+  const waitsIn =
+    movable && drag.state.phase === 'pending' && group.collapsed.includes(drag.state.to) ? drag.state.to : null;
   return (
     <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
       <UnresolvedOpeners rows={unresolved} />
@@ -181,9 +185,7 @@ function GroupedRows({
       {groups.map(({ key, rows: members }) => {
         const collapsed = group.collapsed.includes(key);
         const home = homeGroups.get(key) ?? [];
-        // a row waiting in a collapsed group is named below its header, and the header - the control of that
-        // target - holds the focus of the move meanwhile and names the row (the focus rule of `useDragDrop`)
-        const waitsHere = movable && collapsed && drag.state.phase === 'pending' && drag.state.to === key;
+        const waitsHere = waitsIn === key;
         return (
           <section
             key={key}
