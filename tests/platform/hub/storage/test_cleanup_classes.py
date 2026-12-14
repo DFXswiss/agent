@@ -878,7 +878,8 @@ def test_measure_prints_the_figures(store: Store, migrated_db: HubDatabase, caps
     # without the archives the same figures, the archives left out
     second = {line["measure"]: line for line in map(json.loads, out[7:])}
     assert set(second["chunks"]["chunks"]) == {"context_chunk"}
-    assert set(second["growth"]["growth"]) == set(KEEP_TABLES)
+    # (the keep tables less the dropped archives: with #1182 the archives are keep tables too)
+    assert set(second["growth"]["growth"]) == set(KEEP_TABLES) - set(ARCHIVES)
 
 
 def test_the_cleanup_command_dry_run_apply_and_refusals(

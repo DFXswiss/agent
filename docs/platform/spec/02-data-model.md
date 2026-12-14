@@ -25,7 +25,7 @@ the names in code; renaming requires an ADR.
    `hub.prune_terminal` (`SECURITY DEFINER`, which alone sets the transaction-local switch the trigger lets through),
    and the delete is accounted for in `event_pruned` in the same statement.
    Prepared the same way, run only by
-   `storage-cleanup --phase browser`: a row of kind `browser.action` through `hub.prune_browser`.
+   `storage-cleanup --apply --class browser-pictures` (the owner's apply; without `--apply` the command only counts): a row of kind `browser.action` through `hub.prune_browser`.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
 3. **Projections** (derived from the membership log, platform log and events) are updated in the same
@@ -199,7 +199,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: gapless device outbox (§5)
 
 Retention: events are kept for the lifetime of the organization, except `session.terminal`: none is kept (rule E-46,
-the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cleanup --phase terminal` (ADR-111 §2;
+the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cleanup --apply --class terminal`, the owner's apply (ADR-111 §2;
 under E-66 a recorded exception until the owner decides between E-46 and E-66, §2.10).
 Size limits from `04-crypto.md` E8.
 

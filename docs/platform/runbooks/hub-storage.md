@@ -267,12 +267,13 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   `audit` 9.3 GB, the live receipts, samples and rollups below 2 GB together).
   The tables with a retention no longer grow the database: `context_chunk` (one checkpoint per task, closed tasks after
   30 days), receipts, samples, rollups and nonces delete without a copy, and the space they free is reused.
-  What still grows is what grows with use: `event` (the conversations), `audit`, `row_history` (a few MB per device and
+  What still grows depends on whether the hub has the archives.
+  Without them (the drop on develop), it is what grows with use: `event` (the conversations), `audit`, `row_history` (a few MB per device and
   busy session and day; the jitter of the VM start queue ended with the hub of task 01a2699c,
   `handlers_metrics.steady_entries`) and the small object metadata in `context_object_removed` and
   `attachment_object_removed`.
   The archive growth measured before 2026-12-14 - about 6-14 GB a day of superseded checkpoints in
-  `context_chunk_removed` since 2026-12-10 - no longer applies: that archive is dropped.
+  `context_chunk_removed` since 2026-12-10 - does not apply while that archive is dropped.
   No daily figure of `event`, `audit` and `row_history` is measured yet; 2 GiB a day is about 3 % of the database a
   day, far above what these tables took at their sizes of 2026-12-14, and a day above it means a table lost its bound.
   When pull request #1182 brings the archives back, its narrower rule decides what they take from then on: measure
