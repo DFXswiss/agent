@@ -129,12 +129,12 @@ COUNTS: dict[str, int] = {
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
 with about 3 300 membership-log entries does not finish within 5 minutes (decisions/KOR-35.md section 7). The
-subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20). `vault_items`:
+subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20).
 `subscription_limits`: the limits of the joined user's first own subscription (SUB-LIMITS), several pages of its page
-"Refusals and limits". `vault_items`:
-the items of the joined user's personal vault collection (ADR-904 S1e), more than the landing page and the first window
-of its full list show; they are sealed under the user's credential key, which this process never holds, so the user's
-own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count.
+"Refusals and limits". `vault_items`: the items of the joined user's personal vault collection (ADR-904 S1e), more
+than the landing page and the first window of its full list show; they are sealed under the user's credential key,
+which this process never holds, so the user's own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) -
+the seed only names the count.
 `direct_messages`: the long messages of the founder to a joined user (ADR-1050), one conversation of more than ten
 messages, written when the user has joined (`joined`), since they are sealed to the user's key."""
 FLEET_ONLINE = 3
