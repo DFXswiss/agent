@@ -222,12 +222,14 @@ def test_a_former_size_name_alone_is_read_during_the_transition(name: str, cpus:
     [
         ({"name": "a", "command": "x"}, "/checks/0/cpus", "cores missing"),  # no default, also not the repository's
         ({**A, "cpus": None}, "/checks/0/cpus", "cores missing"),
-        ({**A, "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
-        ({**A, "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
-        ({**A, "cpus": -4}, "/checks/0/cpus", "cores not offered: -4"),
-        ({**A, "cpus": True}, "/checks/0/cpus", "cores not offered: True"),
-        ({**A, "cpus": "4"}, "/checks/0/cpus", "cores not offered: 4"),
-        ({**A, "cpus": 4.0}, "/checks/0/cpus", "cores not offered: 4.0"),
+        # the class of the device is known here (M6 without a device state): the reason names it and its sizes
+        ({**A, "cpus": 0}, "/checks/0/cpus", vm_size.not_offered(0, vm_size.M6)),
+        ({**A, "cpus": 13}, "/checks/0/cpus", vm_size.not_offered(13, vm_size.M6)),
+        ({**A, "cpus": -4}, "/checks/0/cpus", vm_size.not_offered(-4, vm_size.M6)),
+        ({**A, "cpus": True}, "/checks/0/cpus", vm_size.not_offered(True, vm_size.M6)),
+        ({**A, "cpus": "4"}, "/checks/0/cpus", vm_size.not_offered("4", vm_size.M6)),
+        ({**A, "cpus": 4.0}, "/checks/0/cpus", vm_size.not_offered(4.0, vm_size.M6)),
+        ({**A, "cpus": 16}, "/checks/0/cpus", "cores not offered on class M6: 16 (offered: 1, 2, 4, 8, 12)"),
         # a former size name next to `cpus`, or one that never was a size, is refused (ADR-1085 D10)
         ({**A, "size": "large"}, "/checks/0/size", "size names are gone: large"),
         ({"name": "a", "command": "x", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),

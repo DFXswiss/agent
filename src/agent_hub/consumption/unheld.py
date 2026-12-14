@@ -30,7 +30,7 @@ UPSERT = (
     "INSERT INTO hub.unheld_cost_hour (hour, device_id, bearer_kind, bearer_id, org_id, wg_id, vm_id, vm_kind,"
     " vm_class, resource, price_id, quantity) VALUES (%(hour)s, %(device)s, %(kind)s, %(bearer)s,"
     " (SELECT org_id FROM hub.wg WHERE id = %(wg)s), %(wg)s, %(vm)s, %(vm_kind)s, %(class)s, %(source)s, %(price)s,"
-    " %(quantity)s) ON CONFLICT (hour, device_id, bearer_kind, bearer_id, vm_id, vm_class, resource, price_id)"
+    " %(quantity)s) ON CONFLICT (hour, device_id, bearer_kind, bearer_id, vm_id, resource, price_id)"
     " DO UPDATE SET quantity = hub.unheld_cost_hour.quantity + EXCLUDED.quantity"
 )
 TOTALS = (

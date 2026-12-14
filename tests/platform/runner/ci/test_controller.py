@@ -669,8 +669,17 @@ def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path
     ("check", "pointer", "reason"),
     [
         ({"name": "unit", "command": "pytest"}, "/checks/0/cpus", "cores missing"),
-        ({"name": "unit", "command": "pytest", "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
-        ({"name": "unit", "command": "pytest", "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
+        # the reason names the class of the controller's device (M6 here) and its sizes
+        (
+            {"name": "unit", "command": "pytest", "cpus": 0},
+            "/checks/0/cpus",
+            "cores not offered on class M6: 0 (offered: 1, 2, 4, 8, 12)",
+        ),
+        (
+            {"name": "unit", "command": "pytest", "cpus": 13},
+            "/checks/0/cpus",
+            "cores not offered on class M6: 13 (offered: 1, 2, 4, 8, 12)",
+        ),
         ({"name": "unit", "command": "pytest", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),
         (
             {"name": "unit", "command": "pytest", "cpus": 4, "size": "standard"},

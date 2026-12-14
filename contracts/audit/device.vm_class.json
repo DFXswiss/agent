@@ -17,7 +17,7 @@
           "type": "null"
         }
       ],
-      "description": "the class the device had before: the operator's earlier choice, else the class of its chip; null for a device of a chip no class names"
+      "description": "the stored class the device had before (derived once from its chip or set by an operator); null for a device without a class"
     }
   },
   "required": [

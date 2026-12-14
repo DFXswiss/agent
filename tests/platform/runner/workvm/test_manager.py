@@ -1659,14 +1659,15 @@ def test_a_screenshot_into_the_workspace_root(world: World) -> None:
 
 
 def test_sizes_fit() -> None:
-    assert sizes_fit(8) == [1, 2, 3, 4, 5, 6, 7, 8]
-    assert sizes_fit(12) == list(range(1, 13))
+    assert sizes_fit(8) == [1, 2, 4, 8]
+    assert sizes_fit(12) == [1, 2, 4, 8, 12]
+    assert sizes_fit(16, vm_size.M5) == [1, 2, 4, 8, 16]
 
 
 def test_guest_texts() -> None:
     assert manager_module._guest_text("other").startswith("The workspace could not be accessed")
-    # the 12 sizes of a work VM, keyed by cores: RAM twice the cores in GiB, 15 GiB disk per core
-    assert dict(manager_module.SIZES) == {n: (n, 2048 * n, 15 * n) for n in range(1, 13)}
+    # the sizes of a work VM in the class sold, keyed by cores: RAM twice the cores in GiB, 15 GiB disk per core
+    assert dict(manager_module.SIZES) == {n: (n, 2048 * n, 15 * n) for n in (1, 2, 4, 8, 12)}
     assert (manager_module.POOL_CPUS, manager_module.LOGIN_CPUS) == (4, 4)
     assert SESSION != CHILD
 
@@ -1698,7 +1699,7 @@ def test_a_request_without_valid_cores_is_vm_size_invalid(world: World, params: 
     assert rows(world) == []
 
 
-@pytest.mark.parametrize("cpus", range(1, 9))
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8])
 def test_every_size_the_device_gives_is_started_with_twice_its_cores_in_ram(world: World, cpus: int) -> None:
     result = world.run(lambda vms: request(vms, {"cpus": cpus}))
     assert (result["cpus"], result["memory_mib"]) == (cpus, 2048 * cpus)
