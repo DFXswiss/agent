@@ -164,7 +164,8 @@ The gate only allowed the sections (point 5 above), nothing checked a text edite
 7. **Merge** (`merge.text_refusal`): `github.merge` judges the current title and text in its pre-check and again right before the merge call, also a text edited on GitHub outside the platform, and refuses with `rights_denied` and `comment_rules=<codes>: ...`.
    **Auto-merge** reports such a pull request as `criteria` false (the nearest fact, as for a protected base, ADR-695; no change of the contract), and its attempt runs the same check right before the call (`refused` `rights_denied`).
 8. **Existing and outside pull requests.**
-   The central watch (ADR-608) judges the title and text of every linked open pull request whenever the head, the base branch or its tip, the title or the text changed, so a rule changed on the base is applied in the next round too.
+   The central watch (ADR-608) judges the title and text of every linked open pull request whenever the head, the base branch, the base branch's current tip, the title or the text changed, so a rule changed on the base is applied in the next round too.
+   The tip is read from the branch itself (`merge_base._tip`, from the round's batch), not from the pull request's `base.sha`, which GitHub does not move with the base branch.
    It reports the codes with the link (`text`, empty when it keeps the rule) and hands a text that breaks the rule to the task's live main session as a notice of the platform, once per text and verdict.
    The hub keeps the codes on the link's watch row (`hub.pr_link_watch.text_codes`, `text_at`; hub migration `20261214113029_pr_watch_text`) and shows them as `watch.text`.
    The hub's central pull request state (ADR-1137, in progress) reads them with `agent_hub.contexts.watch.nonconforming`.

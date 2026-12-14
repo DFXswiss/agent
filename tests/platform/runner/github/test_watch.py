@@ -1037,12 +1037,25 @@ def test_a_pull_request_with_more_files_than_the_ceiling_is_judged(
 def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1142: the kept judgement of an unchanged pull request is keyed on the base's tip too, so a rule the
-    base took since is reported and told in the next round, as `github.merge` would refuse it."""
+    """Review 2 of #1142: the kept judgement of an unchanged pull request is keyed on the base branch's current tip, so
+    a rule the base took since is reported and told in the next round, as `github.merge` would refuse it. The pull
+    request's own `base.sha` stays where it was, as GitHub keeps it (#1156: it does not move with the base branch, the
+    double renders the tip), so only the branch's tip can show the change."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
     files = guest(tmp_path)
+    pinned: dict[str, str] = {}
+    read_pull = pulls.read_pull
+
+    async def as_github(client: Any, repo: str, number: int, **options: Any) -> dict[str, Any]:
+        pull = await read_pull(client, repo, number, **options)
+        base = pull.get("base")
+        if isinstance(base, dict) and isinstance(base.get("sha"), str):
+            base["sha"] = pinned.setdefault("sha", base["sha"])  # GitHub's base.sha: fixed, not the branch's tip
+        return pull
+
+    monkeypatch.setattr(pulls, "read_pull", as_github)
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
@@ -1051,8 +1064,9 @@ def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
         assert "text" not in hub.reports[-1]  # no written rule yet
         await watch.run_once(deliverer)
         assert "text" not in hub.reports[-1]  # kept: nothing is judged again while nothing changed
-        advance(github, "main", {"CONTRIBUTING.md": RULES})  # the pull request itself stays as it is
+        tip = advance(github, "main", {"CONTRIBUTING.md": RULES})  # the pull request itself stays as it is
         await watch.run_once(deliverer)
+        assert pinned["sha"] != tip  # the pull request still names the old base commit
         assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]
         [(to, _id, text, _line)] = files.prompts
         assert to == sid

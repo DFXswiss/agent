@@ -133,8 +133,9 @@ differently on the same tip was never told.
 9. **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended;
    `_text_round`): the round judges the title and text of every open pull request it read under the binding rule of
    its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base, the title
-   or the text changed or the base moved (`Memory.texts`, `_text_key`), so a text edited on GitHub outside the platform
-   and a rule changed on the base are judged in the next round -
+   or the text changed or the base branch's tip moved (`Memory.texts`, `_text_key`; the tip as `_deliver` reads it,
+   `merge_base._tip`, never the pull request's `base.sha`, which GitHub does not move with the branch), so a text edited
+   on GitHub outside the platform and a rule changed on the base are judged in the next round -
    and reports the codes with the link (`text`, empty when the text keeps the rule; absent when the rule or the
    changed files did not read). The hub keeps them in its pull request state. A text that breaks the rule is handed to
    the link's live session as a notice of the platform (`TEXT_NOTICE`, `_hand`), once per text and session
@@ -1173,16 +1174,17 @@ TEXT_NOTICE = (
 """The notice of a pull request text that breaks the rule (step 9)."""
 
 
-def _text_key(pull: dict[str, Any]) -> str | None:
+def _text_key(pull: dict[str, Any], base_tip: str) -> str | None:
     """What a judgement of the pull request's title and text depends on (step 9): the head, the base branch and its
-    tip (the rule is read there: a `CONTRIBUTING.md` changed on the base moves the tip), the title, the text and the
-    author's kind; None when the read carries no title or text (a batch answer without them)."""
+    current tip `base_tip` (the rule is read there: a `CONTRIBUTING.md` changed on the base moves the tip; the pull
+    request's own `base.sha` does not follow the branch), the title, the text and the author's kind; None when the read
+    carries no title or text (a batch answer without them)."""
     if not isinstance(pull.get("title"), str) or "body" not in pull:
         return None
     seen = {
         "head": pulls.ref_of(pull.get("head")).get("sha"),
         "base": pull["base"].get("ref") if isinstance(pull.get("base"), dict) else None,
-        "base_sha": pull["base"].get("sha") if isinstance(pull.get("base"), dict) else None,
+        "base_tip": base_tip,
         "title": pull.get("title"),
         "body": pull.get("body"),
         "user": ops.obj(pull.get("user")).get("type") if isinstance(pull.get("user"), dict) else None,
@@ -1199,7 +1201,16 @@ async def _text_round(
     the rule to the link's live session once per text (`Memory.text_told`, `_hand`). A local link is never reported."""
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
-    key = _text_key(pull)
+    base_ref = pull["base"].get("ref") if isinstance(pull.get("base"), dict) else None
+    if not branch_valid(base_ref):
+        return  # no base branch to read the rule at
+    try:
+        # the base branch's current tip, as `_deliver` reads it (from the round's batch, no request of its own); the
+        # pull request's `base.sha` stays where its head was last pushed and never shows a rule changed on the base
+        base_tip = await merge_base._tip(client, link.repo, str(base_ref))
+    except GitHubError:
+        return  # not judged this round: the hub keeps what it has
+    key = _text_key(pull, base_tip)
     if key is None:
         return
     judged = kept.texts.get(link.candidate_key)
