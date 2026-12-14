@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_platform import autofix, devicereq, pulls, tasks
-from agent_platform.errors import PlatformError
+from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.log.state import WG
 from agent_runner.github import fix_instruction
@@ -352,6 +352,7 @@ def test_pr_auto_fix_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     before = len(hub.requests)
     refused = tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]
     assert (refused["error"], refused["reason"]) == ("hub_refused", autofix.SWITCHED_OFF)
+    assert refused["next"] == NEXT_FOR_REASON[("hub_refused", autofix.SWITCHED_OFF)]
     assert [r.path for r in hub.requests[before:] if "/pr-" in r.path] == []
     hub.features = None  # a hub from before the switches
     assert tool.run("pr", "auto-fix", "Octo/Repo#5")[1]["reason"] == autofix.SWITCHED_OFF
@@ -369,7 +370,11 @@ def test_pr_auto_fix_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
     # an older hub without the route
     hub.hooks[("PUT", path)] = lambda body, request: (404, {"error": "not_found"})
-    assert tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]["reason"] == "auto_fix_unavailable"
+    older = tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]
+    assert (older["reason"], older["next"]) == (
+        "auto_fix_unavailable",
+        NEXT_FOR_REASON[("hub_refused", "auto_fix_unavailable")],
+    )
     hub.hooks[("PUT", path)] = lambda body, request: (200, {**FIX, "state": "fixing"})
     assert tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]["reason"] == "response_invalid"
     del hub.hooks[("PUT", path)]
