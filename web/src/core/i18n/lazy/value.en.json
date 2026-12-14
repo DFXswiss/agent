@@ -24,6 +24,7 @@
   "factor.none.no_subscriptions": "No factor: the organization counts no subscription in this period.",
   "factor.none.no_priced_subscription": "No factor: no counted subscription had a tier with a price in this period.",
   "factor.none.subscription_cost_zero": "No factor: the subscription cost of this period is 0.",
+  "factor.none.no_tokens": "No factor: the period has no tokens to spread the subscription cost over.",
   "factor.none.other": "No factor for this period.",
   "costs.link": "The API value's token costs on the page Costs",
   "costs.models": "The token costs per model on the page Costs",

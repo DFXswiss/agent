@@ -63,9 +63,15 @@ export const METHOD_ASSUMPTIONS: readonly Assumption[] = [
   'view_only_not_counted',
 ];
 
-/** The hub's reasons why an answer has no factor (`factor_reason`): no subscription counted in the span, subscriptions
- *  counted but none with a tier that had a price in force, or a priced subscription whose cost is 0. */
-export const FACTOR_REASONS = ['no_subscriptions', 'no_priced_subscription', 'subscription_cost_zero'] as const;
+/** The hub's reasons why an answer has no factor (`factor_reason`, the contract's order): no subscription counted in the
+ *  span, subscriptions counted but none with a tier that had a price in force, a priced subscription whose cost is 0,
+ *  or a subscription cost above 0 in a span without tokens. */
+export const FACTOR_REASONS = [
+  'no_subscriptions',
+  'no_priced_subscription',
+  'subscription_cost_zero',
+  'no_tokens',
+] as const;
 /** `other`: a code this client has no sentence for (a newer hub); the page says a generic sentence, never a guess. */
 export type FactorReason = (typeof FACTOR_REASONS)[number] | 'other';
 

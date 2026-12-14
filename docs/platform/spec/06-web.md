@@ -4324,7 +4324,7 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   1. Four headline figures of the chosen view (`Overview` figures): the value in the period, the price per million tokens ("none" while the period has no tokens), the tokens consumed and the number of tasks.
   2. One line that says what the chosen view's value is.
   3. One line that compares both prices per million tokens, shown while the hub names both.
-  4. One line with the hub's `factor` ("The API value is {factor} times the subscription value."); while it is null the line says the hub's reason `factor_reason` (`no_subscriptions`, `no_priced_subscription`, `subscription_cost_zero`), a code the client has no sentence for, or a missing reason, as "No factor for this period."; the client works out no reason of its own.
+  4. One line with the hub's `factor` ("The API value is {factor} times the subscription value."); while it is null the line says the hub's reason `factor_reason` (`no_subscriptions`, `no_priced_subscription`, `subscription_cost_zero`, `no_tokens`), a code the client has no sentence for, or a missing reason, as "No factor for this period."; the client works out no reason of its own.
   5. The spread line ("Before {time} the tokens are spread evenly over each session's lifetime.") while the hub names `recorded_since` and the code `spread_before_recorded_since`, the time in the answer's time zone.
   6. Side by side where there is room: the people and the tasks with the highest value of the chosen view, the first five rows of the hub's lists (ordered by the view: `people_sort` and `tasks_sort` `subscription_desc`, the API view the hub's default), each with "Show all {n}" (n = `totals.people`, `totals.tasks`) to its full list.
   7. A person row names the person by the member list (`NameWithId`), the number of tasks, the chosen view's value, the tokens and the hub's share as a `UsageBar` (`api_share` in the API view, `tokens_share` in the subscription view, which is the share of the subscription value).
@@ -4346,7 +4346,7 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
 - **Stored settings.**
   For an organization admin (the organization's log) the assumptions page and the subscriptions page read the stored settings (`GET /v1/orgs/{org}/costs/value/settings`): the newest price of every tier and the newest tier of every subscription.
   They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".
-  A member who is no admin never asks for them (the hub refuses them with `403 forbidden`).
+  A member who is no admin never asks for them (the hub refuses them with `403 forbidden`, and anyone who is no member of the organization with `404 not_found`).
 - **Prices per tier.**
   An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price).
   "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the stored settings and the answer again; the page shows no figure computed from the change.

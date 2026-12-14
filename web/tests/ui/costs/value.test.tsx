@@ -222,43 +222,62 @@ describe('the overview of the AI value', () => {
     expect(text('value.empty')).toBe('No tokens in this period.');
     expect(screen.getByTestId('value.figures.figure.per-million')).toHaveTextContent('none');
     expect(screen.queryByTestId('value.compare')).toBeNull();
-    expect(screen.getByTestId('value.factor')).not.toHaveAttribute('data-reason', '');
+    // no subscriptions and no tokens: the hub names the missing subscriptions (the codes of the period name both)
+    expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', 'no_subscriptions');
+    expect(text('value.factor')).toBe('No factor: the organization counts no subscription in this period.');
     expect(text('value.people.none')).toBe('Nobody consumed tokens in this period.');
     expect(text('value.tasks.none')).toBe('No task consumed tokens in this period.');
     expect(text('value.models.none')).toBe('No tokens in this period.');
   });
 
   it.each([
-    ['no_subscriptions', 'no_subscriptions', 'No factor: the organization counts no subscription in this period.'],
     [
-      'no_priced_subscription',
+      'no-priced-subscription.json',
       'no_priced_subscription',
       'No factor: no counted subscription had a tier with a price in this period.',
     ],
-    ['subscription_cost_zero', 'subscription_cost_zero', 'No factor: the subscription cost of this period is 0.'],
+    ['subscription-cost-zero.json', 'subscription_cost_zero', 'No factor: the subscription cost of this period is 0.'],
+    [
+      'no-tokens-with-cost.json',
+      'no_tokens',
+      'No factor: the period has no tokens to spread the subscription cost over.',
+    ],
+  ])('says the hub reason of %s why there is no factor', async (name, shown, words) => {
+    // the codes of the period name subscriptions without a tier: the page says the hub's reason, not one of its own
+    open(
+      VALUE,
+      hub(() => fixtureOf(name)),
+    );
+    await loaded();
+    expect(text('value.factor')).toBe(words);
+    expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', shown);
+  });
+
+  it.each([
     // a code of a newer hub, and a null factor the hub gives no reason for: the generic sentence, never a guess
-    ['a_newer_code', 'other', 'No factor for this period.'],
-    [null, 'other', 'No factor for this period.'],
-  ])('says the hub reason why there is no factor: %j', async (reason, shown, words) => {
-    // the codes of the period would name another reason: the page says the hub's
+    ['a_newer_code', 'No factor for this period.'],
+    [null, 'No factor for this period.'],
+  ])('says the generic sentence for the reason %j', async (reason, words) => {
     open(
       VALUE,
       hub(() => answerOf({ factor: null, factor_reason: reason, assumptions: ['tiers_without_price'] })),
     );
     await loaded();
     expect(text('value.factor')).toBe(words);
-    expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', shown);
+    expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', 'other');
     expect(screen.queryByTestId('value.spread')).toBeNull();
   });
 
   it('says the German reason', async () => {
     open(
       VALUE,
-      hub(() => answerOf({ factor: null, factor_reason: 'no_priced_subscription' })),
+      hub(() => fixtureOf('no-tokens-with-cost.json')),
       { locale: 'de' },
     );
     await loaded();
-    expect(text('value.factor')).toBe('Kein Faktor: Kein gezähltes Abo hatte in diesem Zeitraum eine Stufe mit Preis.');
+    expect(text('value.factor')).toBe(
+      'Kein Faktor: Der Zeitraum hat keine Tokens, auf die sich die Abo-Kosten verteilen.',
+    );
   });
 
   it('names no spread without the time of the exact recording', async () => {
@@ -589,6 +608,22 @@ describe('the assumptions and the prices per tier', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('value.settings.reload'));
     await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
+  });
+
+  it('names the refusal of the stored settings to one who is no longer a member', async () => {
+    open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        undefined,
+        () => {
+          throw new HubError('not_found', 404);
+        },
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.settings.failed')).toHaveAttribute('data-code', 'not_found'));
+    expect(screen.queryByTestId('value.prices.form')).toBeNull();
   });
 
   it('says a save that changed nothing, refuses a price that is none and names a refused save', async () => {

@@ -8,6 +8,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ASSUMPTIONS,
+  FACTOR_REASONS,
   METHOD_ASSUMPTIONS,
   parseStoredSettings,
   parseValue,
@@ -175,13 +176,18 @@ describe('a malformed answer', () => {
   });
 
   it.each([
-    ['no_subscriptions', 'no_subscriptions'],
-    ['no_priced_subscription', 'no_priced_subscription'],
-    ['subscription_cost_zero', 'subscription_cost_zero'],
-    // a code of a newer hub: `other`, never one of the known reasons
-    ['a_newer_code', 'other'],
-  ])('reads the hub reason %s why there is no factor', (code, reason) => {
-    expect(parseValue(admin({ factor: null, factor_reason: code })).factorReason).toBe(reason);
+    ['no-tokens.json', 'no_subscriptions'],
+    ['no-priced-subscription.json', 'no_priced_subscription'],
+    ['subscription-cost-zero.json', 'subscription_cost_zero'],
+    ['no-tokens-with-cost.json', 'no_tokens'],
+  ])('reads the hub reason of the fixture %s why there is no factor', (name, reason) => {
+    const found = parseValue(json(`fixtures/api/org-costs-value.response/valid/${name}`));
+    expect(found.factor).toBeNull();
+    expect(found.factorReason).toBe(reason);
+  });
+
+  it('reads a reason of a newer hub as `other`, never as one of the known reasons', () => {
+    expect(parseValue(admin({ factor: null, factor_reason: 'a_newer_code' })).factorReason).toBe('other');
   });
 
   it('reads no rows of a field that is no list where the answer may leave it out', () => {
@@ -205,6 +211,9 @@ describe('the lists of the contract', () => {
       { items: { enum: string[] } }
     >;
     expect([...ASSUMPTIONS]).toEqual(properties.assumptions!.items.enum);
+    // the reasons why there is no factor: the string branch of `factor_reason` (the other branch is null)
+    const reason = (properties as unknown as Record<string, { anyOf: { enum?: string[] }[] }>).factor_reason!;
+    expect([...FACTOR_REASONS]).toEqual(reason.anyOf.find((branch) => branch.enum !== undefined)!.enum);
     // the method's codes are the ones every answer carries (ADR-1164 section 5): ten, each a code of the list
     expect(METHOD_ASSUMPTIONS).toHaveLength(11);
     // every answer carries them: the admin fixture names each

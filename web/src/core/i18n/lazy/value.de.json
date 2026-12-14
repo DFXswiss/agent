@@ -24,6 +24,7 @@
   "factor.none.no_subscriptions": "Kein Faktor: Die Organisation zählt in diesem Zeitraum kein Abo.",
   "factor.none.no_priced_subscription": "Kein Faktor: Kein gezähltes Abo hatte in diesem Zeitraum eine Stufe mit Preis.",
   "factor.none.subscription_cost_zero": "Kein Faktor: Die Abo-Kosten dieses Zeitraums sind 0.",
+  "factor.none.no_tokens": "Kein Faktor: Der Zeitraum hat keine Tokens, auf die sich die Abo-Kosten verteilen.",
   "factor.none.other": "Kein Faktor für diesen Zeitraum.",
   "costs.link": "Die Token-Kosten des API-Gegenwerts auf der Seite Kosten",
   "costs.models": "Die Token-Kosten pro Modell auf der Seite Kosten",
