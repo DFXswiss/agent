@@ -67,7 +67,9 @@
               "start",
               "grant",
               "set",
-              "manual"
+              "manual",
+              "purchase",
+              "referral"
             ]
           },
           "amount_micro_usd": {
@@ -99,6 +101,19 @@
               "database",
               "hub"
             ]
+          },
+          "referral": {
+            "type": "object",
+            "description": "present only on an entry of kind referral (ADR-1104): the referred customer as the platform user invitation the receiving organization's user created",
+            "properties": {
+              "invite_id": {
+                "$ref": "../common.json#/$defs/invite_id"
+              }
+            },
+            "required": [
+              "invite_id"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

@@ -44,6 +44,17 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
     stored.balances[org] = 12_340_000
     stored.credits[org] = [
         {
+            "at": "2026-11-25T08:00:00.000Z",
+            "kind": "referral",
+            "amount_micro_usd": 300,
+            "balance_micro_usd": 12_340_000,
+            "reason": None,
+            "actor": "hub",
+            "referral": {"invite_id": "A" * 21 + "Q"},
+        },
+        {"at": "2026-11-25T07:00:00.000Z", "kind": "referral", "referral": {"invite_id": 7}},
+        {"at": "2026-11-25T06:00:00.000Z", "kind": "referral", "referral": "x"},
+        {
             "at": "2026-11-24T08:00:00.000Z",
             "kind": "grant",
             "amount_micro_usd": 10_000_000,
@@ -78,7 +89,16 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
         {"size": "large", "usd_per_hour": 0.72},
         {"size": "xlarge", "usd_per_hour": 1.44},
     ]
-    assert [(row["kind"], row["reason"]) for row in shown["credits"]] == [("grant", "welcome"), ("start", None)]
+    assert [(row["kind"], row["reason"]) for row in shown["credits"]] == [
+        ("referral", None),
+        ("referral", None),
+        ("referral", None),
+        ("grant", "welcome"),
+        ("start", None),
+    ]
+    # a referral credit names the invitation the hub sent (ADR-1104); a malformed one names none
+    assert [row.get("referral_invite_id") for row in shown["credits"][:3]] == ["A" * 21 + "Q", None, None]
+    assert "referral_invite_id" not in shown["credits"][3]
     assert shown["days"] == [
         {"day": "2026-11-24", **consumption(1200, 3400, 900, 60_000), "total_micro_usd": 4600},
     ]

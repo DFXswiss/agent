@@ -2226,6 +2226,8 @@ top-up.
 With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
+A credit of kind `purchase` is credit the organization bought; one of kind `referral` is the referral credit for a customer the organization's user invited with a platform invitation (ADR-1104): 10 % of each VM charge of that customer that bought credit paid, without a time limit.
+Its `referral_invite_id` names that invitation, as `platform list` shows it.
 
 `costs overview` and `costs person` are the cost monitoring of an organization (ADR-1010), for every member: the
 **real costs** (`real_micro_usd`: the charges booked to the credit, `tokens` and `runtime`) and the **computed costs**

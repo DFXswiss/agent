@@ -14,6 +14,10 @@ transaction. A hand-set value is therefore never lost, never doubled and always 
   that moment (`AGENT_HUB_BILLING_START_CREDIT_USD`, history `start`).
 - **Exhausted**: billing active and balance <= 0.
 - Every history entry keeps its CHF equivalent at the rate of its day (`agent_hub.billing.fx`).
+- **Origin and referral** (rule E-83, ADR-1104): the settle also keeps the org's purchased and other credit and the
+  split of every charge it took (`agent_hub.billing.referral.settled`) and books the referral credits they earn to the
+  referrer while the feature `referral` is on and billing is active (`_referral_credit`). Credit the organization
+  bought is recorded by the operator as kind `purchase` (`purchase`).
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.billing import binding, fx, prices
+from agent_hub.billing import binding, fx, prices, referral
 
 Connection = psycopg.Connection[Any]
 MICRO = Decimal(1_000_000)
@@ -100,13 +104,27 @@ def _entry(
     balance_after: int,
     reason: str | None,
     actor: str,
-) -> None:
-    connection.execute(
-        "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor,"
-        " fx_n, fx_day, chf_per_usd_e8, amount_micro_chf) SELECT %s, COALESCE(max(n), 0) + 1, %s, %s, %s, %s, %s, %s,"
-        " %s, %s, %s, %s FROM hub.credit_entry WHERE org_id = %s",
-        (org_id, now, kind, amount, balance_after, reason, actor, *fx.equivalent(connection, now, amount), org_id),
+    charge_id: UUID | None = None,
+) -> int:
+    """One history entry with its CHF equivalent and its audit row (`charge_id`: the source charge of a referral
+    credit); its number `n`."""
+    row = cast(
+        tuple[int],
+        connection.execute(
+            "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor,"
+            " fx_n, fx_day, chf_per_usd_e8, amount_micro_chf) SELECT %s, COALESCE(max(n), 0) + 1, %s, %s, %s, %s, %s,"
+            " %s, %s, %s, %s, %s FROM hub.credit_entry WHERE org_id = %s RETURNING n",
+            (org_id, now, kind, amount, balance_after, reason, actor, *fx.equivalent(connection, now, amount), org_id),
+        ).fetchone(),
     )
+    detail: dict[str, Any] = {
+        "kind": kind,
+        "amount_micro_usd": amount,
+        "balance_micro_usd": balance_after,
+        "actor": actor,
+    }
+    if charge_id is not None:
+        detail["charge_id"] = str(charge_id)
     append_audit(
         connection,
         AuditRow(
@@ -117,9 +135,10 @@ def _entry(
             org_id=UUID(str(org_id)),
             target_kind="org",
             target_id=str(org_id),
-            detail={"kind": kind, "amount_micro_usd": amount, "balance_micro_usd": balance_after, "actor": actor},
+            detail=detail,
         ),
     )
+    return int(row[0])
 
 
 def ensure(connection: Connection, org_id: UUID | str, now: datetime) -> bool:
@@ -167,21 +186,47 @@ def settle(connection: Connection, org_id: UUID | str, now: datetime) -> Account
             reason=None,
             actor="database",
         )
-    taken = cast(
-        tuple[int],
-        connection.execute(
-            "WITH gone AS (DELETE FROM hub.charge_pending WHERE org_id = %s RETURNING amount_micro_usd)"
-            " SELECT COALESCE(sum(amount_micro_usd), 0) FROM gone",
-            (org_id,),
-        ).fetchone(),
-    )
-    settled = current - int(taken[0])
+    taken = connection.execute(
+        "DELETE FROM hub.charge_pending WHERE org_id = %s RETURNING charge_id, amount_micro_usd", (org_id,)
+    ).fetchall()
+    settled = current - sum(int(amount) for _charge, amount in taken)
     connection.execute(
         "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s"
         " WHERE org_id = %s",
         (settled, settled, now, org_id),
     )
+    earning = binding.referral_on() and active(connection, now)
+    for due in referral.settled(connection, org_id, [charge for charge, _amount in taken], now, earning=earning):
+        _referral_credit(connection, due, now)
     return Account(UUID(str(row[0])), settled, settled)
+
+
+def _referral_credit(connection: Connection, due: referral.Due, now: datetime) -> None:
+    """Book a referral credit to the referrer's account (`agent_hub.billing.referral`): both columns move, as for every
+    booking of the platform; its history entry names the source charge. The account row is locked by the update; the
+    referrer is never the organization being settled (`hub.referral` refuses it), and a referrer was created before
+    every organization it refers, so two settles never wait for each other in a circle."""
+    ensure(connection, due.referrer, now)
+    after = cast(
+        tuple[int],
+        connection.execute(
+            "UPDATE hub.credit_account SET balance_micro_usd = balance_micro_usd + %s,"
+            " booked_micro_usd = booked_micro_usd + %s, updated_at = %s WHERE org_id = %s RETURNING balance_micro_usd",
+            (due.amount, due.amount, now, due.referrer),
+        ).fetchone(),
+    )
+    n = _entry(
+        connection,
+        due.referrer,
+        now,
+        kind="referral",
+        amount=due.amount,
+        balance_after=int(after[0]),
+        reason=None,
+        actor="hub",
+        charge_id=due.charge_id,
+    )
+    referral.booked(connection, due, n, now)
 
 
 def _reason(reason: str) -> str:
@@ -198,8 +243,11 @@ def _amount(usd: Decimal) -> int:
     return amount
 
 
-def grant(connection: Connection, org_id: UUID | str, usd: Decimal, reason: str, now: datetime) -> Account:
-    """The operator adds `usd` (negative to correct) to the org's balance."""
+def grant(
+    connection: Connection, org_id: UUID | str, usd: Decimal, reason: str, now: datetime, *, kind: str = "grant"
+) -> Account:
+    """The operator adds `usd` (negative to correct) to the org's balance; `kind` `purchase` records credit the
+    organization paid for (`purchase`)."""
     amount, text = _amount(usd), _reason(reason)
     settled = settle(connection, org_id, now)
     after = settled.balance_micro_usd + amount
@@ -208,8 +256,17 @@ def grant(connection: Connection, org_id: UUID | str, usd: Decimal, reason: str,
         " WHERE org_id = %s",
         (after, after, now, org_id),
     )
-    _entry(connection, org_id, now, kind="grant", amount=amount, balance_after=after, reason=text, actor="operator")
+    _entry(connection, org_id, now, kind=kind, amount=amount, balance_after=after, reason=text, actor="operator")
     return Account(settled.org_id, after, after)
+
+
+def purchase(connection: Connection, org_id: UUID | str, usd: Decimal, reason: str, now: datetime) -> Account:
+    """The operator records credit the organization bought (rule E-14: bought or handed out; the payment itself is
+    outside the platform): a positive amount of kind `purchase`, the only credit whose use earns referral credit
+    (`agent_hub.billing.referral`). A correction is a negative `grant`."""
+    if usd <= 0:
+        raise CreditInvalid("a purchase must be a positive amount")
+    return grant(connection, org_id, usd, reason, now, kind="purchase")
 
 
 def set_balance(connection: Connection, org_id: UUID | str, usd: Decimal, reason: str, now: datetime) -> Account:

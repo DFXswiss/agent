@@ -39,6 +39,7 @@ FILE: dict[str, Any] = {
         "task_handling": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "direct_messages": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "milestones": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "referral": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
 ALL = frozenset(
@@ -52,13 +53,15 @@ ALL = frozenset(
         "task_handling",
         "direct_messages",
         "milestones",
+        "referral",
     }
 )
 """The features on in `dev` and for a hub outside the three environments."""
 DEV_AND_LOCAL = {"dev": True, "stg": False, "prd": False, "local": True}
 EVERYWHERE = {"dev": True, "stg": True, "prd": True, "local": True}
-ON_EVERYWHERE = frozenset({"workspace_usage"})
-"""The features the versioned file switches on in every environment (`workspace_usage`: owner order 2026-12-14)."""
+ON_EVERYWHERE = frozenset({"workspace_usage", "repo_overview"})
+"""The features the versioned file switches on in every environment (`workspace_usage`: owner order 2026-12-14;
+`repo_overview`: switched on in every environment on the base branch)."""
 PUBLISHED_ON = dict.fromkeys(ALL, True)
 PUBLISHED_OFF = dict.fromkeys(PUBLISHED_ON, False)
 
@@ -84,21 +87,21 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
     [
         features.WORK_MANAGEMENT,
         features.DEVICE_RETIREMENT,
-        features.REPO_OVERVIEW,
         features.COST_MONITORING,
         features.MULTI_AGENT,
         features.TASK_HANDLING,
         features.DIRECT_MESSAGES,
         features.MILESTONES,
+        features.REFERRAL,
     ],
 )
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
     """The decisions of ADR-906 section 11, ADR-1006, ADR-1010 section 6 and ADR-1012 section 6: DEV on, STG off,
     production off; a hub outside the three is on."""
     found = features.load()
-    assert json.loads(features.PATH.read_text(encoding="utf-8")) == changed(
-        ("features", "workspace_usage", "environments"), EVERYWHERE
-    )
+    expected = changed(("features", "workspace_usage", "environments"), EVERYWHERE)
+    expected["features"]["repo_overview"]["environments"] = EVERYWHERE
+    assert json.loads(features.PATH.read_text(encoding="utf-8")) == expected
     assert found.switches == {**dict.fromkeys(ALL, DEV_AND_LOCAL), **dict.fromkeys(ON_EVERYWHERE, EVERYWHERE)}
     assert {name: found.of(name).enabled(feature) for name in features.ENVIRONMENTS} == DEV_AND_LOCAL
 
@@ -136,6 +139,7 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
         "task_handling",
         "direct_messages",
         "milestones",
+        "referral",
     )
     assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -147,6 +151,14 @@ def test_the_versioned_file_switches_direct_messages_on_in_dev_and_locally_only(
     assert features.DIRECT_MESSAGES == "direct_messages"
     assert features.load().switches["direct_messages"] == DEV_AND_LOCAL
     assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
+
+
+def test_the_versioned_file_switches_referral_on_in_dev_and_locally_only() -> None:
+    """ADR-1104 section 7: the referral credit is on in DEV and for a local hub, off in STG and production; it names
+    no route and no sealed event kind."""
+    assert features.REFERRAL == "referral"
+    assert features.load().switches["referral"] == DEV_AND_LOCAL
+    assert features.REFERRAL not in features.KIND_FEATURES.values()
 
 
 def test_switches_of_an_environment() -> None:
@@ -175,9 +187,10 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: cost_monitoring, device_retirement, direct_messages, milestones, multi_agent,"
-            " repo_overview, task_handling, work_management, workspace_usage",
+            " referral, repo_overview, task_handling, work_management, workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "referral"), drop=True), "features misses keys: referral"),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
@@ -279,6 +292,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_handling",
                 "direct_messages",
                 "milestones",
+                "referral",
             }
         ),
     )

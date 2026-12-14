@@ -1087,6 +1087,28 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'runtime', 3000, 30000)",
                 (org, date(2026, 11, 21), wg, device.id),
             ),
+            # referral credit (ADR-1104): the org's relation, its purchased and other credit, the cover of a charge
+            # and a referral credit it received
+            (
+                "INSERT INTO hub.referral (org_id, referrer_org_id, invite_id, since, created_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, new_id(), "A" * 21 + "Q", now, now),
+            ),
+            (
+                "INSERT INTO hub.credit_origin (org_id, purchased_micro_usd, other_micro_usd, deficit_micro_usd,"
+                " entry_n, updated_at) VALUES (%s, 0, 5000000, 0, 1, %s)",
+                (org, now),
+            ),
+            (
+                "INSERT INTO hub.charge_cover (charge_id, org_id, at, amount_micro_usd, purchased_micro_usd,"
+                " other_micro_usd, uncovered_micro_usd) VALUES (%s, %s, %s, 3000, 1000, 2000, 0)",
+                (new_id(), org, now),
+            ),
+            (
+                "INSERT INTO hub.referral_credit (charge_id, org_id, invite_id, purchased_micro_usd, rate_percent,"
+                " amount_micro_usd, entry_n, at) VALUES (%s, %s, %s, 1000, 10, 100, 1, %s)",
+                (new_id(), org, "B" * 21 + "Q", now),
+            ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (
                 "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"

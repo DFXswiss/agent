@@ -480,10 +480,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "credit.changed": {
         "properties": {
-            "kind": [{"type": "string", "enum": ["start", "grant", "set", "manual"]}],
+            "kind": [{"type": "string", "enum": ["start", "grant", "set", "manual", "purchase", "referral"]}],
             "amount_micro_usd": [{"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}],
             "balance_micro_usd": [{"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}],
             "actor": [{"type": "string", "enum": ["operator", "database", "hub"]}],
+            "charge_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
         },
         "required": ["kind", "amount_micro_usd", "balance_micro_usd", "actor"],
     },
