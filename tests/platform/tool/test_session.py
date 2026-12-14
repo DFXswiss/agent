@@ -424,9 +424,15 @@ ORCHESTRATION = [
     ["modes", "list"],
     ["task", "mode", "on", "--task", "t", "--mode", "test"],
     ["task", "mode", "off", "--task", "t", "--mode", "test"],
+    ["task", "create", "--wg", "w", "--text", "-", "--monitor", "5m"],
+    ["monitor", "list"],
+    ["monitor", "show", "--task", "t"],
+    ["task", "pause", "--task", "t"],
+    ["task", "resume", "--task", "t"],
 ]
 """ADR-320 section 3: capture tasks and manage other sessions, nothing else; the working modes of a task are a field
-of the tasks it captures (E-49: its person switches them in the web, KOR-75)."""
+of the tasks it captures (E-49: its person switches them in the web, KOR-75); a monitor's state is a read and pausing
+or resuming it an orchestration write (ADR-940 section 7)."""
 
 
 @pytest.mark.parametrize("argv", ORCHESTRATION, ids=lambda argv: " ".join(argv[:2]))

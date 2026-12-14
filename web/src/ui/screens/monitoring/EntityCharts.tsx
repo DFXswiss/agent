@@ -5,6 +5,7 @@
 // the range changes; the hub answers the window of the range (a chart's further metric is read with the window of its
 // first, `loadChart`), and the line under the switch says what it read (raw samples or 5-minute rollups, one point per
 // step) once the first chart is loaded. The slice keeps only the series of the shown range.
+import '../../../core/i18n/lazy/monitoring';
 import { useEffect, useMemo, useState } from 'react';
 import type { EntityKind } from '../../../core/monitoring/overview';
 import {

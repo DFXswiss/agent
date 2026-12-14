@@ -26,7 +26,16 @@ from agent_guest.state import Session
 from agent_guest.transcript import cwd_key
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import TASK, VERSION
-from tests.platform.guest.sessions.test_contexts import CID, LIMITS, OLD, assistant, build_session, line, prompt
+from tests.platform.guest.sessions.test_contexts import (
+    CID,
+    LIMITS,
+    OLD,
+    RULED,
+    assistant,
+    build_session,
+    line,
+    prompt,
+)
 
 TOOL_USE = {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": "a.txt"}}
 
@@ -71,6 +80,7 @@ def export_with(session: Session, clock: contexts.Settle | None) -> bytes:
         created_at="2026-11-24T10:00:00.000Z",
         workspace_max=1 << 20,
         transcript_max=1 << 20,
+        exclude=RULED,
         clock=clock,
     )
     return b"".join(stream)

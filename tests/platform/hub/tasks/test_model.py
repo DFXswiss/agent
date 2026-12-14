@@ -3,7 +3,11 @@ for a captured task and for a start without a first prompt), `PUT /v1/tasks/{tas
 task row and the `task` frame carry it, and the device state names it as the required model of every session of the
 task (`model_id_pref` with `model_required`), the owner's default otherwise. A device that has not announced
 `task.model` refuses no choice; the hub places, moves and resumes a task with a model only on a device that announced
-it, and the task waits `device_outdated` while none does (ADR-641 section 2 as amended 2026-12-12)."""
+it, and the task waits `device_outdated` while none does (ADR-641 section 2 as amended 2026-12-12).
+
+These tests run against a hub with the feature `task_handling` off: there a task without a chosen model keeps the
+owner's default, as ADR-641 says. With the feature on, the organization's role model is stored on such a task when its
+first main session starts (ADR-1012 section 4, tests/platform/hub/tasks/test_handling.py)."""
 
 from __future__ import annotations
 
@@ -16,12 +20,14 @@ import pytest
 
 from agent_hub.capacity import room
 from agent_hub.failover import sweep
+from agent_hub.features import Switches
 from agent_hub.scheduler import health, jobs, load
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.sessions.transitions import TransitionRefused
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.failover.test_sweep import context_object
 from tests.platform.hub.failover.test_sweep import fail as failover_fail
@@ -39,6 +45,13 @@ OPUS_48 = "claude-opus-4-8"
 FABLE = "claude-fable-5-2"
 NO_CONTRACT = {"extensions": {"contract": False}}
 TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+
+
+@pytest.fixture
+def switches() -> Switches:
+    """The hub of these tests runs with every feature off (module docstring): the fixture `switches` of the hub, so
+    also the tests that need no hub run."""
+    return SWITCHED_OFF
 
 
 def _announce(desk: Desk, *devices: Actor) -> None:

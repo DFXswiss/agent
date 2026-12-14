@@ -28,8 +28,8 @@
     "workspace_usage": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -42,6 +42,30 @@
       }
     },
     "multi_agent": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "task_handling": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "direct_messages": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "milestones": {
       "environments": {
         "dev": true,
         "stg": false,

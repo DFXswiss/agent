@@ -1077,6 +1077,9 @@ class Pipeline:
         if decision.state == "accepted":
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, state="accepted", child_session_id=decision.child_session_id)
+                if decision.milestone is not None:  # ADR-1049 section 8: the hub's answer, the executor returns it
+                    answered = {**(op.checked or {}), register.MILESTONE_ANSWER: decision.milestone}
+                    await records.update(conn, op.id, checked=answered)
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
                 if decision.child_session_id is not None and decision.child_elsewhere:

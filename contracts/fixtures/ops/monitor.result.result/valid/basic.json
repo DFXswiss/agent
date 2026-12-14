@@ -1,0 +1,21 @@
+{
+  "run_id": "0193002d-0000-7000-8000-0000000000d1",
+  "outcome": "ok",
+  "error_code": null,
+  "hits": [
+    {
+      "key": "buy-147851",
+      "severity": "critical",
+      "text": "Purchase hangs since 40 min",
+      "data": {
+        "amount_chf": 52000
+      }
+    },
+    {
+      "key": "heartbeat",
+      "severity": "info",
+      "text": "No line for 15 min"
+    }
+  ],
+  "note": "2 queries"
+}

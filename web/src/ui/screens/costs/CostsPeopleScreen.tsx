@@ -3,6 +3,7 @@
 // with the period of the overview kept in the address, a search by name (in the rows the page holds: the hub reads no
 // name) and the hub's orders (`people_sort`: computed or real costs, number of tasks). Each row leads to the person's
 // page.
+import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
 import { PEOPLE_SORTS, type PeopleSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';

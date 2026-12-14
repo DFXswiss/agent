@@ -20,11 +20,13 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.operations import results
 from agent_runner.operations.journal import HANDLERS as OPERATION_HANDLERS
+from agent_runner.operations.journal import parse
 from agent_runner.prompts import queue
 from agent_runner.registry import ROOT_PACKAGE
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import state_observers
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
+from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.subagents import turns as subagent_turns
 from agent_runner.terminal import attached
 
@@ -87,8 +89,11 @@ class Turns:
     async def idle(self) -> None:
         await self.journal("session.state", {"state": "idle", "at": REQUESTED_AT})
 
-    async def request(self, op_type: str = "github.comment", sid: str | None = None) -> str | None:
-        """Journal one operation request; the acting user it was stamped with."""
+    async def request(
+        self, op_type: str = "github.comment", sid: str | None = None, origin: str | None = None
+    ) -> str | None:
+        """Journal one operation request (`origin`: of a monitor's door, ADR-940); the acting user it was stamped
+        with."""
         op_id = uuid7()
         body = {
             "pending_id": uuid7(),
@@ -98,6 +103,8 @@ class Turns:
             "requested_at": REQUESTED_AT,
             "local_check": "passed",
         }
+        if origin is not None:
+            body["origin"] = origin
         await self.journal("operation.request", body, sid)
         return (await self.kit.op(op_id)).actor_id
 
@@ -548,3 +555,46 @@ def test_a_result_event_names_whose_connection_it_used_only_as_a_user_id() -> No
     assert results.outcome_of(failed) == results.Outcome("rejected", error={"code": "not_found"})
     for bad in ("bob", 7, None):
         assert results.outcome_of({**base, "connection_of": bad}) is None
+
+
+def test_a_request_of_a_monitor_s_door_acts_for_the_mode_s_chooser(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-940 section 3: a request of a monitor's check through its door (`origin: "monitor"`) acts, for the audit
+    only, for the person who chose the mode while that person still writes in the workgroup - not for the user of the
+    session's turn; an unknown origin is no request."""
+    kept = {ALICE}
+
+    async def still(_context: Any, _conn: Any, _session: str, person: str | None) -> str | None:
+        return person if person in kept else None
+
+    monkeypatch.setattr(acting, "still_acting", still)
+
+    async def body(env: Any) -> None:
+        kit = await setup(env)
+        turns = Turns(kit, await kit.session(actor=None))
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET turn_open = false WHERE id = %s", (turns.sid,))
+        await turns.accepted(await turns.prompt(BOB))
+        assert await turns.request() == BOB
+        assert await turns.request(origin="monitor") is None  # the mode is not stored on this device
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.task_mode (task_id, mode, version, chosen_by, way, changed_at)"
+                " VALUES (%s, 'monitor', 1, %s, 'web', '2026-12-11T10:00:00.000Z')",
+                (TASK, ALICE),
+            )
+        assert await turns.request(origin="monitor") == ALICE
+        assert await turns.request() == BOB  # the session's own requests keep the turn's user
+        kept.clear()
+        assert await turns.request(origin="monitor") is None  # the chooser no longer writes: nobody
+
+    run(rig, body)
+    record = {
+        "pending_id": uuid7(),
+        "operation_id": uuid7(),
+        "type": "dfx.debug",
+        "params": {},
+        "requested_at": REQUESTED_AT,
+        "origin": "person",
+    }
+    with pytest.raises(JournalRecordInvalid):
+        parse(record)

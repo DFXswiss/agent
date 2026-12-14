@@ -329,8 +329,11 @@ def for_model(connection: Connection, found: Inputs, model: bool) -> Inputs:
 
 
 def task_model(connection: Connection, task_id: UUID | str) -> bool:
-    """The task's model is chosen (`hub.task.model_id`, ADR-641 section 1); False for an unknown task."""
-    row = connection.execute("SELECT model_id IS NOT NULL FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    """The task's model is chosen (`hub.task.model_id`, ADR-641 section 1) by a person; False for an unknown task and
+    for a role model the hub stored (`model_by_role`, ADR-1012 section 4): a preference, which any device may serve."""
+    row = connection.execute(
+        "SELECT model_id IS NOT NULL AND NOT model_by_role FROM hub.task WHERE id = %s", (task_id,)
+    ).fetchone()
     return row is not None and bool(row[0])
 
 

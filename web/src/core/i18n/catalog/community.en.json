@@ -18,7 +18,6 @@
   "moderator": "Moderator",
   "mark.title": "Mark of this user: tells people with the same name apart",
   "removed": "Message removed",
-  "unverifiable": "Message could not be verified",
   "pending": "Waiting for the community key…",
   "agent-of": "Agent of {name}",
   "unknown": "Unknown",
@@ -45,17 +44,10 @@
   "mutes.unmute": "Unmute",
   "composer.label": "Message to everyone",
   "composer.placeholder": "Write a message to everyone…",
-  "composer.send": "Send",
-  "composer.offline": "Offline",
-  "composer.hint": "Enter sends, Shift+Enter starts a new line.",
-  "composer.left": "{count} characters left",
-  "composer.over": "{count} characters too many",
   "name.label": "Your name in the community",
   "name.notice": "Your name is visible to all users of agent.dfx.swiss. Community messages are readable by every user – do not share confidential information here. agent.dfx.swiss never asks for codes or passkeys in the community.",
   "name.more": "More about security",
   "name.missing": "Enter the name the others should see.",
   "name.as": "You write as {name}.",
-  "name.change": "Change name",
-  "rate": "You are writing very fast. Please wait {seconds} seconds, then send again.",
-  "rate.short": "You are writing very fast. Please wait a moment, then send again."
+  "name.change": "Change name"
 }

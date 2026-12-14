@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone.response.json",
+  "title": "GET /v1/orgs/{org}/milestones/{milestone} response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/milestones/{milestone}.",
+  "type": "object",
+  "properties": {
+    "milestone": {
+      "$ref": "objects.json#/$defs/milestone"
+    },
+    "prs": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone_pr"
+      },
+      "maxItems": 100
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone_task"
+      },
+      "maxItems": 100
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone_item"
+      },
+      "maxItems": 50
+    },
+    "hidden": {
+      "type": "object",
+      "properties": {
+        "prs": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "tasks": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "prs",
+        "tasks"
+      ],
+      "additionalProperties": false
+    },
+    "missing": {
+      "type": "object",
+      "properties": {
+        "prs": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxItems": 100
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "prs",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "profiles": {
+      "$ref": "objects.json#/$defs/milestone_events"
+    },
+    "item_texts": {
+      "$ref": "objects.json#/$defs/milestone_events"
+    }
+  },
+  "required": [
+    "milestone",
+    "prs",
+    "tasks",
+    "items",
+    "hidden",
+    "missing",
+    "profiles",
+    "item_texts"
+  ],
+  "additionalProperties": false
+}

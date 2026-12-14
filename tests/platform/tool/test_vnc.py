@@ -31,7 +31,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, new_key
 
 from .conftest import Tool
-from .fakes.relay import opened, relay, respond
+from .fakes.relay import Picture, opened, relay, respond
 from .fakes.subscriptions import state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device
@@ -217,8 +217,10 @@ def test_subscriptions_add_with_vnc_opens_the_screen_by_itself_and_follows_the_l
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     screen_device(tool, hub, account)
-    verify = {"step": "verify", "frame": 1, "image": {"width": 960, "height": 600, "data": "AAAA"}}
-    relay(hub).script["claude.login"] = [[(NEEDS_HUMAN, False), (verify, False)]]
+    # the check for humans as the runner answers it: the picture into the hub's relay (`relay_picture`), then the
+    # stored response `verify {frame}` without it (ADR-100 amendment of 2026-12-12: the hub stores no pictures)
+    image = {"width": 960, "height": 600, "data": "AAAA"}
+    relay(hub).script["claude.login"] = [[(NEEDS_HUMAN, False), (Picture(frame=1, image=image), False)]]
     relay(hub).script["vnc.open"] = [[(OFFER, False)]]
     seen: list[bytes] = []
     devices: list[Device] = []

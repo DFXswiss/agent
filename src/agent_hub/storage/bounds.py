@@ -49,7 +49,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event": (
             "retention",
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
-            " (browser.action pictures: prepared, --phase browser);"
+            " (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
+            " production by --phase browser on 2026-12-12);"
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
@@ -111,6 +112,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " to request_nonce_removed",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
+        "request_picture": (
+            "latest",
+            "the newest picture of a check for humans per active login request, replaced by the next, gone with the"
+            " next response or the request's end (ADR-100 amendment of 2026-12-12)",
+        ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": (
@@ -208,6 +214,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
+        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
@@ -253,6 +260,32 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
         ),
         "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
+        # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
+        "milestone": (
+            "entity",
+            "one per milestone of an organization; at most 500 neither reached nor cancelled per organization",
+        ),
+        "milestone_pr": (
+            "entity",
+            "one per pull request linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
+        ),
+        "milestone_task": (
+            "entity",
+            "one per task linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
+        ),
+        "milestone_item": (
+            "entity",
+            "one per checklist item of a milestone, a removed item kept (E-66); at most 50 live per milestone",
+        ),
+        "milestone_transition": (
+            "record",
+            "one per change of a milestone's state, kept by decision (E-66, ADR-1049 section 4), append-only",
+        ),
+        "milestone_operation": (
+            "record",
+            "the kept answer of a session's link to a milestone, one per accepted milestone.link_pr or link_task,"
+            " kept by decision (E-66, ADR-1049 section 8), append-only",
+        ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
@@ -307,6 +340,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_member": ("entity", "one per community member"),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
+        "direct_message": ("entity", "one per direct message between two members, rate-limited per person (ADR-1050)"),
         "platform_key": ("entity", "one per epoch of the platform key (ADR-470)"),
         "platform_key_wrap": ("entity", "one per epoch of the platform key and platform device"),
         "platform_cred_wrap": ("entity", "one per user credential-key epoch and platform-key epoch"),
@@ -392,10 +426,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",
         ),
         "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
-        "host_request": (
-            "record",
-            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
-        ),
         "monitor_check": ("record", "one per published version of a monitor's sealed check (ADR-940), append-only"),
         "monitor_run": (
             "record",
@@ -408,6 +438,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per hit a wake of a monitor told, at most 50 open hits and their clears per wake (ADR-940),"
             " append-only",
+        ),
+        "monitor_notice": (
+            "record",
+            "one per brake, stale, recovery or told end of a turn of a monitor (ADR-940 section 7), never deleted;"
+            " the device state lists at most 100 undelivered of an owner",
+        ),
+        "host_request": (
+            "record",
+            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
         ),
         "ci_handover": (
             "record",

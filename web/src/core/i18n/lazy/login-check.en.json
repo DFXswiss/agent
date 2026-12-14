@@ -2,6 +2,7 @@
   "verify.title": "Please confirm that you are human",
   "verify.intro": "The provider shows a check for humans in the login sandbox. You do this check yourself: click in the picture where you would click on the page (usually the box). The platform only passes your click on; it solves nothing itself.",
   "verify.picture": "Picture {frame} of the login sandbox – click to click there",
+  "verify.loading": "The picture of the login sandbox is on its way.",
   "verify.clicked": "Click sent – the next picture follows shortly.",
   "verify.relay": "Sign in myself in my own browser",
   "reason.disabled": "The automation is switched off on the device.",

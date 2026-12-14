@@ -48,6 +48,11 @@ A transcript restored from a context checkpoint (``contexts.py``, ADR-072) holds
 conversation, which the chat already shows. The session manager writes their record keys (``baseline_keys``) to the
 root-only ``<session base>/transcript-baseline.json`` (``write_baseline``) before the session is ready; the follower
 counts them as journaled (``load_baseline``), so a restore never posts the earlier turns again.
+
+The hub stores no pictures (owner decision of 2026-12-12, ADR-072 addendum 2026-12-12). The journal never carries one:
+its records hold no content of a tool result (``contentfree``). A context checkpoint keeps the
+structure of each line instead, so the resumed conversation still loads: ``without_pictures`` replaces every picture
+of a transcript line with the placeholder text the export order names (the hub's rule, see its docstring).
 """
 
 from __future__ import annotations
@@ -124,6 +129,95 @@ def _millis(entry: Mapping[str, Any]) -> int | None:
     except ValueError:
         return None
     return int(moment.timestamp() * 1000)
+
+
+PICTURE_MARK = b'"image"'
+"""Every picture of a transcript line is an object ``"type":"image"`` (Claude Code writes plain JSON, no escapes)."""
+PICTURE_PAYLOADS = frozenset({"base64", "data"})
+"""The keys that carry the bytes of a picture outside a content block (``toolUseResult`` of ``Read``, MCP results)."""
+
+
+def _no_picture(found: dict[str, Any], placeholder: str) -> dict[str, Any]:
+    """``found`` (an object ``"type":"image"``) without its picture: a content block of a message or tool result (it
+    has a ``source``) becomes a text block with ``placeholder``, any other such object keeps its shape with every
+    ``base64``/``data`` string inside it replaced by ``placeholder``."""
+    if "source" in found:
+        return {"type": "text", "text": placeholder}
+    stack: list[Any] = [found]
+    while stack:
+        value = stack.pop()
+        for key, item in list(value.items()) if isinstance(value, dict) else list(enumerate(value)):
+            if isinstance(item, str) and key in PICTURE_PAYLOADS:
+                value[key] = placeholder
+            elif isinstance(item, (dict, list)):
+                stack.append(item)
+    return found
+
+
+def without_pictures(line: bytes, placeholder: str) -> bytes:
+    """A transcript ``line`` (with its line feed) without pictures, for a context checkpoint: every object
+    ``"type":"image"`` is replaced (``_no_picture``, with ``placeholder``, the ``image_placeholder`` of the export
+    order's ``exclude`` the hub sends - ADR-072 addendum 2026-12-12) and the line written again as compact JSON; a line
+    without one is returned as it is. A line that names a picture but is no JSON is left out (``b""``): its bytes cannot
+    be checked, and Claude Code could not read it anyway."""
+    if PICTURE_MARK not in line:
+        return line
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError):
+        return b""
+    holder: list[Any] = [record]
+    if not _replace_pictures(holder, placeholder):
+        return line
+    return json.dumps(holder[0], ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+
+
+def _replace_pictures(holder: list[Any], placeholder: str) -> bool:
+    """Replace every object ``"type":"image"`` below ``holder`` (``_no_picture``); whether one was replaced."""
+    changed = False
+    stack: list[Any] = [holder]
+    while stack:
+        value = stack.pop()
+        for key, item in list(value.items()) if isinstance(value, dict) else list(enumerate(value)):
+            if isinstance(item, dict) and item.get("type") == "image":
+                value[key] = _no_picture(item, placeholder)
+                changed = True
+            elif isinstance(item, (dict, list)):
+                stack.append(item)
+    return changed
+
+
+DATA_URL_MARK = b"data:image/"
+"""The start of a picture written as a data URL (``data:image/png;base64,...``) into a text."""
+_DATA_URL_RE = re.compile(rb"data:image/[A-Za-z0-9.+-]{1,64};base64,[A-Za-z0-9+/=]*")
+COMPANION_CLEAN_MAX = 64 * 1024 * 1024
+"""The largest file of the conversation's other files (``companion_without_pictures``) that is cleaned in memory; a
+larger one that names a picture is left out of the checkpoint (``companion_marked``)."""
+
+
+def companion_marked(data: bytes) -> bool:
+    """Whether ``data`` (a piece of one of the conversation's other files) may hold a picture."""
+    return PICTURE_MARK in data or DATA_URL_MARK in data
+
+
+def companion_without_pictures(data: bytes, placeholder: str) -> bytes:
+    """One of the conversation's own files that is no ``.jsonl`` - a tool result Claude Code saved in the companion
+    directory (``projects/<cwd key>/<id>/tool-results/...``) because it was too large for the line, a todo list -
+    without pictures, for a context checkpoint (ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): a file
+    that is one JSON value has every object ``"type":"image"`` replaced as in a line (``without_pictures``) and is
+    written again as compact JSON; in every file each picture written as a data URL becomes ``placeholder``. Without
+    either the bytes are returned as they are."""
+    if PICTURE_MARK in data:
+        try:
+            holder: list[Any] = [json.loads(data)]
+        except (ValueError, RecursionError):
+            pass  # a text, not one JSON value: only its data URLs below
+        else:
+            if _replace_pictures(holder, placeholder):
+                data = json.dumps(holder[0], ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    if DATA_URL_MARK in data:
+        data = _DATA_URL_RE.sub(placeholder.encode("utf-8"), data)
+    return data
 
 
 @dataclass(frozen=True)

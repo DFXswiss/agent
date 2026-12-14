@@ -1,0 +1,21 @@
+{
+  "workspace_max_bytes": 4294967296,
+  "transcript_max_bytes": 4294967296,
+  "exclude": {
+    "screenshot_dirs": [
+      ".browser/screenshots",
+      ".workvm/screenshots"
+    ],
+    "download_dir": ".browser/downloads",
+    "picture_suffixes": [
+      ".jpg",
+      ".png",
+      ".webp"
+    ],
+    "screenshot_tools": [
+      "browser_screenshot",
+      "workvm_browse"
+    ],
+    "image_placeholder": "[image not stored: the hub stores no pictures]"
+  }
+}

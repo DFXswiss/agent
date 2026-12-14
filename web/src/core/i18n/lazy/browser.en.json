@@ -31,10 +31,7 @@
   "live.age": "{age} old",
   "live.alt": "Live picture of the session's browser",
   "live.failed": "A live picture could not be opened: {reason}",
-  "recorded.badge": "Recorded picture of {time}",
-  "recorded.alt": "The page after the action {action}",
-  "picture.none": "No picture yet. It appears as soon as the session uses its browser.",
-  "picture.loading": "Loading the picture…",
+  "picture.none": "No live picture. It appears while the session's browser is open.",
   "kbps.label": "Bandwidth of the live picture",
   "kbps.economical": "Economical (250 kbit/s)",
   "kbps.standard": "Standard (1000 kbit/s)",
@@ -57,8 +54,5 @@
   "record.title": "Title",
   "record.notice": "Notice",
   "record.duration": "{seconds} s",
-  "record.unreadable": "This entry could not be read ({code}).",
-  "record.omitted.too_large": "No picture: too large",
-  "record.omitted.unavailable": "No picture: not available",
-  "record.no-picture": "No picture"
+  "record.unreadable": "This entry could not be read ({code})."
 }

@@ -1,6 +1,7 @@
 """The platform browser of a session (ADR-085 section 7, KOR-44): `browser list|show|frames` against the hub fake with
-`browser.state` and `browser.action` events written by the device, the body checks of 13-work-vm.md section 13.5, and
-`frames --follow` over the stream fake with live frames sealed like the runner's (04-crypto.md section 4.13)."""
+`browser.state` and `browser.action` events written by the device, the body checks of 13-work-vm.md section 13.5 (text
+only, no picture: ADR-085 amendment of 2026-12-12), and `frames` over the stream fake with live frames sealed like the
+runner's (04-crypto.md section 4.13)."""
 
 from __future__ import annotations
 
@@ -46,8 +47,8 @@ def state(ident: str = A, **changes: Any) -> dict[str, Any]:
     return {**found, **changes}
 
 
-def image(data: bytes = JPEG, **changes: Any) -> dict[str, Any]:
-    return {"type": "image/jpeg", "width": 960, "height": 600, "data": b64u_encode(data), **changes}
+OLD_PICTURE: dict[str, Any] = {"type": "image/jpeg", "width": 960, "height": 600, "data": b64u_encode(JPEG)}
+"""The picture an action entry carried before the ADR-085 amendment of 2026-12-12 (with `image_omitted`)."""
 
 
 def action(seq: int, ident: str = A, **changes: Any) -> dict[str, Any]:
@@ -66,8 +67,6 @@ def action(seq: int, ident: str = A, **changes: Any) -> dict[str, Any]:
         "notice": None,
         "at": at(30 - seq),
         "duration_ms": 120,
-        "image": image(),
-        "image_omitted": None,
     }
     return {**found, **changes}
 
@@ -87,10 +86,19 @@ def test_bodies_follow_the_specification() -> None:
     assert browser.parse_state(state()) is not None
     assert browser.parse_state({**state(), "extra": 1}) is None
     assert browser.parse_action(action(1)) is not None
-    assert browser.parse_action(action(1, image=None, image_omitted="too_large")) is not None
-    assert browser.parse_action(action(1, image=image(width=961))) is None
-    assert browser.parse_action(action(1, image={**image(), "data": "!!"})) is None
-    assert browser.parse_action(action(1, image=image(b"x" * (browser.IMAGE_BYTES + 1)))) is None
+    assert browser.parse_action([action(1)]) is None
+    assert browser.parse_action({**action(1), "extra": 1}) is None
+    # the record is text only (ADR-085 amendment of 2026-12-12): an older entry is read without its picture fields,
+    # whatever they hold, and is like any other entry
+    for old in (
+        action(1, image=OLD_PICTURE, image_omitted=None),
+        action(1, image=None, image_omitted="too_large"),
+        action(1, image=OLD_PICTURE),
+        action(1, image_omitted="unavailable"),
+        action(1, image="not a picture", image_omitted=7),
+    ):
+        assert browser.parse_action(old) == action(1)
+    assert browser.parse_action({**action(1, image=OLD_PICTURE), "ok": "yes"}) is None
 
 
 def test_list_the_browser_sessions(tool: Tool, hub: HubFake, account: User) -> None:
@@ -151,59 +159,60 @@ def test_list_the_browser_sessions(tool: Tool, hub: HubFake, account: User) -> N
 def test_show_the_action_record(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device, task, session, place = setup(tool, hub, account)
     device_event(hub, account, device, "browser.state", state(), **place)
-    typed = action(2, tool="browser_type", action="type", target="#password", text="••••", image=None)
-    for body in (action(1), {**typed, "image_omitted": "unavailable"}, action(1, B, ok=False, error="timeout")):
+    typed = action(2, tool="browser_type", action="type", target="#password", text="••••")
+    for body in (action(1), typed, action(1, B, ok=False, error="timeout")):
         device_event(hub, account, device, "browser.action", body, **place)
-    device_event(hub, account, device, "browser.action", {**action(3), "image": "x"}, **place)  # invalid
+    device_event(hub, account, device, "browser.action", {**action(3), "extra": "x"}, **place)  # invalid
+    # older entries, with a picture and without one: shown like any other, their picture fields dropped unread
+    for old in (action(4, image=OLD_PICTURE, image_omitted=None), action(5, image=None, image_omitted="unavailable")):
+        device_event(hub, account, device, "browser.action", old, **place)
     code, shown = tool.run("browser", "show", "--session", session)
     assert code == 0, shown
-    assert [(item["browser_id"], item["seq"]) for item in shown["actions"]] == [(A, 1), (A, 2), (B, 1)]
+    assert [(item["browser_id"], item["seq"]) for item in shown["actions"]] == [(A, 1), (A, 2), (B, 1), (A, 4), (A, 5)]
+    assert all(set(item) == set(browser.ACTION_SHAPE) for item in shown["actions"])
     first = shown["actions"][0]
-    assert first["image"] == {"width": 960, "height": 600, "bytes": len(JPEG)}
+    assert set(first) == set(browser.ACTION_SHAPE)
     assert (first["tool"], first["target"], first["ok"], first["url"]) == (
         "browser_click",
         "e12",
         True,
         "https://example.org/",
     )
-    second = shown["actions"][1]
-    assert (second["text"], second["image"], second["image_omitted"]) == ("••••", None, "unavailable")
+    assert shown["actions"][1]["text"] == "••••"
     assert (shown["task_id"], shown["browser_id"], shown["invalid"]) == (task, None, 1)
+    assert b64u_encode(JPEG) not in str(shown)
     only = tool.run("browser", "show", "--session", session, "--browser", A, "--limit", "1", "--fields", "seq,ok")[1]
-    assert (only["actions"], only["limited"], only["browser_id"]) == ([{"seq": 2, "ok": True}], {"actions": 2}, A)
+    assert (only["actions"], only["limited"], only["browser_id"]) == ([{"seq": 5, "ok": True}], {"actions": 4}, A)
     assert tool.run("browser", "show", "--session", session, "--browser", "br-x")[1]["reason"] == "browser_id"
     assert tool.run("browser", "show", "--session", "nope")[1]["error"] == "invalid_argument"
 
 
-def test_frames_writes_the_recorded_pictures(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    _org, _wg, device, _task, session, place = setup(tool, hub, account)
-    for body in (action(1), action(2, image=None, image_omitted="too_large"), action(1, B, image=image(b"other"))):
-        device_event(hub, account, device, "browser.action", body, **place)
+def test_frames_writes_no_recorded_pictures(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """The record holds no pictures (ADR-085 amendment of 2026-12-12): `frames` only watches live; an entry of the
+    old form with a picture is never written out, and the old switch `--follow` is gone."""
+    org, wg, device, _task, session, place = setup(tool, hub, account)
+    device_event(hub, account, device, "browser.state", state(A), **place)
+    device_event(hub, account, device, "browser.action", action(1, image=OLD_PICTURE, image_omitted=None), **place)
+    hub.stream_script = frames(live(hub, account, (org, wg, session), 1))  # type: ignore[attr-defined]
     out = tmp_path / "pictures"
     code, written = tool.run("browser", "frames", "--session", session, "--output", str(out))
     assert code == 0, written
-    assert [item["file"] for item in written["frames"]] == [str(out / f"{A}-1.jpg"), str(out / f"{B}-1.jpg")]
-    assert (out / f"{A}-1.jpg").read_bytes() == JPEG
-    assert (out / f"{B}-1.jpg").read_bytes() == b"other"
-    assert os.stat(out / f"{A}-1.jpg").st_mode & 0o777 == 0o600
-    assert (written["without_picture"], written["output"], written["frames"][0]["bytes"]) == (1, str(out), len(JPEG))
-    only = tool.run("browser", "frames", "--session", session, "--browser", B, "--output", str(out))[1]
-    assert [item["seq"] for item in only["frames"]] == [1]
-    # a file where the directory should be, a link where a picture goes, live options without --follow
+    assert sorted(os.listdir(out)) == ["live-1.jpg"]
+    assert (out / "live-1.jpg").read_bytes() == JPEG + b"\x01"
+    assert os.stat(out / "live-1.jpg").st_mode & 0o777 == 0o600
+    assert "without_picture" not in written
+    assert tool.run("browser", "frames", "--session", session, "--output", str(out), "--follow")[0] != 0
+    # a file where the directory should be, a link where a picture goes
     blocker = tmp_path / "file"
     blocker.write_text("x")
     assert tool.run("browser", "frames", "--session", session, "--output", str(blocker))[1]["reason"] == (
         "output_unwritable"
     )
-    (out / f"{A}-1.jpg").unlink()
-    (out / f"{A}-1.jpg").symlink_to(blocker)
+    (out / "live-1.jpg").unlink()
+    (out / "live-1.jpg").symlink_to(blocker)
     refused = tool.run("browser", "frames", "--session", session, "--output", str(out))[1]
-    assert (refused["reason"], refused["file"]) == ("output_unwritable", str(out / f"{A}-1.jpg"))
+    assert (refused["reason"], refused["file"]) == ("output_unwritable", str(out / "live-1.jpg"))
     assert blocker.read_text() == "x"
-    for extra in (["--kbps", "250"], ["--seconds", "5"]):
-        assert tool.run("browser", "frames", "--session", session, "--output", str(out), *extra)[1]["reason"] == (
-            "follow_only"
-        )
 
 
 def live(hub: HubFake, user: User, where: tuple[str, str, str], seq: int, **changes: Any) -> bytes:
@@ -246,9 +255,7 @@ def test_follow_writes_the_live_frames(tool: Tool, hub: HubFake, account: User, 
         live(hub, account, where, 3),
     )
     out = tmp_path / "live"
-    code, watched = tool.run(
-        "browser", "frames", "--session", session, "--output", str(out), "--follow", "--kbps", "250"
-    )
+    code, watched = tool.run("browser", "frames", "--session", session, "--output", str(out), "--kbps", "250")
     assert code == 0, watched
     assert [item["seq"] for item in watched["frames"]] == [1, 3]
     assert (out / "live-3.jpg").read_bytes() == JPEG + b"\x03"
@@ -268,7 +275,7 @@ def test_follow_stops_after_its_seconds_or_ctrl_c(
 ) -> None:
     _org, _wg, _device, _task, session, _place = setup(tool, hub, account)
     hub.stream_script = frames(sse("hello", {}), 3.0)  # type: ignore[attr-defined]
-    argv = ["browser", "frames", "--session", session, "--output", str(tmp_path), "--follow", "--browser", B]
+    argv = ["browser", "frames", "--session", session, "--output", str(tmp_path), "--browser", B]
     code, watched = tool.run(*argv, "--seconds", "1")
     assert code == 0, watched
     assert (watched["ended"], watched["frames"], watched["browser_id"], watched["kbps"]) == ("deadline", [], B, 1000)
@@ -291,7 +298,7 @@ def silent(handler: Any) -> None:
 
 def test_follow_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     _org, _wg, device, _task, session, place = setup(tool, hub, account)
-    argv = ["browser", "frames", "--session", session, "--output", str(tmp_path), "--follow"]
+    argv = ["browser", "frames", "--session", session, "--output", str(tmp_path)]
     assert tool.run(*argv)[1]["reason"] == "no_open_browser"
     device_event(hub, account, device, "browser.state", state(A, state="closed", reason="task_closed"), **place)
     assert tool.run(*argv)[1]["reason"] == "no_open_browser"
