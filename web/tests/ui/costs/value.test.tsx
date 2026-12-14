@@ -487,7 +487,7 @@ describe('the assumptions and the prices per tier', () => {
         .map((item) => item.textContent),
     ).toEqual(['$200.00', 'No price']);
     expect(text('value.unassigned')).toBe(
-      '1 counted subscriptions without a tier (7 days active) are left out of the subscription cost.',
+      '1 counted subscription without a tier (7 days active) is left out of the subscription cost.',
     );
     expect(
       within(screen.getByTestId('value.assumptions.period'))
@@ -836,5 +836,95 @@ describe('the counted subscriptions and their tiers', () => {
       expect(select).toBeDisabled();
       expect(select).toHaveValue('');
     }
+  });
+});
+
+describe('a count of one and a count of many', () => {
+  /** The answer with every counted figure at one (`one`) or above one. */
+  const counted = (one: boolean) => {
+    const base = answerOf();
+    const [tier, ...tiers] = base.tiers as Record<string, unknown>[];
+    const [task, ...tasks] = base.tasks as Record<string, unknown>[];
+    const [sub, ...subs] = base.subscriptions as Record<string, unknown>[];
+    return answerOf({
+      subscription: { ...(base.subscription as object), subscriptions: one ? 1 : 3, priced_subscriptions: 1 },
+      tiers: [{ ...tier, active_days: one ? 1 : 2.5, price_changes: one ? 1 : 2 }, ...tiers],
+      unassigned: { subscriptions: one ? 1 : 2, active_days: one ? 1 : 2.5 },
+      tasks: [{ ...task, tokens: one ? 1 : 2 }, ...tasks],
+      subscriptions: [{ ...sub, active_days: one ? 1 : 2.5 }, ...subs],
+    });
+  };
+  const CASES = [
+    {
+      locale: 'en',
+      one: true,
+      cost: /, from 1 of 1 counted subscription\.$/,
+      changes: '1 other price in the period',
+      unassigned: '1 counted subscription without a tier (1 day active) is left out of the subscription cost.',
+      days: '1 day',
+      tokens: '1 token',
+    },
+    {
+      locale: 'en',
+      one: false,
+      cost: /, from 1 of 3 counted subscriptions\.$/,
+      changes: '2 other prices in the period',
+      unassigned: '2 counted subscriptions without a tier (2.5 days active) are left out of the subscription cost.',
+      days: '2.5 days',
+      tokens: '2 tokens',
+    },
+    {
+      locale: 'de',
+      one: true,
+      cost: /, aus 1 von 1 gezählten Abo\.$/,
+      changes: '1 weiterer Preis im Zeitraum',
+      unassigned: '1 gezähltes Abo ohne Stufe (1 Tag aktiv) ist nicht in den Abo-Kosten enthalten.',
+      days: '1 Tag',
+      tokens: '1 Token',
+    },
+    {
+      locale: 'de',
+      one: false,
+      cost: /, aus 1 von 3 gezählten Abos\.$/,
+      changes: '2 weitere Preise im Zeitraum',
+      unassigned: '2 gezählte Abos ohne Stufe (2,5 Tage aktiv) sind nicht in den Abo-Kosten enthalten.',
+      days: '2,5 Tage',
+      tokens: '2 Tokens',
+    },
+  ] as const;
+
+  it.each(CASES)('$locale, one: $one - the tiers, their prices and the subscriptions without a tier', async (row) => {
+    open(
+      `${VALUE}/assumptions`,
+      hub(() => counted(row.one)),
+      { locale: row.locale },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.tiers')).toBeInTheDocument());
+    expect(text('value.tiers.cost')).toMatch(row.cost);
+    expect(screen.getAllByTestId('value.tier.changes')[0]).toHaveTextContent(row.changes);
+    expect(within(screen.getByTestId('value.tiers.table')).getAllByText(row.days).length).toBeGreaterThan(0);
+    expect(text('value.unassigned')).toBe(row.unassigned);
+  });
+
+  it.each(CASES)('$locale, one: $one - the tokens of a row', async (row) => {
+    open(
+      VALUE,
+      hub(() => counted(row.one)),
+      { locale: row.locale },
+    );
+    await loaded();
+    expect(within(screen.getAllByTestId('value.task.row')[0]!).getByTestId('value.row.tokens')).toHaveTextContent(
+      row.tokens,
+    );
+  });
+
+  it.each(CASES)('$locale, one: $one - the active days of a subscription', async (row) => {
+    open(
+      `${VALUE}/subscriptions`,
+      hub(() => counted(row.one)),
+      { role: 'admin', locale: row.locale },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.days')[0]).toHaveTextContent(new RegExp(`^${row.days}$`));
   });
 });

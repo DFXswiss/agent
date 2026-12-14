@@ -227,7 +227,9 @@ function Amount({ item }: { readonly item: ViewItem<ValueFigures> }) {
         {t(`value.row.${item.view}`, { amount: money(amountOf(item.row, item.view)) })}
       </span>
       <span className="text-gray-600" data-testid="value.row.tokens">
-        {t('value.tokens', { tokens: formatCompact(item.row.tokens, locale) })}
+        {item.row.tokens === 1
+          ? t('value.tokens.one')
+          : t('value.tokens.many', { tokens: formatCompact(item.row.tokens, locale) })}
       </span>
     </span>
   );
@@ -329,10 +331,10 @@ export function useSubscriptionLabel(org: string): (row: ValueSubscription) => s
   };
 }
 
-/** A time in days as the hub computed it. */
-function useDays(): (days: number) => string {
+/** A time in days as the hub computed it ("1 day" for exactly one). */
+export function useDays(): (days: number) => string {
   const { t, locale } = useI18n();
-  return (days) => t('value.days', { days: formatNumber(days, locale) });
+  return (days) => (days === 1 ? t('value.days.one') : t('value.days.many', { days: formatNumber(days, locale) }));
 }
 
 /** The tiers of the period: per tier the subscriptions, their active days, the monthly price (with the number of other
@@ -359,7 +361,9 @@ export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
           <span>{row.monthlyPriceMicroUsd === null ? t('value.price.none') : money(row.monthlyPriceMicroUsd)}</span>
           {row.priceChanges > 0 && (
             <span className={QUIET} data-testid="value.tier.changes">
-              {t('value.price.changes', { count: formatNumber(row.priceChanges, locale) })}
+              {row.priceChanges === 1
+                ? t('value.price.changes.one')
+                : t('value.price.changes.many', { count: formatNumber(row.priceChanges, locale) })}
             </span>
           )}
         </span>
@@ -383,7 +387,7 @@ export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={t('value.tiers.title')} data-testid="value.tiers">
       <p className="text-sm text-gray-700" data-testid="value.tiers.cost">
-        {t('value.tiers.cost', {
+        {t(answer.subscription.subscriptions === 1 ? 'value.tiers.cost.one' : 'value.tiers.cost.many', {
           cost: money(answer.subscription.costMicroUsd),
           priced: formatNumber(answer.subscription.pricedSubscriptions, locale),
           count: formatNumber(answer.subscription.subscriptions, locale),
@@ -405,7 +409,7 @@ export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
       )}
       {unassigned.subscriptions > 0 && (
         <p className="text-sm text-gray-700" data-testid="value.unassigned">
-          {t('value.unassigned', {
+          {t(unassigned.subscriptions === 1 ? 'value.unassigned.one' : 'value.unassigned.many', {
             count: formatNumber(unassigned.subscriptions, locale),
             days: days(unassigned.activeDays),
           })}

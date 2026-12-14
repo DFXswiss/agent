@@ -13,7 +13,6 @@ import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { exactTime } from '../../../../core/calm/time';
 import { saveValueSettings, type Tier, TIERS, type ValueSubscription } from '../../../../core/costs/value';
-import { formatNumber } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { FullListPage } from '../../../calm/FullListPage';
 import { NameWithId } from '../../../calm/NameWithId';
@@ -23,7 +22,7 @@ import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
 import { PeriodBar, ReadState, StaleFailure, Truncated, useMoney } from '../parts';
 import { useCostPeriod } from '../useCosts';
-import { NotCharged, QUIET, tierName, useSubscriptionLabel } from './parts';
+import { NotCharged, QUIET, tierName, useDays, useSubscriptionLabel } from './parts';
 import { useOrgAdmin } from './ValueAssumptionsScreen';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
@@ -47,6 +46,7 @@ const NONE = '';
 function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   const { t, locale } = useI18n();
   const money = useMoney();
+  const days = useDays();
   const editing = useContext(EditingContext)!;
   const name = editing.label(item);
   // a subscription without a stored row has no tier
@@ -77,9 +77,7 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
         <span className={QUIET} data-testid="value.subscription.created">
           {t('value.subscription.created', { time: exactTime(item.createdAt, { locale, timeZone: editing.timeZone }) })}
         </span>
-        <span data-testid="value.subscription.days">
-          {t('value.days', { days: formatNumber(item.activeDays, locale) })}
-        </span>
+        <span data-testid="value.subscription.days">{days(item.activeDays)}</span>
         <span data-testid="value.subscription.cost">{money(item.costMicroUsd)}</span>
         <span className={QUIET} data-testid="value.subscription.counted">
           {t(`value.counted.${item.countedBy}`)}
