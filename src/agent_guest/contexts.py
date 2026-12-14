@@ -45,7 +45,8 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
 
 The rule's workspace parts - the screenshot directories, the picture downloads and the files the screenshot tools
 wrote (``Exclude.picture_path``) - have nothing to leave out of a checkpoint, which holds no workspace; they apply to
-the export of handed-over files (``files.py``). Such pictures in the workspace are counted in ``unsaved`` like every
+an export of workspace files into the hub's storage (``files.py``), which no runner orders since the ADR-631 addendum
+of 2026-12-12 (no run is handed over). Such pictures in the workspace are counted in ``unsaved`` like every
 other file git does not hold: the restore names them as lost, never silently.
 
 A checkpoint sealed before 2026-12-12 also held ``work/<path>``, the workspace (directories, regular files with their

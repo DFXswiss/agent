@@ -293,13 +293,12 @@ def test_a_declared_size_above_the_limit_stores_nothing(checkpoints: Checkpoints
     assert checkpoints.put(sealed.object_id, 0, session, first, size=total).status_code == 200
     assert checkpoints.put(sealed.object_id, 1, session, second).status_code == 200
     assert checkpoints.commit(sealed).status_code == 200
-    # a log is held to the log limit, also before its first chunk is stored
+    # a log is refused whatever its size: the hub stores no full log (ADR-080, addendum of 2026-12-12)
     log = checkpoints.seal_log(task, session)
-    log_size = sum(map(len, log.chunks))
-    limits(context_max_object_bytes=total, log_max_object_bytes=log_size - 1)
-    refused = checkpoints.put(log.object_id, 0, session, log.chunks[0], kind="log", size=log_size)
-    quota = {"scope": "object", "limit": log_size - 1, "used": 0}
-    assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
+    refused = checkpoints.put(
+        log.object_id, 0, session, log.chunks[0], kind="log", size=sum(map(len, log.chunks)), extensions=NOT_CONTRACT
+    )
+    assert error(refused) == (400, {"error": "request_invalid", "detail": {"pointers": ["/kind"]}})
     assert stored(checkpoints) == [sealed.object_id]
     # the declared size is a positive JSON integer
     for wrong in (0, True, "5"):

@@ -32,10 +32,6 @@
           "$ref": "../common.json#/$defs/uuid",
           "description": "person.request (ADR-351): the task the hub captured for the person"
         },
-        "handed_to": {
-          "$ref": "../common.json#/$defs/uuid",
-          "description": "test.run with workspace_copy (ADR-631 section 8): the device with room the hub handed the run to; it runs there and reports the operation, the session's device does not run it. Absent: the run starts on the session's device as today (the hub released the copy: kept, KONZEPT E-66)"
-        },
         "child_elsewhere": {
           "type": "boolean",
           "const": true,

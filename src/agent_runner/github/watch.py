@@ -135,6 +135,17 @@ differently on the same tip was never told.
    keeper hands a notice of it, and nothing is sealed for a start (`Link.fixing`; `extra` takes the link out of the
    keeper's candidates): one prompt per conflict. An item without `auto_fix` is read and told exactly as before.
 
+10. **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended;
+   `_text_round`): the round judges the title and text of every open pull request it read under the binding rule of
+   its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base, the title
+   or the text changed or the base moved (`Memory.texts`, `_text_key`), so a text edited on GitHub outside the platform
+   and a rule changed on the base are judged in the next round -
+   and reports the codes with the link (`text`, empty when the text keeps the rule; absent when the rule or the
+   changed files did not read). The hub keeps them in its pull request state. A text that breaks the rule is handed to
+   the link's live session as a notice of the platform (`TEXT_NOTICE`, `_hand`), once per text and session
+   (`Memory.text_told`; a restart of the daemon may tell it once more); an ended session is not told, its next main
+   session is. A local link (step 1a) is judged and told, never reported. A failure of this step ends only this step.
+
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
 next tick tries again). Nothing is logged with a repository, branch or path.
@@ -155,8 +166,20 @@ from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.github import automerge, keeper, merge_base, ops, pullbatch, pulls, quota, snapshot
+from agent_runner.github import (
+    automerge,
+    keeper,
+    merge_base,
+    ops,
+    pull_text,
+    pullbatch,
+    pulls,
+    quota,
+    snapshot,
+    text_rules,
+)
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
@@ -264,6 +287,9 @@ class Found:
     reason: str | None = None
     """Why the round did not read the link (`checking`) or did not tell its conflict (`conflict`), reported with it
     (step 5; the hub's `DEVICE_REASONS`): what happened, never a choice of the device."""
+    text_codes: list[str] | None = None
+    """The codes of the rules the pull request's title and text break (step 9, empty: they keep it), None when the
+    round did not judge them."""
 
 
 @dataclass
@@ -283,6 +309,14 @@ class Memory:
     """Candidate key -> when a round last read the pull request `clean` (`_clean_since`): a keeper row of a conflict
     made before that is one the session fixed, so a conflict now is new, also on a base tip and with files the session
     was told before (`_conflict_row`, `_knows`); a row made after it is the current conflict, whoever handed it."""
+    texts: dict[tuple[str, str, int], tuple[str, list[text_rules.Broken] | None, datetime]] = field(
+        default_factory=dict
+    )
+    """Candidate key -> (the text key: head, base, title and text; the broken rules, None in a repository that states
+    no rule; when this daemon judged it) of the pull request's title and text (step 9): judged again only when the key
+    changes."""
+    text_told: dict[tuple[str, str, int], str] = field(default_factory=dict)
+    """Candidate key -> the text key whose notice was handed to the session (step 9): told once per text."""
 
 
 def memory(context: Any) -> Memory:
@@ -1132,6 +1166,10 @@ async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None
                 found.state = CHECKING  # the task moved it into the repository (`keeper.moved`): nothing to tell
             if found.state == CLEAN:
                 kept.clean_at[link.candidate_key] = datetime.now(UTC)
+            try:
+                await _text_round(deliverer, client, session, link, pull=pull, found=found)
+            except Exception as exc:  # the text only: the merge state of the link is read and reported all the same
+                _line(env, f"text_failed session_id={link.session_id} error={type(exc).__name__}")
             if found.state == CONFLICT:
                 await _deliver(
                     deliverer,
@@ -1154,6 +1192,71 @@ async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None
         quota.CALLER.reset(caller)
 
 
+# -- step 9: the pull request text -----------------------------------------------------------------------------------
+
+TEXT_NOTICE = (
+    "The title or text of pull request {repo}#{number} breaks the binding rule of its repository (CONTRIBUTING.md,"
+    " section Pull request text), as it stands on GitHub now: {message} Fix it with github.update_pull_request; until"
+    " then github.merge and auto-merge refuse the pull request."
+)
+"""The notice of a pull request text that breaks the rule (step 9)."""
+
+
+def _text_key(pull: dict[str, Any]) -> str | None:
+    """What a judgement of the pull request's title and text depends on (step 9): the head, the base branch and its
+    tip (the rule is read there: a `CONTRIBUTING.md` changed on the base moves the tip), the title, the text and the
+    author's kind; None when the read carries no title or text (a batch answer without them)."""
+    if not isinstance(pull.get("title"), str) or "body" not in pull:
+        return None
+    seen = {
+        "head": pulls.ref_of(pull.get("head")).get("sha"),
+        "base": pull["base"].get("ref") if isinstance(pull.get("base"), dict) else None,
+        "base_sha": pull["base"].get("sha") if isinstance(pull.get("base"), dict) else None,
+        "title": pull.get("title"),
+        "body": pull.get("body"),
+        "user": ops.obj(pull.get("user")).get("type") if isinstance(pull.get("user"), dict) else None,
+    }
+    return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()
+
+
+async def _text_round(
+    deliverer: Any, client: GitHubClient, session: LocalSession, link: Link, *, pull: dict[str, Any], found: Found
+) -> None:
+    """Step 9 for an open pull request: judge its title and text under the binding rule of its repository
+    (`pull_text`, as `github.merge` judges them) - again only when the text key changed (`Memory.texts`) -, report the
+    codes (`Found.text_codes`; not judged when the rule or the changed files do not read) and hand a text that breaks
+    the rule to the link's live session once per text (`Memory.text_told`, `_hand`). A local link is never reported."""
+    env: SessionEnv = deliverer.env
+    kept = memory(env.context)
+    key = _text_key(pull)
+    if key is None:
+        return
+    judged = kept.texts.get(link.candidate_key)
+    now = datetime.now(UTC)
+    if judged is None or judged[0] != key:
+        try:
+            facts = await pull_text.facts_of(client, link.repo, link.number, pull)
+        except GitHubError:
+            return  # not judged this round: the hub keeps what it has, and the merge reads it itself
+        # a repository that states no rule: nothing to judge or report (None), kept so it is not read again
+        judged = (key, pull_text.judged(pull, facts) if pull_text.written(facts) else None, now)
+        kept.texts[link.candidate_key] = judged
+    broken = judged[1]
+    if broken is None:
+        return
+    found.text_codes = sorted({item.code for item in broken}, key=text_rules.CODES.index)
+    # told once per text and verdict: a rule that changed on the base and judges the same text otherwise is told anew
+    told = f"{key}:{','.join(found.text_codes)}"
+    if not broken or kept.text_told.get(link.candidate_key) == told or session.state in ENDED:
+        return
+    text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=text_rules.message(broken)))
+    seed = hashlib.sha256(f"text:{link.session_id}:{link.repo.lower()}:{link.number}:{told}".encode()).digest()
+    notice = uuid7(int(judged[2].timestamp() * 1000), seed[:10])
+    if await _hand(deliverer, session.id, notice, text, await _acting(env, session.id, None)):
+        kept.text_told[link.candidate_key] = told
+        _line(env, f"text_told session_id={session.id}")
+
+
 # -- step 5 and 6: report and relayed notices ------------------------------------------------------------------------
 
 
@@ -1171,6 +1274,8 @@ def _item(link: Link, found: Found, session_id: str) -> dict[str, Any]:
     }
     if found.reason is not None and found.state in (CHECKING, CONFLICT) and not found.told:
         item["reason"] = found.reason
+    if found.text_codes is not None:
+        item["text"] = found.text_codes
     return item
 
 
@@ -1439,7 +1544,7 @@ async def run_once(deliverer: Any) -> int:
     # what the rounds keep per pull request is kept only for this tick's links, so it never grows with the sessions
     # the daemon ever held
     current = {link.candidate_key for link in links}
-    for kept_map in (kept.forks, kept.clean_at, kept.sealed, _unconfirmed(env.context)):
+    for kept_map in (kept.forks, kept.clean_at, kept.sealed, kept.texts, kept.text_told, _unconfirmed(env.context)):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
     kept.links = links

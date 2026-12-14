@@ -29,6 +29,17 @@ belongs to, `_block`) or HTML (`section_unknown`) - and no `EN:` / `DE:` label (
 after a closed `<details>` belongs to the summary, as before. Before the first section everything is the summary, as
 before; a section before the summary is refused (`summary_missing`). A comment has no sections.
 
+**Required parts** (owner decision of 2026-12-14, ADR-702 as amended; `pull_request`, `title_of`, `required`): a
+repository whose `CONTRIBUTING.md` also states the line `Title: the first eight characters of the session id, then
+` - `, then the title.` requires that title (`TITLE`: eight lower-case hexadecimal characters, ` - `, the title;
+`title_prefix`), and one that states the line `Required sections: `Production impact` and `Depends on` ...` requires
+the sections: a pull request that changes more than Markdown files shows both, each with text (`section_missing`, also
+for a heading without text) and not the docs-only impact (`docs_only_impact`); a Markdown-only pull request (every
+changed file ends with `.md`, `pull_text.markdown_only`) shows `Production impact: none - docs only` (`DOCS_ONLY`, also
+with an en or em dash) and may show `Depends on` (`docs_only_impact` otherwise). A release pull request of the release
+automation (`pull_text.release_of`) is exempt from every rule. A repository without these lines requires neither, as
+before.
+
 **Kinds of text** (`kind`, read from the raw text as the guard reads a comment: a marker inside code counts too,
 KONZEPT E-80): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged by the
 guard's own parser when it is posted (`github.a38`), in every repository, adopter of A38 or not; an A38 local CI
@@ -66,6 +77,9 @@ CODES = (
     "section_unknown",
     "section_repeated",
     "section_too_long",
+    "section_missing",
+    "docs_only_impact",
+    "title_prefix",
     "review_mixed",
     "review_unmarked",
     "local_ci_report_invalid",
@@ -203,12 +217,17 @@ GUARD_BOTH_RUNS = "review runs must be separate comments"
 @dataclass(frozen=True)
 class Rule:
     """A visible-summary rule: at most `en` English and `de` German sentences; `labels`: `EN:` / `DE:` required for
-    more than one sentence; `source`: where it is written, for the refusal."""
+    more than one sentence; `source`: where it is written, for the refusal; `title_prefix`: the title starts with the
+    first eight characters of the session id and ` - ` (the `Title:` line); `sections`: a pull request text shows the
+    sections `Production impact` and `Depends on`, a Markdown-only one `Production impact: none - docs only` (the
+    `Required sections:` line, module docstring "Required parts")."""
 
     en: int
     de: int
     labels: bool
     source: str
+    title_prefix: bool = False
+    sections: bool = False
 
 
 TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentence visible)")
@@ -235,14 +254,35 @@ def _number(word: str | None) -> int | None:
 
 
 def repo_rule(contributing: str, source: str) -> Rule | None:
-    """The rule the `Visible summary:` line of a `CONTRIBUTING.md` states, None when it states none."""
+    """The rule the `Visible summary:` line of a `CONTRIBUTING.md` states, None when it states none; with its `Title:`
+    and `Required sections:` lines (`_TITLE_RULE`, `_SECTIONS_RULE`) the title prefix and the sections are required."""
     match = _REPO_RULE.search(contributing)
     if match is None:
         return None
     en, de = _number(match.group("en")), _number(match.group("de"))
     if not en or de is None:
         return None
-    return Rule(en=en, de=de, labels=True, source=source)
+    return Rule(
+        en=en,
+        de=de,
+        labels=True,
+        source=source,
+        title_prefix=_TITLE_RULE.search(contributing) is not None,
+        sections=_SECTIONS_RULE.search(contributing) is not None,
+    )
+
+
+_TITLE_RULE = re.compile(
+    r"^Title: the first eight characters of the session id, then ` - `, then the title\.", re.MULTILINE
+)
+"""The line of a `CONTRIBUTING.md` that requires the title prefix (`TITLE`)."""
+_SECTIONS_RULE = re.compile(r"^Required sections: `Production impact` and `Depends on`", re.MULTILINE)
+"""The line of a `CONTRIBUTING.md` that requires the sections of a pull request text (module docstring)."""
+TITLE = re.compile(r"^[0-9a-f]{8} - \S")
+"""A title as the rule writes it: eight lower-case hexadecimal characters (the start of a session id), ` - `, the
+title. Which session's id is not checked: a subagent may open the pull request of its main session's task."""
+DOCS_ONLY = re.compile(r"^none\s*[-\u2013\u2014]+\s*docs\s+only\.?$", re.IGNORECASE)
+"""The production impact of a Markdown-only pull request: `none - docs only` (also with an en or em dash)."""
 
 
 _RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review\s+with\b|(?:Erster|Zweiter) Review\s+mit\b)")
@@ -525,7 +565,15 @@ def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
 def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
     """The non-blank stripped summary lines of a pull request text's visible `lines` (`_HIDDEN` where a closed
     `<details>` outside any other starts) and the broken rules of its sections (module docstring, ADR-702)."""
+    summary_lines, found, _texts = _scan(lines, rule)
+    return summary_lines, found
+
+
+def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
+    """`sections`, and the visible lines of each section that is shown (the text after the `:` of its heading line
+    first, when there is one)."""
     summary_lines: list[str] = []
+    texts: dict[str, list[str]] = {}
     counted: dict[str, int] = {}
     found: list[Broken] = []
     current: str | None = None
@@ -552,6 +600,7 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
                 found.append(_repeated(name))
             rest = (start.group("rest") or "").strip()
             counted[name] = counted.get(name, 0) + (sentences([rest]) if rest else 0)
+            texts.setdefault(name, []).extend([rest] if rest else [])
             current = name
             if not (_HEADING.match(line) or _HTML_HEADING.match(line)):
                 block = _START
@@ -563,12 +612,13 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
             found.append(_underlined(_text(line_above)) if _UNDERLINE.match(line) else _unknown(_text(line)))
         elif current is not None:
             counted[current] += sentences([line])
+            texts[current].append(line)
         else:
             summary_lines.append(line)
     if early and summary_lines:
         found.append(_after_sections(rule))
     found += [_section_too_long(name, count) for name, count in counted.items() if count > SECTION_LIMIT]
-    return summary_lines, found
+    return summary_lines, found, texts
 
 
 def _text(line: str) -> str:
@@ -745,10 +795,102 @@ def exempt(body: str, *, a38_review: bool) -> bool:
     return kind(body, a38_review=a38_review) != TEXT
 
 
-def message(broken: list[Broken]) -> str:
-    """The refusal: `comment_rules=<codes>`, then each sentence; printable ASCII, at most `MESSAGE_LIMIT`."""
+def title_of(title: str, rule: Rule) -> list[Broken]:
+    """`title_prefix` for a title without the prefix the rule requires (`TITLE`), empty otherwise."""
+    if not rule.title_prefix or TITLE.match(title):
+        return []
+    return [
+        Broken(
+            "title_prefix",
+            f"The title does not start with the first eight characters of the session id and ` - `, but {rule.source}"
+            " asks for it; write the title as `<first eight characters of the session id> - <title>`.",
+        )
+    ]
+
+
+def _section_missing(name: str, rule: Rule, *, empty: bool) -> Broken:
+    what = "is empty" if empty else "is not visible"
+    return Broken(
+        "section_missing",
+        f"The section {name} {what}, but {rule.source} requires the sections {PRODUCTION_IMPACT} and {DEPENDS_ON}"
+        f" after the summary of every pull request that changes more than Markdown files; add `## {name}` with at"
+        " most six sentences or lines (`none` and its reason when there is nothing to say).",
+    )
+
+
+MANY_FILES = 500
+"""The guard's ceiling of a file list it trusts (`agent_cli.readme_only.MAX_FILES`): a pull request with this many
+changed files or more is not Markdown-only (CONTRIBUTING.md "Pull request text")."""
+
+
+def _docs_only(rule: Rule, *, markdown_only: bool, many: bool = False) -> Broken:
+    if many:
+        text = (
+            f"The production impact says `none - docs only`, but this pull request changes {MANY_FILES} or more files,"
+            f" and {rule.source} counts such a pull request as not Markdown-only whatever its files are: it shows both"
+            " sections; state its real production impact."
+        )
+    elif markdown_only:
+        text = (
+            f"This pull request changes only Markdown files, and {rule.source} asks it to show the line"
+            " `Production impact: none - docs only`; write that line after the summary."
+        )
+    else:
+        text = (
+            f"The production impact says `none - docs only`, but this pull request changes files other than Markdown"
+            f" ({rule.source}); state its real production impact."
+        )
+    return Broken("docs_only_impact", text)
+
+
+def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) -> list[Broken]:
+    """The broken required parts of a pull request text's sections (module docstring, "Required parts"): a pull
+    request that changes more than Markdown files shows both sections, each with text, and no `none - docs only`
+    impact; a Markdown-only one shows `Production impact: none - docs only` (and may show `Depends on`). `many`: the
+    pull request changes `MANY_FILES` or more files, so it is not Markdown-only (its own refusal of the docs-only
+    impact)."""
+    if not rule.sections:
+        return []
+    shown = visible(body, hidden=_HIDDEN)
+    if shown is None:
+        return []  # `details_unclosed` (`summary`)
+    _lines, _found, texts = _scan(shown.splitlines(), rule)
+    impact = texts.get(PRODUCTION_IMPACT)
+    docs = impact is not None and len(impact) == 1 and DOCS_ONLY.match(_text(impact[0])) is not None
+    if markdown_only:
+        return [] if docs else [_docs_only(rule, markdown_only=True)]
+    found: list[Broken] = []
+    for name in (PRODUCTION_IMPACT, DEPENDS_ON):
+        if name not in texts or not texts[name]:
+            found.append(_section_missing(name, rule, empty=name in texts))
+    if docs:
+        found.append(_docs_only(rule, markdown_only=False, many=many))
+    return found
+
+
+def pull_request(
+    title: str, body: str, rule: Rule, *, markdown_only: bool, release: bool, many: bool = False
+) -> list[Broken]:
+    """Every broken rule of a pull request's title and text as a whole (CONTRIBUTING.md "Pull request text"): what the
+    gate judges part by part on a create or update, the merge, auto-merge and the watch judge at once. A release pull
+    request of the release automation is exempt (`pull_text.release_of`)."""
+    if release:
+        return []
+    shaped = pull_shape(title) + pull_shape(body)
+    if shaped:
+        return _once(shaped)
+    found = title_of(title, rule)
+    if not body.strip():
+        return _once([*found, MISSING])
+    return _once(
+        [*found, *summary(body, rule, pull=True), *required(body, rule, markdown_only=markdown_only, many=many)]
+    )
+
+
+def message(broken: list[Broken], *, lead: str = "") -> str:
+    """The refusal: `comment_rules=<codes>`, then `lead` and each sentence; printable ASCII, at most `MESSAGE_LIMIT`."""
     codes = sorted({item.code for item in broken}, key=CODES.index)
-    text = f"comment_rules={','.join(codes)}: " + " ".join(item.text for item in broken)
+    text = f"comment_rules={','.join(codes)}: {lead}" + " ".join(item.text for item in broken)
     text = "".join(char if " " <= char <= "~" else "?" for char in text)
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 3] + "..."
 
