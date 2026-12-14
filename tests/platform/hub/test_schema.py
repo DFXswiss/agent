@@ -1723,6 +1723,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_at", TS),
         ("ended_by", U),
         ("minimum_charged", BOOL),
+        ("duration_minutes", INT),  # 20261214170512_mac_booking_duration
     ],
     "mac_booking_holder": [
         ("id", U),
