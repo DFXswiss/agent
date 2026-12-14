@@ -1,0 +1,20 @@
+{
+  "topic": {
+    "topic_id": "0193a000-0000-7000-8000-000000000018",
+    "listed": true,
+    "types": [
+      {
+        "issue_type": "story",
+        "type_id": null,
+        "hidden": false
+      },
+      {
+        "issue_type": "custom",
+        "type_id": "0193a000-0000-7000-8000-000000000031",
+        "hidden": true
+      }
+    ],
+    "offered": 1,
+    "hidden": 1
+  }
+}

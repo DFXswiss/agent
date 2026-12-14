@@ -1381,9 +1381,11 @@ Below the task header, `ContextNotice` reads `context_restore`/`context_reason` 
 
 | `context_restore` / `context_reason` | Shown (en / de) |
 |---|---|
-| `restored` / null | muted line "Continued with the full context of the original session" / "Fortgesetzt mit vollem Kontext der ursprünglichen Sitzung" |
+| `restored` / null | muted line "Continued with the full context of the original session" / "Fortgesetzt mit vollem Kontext der ursprünglichen Session" |
 | `restored` / `workspace_partial` | amber line "Continued with the full conversation; the workspace was only partly restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand wurde nur teilweise wiederhergestellt." |
-| `restored` / `workspace_omitted` | amber line "Continued with the full conversation; the workspace was too large and was not restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt." |
+| `restored` / `workspace_omitted` | amber line "Continued with the full conversation; the workspace was too large and was not restored." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu gross und wurde nicht wiederhergestellt." |
+| `restored` / `workspace_from_git` | muted line "Continued with the full conversation; git held all of the work – the session checks out its branches again, if it had any." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; Git hielt die ganze Arbeit – die Session checkt ihre Branches wieder aus, falls sie welche hatte." (a checkpoint holds no workspace, the hub stores no copies of code: ADR-072 addendum 2026-12-12) |
+| `restored` / `workspace_unsaved` | amber line "Continued with the full conversation; the code comes back from git, but changes that were not committed and pushed are lost." / "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Code kommt aus Git zurück, aber nicht committete und gepushte Änderungen sind verloren." |
 | `fallback` / reason | warning box (`role="status"`) "This task was continued by a new AI because {reason}." / "Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil {reason}." with the reason texts of `catalog/resume.*.json` (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` (ADR-791), `context_overflow` (ADR-064 section 1a); an unknown code gets the generic text) |
 
 A restored row with a reason the client does not know counts as a full restore (the conversation is complete). The
@@ -2290,10 +2292,12 @@ Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's
 `upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-58); admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
-reads "Session … cannot be saved on this VM: its guest refuses to export the conversation and files, for example
+reads "Session … cannot be saved on this VM: its guest refuses to export the conversation, for example
 because it is older (since …).
 Without a switch by hand the VM stays on its version; a switch continues the session without the state of this VM."
-(`de`: "Sitzung … lässt sich auf dieser VM nicht sichern …"), and the confirmation lists those sessions – the hub's
+(`de`: "Session … lässt sich auf dieser VM nicht sichern: ihr Gast gibt die Unterhaltung nicht aus, etwa weil er älter ist
+(seit …). Ohne Wechsel von Hand bleibt die VM auf ihrer Fassung; ein Wechsel setzt die Session ohne den Stand dieser VM
+fort."), and the confirmation lists those sessions – the hub's
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 
