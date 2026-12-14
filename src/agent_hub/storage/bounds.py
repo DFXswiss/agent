@@ -301,6 +301,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "mac_booking": (
+            "entity",
+            "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
+            " kept (ADR-1106, E-66)",
+        ),
+        "mac_booking_holder": (
+            "entity",
+            "one per assignment of a booked Mac to a session, at most one open per booking; past ones kept (ADR-1106,"
+            " E-66)",
+        ),
         "operation": ("entity", "one per operation of a session"),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
