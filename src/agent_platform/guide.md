@@ -860,6 +860,7 @@ agent-platform session interrupt --session <session_id>        # stop the curren
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
+agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
@@ -1077,6 +1078,18 @@ session's dedicated Macs (`mac_id` `mac-…`, `state` `waiting` with `position` 
 task's Macs.
 Commands on the Mac appear in `session workvm` and `test log` like work VM commands (`workvm_id` is the
 `mac_id`).
+Where the platform books Macs per workgroup (ADR-1106; the hub switch `mac_booking`), the Mac belongs to the
+workgroup's booking: at least 24 hours (Apple's macOS licence, section 3A(ii)), charged for at least 24 hours to the
+organization, held by one agent of the workgroup at a time.
+An agent's `mac.request` takes the booked Mac from another agent of the workgroup at once, without a new minimum and
+without an erase (the other agent's running jobs end); its `mac.release` gives it back to the workgroup.
+`wg mac-booking --wg` shows the booking (state, minimum period, end, every holder), the agents that can take it and
+the prices; a member with write access books it with `--book <session_id> --hours <24-168>` for an agent of the
+workgroup (`conflict` with `exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict`
+with `other_device` for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed
+(`conflict` with `minimum_not_passed` before); only then is the Mac erased.
+While the booking lives, the workgroup's new sessions start on the device of the booked Mac.
+Its `mac.state` events carry `scope` `workgroup` and, for a move, `reason` `moved`.
 
 **Process analysis** (the button "Prozesse optimieren" of the web client, ADR-097): a task that only reads the
 usage, audit, operations and metrics of its own workgroup and the organization level (ADR-636) and answers with

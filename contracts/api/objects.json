@@ -4797,6 +4797,21 @@
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4863,6 +4878,21 @@
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4922,6 +4952,21 @@
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [

@@ -83,7 +83,7 @@ def admin_params() -> dict[str, Any]:
     if not value:
         pytest.fail(
             f"{TEST_POSTGRES} is not set: the hub tests need the connection string of a superuser on a "
-            "throwaway local PostgreSQL 16 or later (tools/wp/testpg.sh)",
+            "throwaway local PostgreSQL 16 or later (docs/platform/runbooks/local-development-and-tests.md)",
             pytrace=False,
         )
     params = conninfo_to_dict(value)
