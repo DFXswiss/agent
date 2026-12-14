@@ -27,7 +27,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "credentials_changed": [],
     "quota_poll_owners": [],
     "platform_budget": None,
-    "billing": {"api": 2, "active": False, "orgs": {}},  # 2: reservations of every device (ADR-477 section 7)
+    "billing": {"api": 3, "active": False, "orgs": {}},  # 3: runtime items without a size name (VM packages)
     "github_defaults": [],
     "github_enablement": [],
     # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02); dfx_keys only for the issuer, dfx_key_held
@@ -151,6 +151,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "assigned": [],
         "rotation_pending": [],
         **EMPTY_SECTIONS,
+        "vm_class": "M6",  # the class of the device, also without sessions
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

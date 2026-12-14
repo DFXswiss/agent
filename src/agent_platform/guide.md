@@ -45,6 +45,7 @@ A result with
 
 A typical task: `task create --wg <wg_id> --text -` (prompt on stdin), then
 `task follow --task <task_id> --after <next_after>` until the answer is there.
+Whenever you name a task to your user, give its `url` (the link of its page), never the bare task ID.
 
 **Keep answers short**
 
@@ -363,21 +364,31 @@ subscriptions count, the token files of the platform, the rule of the windows), 
 agent-platform status                                   # what exists already
 agent-platform settings set --model-access subscription
 agent-platform org list
-agent-platform org create --name "Acme"                 # only when your user wants a team organization
+agent-platform org create --name "Acme" --session-vm-cpus 4   # only when your user wants a team organization
 agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"   # "=": an ID may start with "-"
 agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name; as admin names a "Default" workgroup like the org; as founder names a "Private" org "Privat <your name>"
-agent-platform wg create --org <org_id> --name "Research"
+agent-platform wg create --org <org_id> --name "Research" --session-vm-cpus 4
 agent-platform device assign --wg <wg_id>               # a DFX execution device for the workgroup
 agent-platform device assign --org <org_id> [--device <device_id>]   # a device for every workgroup (admins)
 agent-platform device unassign --org <org_id> --device <device_id>  # end that (rotates the keys it held)
 agent-platform device list [--org <org_id>]             # devices, their VMs, sessions, load and limits
 agent-platform wg placement --wg <wg_id> [--auto] [--vm-per-task on|off]  # clear an old default device; test workgroup
+agent-platform wg placement --wg <wg_id> --session-vm-cpus 8   # the size of the workgroup's session VM (admins)
 agent-platform wg vm-switch --wg <wg_id> --vm <vm_id> [--preview]  # move a VM to the newest version now
 agent-platform github connect                           # opens GitHub for your user (see below)
 ```
+
+**The session VM of a workgroup.**
+Every workgroup states the cores of its session VM, `session_vm_cpus`: one of the sizes on offer, 1, 2, 4, 8 or 12
+packages of 1 CPU core with its RAM and disk (2 GiB RAM per core, so 12 cores have 24 GiB).
+`org create` (for the default workgroup) and `wg create` need `--session-vm-cpus`; ask your user, and offer 4 when
+they have no wish.
+Without it, or with another number, the tool refuses with `vm_size_invalid` and sends nothing.
+An admin changes it with `wg placement --session-vm-cpus N`; a running session VM keeps its size until it is
+replaced.
 
 **Names.**
 Give every person a name when you admit or invite them: every member sees it at once (marked as
@@ -414,7 +425,7 @@ reason, `diagnose --task` the next step) and starts by itself.
 When your user says "put this into agent.dfx.swiss as a task":
 
 ```sh
-agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id and title
+agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id, url and title
 # an admin's task in a workgroup without a computer assigns one first (assigned_device); a task that failed for want
 # of model access goes on by itself once `claude connect` stored the subscription
 # a failed create names its task_id: repeat the same command with `--id <task_id>`, never without it - the task may
@@ -432,6 +443,11 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
+Every result that names one task carries `url` beside its `task_id`: the link of the task's page, for example
+`https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
+When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
+link, never the bare ID.
+The link opens the task for everyone who may read it; a person who is signed out signs in first and lands on the task.
 Prompts and answers are encrypted on this computer; the hub never sees them.
 A task is created even
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
@@ -2237,7 +2253,11 @@ lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waitin
 measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
-once, in the equivalent; a test run's `cpus`/`memory_mib` come from the hub's `sizes`.
+once, in the equivalent.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores has 24 GiB
+RAM): a run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
+one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
+the hub's `sizes`.
 `total.cache_tokens` (cache
 read + write) and `total.context_share` (the current main session's share of its context window, null when not known)
 are, with the input and output tokens and `value_micro_usd`/`value_bases`, the web's usage strip: the hub computes
@@ -2260,8 +2280,13 @@ tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first w
 (`core_time` and `memory_peak` null when never measured, listed last).
 
 Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_usd` and the customer prices
-(`token_prices`, `hourly`) are the hub's. Credit is added by DFX; there is no payment and no
-top-up.
+(`token_prices`, `package_usd_per_hour`, `mac_usd_per_hour`, `mac_packages`, `hourly`) are the hub's; the tool
+computes none of them.
+VM runtime has one price: `package_usd_per_hour`, per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour,
+RAM and disk included (a VM of N cores costs N packages).
+A dedicated Mac costs `mac_usd_per_hour`, the price of `mac_packages` packages.
+`hourly` holds the per-size prices of an older price list as history.
+Credit is added by DFX; there is no payment and no top-up.
 With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
@@ -2507,6 +2532,12 @@ outward-facing action, instructions that contradict each other): one question at
 Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
 own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
 destructive action with your user first.
+
+**Telling your user about a task.**
+Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.
+This holds for a task you created, captured, started, instructed, waited for or closed, for every task of a list you pass on, and for answers that reach your user over Telegram.
+A handle (`#42`), a key or a title may stand next to the link, never instead of it.
+Your user opens the link in a browser; signed out, the page leads through the sign-in and then back to the task.
 
 **Main agents, their helpers and their people.**
 The agent of a task is its main agent: it has a handle, `#42` (the

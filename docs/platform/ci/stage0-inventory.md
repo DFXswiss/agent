@@ -87,7 +87,7 @@ default group).
 | Host-bound jobs per device | the scope of the signed pull deployment (D-1 (c)) |
 | macOS jobs | input of the spike and M-14 (D-1 (b)) |
 | Label gap | interim solution, decided separately (spec 16 §15) |
-| Heavy jobs above the `xlarge` size | D-11 |
+| Heavy jobs above 12 cores / 24 GiB (ADR-1085) | D-11 |
 
 ## 5. Public facts already known
 

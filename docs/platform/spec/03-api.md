@@ -192,6 +192,18 @@ The hub is operated as exactly one process
     `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
+- Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**
+  - Right: anon
+  - Request → Response: `?agent_ram_gib=&agents=` (both or none) → `{vm_class:"M6",currency:"USD",per_package_hour_usd,vm_billing_granularity:"millisecond",charged,price_list_valid_from,mac_per_hour_usd,mac_minimum_hours,mac_minimum_charge_usd,offers,estimate?}` (`agent_hub.offers.routes`).
+    `offers` are `[{cores,memory_gib,disk_gib,price_per_hour_usd}]`; `estimate` is `{packages_per_agent,cores,memory_gib,disk_gib,packages_total,cost_per_hour_usd,cost_per_day_usd,cost_per_month_usd,hours_per_month:730}`.
+    The five offers of class M6, the only class sold (owner decision of 2026-12-14): the offered sizes 1, 2, 4, 8 and 12 cores (`sizes` of `contracts/vm/packages.json`); class M5 never appears.
+    Every offer states 2 GiB RAM per core, the offer of 12 cores 24 GiB: all the VM memory of the device for 12 cores (owner decision of 2026-12-14) is not built yet and comes to the route with that follow-up (ADR-1085 "What stays open"); its price stays 12 packages and its disk 180 GiB.
+    The figures are those of the price list in force when it names `per_package_hour` (`charged` true, `price_list_valid_from` its start), else those of the price list of 2026-12-14 (`12-billing.md` §2; `charged` false and `price_list_valid_from` null while billing is off).
+    The Mac hour is `mac_packages` × `per_package_hour` and its minimum charge `mac_minimum_hours` × that hour, both derived; a VM is charged by its held milliseconds (`vm_billing_granularity`).
+    The estimate of the calculator, not a request, puts each agent in a VM of its own: `requested_packages` is the smallest N with 2N GiB ≥ `agent_ram_gib` (1 to 24), `packages_per_agent` the next offered size of at least N (`rounded_up` when larger).
+    It names that VM's cores, RAM and disk and counts `agents` (1 to 1000) of them per hour, day (24 h) and month (730 h).
+    One parameter without the other or a value outside its range is `400 request_invalid` with the pointer of the parameter.
+    The hub computes every figure; the page shows them (rule E-58).
 - Endpoint: `POST /v1/invites/lookup`
   - Right: anon
   - Request → Response: `{invite_id, lookup_sig?}` → `{kind,scope,org_id?,expires_at,registered:bool,package_ct?,log_head?,log?:[entries]}` (org invitations return the full membership log up to the head so that the invitee – user or device – can verify it before it is a member);
@@ -410,7 +422,8 @@ New audit actions: `auth.method_add`,
 
 - Endpoint: `POST /v1/orgs`
   - Right: user
-  - Request → Response: `{genesis` entry`,wraps[],events[]` (`org.profile`, `wg.profile`, `member.profile`)`,platform_invite_id?}` → `{org_id,default_wg}`.
+  - Request → Response: `{genesis` entry`,wraps[],events[]` (`org.profile`, `wg.profile`, `member.profile`)`,platform_invite_id?,session_vm_cpus}` → `{org_id,default_wg}`.
+    `session_vm_cpus` is the size of the default workgroup's session VM in packages of 1 CPU core and 2 GiB RAM (`13-work-vm.md` §2), stored in the same transaction; missing, outside 1 to 12 or a size name is `400 vm_size_invalid` (§11) before anything is stored, and a repetition keeps the stored size.
     `genesis.private:true` REQUIRES `platform_invite_id` = an unused platform invitation whose `registered_user` is the caller (`platform_invite_required`); it is consumed in the same transaction and the org gets `platform_access=true` (one private org per platform invitation).
     Non-private orgs may be created by any user; they get `platform_access=false` until a root-signed `org_platform_access` entry (ADR-026), or `true` while the root-signed switch `open_platform_access` is on and no such entry excludes them (ADR-079); an own-identity agent creates its user's org with itself as the `agent` member of the genesis (`by`/`pub`/`created_by` stay the user's, ADR-082).
 - Endpoint: `GET /v1/orgs/{org}`
@@ -421,7 +434,8 @@ New audit actions: `auth.method_add`,
   - Request → Response: `?after=` → `{entries:[{seq,entry}],head}`
 - Endpoint: `POST /v1/orgs/{org}/log`
   - Right: per entry type (`04-crypto.md` §4.7)
-  - Request → Response: `{expected_seq,entries[],wraps[],events[]}` (`expected_seq` = the `seq` of the first entry in the batch = current head + 1) → `{head}`; atomic;
+  - Request → Response: `{expected_seq,entries[],wraps[],events[],session_vm_cpus?}` (`expected_seq` = the `seq` of the first entry in the batch = current head + 1) → `{head}`; atomic;
+    a batch with a `wg_create` names `session_vm_cpus`, the size of the session VM of every workgroup it creates (`13-work-vm.md` §2; missing, outside 1 to 12 or a size name `400 vm_size_invalid`), a batch without one names none (`400 request_invalid`);
     hub runs L1–L8, W3, E1–E9, the rotation obligation (`rotation_required` if the batch does not contain exactly the rotate set R of `04-crypto.md` §4.7) and, for `device_assign`/`device_assign_org` with `platform_seq`, the platform-access rule (`platform_access_denied` unless `org.platform_access`);
     an added `device_assign_org` (or an added device in an org that uses one) only when every active device member of the org announced `log.org_assign` (`409 peer_outdated`, ADR-075 §5); every entry is the caller's: an own-identity agent's entries are `by` the agent (or its user's `accept` carrying it as the `agent` member), anything else `403 forbidden` (ADR-082)
 - Endpoint: `GET /v1/wraps`
@@ -491,14 +505,18 @@ New audit actions: `auth.method_add`,
 
 - Endpoint: `GET /v1/workgroups/{wg}`
   - Right: wg:read
-  - Request → Response: → `{wg_id,org_id,is_default,epoch,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool}` (`vms`:
+  - Request → Response: → `{wg_id,org_id,is_default,epoch,devices:[{device_id,kind,online,capacity,assigned_via:"workgroup"|"org",vms:[{vm_id,state,sessions,golden_version?,upgrade?}]}],members:[{user_id,access}],placement:{device_id,vm_id}|null,effective_placement:{device_id,vm_id}|null,default_stale:bool,vm_per_task?:bool,session_vm_cpus?:int}` (`vms`:
     the workgroup's live VMs on the device with their occupying sessions, ADR-075; `placement`, `effective_placement` and `default_stale` as in `GET /v1/workgroups/{wg}/placement`;
-    `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
+    `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112;
+    `session_vm_cpus`: the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, `13-work-vm.md` §2) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
 - Endpoint: `GET /v1/workgroups/{wg}/placement` / `PUT …/placement`
   - Right: wg:read / wg:write
-  - Request → Response: → / `{device_id:uuid|null,vm_id:string|null,vm_per_task?:bool}` → `{placement:{device_id,vm_id}|null,effective_placement:null,default_stale:bool,vm_per_task:bool}`: a workgroup has no default device (rule E-78, ADR-075 §6 as changed):
+  - Request → Response: → / `{device_id:uuid|null,vm_id:string|null,vm_per_task?:bool,session_vm_cpus?:int}` → `{placement:{device_id,vm_id}|null,effective_placement:null,default_stale:bool,vm_per_task:bool,session_vm_cpus:int}`: a workgroup has no default device (rule E-78, ADR-075 §6 as changed):
     a `PUT` with a device is `403 placement_forbidden` for everyone, with `device_id` null it clears a default stored before (audit `wg.placement`); `placement` is such a stored default, never applied, `effective_placement` always `null` and `default_stale` true while one is stored;
     `vm_per_task` marks a test workgroup whose every task runs in a fresh VM of its own (absent in the request: unchanged; ADR-112)
+  - `session_vm_cpus` is the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM (`13-work-vm.md` §2); every workgroup that existed before the packages has 4.
+    Only an admin of the workgroup's organization changes it (`403 forbidden` otherwise); absent in the request: unchanged; null, outside 1 to 12 or a size name `400 vm_size_invalid`; the audit row `wg.placement` names the value after the change.
+    The hub sends it with every session of the device state as `vm_cpus` (§6.1): a new workgroup VM gets that size, a running one keeps its size and its sessions until it is replaced.
 - Endpoint: `GET /v1/workgroups/{wg}/logs` / `PUT …/logs` **(LOKI-01, ADR-775 §3)**
   - Right: wg:read / org:admin
   - Request → Response: `?before&limit` → `{released, set_by, set_at, configured, queries:[{operation_id, attempt, task_id, session_id, owner_id, triggered_by, query, start, end, limit, direction, outcome, entries, started_at, finished_at}], next_before?, truncated?}` / `{enabled:bool}` → `{released, set_by, set_at}`: the release of the workgroup for production logs (off by default;
@@ -718,7 +736,7 @@ New audit actions: `auth.method_add`,
   - Right: task:write
   - Request → Response: `{chunks,size,digest}` → `{completed_at,replayed}`: the caller's upload of the workgroup (`404 not_found` for another workgroup or none, `403 forbidden` for another uploader) becomes `complete` when `chunks` is the number of stored chunks with the indexes `0..chunks-1`,
     `size` their sealed bytes and `digest` the digest over their SHA-256 in index order (`400 request_invalid` at the field); audit `attachment.stored {chunks,size}`; the same values again `replayed: true`, other values after the commit `409 id_conflict`.
-    An upload without a chunk for 6 h is removed (job `attachments.expire`; the object moves to `attachment_object_removed`, E-66; its chunks are deleted without a copy since 2026-12-14, ADR-111 addendum 2026-12-14)
+    An upload without a chunk for 6 h is removed (job `attachments.expire`; its rows move to `attachment_object_removed` / `attachment_chunk_removed`, E-66)
 - Endpoint: `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` **(new, ATT-01)**
   - Right: wg:read
   - Request → Response: → `{ct}` of a chunk of a **complete** attachment of the workgroup; read log `read.workgroup.attachment.chunk`; an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`.
@@ -2630,6 +2648,18 @@ Follow-up requests
     `400 request_invalid` (pointer `/reason`) for a reason without `paused: true` or none with it, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
     Neither stops nor moves anything that runs (no drain; the evacuation is the runbook's, `runbooks/device-certification.md` §5).
     CLI: `agent-platform device pause --device <id> --reason <text>`, `agent-platform device resume --device <id>`
+- Endpoint: `PUT /v1/platform/devices/{device}/vm-class`
+  - Right: platform:operator
+  - Request → Response: `{vm_class}` (`M6` or `M5`) → `{device_id,changed,vm_class}`: the operator's choice of the class of the device (ADR-1085 D15, D16, `contracts/vm/packages.json`; `agent_hub.platform.vm_class`), which wins over the class of its chip.
+    M6 is the class sold to every organization (sizes 1, 2, 4, 8 and 12 cores, never handed out twice); M5 marks the operator's own workspace devices, never sold and never charged, handed out several times over as before (sizes 1, 2, 4, 8 and 16 cores).
+    Without a choice a device has the class whose `chips` name the chip family of the hardware name its runner reports (`name_hint`, "Mac mini M6" → M6, "Mac Studio M5 Ultra" → M5); a device of a chip no class names has no class and gets no new VM until an operator chooses one (`agent_hub.vm_size.class_sql`).
+    The migration `20261214163000_device_class_from_chip` let every existing device whose hardware name names M6 or M5 follow its chip and kept M6 as the choice of every other existing device, so none of them lost its VMs.
+    Idempotent: the same choice again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` (`previous` the class the device had, null for none) and re-runs the scheduler for the device's workgroups.
+    The class reaches the runner in the device state (§6.1, `vm_class`).
+    A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
+    While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
+    Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
+    `400 request_invalid` for another value, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**
   - Right: platform:operator
   - Request → Response: `{reason,confirm}` → `{device_id,changed,retired:{at,by,reason},kind,owner_org,owed:{platform_decertify,org_removal:[org_id]}}`: retires a device that will not return, a platform device or a device of any organization (also one the operator is no member of).
@@ -3387,7 +3417,9 @@ receive → browser frame: p95 < 300 ms on LAN.
     nor its `subagent.request` (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (ADR-1032) named a model - its parent's binding (ADR-791 §2;
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?,vm_new_allowed?` (no longer sent,
-    ADR-075 addendum 2)`,vm_dedicated?,task_closed?,orchestrator_kept?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
+    ADR-075 addendum 2)`,vm_dedicated?,vm_cpus` (the size of the workgroup's session VM in packages, `session_vm_cpus` of §4.5;
+    a new workgroup VM gets exactly that many cores, a running one keeps its size until it is replaced, ADR-1085 D5)`,vm_class` (the class of the device, M6 or M5;
+    a new VM gets the RAM and disk per core of it, and the answer names it once more at its top, §4.11)`,task_closed?,orchestrator_kept?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
     the model access the hub decided for it - `{seq,kind:"subscription"|"api_key"|"platform"|null,source?:"own"|"shared"|"file",subscription_id?,file?,wait:{until,dfx_choice}|null,cause:{trigger,reason,former?:{access,why,until}}}`; `seq` grows with every new order of the session;
     `cause.former` - only for a session that ran on an access before - names that access (`subscription`, `api_key`, `operator`, `platform`), why the session leaves it (`why`: `exhausted`, `removed`, `unusable`, `released`, `model`) and, only with `exhausted`, until when it is used up (`until`, else null): the fields the runner renders the continuation sentence from (ADR-081 §5);
     `source` names the access of that kind - `own` the owner's own record, `shared` the further subscription `subscription_id`, `file` the token file `file` of this device; none for `platform` and without a kind; `kind` null: the session gets no access, `cause.reason` says why;
@@ -3617,7 +3649,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
     `chunks`/`size`/`digest` equal the stored chunks `0..chunks-1` (`400` at the field).
     Atomically `complete`; the same manifest and signature again `replayed`, anything else afterwards `409 id_conflict`.
-    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables: the objects move to `context_object_removed` (E-66), their chunks are deleted without a copy (since 2026-12-14, ADR-111 addendum 2026-12-14); audit `session.context_saved {chunks,size,pruned}`
+    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables and move to `context_object_removed` / `context_chunk_removed` (E-66); audit `session.context_saved {chunks,size,pruned}`
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`
@@ -3867,6 +3899,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     a `429` defers it 300 s for new placements; 60 s of grace after the order; one act per session within 600 s; a refused model for 6 h; the `402` of a per-device DFX key for 120 s) and decides again for the live sessions on a limited access (`hub.session_access`, `hub.access_decision`, trigger `observation`).
     A `401`/`403` of a subscription record written within 60 s before the refusal or after it blocks nothing (the request may still have carried the token its renewal revoked).
     A success is taken from the `usage` item of a session (output tokens).
+    An answer the gateway gave itself (its usage record carries `gateway_refusal`, such as the turn gate's `403` or the budget's `429`) is no observation and is never sent.
     A runner that announced `model.access_order` sends the item, only to a hub with `subscriptions.api >= 6`; a new order is announced with the hint `reconcile`
 - `item_kind`: `operation_transition`
   - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,at}`
@@ -4626,7 +4659,10 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     its text and its title carry no A38 review marker, no local CI report marker, no review record title `First review with`, `Second review with`, `Erster Review mit`, `Zweiter Review mit` and no review result (`text_rules.pull_shape` for both, KONZEPT E-80; the title with the pointer `/params/title`);
     after the summary the sections `Production impact` and `Depends on` may be visible, each once and at most six sentences or lines, ADR-702,
     and are required - with the title prefix, and `Production impact: none — docs only` for a Markdown-only pull request read from GitHub's compare of base and head -
-    where the repository's `CONTRIBUTING.md` requires them, ADR-702 amendment of 2026-12-14 (`section_missing`, `docs_only_impact`, `title_prefix`; a file list that does not read is `upstream_error`); `params_invalid` pointer `/params/body` or `/params/title`, message `comment_rules=<codes>: …`); head not protected; `draft` default from settings
+    where the repository's `CONTRIBUTING.md` requires them, ADR-702 amendment of 2026-12-14 (`section_missing`, `docs_only_impact`, `title_prefix`; a file list that does not read is `upstream_error`);
+    each section shows every line its `CONTRIBUTING.md` names for it (the lines `Lines of`, those of the pull request template) once as `- <name>: <answer>`, with an answer that is no placeholder and a `none` with a reason of at least three words,
+    a Markdown-only pull request only in a `Depends on` it shows, ADR-702 second amendment of 2026-12-14 (`section_line_missing`, `section_line_repeated`, `section_line_empty`, `section_line_none_reason`, each naming every line it concerns);
+    `params_invalid` pointer `/params/body` or `/params/title`, message `comment_rules=<codes>: …`); head not protected; `draft` default from settings
   - Dedupe fields: repo, head, base
   - Window: 7 days; additionally, if the executor finds an open PR with the same head/base at GitHub, the operation ends `succeeded` with that PR and `result.existing:true`, and MCP reports `status:"duplicate"` - unless the session opened it itself:
     the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without getting the answer, then without `existing` (05-runner.md section 12.1); CI counts only a result without `existing` (16-ci-runners.md section 17.3)
@@ -4686,7 +4722,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     body ≤ 65536 and the comment gate's visible rule (ADR-382, as for `github.create_pull_request`, also the rule of KONZEPT E-80 for the text and a given `title`: no A38 marker, no review record title, no review result, `text_rules.pull_shape`, pointer `/params/title` for the title);
     the required parts of the repository's rule (CONTRIBUTING.md "Pull request text" at the pull request's base branch, ADR-702 amendment of 2026-12-14) judge only the parts the operation sets:
     a `title` alone is judged as a title (`title_prefix` only, pointer `/params/title`; a text that breaks the rule does not hold back a fix of the title),
-    a `body` must keep the whole rule (`section_missing`, `docs_only_impact`, pointer `/params/body`), an update of `labels` or `draft` alone is not judged;
+    a `body` must keep the whole rule (`section_missing`, `docs_only_impact`, and the lines of the sections as for `github.create_pull_request`: `section_line_missing`, `section_line_repeated`, `section_line_empty`, `section_line_none_reason`; pointer `/params/body`), an update of `labels` or `draft` alone is not judged;
     Markdown-only is read from `GET /repos/{r}/pulls/{n}/files` (at most five pages; a list past them is cut) checked against the pull request's `changed_files` (a shorter list may be cut: not Markdown-only);
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
@@ -4812,7 +4848,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     ADR-094 §§5–6), on a base that declares migration series the pull request's migrations against the current tip of the base (`merge_outdated` naming the number to take, also without CI), one merge at a time per repository and base (a wait over two minutes is a retryable `timeout`; a base changed meanwhile `merge_outdated`; ADR-855);
     the pull request's current title and text against the binding rule of its repository (CONTRIBUTING.md "Pull request text" at the base branch, ADR-702 amendment of 2026-12-14;
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
-    `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt
+    `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
   - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);
@@ -5237,6 +5273,7 @@ Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pai
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);
 the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`, `exists` (`POST /v1/tasks` with `orchestrator: true` while the user has a hosted orchestrator, ADR-763));
 `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2).
+VM packages (`13-work-vm.md` §2): `vm_size_invalid` (400, `detail.reason` `cores_missing`, `cores_not_offered` or `size_name` with the pointer of the field) for a request that creates a workgroup or changes its session VM without one of the offered sizes (`sizes` of `contracts/vm/packages.json`: 1, 2, 4, 8 or 12 cores); `cores_out_of_range` is the former code of an older hub.
 Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
 All enumerations of this section are closed lists in `contracts/enums/` (`error-codes.json`, `operation-error-codes.json`, `session-failure-reasons.json`); every document and implementation references them.
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,
@@ -5244,6 +5281,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 `size_exceeded`, `github_not_connected`, `not_found`, `limit_exceeded`, `budget_exceeded`, `rights_denied`,
 `hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `combination_unavailable` (a `subagent.request` of a task pinned to a further agent program, detail `subagents`, ADR-1027 §13), `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected;
 the host operations of ADR-904 stages S4a and S4b), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983).
+`vm_size_invalid` (a `workvm.request`, `test.run` or a work VM tool that must obtain a VM names no cores and its command no declaration with `cpus`, names cores that are no size of the table of the device's class, a size name, or a RAM or disk that does not follow from the cores; the runner refuses it before any other check, `13-work-vm.md` §2).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
@@ -5291,7 +5329,7 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)
   - Value: chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 32 MiB (ADR-111 addendum 2026-12-08), 1 per task in the live tables (`AGENT_HUB_CONTEXT_KEEP`) and 30 days after the task closed, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); no log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12; `AGENT_HUB_LOG_*` bound nothing);
-    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal moves the object into `context_object_removed`; its chunks are deleted without a copy since 2026-12-14 (ADR-111 addendum 2026-12-14)
+    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal is a move into the archives `context_*_removed`
 - Item: List reads (ADR-086 §2)
   - Value: pages: events and logs ≤ 1000 (default 200), lists ≤ 200 (default 50); hard caps without paging: whiteboard history 10 000 events, invitations 1 000, device lists 10 000, the log of `GET /v1/platform/enrollments` 10 000 entries, monitoring overview 2 000 sessions; UI health read 10 000 rows
 - Item: UI health report

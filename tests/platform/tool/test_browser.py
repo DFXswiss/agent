@@ -102,7 +102,7 @@ def test_bodies_follow_the_specification() -> None:
 
 
 def test_list_the_browser_sessions(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, device, task, session, place = setup(tool, hub, account)
+    org, wg, device, task, session, place = setup(tool, hub, account)
     assert tool.run("browser", "list", "--session", session)[1]["browsers"] == []
     for body in (
         state(A, state="starting", opened_at=None, ready_ms=None),
@@ -126,6 +126,7 @@ def test_list_the_browser_sessions(tool: Tool, hub: HubFake, account: User) -> N
     )
     assert listed["browsers"][0]["implicit"] is True
     assert (listed["task_id"], listed["session_id"], listed["invalid"], listed["locked"]) == (task, session, 1, 0)
+    assert listed["url"] == f"{hub.origin}/o/{org}/t/{task}"  # the task's page (`agent_platform.weblinks`)
     whole = tool.run("browser", "list", "--task", task)[1]
     assert [row["session_id"] for row in whole["browsers"]] == [other, session, session]
     trimmed = tool.run("browser", "list", "--task", task, "--limit", "1", "--fields", "browser_id,state")[1]
@@ -157,7 +158,7 @@ def test_list_the_browser_sessions(tool: Tool, hub: HubFake, account: User) -> N
 
 
 def test_show_the_action_record(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, _wg, device, task, session, place = setup(tool, hub, account)
+    org, _wg, device, task, session, place = setup(tool, hub, account)
     device_event(hub, account, device, "browser.state", state(), **place)
     typed = action(2, tool="browser_type", action="type", target="#password", text="••••")
     for body in (action(1), typed, action(1, B, ok=False, error="timeout")):
@@ -180,6 +181,7 @@ def test_show_the_action_record(tool: Tool, hub: HubFake, account: User) -> None
     )
     assert shown["actions"][1]["text"] == "••••"
     assert (shown["task_id"], shown["browser_id"], shown["invalid"]) == (task, None, 1)
+    assert shown["url"] == f"{hub.origin}/o/{org}/t/{task}"  # the task's page (`agent_platform.weblinks`)
     assert b64u_encode(JPEG) not in str(shown)
     only = tool.run("browser", "show", "--session", session, "--browser", A, "--limit", "1", "--fields", "seq,ok")[1]
     assert (only["actions"], only["limited"], only["browser_id"]) == ([{"seq": 5, "ok": True}], {"actions": 4}, A)
@@ -267,6 +269,7 @@ def test_follow_writes_the_live_frames(tool: Tool, hub: HubFake, account: User, 
         250,
         task,
     )
+    assert watched["url"] == f"{hub.origin}/o/{org}/t/{task}"  # the task's page (`agent_platform.weblinks`)
     assert hub.stream_requests[-1] == {"org": org, "browser": session, "browser_kbps": "250"}  # type: ignore[attr-defined]
 
 

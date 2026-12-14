@@ -29,6 +29,17 @@
           "type": "string",
           "const": "active"
         },
+        "vm_class": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/vm_class"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the class of this device (ADR-1085 D15): the size table of every new VM it creates (the catalogue vm/packages.json); the class a platform operator chose, else the class whose chips name the chip of the hardware name its runner reports; null for a device of a chip no class names, which gets no new VM; absent from an older hub"
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },
@@ -301,6 +312,21 @@
                 "type": "boolean",
                 "description": "a person allowed DFX access for the session's task (ADR-081 section 5; KOR-50, absent: false)"
               },
+              "vm_cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus",
+                "description": "the size of the session VM of the session's workgroup in packages of 1 CPU core and 2 GiB RAM (workgroup field session_vm_cpus, 13-work-vm.md section 2): the runner creates a new workgroup VM with exactly this many cores and 2048 MiB per core; a running workgroup VM of another size keeps its size and its sessions until it is replaced"
+              },
+              "vm_class": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/vm_class"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the class of the device the session runs on, next to vm_cpus: a new workgroup VM gets vm_cpus cores with the RAM and disk of that size in the table of this class; null for a device of a chip no class names"
+              },
               "release": {
                 "$ref": "../common.json#/$defs/release_request",
                 "description": "ADR-631 section 3: the hub asks the device to release this main session so that its task moves to a device with room; the device answers with the outbox item session_release. Absent: no request"
@@ -402,7 +428,9 @@
               "depth",
               "owner_id",
               "model_access_pref",
-              "model_id_pref"
+              "model_id_pref",
+              "vm_cpus",
+              "vm_class"
             ],
             "additionalProperties": false
           },
@@ -614,7 +642,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib"
+              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one"
             },
             "active": {
               "type": "boolean",

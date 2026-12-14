@@ -50,5 +50,11 @@
   "resources.declared": "Angegeben in {sources} ({need}) – {size}",
   "resources.enlarged": "Angegeben in {sources} ({need}) – vergrößert auf {size}",
   "resources.need": "{cpus} CPU, {memory} GiB RAM",
-  "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB Speicher"
+  "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB Speicher",
+  "state.size.cores": "{cpus} × Paket",
+  "package": "Paket: 1 CPU-Kern, 2 GiB RAM und 15 GiB Speicher",
+  "size.option": "{cpus} × Paket (Kerne: {cpus})",
+  "size.session": "Größe der Session-VM",
+  "size.session.note": "Alle Sessions der Arbeitsgruppe laufen in dieser VM. Eine VM hat 2 GiB RAM je Kern, mit 12 Kernen 24 GiB. Eine laufende VM behält ihre Größe, bis sie ersetzt wird.",
+  "resources.requested": "Angefordert – {size}"
 }

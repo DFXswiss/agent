@@ -89,7 +89,7 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
         db=db,
         settings=Settings(
             slots=2,
-            max_size="large",
+            max_cpus=8,
             idle_seconds=1800,
             queue_seconds=60,
             ssh_port_base=47290,
@@ -110,7 +110,7 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
     local = session()
     try:
         started = time.monotonic()
-        result = await vms.request(local, {})
+        result = await vms.request(local, {"cpus": 4})
         measured["request_s"] = round(time.monotonic() - started, 2)
         measured["request"] = result
 
@@ -121,33 +121,37 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
             return answer
 
         root = await call(
-            "workvm_exec", {"command": "id -u; curl -s -o /dev/null -w '%{http_code}' https://example.com"}
+            "workvm_exec", {"cpus": 4, "command": "id -u; curl -s -o /dev/null -w '%{http_code}' https://example.com"}
         )
         measured["root_and_internet"] = root["output"]
-        failing = await call("workvm_exec", {"command": "cd proj && python3 test_calc.py"})
+        failing = await call("workvm_exec", {"cpus": 4, "command": "cd proj && python3 test_calc.py"})
         measured["failing_exit"] = failing["exit_code"]
         world.workspace["proj/calc.py"] = b"def add(a, b):\n    return a + b\n"
-        passing = await call("workvm_exec", {"command": "cd proj && python3 test_calc.py"})
+        passing = await call("workvm_exec", {"cpus": 4, "command": "cd proj && python3 test_calc.py"})
         measured["passing_exit"] = passing["exit_code"]
         measured["passing_synced"] = passing.get("synced")
         await call(
             "workvm_exec",
             {
+                "cpus": 4,
                 "command": "mkdir -p /srv/site && echo '<title>Work VM</title><h1>Hello from the work VM</h1>'"
                 " > /srv/site/index.html && systemd-run --unit=site python3 -m http.server 8080 --directory /srv/site",
                 "sync": "none",
             },
         )
         await asyncio.sleep(1)
-        service = await call("workvm_exec", {"command": "curl -s http://127.0.0.1:8080/ | head -c 200", "sync": "none"})
+        service = await call(
+            "workvm_exec", {"cpus": 4, "command": "curl -s http://127.0.0.1:8080/ | head -c 200", "sync": "none"}
+        )
         measured["service"] = service["output"]
-        read = await call("workvm_browse", {"url": "http://127.0.0.1:8080/"})
+        read = await call("workvm_browse", {"cpus": 4, "url": "http://127.0.0.1:8080/"})
         measured["browse"] = {key: read[key] for key in ("title", "status", "text")}
         shot = await call(
-            "workvm_browse", {"url": "http://127.0.0.1:8080/", "action": "screenshot", "path": "shots/site.png"}
+            "workvm_browse",
+            {"cpus": 4, "url": "http://127.0.0.1:8080/", "action": "screenshot", "path": "shots/site.png"},
         )
         measured["screenshot"] = shot["screenshot"]
-        await call("workvm_exec", {"command": "cd proj && echo generated > out.txt", "sync": "none"})
+        await call("workvm_exec", {"cpus": 4, "command": "cd proj && echo generated > out.txt", "sync": "none"})
         back = await call("workvm_sync", {"direction": "from_vm", "path": "proj"})
         measured["from_vm"] = back
         measured["imports"] = [(directory, len(data)) for directory, data, _ in world.imports]
@@ -163,10 +167,10 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
         measured["pool_fill_s"] = round(time.monotonic() - begin, 2)
         other = session(_kit.CHILD, task_id=_kit.TASK_B)
         begin = time.monotonic()
-        warm = await pooled.request(other, {})
+        warm = await pooled.request(other, {"cpus": 4})
         measured["pooled_request_s"] = round(time.monotonic() - begin, 3)
         measured["pooled_request"] = warm
-        ran = await pooled.call(None, other, "workvm_exec", {"command": "uname -sr; id -u", "sync": "none"})
+        ran = await pooled.call(None, other, "workvm_exec", {"cpus": 4, "command": "uname -sr; id -u", "sync": "none"})
         measured["pooled_exec"] = ran["output"]
         await pooled.release(other, {})
     finally:

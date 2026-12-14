@@ -18,12 +18,16 @@ from .hubfake import HubFake, User
 from .seeding import default_wg
 
 MONITOR_ROUTE = r"/v1/tasks/(?P<task>[0-9a-f-]+)/monitor"
+ORG = "0193002d-0000-7000-8000-0000000000a1"
+WG = "0193002d-0000-7000-8000-0000000000a2"
 
 
 def record(task: str, **fields: Any) -> dict[str, Any]:
     """A monitor in the hub's API form (`agent_hub.monitor.store.as_json`)."""
     return {
         "task_id": task,
+        "org_id": ORG,
+        "wg_id": WG,
         "state": "running",
         "reason": None,
         "state_at": "2026-12-11T10:00:00.000Z",
@@ -111,7 +115,11 @@ def test_monitor_list(tool: Tool, hub: HubFake, account: User) -> None:
     hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, listing(rows, total=5, states=states)))
     code, listed = tool.run("monitor", "list")
     assert code == 0, listed
-    assert listed["monitors"] == [paused, plain]
+    # each with the link of its task, from the organization the hub's record names (`agent_platform.weblinks`)
+    assert listed["monitors"] == [
+        {**paused, "url": f"{hub.origin}/o/{ORG}/t/{first}"},
+        {**plain, "url": f"{hub.origin}/o/{ORG}/t/{second}"},
+    ]
     assert (listed["total"], listed["by_state"], listed["truncated"]) == (5, states, False)
     assert listed["lines"] == [
         "total 5: running 1, degraded 0, stale 0, paused 1, off 3",
@@ -189,6 +197,7 @@ def test_monitor_show(tool: Tool, hub: HubFake, account: User) -> None:
     code, shown = tool.run("monitor", "show", "--task", task)
     assert code == 0, shown
     assert shown["monitor"] == record(task)
+    assert shown["url"] == f"{hub.origin}/o/{ORG}/t/{task}"
     assert shown["lines"] == [
         f"{task}  running  every 180s  check none  last ok never  open hits 0  wakes 0/6 per hour"
     ]
@@ -251,6 +260,7 @@ def test_task_pause_and_resume(tool: Tool, hub: HubFake, account: User) -> None:
     assert code == 0, paused
     assert (paused["task_id"], paused["paused"], paused["monitor"]["state"]) == (task, True, "paused")
     assert paused["line"].startswith(f"{task}  paused (person)  every 180s")
+    assert paused["url"] == f"{hub.origin}/o/{ORG}/t/{task}"  # the task's page (`agent_platform.weblinks`)
     code, resumed = tool.run("task", "resume", "--task", task)
     assert code == 0, resumed
     assert (resumed["paused"], resumed["monitor"]["state"]) == (False, "running")

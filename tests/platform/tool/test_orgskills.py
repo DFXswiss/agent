@@ -88,12 +88,15 @@ def test_the_newest_starts_and_a_stored_body_outside_the_contract(tool: Tool, hu
 
     def audit(body: Any, request: Any) -> tuple[int, Any]:
         queries.append(str(request.query) if hasattr(request, "query") else "")
-        return 200, {"rows": [row, {**row, "action": "session.failed"}, {"seq": "bad"}]}
+        taskless = {**row, "seq": 2, "task_id": None}
+        return 200, {"rows": [row, {**row, "action": "session.failed"}, {"seq": "bad"}, taskless]}
 
     hub.hooks[("GET", f"/v1/orgs/{org}/audit")] = audit
     foreign_event(hub, account, org, {"source": {"repo": "x"}})
     shown = tool.run("org", "skills", "show", "--org", org)[1]
-    assert [(r["outcome"], r["sha"], r["skills"]) for r in shown["recent"]] == [("loaded", "b" * 40, 2)]
+    assert [(r["outcome"], r["sha"], r["skills"]) for r in shown["recent"]] == [("loaded", "b" * 40, 2)] * 2
+    # the task of a start with the link of its page, a start of no task without (`agent_platform.weblinks`)
+    assert [r["url"] for r in shown["recent"]] == [f"{hub.origin}/o/{org}/t/{row['task_id']}", None]
     assert (shown["org_source"]["status"], shown["used"]["status"]) == ("invalid", "invalid")
 
 
