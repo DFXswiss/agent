@@ -79,7 +79,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 91 | 23 | 80 | 194 |
 | total | 430 | 57 | 97 | 584 |
 
-584 items in 901 modules; 420 modules decide nothing (their line in the module table names why).
+584 items in 904 modules; 423 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
