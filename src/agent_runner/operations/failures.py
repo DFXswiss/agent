@@ -137,13 +137,23 @@ class CheckFailed(Exception):
 
 
 class OperationFailed(Exception):
-    """An executor's failure; `retryable` failures are retried within the operation (`retry_after` in seconds)."""
+    """An executor's failure; `retryable` failures are retried within the operation (`retry_after` in seconds).
+    `cause`: a closed code of the device's own fault behind `code` where `code` is a contract code that names several
+    faults (`workvm_unavailable` of a task volume that did not open: `volume_failed`); never sent as the operation's
+    error, only named where a CI check reports how it ended (`ci.area.Area._run`)."""
 
     def __init__(
-        self, code: str, *, retryable: bool = False, retry_after: float | None = None, message: str | None = None
+        self,
+        code: str,
+        *,
+        retryable: bool = False,
+        retry_after: float | None = None,
+        message: str | None = None,
+        cause: str | None = None,
     ) -> None:
         super().__init__(code)
         self.code = code
         self.retryable = retryable
         self.retry_after = retry_after
         self.message = message
+        self.cause = cause
