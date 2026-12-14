@@ -62,6 +62,42 @@ def known_code(code: object, fallback: str = "upstream_error") -> str:
     return code if isinstance(code, str) and code in OPERATION_ERROR_CODES else fallback
 
 
+LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
+"""The types whose registration names the facts of the label `ci` (`github.label_ci.HUB_TYPES`, ADR-983)."""
+REVIEW_TYPES = frozenset({"github.comment", "web.request"})
+"""The types whose registration names the facts of the review comments (`github.review_once.HUB_TYPES`, ADR-1145)."""
+HUB_REASONS = {
+    "rights_denied": "The hub refused it: the task owner may not do this here now, the session or task has ended, or"
+    " the rights profile of the session does not allow this operation type.",
+    "unknown_type": "The hub does not know this operation type, or its feature is off in this environment.",
+    "limit_exceeded": "The hub refused it: a limit of this operation type is reached.",
+    "budget_exceeded": "The hub refused it: the budget of this operation type is used up.",
+    "model_not_allowed": "The hub refused it: the model this needs is not allowed for the task.",
+    "combination_unavailable": "The hub refused it: the task's agent program runs no such operation.",
+    "label_forbidden": "The hub refused the label ci: no defect-free Review 1 comment names the pull request's current"
+    " head (ADR-983).",
+    "review_duplicate": "The hub refused this review comment: it repeats one of the same kind for the same head with"
+    " the same number of defects (ADR-1145).",
+}
+"""The reason of a refusal the hub decided, which answers only its code (`hub_reason`)."""
+
+
+def hub_reason(op_type: str, state: str, code: str) -> str:
+    """The sentence of a refusal the hub decided and named only by its code: every refusal names its reason. A
+    `params_invalid` of a type whose registration names facts is the hub's refusal of a registration without them
+    (ADR-983, ADR-1145)."""
+    if code == "params_invalid" and (op_type in LABEL_TYPES or op_type in REVIEW_TYPES):
+        facts = "the label ci" if op_type in LABEL_TYPES else "the review comments"
+        return (
+            f"The hub refused this {op_type}: its registration names no facts of {facts} the hub needs to judge it"
+            " (the runner of this device is older than the hub, or the hub newer than it); nothing was done."
+        )
+    found = HUB_REASONS.get(code)
+    if found is not None:
+        return found
+    return f"The hub {state} this {op_type} with the code {code}; nothing was done."
+
+
 def message_text(message: object) -> str | None:
     """A message the contract allows (printable ASCII, 1-1024 characters), else None."""
     if isinstance(message, str) and 1 <= len(message) <= 1024 and message.isascii() and message.isprintable():

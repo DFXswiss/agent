@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_cli.a38_review import REVIEW_BEGIN, parse_review_block
@@ -45,6 +45,10 @@ HUB_TYPES = (*LABEL_TYPES, WEB)
 """Every type whose registration names `label_ci` (the hub's `agent_hub.operations.labels.LABEL_TYPES`)."""
 DATA = "label_ci"
 """The key of the facts in the pre-check data and in the registration."""
+DETAIL = "label_ci_detail"
+"""The key of the facts behind a refusal in the pre-check data (`Facts.detail`); never sent to the hub."""
+CODE = "label_forbidden"
+"""The hub's refusal of the label `ci` (`agent_hub.operations.labels.CODE`)."""
 COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its Review 1 comment (as the CI controller)."""
 HUB_API = 2
@@ -66,15 +70,22 @@ def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
 
 @dataclass(frozen=True)
 class Facts:
-    """What the device read (module docstring)."""
+    """What the device read (module docstring); `head` and `reviewed` (the heads the defect-free Review 1 comments of
+    the pull request name) stay on this device: they name the reason of a refusal (`message`), never the hub."""
 
     requested: bool
     present: bool | None = None
     review1: bool | None = None
+    head: str | None = field(default=None, compare=False)
+    reviewed: tuple[str, ...] | None = field(default=None, compare=False)
 
     def registration(self) -> dict[str, bool | None]:
         """`label_ci` of the registration (`contracts/api/device-operations.request.json`)."""
         return {"requested": self.requested, "present": self.present, "review1": self.review1}
+
+    def detail(self) -> dict[str, Any]:
+        """The facts behind a refusal, kept in the pre-check data (`DETAIL`) for its message."""
+        return {"head": self.head, "reviewed": None if self.reviewed is None else list(self.reviewed)}
 
 
 # -- Review 1, as the gate reads it ------------------------------------------------------------------------------
@@ -138,14 +149,28 @@ async def _may_write(client: GitHubClient, repo: str, comment: Mapping[str, Any]
 async def _review1(client: GitHubClient, repo: str, number: int, head: str) -> bool | None:
     """A defect-free Review 1 comment of a trusted poster with write access names `head`; None when the comments do not
     read."""
+    return (await _reviews(client, repo, number, head))[0]
+
+
+async def _reviews(
+    client: GitHubClient, repo: str, number: int, head: str
+) -> tuple[bool | None, tuple[str, ...] | None]:
+    """Whether a defect-free Review 1 comment of a trusted poster with write access names `head`, and the heads every
+    defect-free Review 1 comment of a trusted poster names (oldest first, each once; for the message of a refusal);
+    `(None, None)` when the comments do not read."""
     try:
         comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
     except GitHubError:
-        return None
+        return None, None
+    named: dict[str, None] = {}
     for comment in comments:
-        if review1_head(comment) == head and await _may_write(client, repo, comment):
-            return True
-    return False
+        found = review1_head(comment)
+        if found is None:
+            continue
+        if found == head and await _may_write(client, repo, comment):
+            return True, (*named, head)
+        named.setdefault(found, None)
+    return False, tuple(named)
 
 
 async def read_facts(client: GitHubClient, repo: str, number: int, kind: str) -> Facts:
@@ -167,7 +192,53 @@ async def read_facts(client: GitHubClient, repo: str, number: int, kind: str) ->
     head = found.get("sha") if isinstance(found, Mapping) else None
     if not isinstance(head, str) or SHA.fullmatch(head) is None:
         return Facts(requested=True, present=False)
-    return Facts(requested=True, present=False, review1=await _review1(client, repo, number, head))
+    review1, reviewed = await _reviews(client, repo, number, head)
+    return Facts(requested=True, present=False, review1=review1, head=head, reviewed=reviewed)
+
+
+RULE = (
+    " The label ci is added to a pull request only once a defect-free Review 1 comment names its current head, never to"
+    " an issue (ADR-983); the platform sets it itself right before it posts a defect-free Review 1 comment on a draft"
+    " (ADR-1145)."
+)
+
+
+def _short(heads: object) -> str:
+    found = [head[:12] for head in heads if isinstance(head, str)] if isinstance(heads, list) else []
+    return ", ".join(found)
+
+
+def message(op_type: str, facts: object, detail: object, repo: object, number: object) -> str:
+    """The sentence of the hub's refusal `label_forbidden` (which answers only the code): the fact that is missing,
+    read from the pre-check data (`DATA`, `DETAIL`), printable ASCII, at most 1024 characters."""
+    known = facts if isinstance(facts, Mapping) else {}
+    more = detail if isinstance(detail, Mapping) else {}
+    head = more.get("head")
+    if op_type == WEB:
+        reason = "a web request never adds the label ci; add it with github.update_pull_request after Review 1."
+    elif op_type != "github.update_pull_request":
+        reason = f"issue {repo}#{number} does not carry ci, and the platform never adds ci to an issue."
+    elif known.get("present") is None:
+        reason = f"pull request {repo}#{number} could not be read at GitHub, so its labels and head are unknown."
+    elif known.get("review1") is None:
+        reason = (
+            f"the comments of pull request {repo}#{number} could not be read at GitHub, so its Review 1 is unknown."
+        )
+    elif not isinstance(head, str):
+        reason = f"the current head of pull request {repo}#{number} could not be read at GitHub."
+    elif _short(more.get("reviewed")):
+        reason = (
+            f"no defect-free Review 1 comment names the current head {head[:12]} of pull request {repo}#{number}; the"
+            f" defect-free Review 1 comments name {_short(more.get('reviewed'))}. Post Review 1 for the current head."
+        )
+    else:
+        reason = (
+            f"pull request {repo}#{number} has no defect-free Review 1 comment of a poster with write access for its"
+            f" current head {head[:12]}. Post Review 1 for the current head."
+        )
+    text = "Label ci not added: " + reason + RULE
+    text = "".join(char if " " <= char <= "~" else "?" for char in text)
+    return text if len(text) <= 1024 else text[:1021] + "..."
 
 
 def web_facts(params: Mapping[str, Any]) -> Facts:

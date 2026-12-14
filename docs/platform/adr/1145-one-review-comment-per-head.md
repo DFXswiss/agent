@@ -7,6 +7,7 @@ Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amend
 - Summary: The platform posts a review comment of a kind (Review 1 or Review 2) once per head of a pull request; a further one of the same kind for the same head passes only with another number of defects.
   The hub refuses a repetition (`review_duplicate`) on the facts the runner reads at GitHub, and refuses when a fact is unknown or a registration names none (fail closed).
   The platform sets the label `ci` on a draft right before it posts a defect-free Review 1 comment there, and dispatches the gate of the light checks when it adds `ci` after the comment, so the comment is never repeated to start the light checks.
+  Every refusal the hub decides names its reason in the runner's answer, `label_forbidden` the missing fact.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -62,6 +63,17 @@ A `web.request` is decoded as the label facts of ADR-983 decode a request - perc
 A comment whose post fails after the executor added `ci` takes the label back (`DELETE …/labels/ci`) and logs it.
 The platform has no operation that edits a comment.
 The runner names the existing comment in the message of the refusal; a guest without this change gets `params_invalid` with the same message.
+
+### 4. Every refusal names its reason
+
+On DFXswiss/agent#1128 at 12:43Z the label `ci` was refused although a defect-free Review 1 comment existed.
+That comment named head `da53a7d7`; the current head was `7edd75a3`, a markdown-only commit after it, which the Review 2 comment named.
+The facts of the label count only a Review 1 comment that names the current head, as the gate `ci-after-review-1.yml` does, which would have started nothing for the label either; so the hub refused it with `label_forbidden`, as ADR-983 says.
+The task saw a bare `params_invalid` without a sentence: the hub answers a refusal with its code only, the runner added no sentence, and a guest without the change `ADR-983` gets `label_forbidden` named `params_invalid`.
+So the runner now names the reason of every refusal the hub decides.
+For `label_forbidden` it names the missing fact from the facts it read: the current head and the heads the defect-free Review 1 comments name, or which read failed, or that an issue or a web request never gets `ci`.
+For `review_duplicate` it names the existing comment, and for every other code the reason of the code; a guest without the change keeps the sentence under the older code.
+A Review 1 comment of the current head - which the platform posts with the label set right before it on a draft (section 2) - lets `ci` through.
 
 ## Consequences
 

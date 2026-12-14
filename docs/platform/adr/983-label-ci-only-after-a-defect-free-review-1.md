@@ -51,6 +51,7 @@ Because `labels` replaces the whole set, a request that names a `ci` the target 
 nothing and passes, and a request that leaves `ci` out removes it and passes.
 An issue has no head and no Review 1:
 the platform never adds `ci` to it, and a new issue never carries it.
+The hub answers `label_forbidden` with its code only; the runner names the missing fact in the refusal's message - the current head and the heads the defect-free Review 1 comments name, or the read that failed - also for a guest that gets the code as `params_invalid` ([ADR-1145](1145-one-review-comment-per-head.md) section 4).
 Amendment of [ADR-1145](1145-one-review-comment-per-head.md): the platform's own `github.comment` of a defect-free Review 1 sets `ci` on an open draft without it after the A38 guard check of that very comment passed for the current head and immediately before posting it (section 3); a Review 1 comment is never posted first and `ci` set afterwards by the platform for this.
 
 A Review 1 comment counts as the gate counts it (`agent_runner.github.label_ci.review1_head`, held equal to the gate's

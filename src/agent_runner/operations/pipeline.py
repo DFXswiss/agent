@@ -162,6 +162,7 @@ from agent_runner.operations.extensions import (
     message_text,
     prechecks,
 )
+from agent_runner.operations.failures import hub_reason
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import check as profile_check
@@ -1128,17 +1129,27 @@ class Pipeline:
             answer = {"operation_id": op.id, "status": "failed", "error": error}
             return await self._final(op, "failed", answer, error_code=code, retryable=False, event=False)
         assert decision.error_code is not None
-        error = {"code": decision.error_code}
-        if decision.state == "rejected" and local is not None:
-            error = clean_error(local)
-        elif decision.error_code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
-            error["message"] = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
-        elif decision.error_code == review_once.CODE:
-            # ADR-1145: the hub answers only the code; the facts of the pre-check name the existing comment
-            facts = ((op.checked or {}).get("data") or {}).get(review_once.DATA)
-            error["message"] = review_once.message(facts, op.params.get("repo"), op.params.get("number"))
+        local_rejection = decision.state == "rejected" and local is not None
+        error = clean_error(local) if local_rejection else self._refusal(op, decision)  # type: ignore[arg-type]
         answer = {"operation_id": op.id, "status": decision.state, "error": error}
         return await self._final(op, decision.state, answer, error_code=decision.error_code, retryable=None)
+
+    def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
+        """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
+        reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
+        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`)."""
+        code = str(decision.error_code)
+        data = (op.checked or {}).get("data") or {}
+        repo, number = op.params.get("repo"), op.params.get("number")
+        if code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
+            text = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
+        elif code == review_once.CODE:
+            text = review_once.message(data.get(review_once.DATA), repo, number)
+        elif code == label_ci.CODE:
+            text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
+        else:
+            text = hub_reason(op.type, decision.state, code)
+        return {"code": code, "message": text}
 
     async def _contradicted(self, op: Operation, decision: register.Decision, error: dict[str, Any]) -> Operation:
         """The hub accepted (or found a duplicate for) an operation registered as rejected: the hub is not trusted
